@@ -1,0 +1,12 @@
+{
+  "projectsDir": "~/projects",
+  "places": {
+    "my-web-app": "shire",
+    "billing-service": "erebor",
+    "docs-site": "minas-tirith"
+  },
+  "roles": {
+    "implementer": "sam",
+    "qa": "gimli"
+  }
+}

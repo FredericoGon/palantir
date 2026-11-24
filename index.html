@@ -1,0 +1,548 @@
+<!doctype html>
+<!-- Palantír: a read-only viewer of Sandcastle runs, styled like an 8-bit handheld RPG.
+     Every project is a place drawn as a small tile map; every role is a Fellowship member drawn as a 16×16 sprite
+     who walks the map while their run is live. All art is original and drawn in code below (SPRITES, TILES, PLACES).
+     Switch layouts with ?variant=A|B|C or ← →. &demo=1 adds a fake project with live agents. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Palantír</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap">
+<style>
+  :root {
+    --shell: #2b2944; --shell-dot: #34325a; --win: #f8f8f0; --ink: #202030; --muted: #6a6a80; --accent: #f8d040;
+    --run: #2f9a3a; --done: #7a7a8a; --fail: #d03838; --stall: #c88a10;
+    --pixel: "Press Start 2P", ui-monospace, monospace;
+    --text: "VT323", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); font: 20px/1.1 var(--text);
+    background: var(--shell); background-image: radial-gradient(var(--shell-dot) 1px, transparent 1px); background-size: 8px 8px; }
+  img, canvas, .spr, .banner { image-rendering: pixelated; }
+  .px { font-family: var(--pixel); }
+
+  /* RPG window: white box with a double dark border */
+  .win { background: var(--win); border: 3px solid var(--ink); border-radius: 6px; box-shadow: inset 0 0 0 3px var(--win), inset 0 0 0 6px var(--ink), 4px 4px 0 #0006; padding: 14px; }
+
+  header.top { display: flex; align-items: center; gap: 14px; margin: 16px 20px 10px; flex-wrap: wrap; padding: 10px 16px; }
+  header.top h1 { font: 16px var(--pixel); margin: 0; letter-spacing: 1px; }
+  #orb { width: 32px; height: 32px; }
+  #orb.live { animation: glow 1.2s steps(2) infinite; }
+  @keyframes glow { 50% { filter: drop-shadow(0 0 6px #b090ff) brightness(1.3); } }
+  header.top .meta { color: var(--muted); }
+  .legend { display: flex; gap: 6px 16px; flex-wrap: wrap; align-items: center; margin: 0 20px 16px; padding: 8px 14px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend b { font: 9px var(--pixel); }
+  .legend em { color: var(--muted); font-style: normal; }
+  main { padding: 0 20px 100px; }
+  .muted { color: var(--muted); }
+  .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .empty { padding: 20px; }
+
+  /* sprites: a 2-frame sheet; .run animates the walk cycle */
+  .spr { display: inline-block; vertical-align: middle; width: 32px; height: 32px; flex: none; background-size: 200% 100%; background-repeat: no-repeat; }
+  .spr.sm { width: 24px; height: 24px; }
+  .spr.lg { width: 48px; height: 48px; }
+  .spr.run { animation: walk .5s steps(2) infinite; }
+  @keyframes walk { from { background-position-x: 0%; } to { background-position-x: 200%; } }
+  .spr.done, .spr.stalled { filter: grayscale(1) opacity(.55); }
+  .spr.failed { filter: grayscale(.6) sepia(.6) hue-rotate(-30deg) opacity(.8); }
+
+  .chip { font: 8px var(--pixel); padding: 4px 5px 3px; color: #fff; white-space: nowrap; text-transform: uppercase; }
+  .c-running { background: var(--run); } .c-done { background: var(--done); } .c-failed { background: var(--fail); } .c-stalled { background: var(--stall); }
+  .t-failed { color: var(--fail); }
+  .blink { animation: blink 1s steps(1) infinite; } @keyframes blink { 50% { opacity: 0; } }
+
+  /* place banner (a slice of the place's tile map) */
+  .banner { position: relative; height: 72px; background-size: cover; background-position: center; border: 3px solid var(--ink); border-radius: 4px; }
+  .banner .label { position: absolute; left: 6px; bottom: 6px; background: var(--win); border: 2px solid var(--ink); padding: 4px 6px 2px; }
+  .banner .label .place { font: 10px var(--pixel); display: block; }
+  .banner .count { position: absolute; right: 6px; top: 6px; }
+  .place-title { font: 11px var(--pixel); }
+
+  /* ---------- A: council (board) ---------- */
+  .board { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 18px; align-items: start; }
+  .col .banner { margin-bottom: 12px; }
+  .card { display: flex; gap: 10px; padding: 8px; border: 2px solid var(--ink); margin-bottom: 8px; background: #fff; }
+  .card .body { min-width: 0; flex: 1; }
+  .card .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+  .card .who { font: 10px var(--pixel); }
+  .bar { height: 8px; border: 2px solid var(--ink); margin-top: 4px; background: #fff; }
+  .bar i { display: block; height: 100%; background: var(--run); }
+  details.older summary { cursor: pointer; font: 9px var(--pixel); margin-top: 6px; }
+  .mini { display: flex; gap: 8px; align-items: center; padding: 2px; }
+
+  /* ---------- B: chronicle (24h timeline) ---------- */
+  .tl { padding: 14px; }
+  .tl-head { display: grid; grid-template-columns: 230px 1fr 300px; gap: 12px; font: 8px var(--pixel); color: var(--muted); padding-bottom: 6px; }
+  .tl-proj { margin: 14px 0 4px; }
+  .tl-proj .banner { height: 44px; }
+  .lane { display: grid; grid-template-columns: 230px 1fr 300px; gap: 12px; align-items: center; padding: 4px 0; border-top: 2px dotted #c8c8d0; }
+  .lane .who { display: flex; gap: 8px; align-items: center; min-width: 0; }
+  .lane .who b { font: 9px var(--pixel); }
+  .track { position: relative; height: 16px; border: 2px solid var(--ink); background: repeating-linear-gradient(90deg, #fff 0 calc(100%/12 - 2px), #d8d8e0 calc(100%/12 - 2px) calc(100%/12)); }
+  .seg { position: absolute; top: 2px; bottom: 2px; min-width: 6px; background: var(--c); }
+  .seg.running { animation: blink .8s steps(1) infinite; } .seg.failed { background: var(--fail); } .seg.done, .seg.stalled { opacity: .45; }
+  @media (max-width: 860px) { .tl-head { display: none; } .lane { grid-template-columns: 1fr; } }
+
+  /* ---------- C: realms (maps) ---------- */
+  .town { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 500px), 1fr)); gap: 20px; }
+  .plot { display: flex; flex-direction: column; gap: 10px; }
+  .plot-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .plot-head .count { margin-left: auto; }
+  .screen { background: #101018; padding: 6px; border-radius: 6px 6px 18px 6px; }
+  .screen canvas { display: block; width: 100%; aspect-ratio: 160 / 96; border: 2px solid #000; }
+  .dialog { border: 3px solid var(--ink); border-radius: 4px; box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 4px var(--ink); padding: 10px 12px; min-height: 64px; position: relative; background: #fff; }
+  .dialog .line { display: flex; gap: 8px; align-items: center; min-width: 0; }
+  .dialog .line b { font: 9px var(--pixel); flex: none; }
+  .dialog .more { position: absolute; right: 10px; bottom: 6px; font: 10px var(--pixel); }
+  .bench { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .bench .lbl { font: 8px var(--pixel); color: var(--muted); margin-right: 4px; }
+
+  /* ---------- prototype switcher (not part of the design) ---------- */
+  #switcher { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; align-items: center;
+    background: #111; color: #fff; border-radius: 99px; padding: 6px 8px; box-shadow: 0 6px 24px rgba(0,0,0,.35); font: 13px ui-sans-serif, system-ui; z-index: 9; }
+  #switcher button { background: #333; color: #fff; border: 0; border-radius: 99px; width: 30px; height: 30px; cursor: pointer; font-size: 15px; }
+  #switcher label { display: flex; gap: 4px; align-items: center; padding: 0 6px; color: #bbb; cursor: pointer; }
+  #switcher .name { min-width: 160px; text-align: center; }
+</style>
+</head>
+<body>
+<header class="top win"><img id="orb" alt=""><h1>PALANTIR</h1><span class="meta" id="meta">gazing into the stone…</span></header>
+<div class="legend win" id="legend"></div>
+<main id="app"></main>
+
+<div id="switcher">
+  <button id="prev" title="Previous layout (←)">←</button>
+  <span class="name" id="vname"></span>
+  <button id="next" title="Next layout (→)">→</button>
+  <label><input type="checkbox" id="demo"> demo</label>
+</div>
+
+<script>
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const hash = (s) => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
+const range = (a, b) => Array.from({ length: b - a }, (_, i) => a + i);
+
+// ======================= SPRITES: the Fellowship, 16×16 =======================
+// Letters: k outline, s skin, e eye, h hair, t tunic, T tunic shade, p legs, b boots, a/A accessories, S wood, g gold, w white, R red, G green.
+const SPR_BASE = [
+  "................",
+  "......kkkk......",
+  ".....khhhhk.....",
+  "....khhhhhhk....",
+  "....khsssshk....",
+  "....ksessesk....",
+  "....kssssssk....",
+  ".....kssssk.....",
+  "....kttTTttk....",
+  "...ksttTTttsk...",
+  "...ksttTTttsk...",
+  "....kttttttk....",
+  "....kppppppk....",
+];
+const SPR_LEGS = [
+  ["....kppkkppk....", "....kbbkkbbk....", "....kkkkkkkk...."],
+  ["...kppk..kppk...", "...kbbk..kbbk...", "...kkkk..kkkk..."],
+];
+const SPR_DEFAULT = { k: "#181820", s: "#f8c098", e: "#181820", w: "#f8f8ff", g: "#f0c030", R: "#d83838", G: "#58a048" };
+const SKIN = "#f8c098";
+const CHARACTERS = {
+  gandalf: { name: "Gandalf", epithet: "the Grey, who plans the road",
+    pal: { h: "#d0d0d8", t: "#9a9aa8", T: "#7a7a88", p: "#8a8a98", b: "#5a5048", a: "#8a8a9a", A: "#f0f0f0", S: "#8a5a2a" },
+    over: { 0: "_______kk_______", 1: "______kaak______", 2: "_____kaaaak_____", 3: "___kkaaaaaakk___",
+            6: "____kAAAAAAk____", 7: "_____kAAAAk_____", 8: "______kAAk______" },
+    cells: [[1, 13, "w"], ...range(2, 16).map((r) => [r, 13, "S"])] },
+  sam: { name: "Samwise", epithet: "the Brave, who does the work", short: true,
+    pal: { h: "#8a5a2a", t: "#d8b078", T: "#5a7a3a", p: "#7a5a3a", b: SKIN, A: "#b8b8c0", S: "#8a5a2a" },
+    cells: [...range(4, 9).map((r) => [r, 13, "S"]), [9, 12, "A"], [9, 13, "A"], [9, 14, "A"], [10, 13, "A"]] },
+  legolas: { name: "Legolas", epithet: "of keen eyes, who reviews",
+    pal: { h: "#f0d878", t: "#4a9a3a", T: "#2a6a2a", p: "#5a4a3a", b: "#4a3a2a", S: "#a06a30" },
+    cells: [[6, 3, "S"], [7, 2, "S"], [8, 2, "S"], [9, 2, "S"], [10, 2, "S"], [11, 2, "S"], [12, 3, "S"], [4, 3, "s"], [4, 12, "s"]] },
+  gimli: { name: "Gimli", epithet: "son of Glóin, who tests by axe", short: true,
+    pal: { h: "#a83a20", t: "#8a3a2a", T: "#5a2a20", p: "#5a4a3a", b: "#3a2a20", a: "#d0502a", A: "#b0b0b8", S: "#6a4a2a" },
+    over: { 2: "_____kAAAAk_____", 3: "____kAAAAAAk____", 6: "____kaaaaaak____", 7: "____kaaaaaak____", 8: "_____kaaaak_____", 9: "______kaak______" },
+    cells: [...range(6, 11).map((r) => [r, 13, "S"]), [3, 14, "A"], [4, 13, "A"], [4, 14, "A"], [5, 13, "A"], [5, 14, "A"], [6, 14, "A"]] },
+  aragorn: { name: "Aragorn", epithet: "who unites the branches",
+    pal: { h: "#3a2a20", t: "#3a6a5a", T: "#24423a", p: "#4a3a2a", b: "#2a2018", A: "#d0d0d8" },
+    over: { 1: "______gggg______" },
+    cells: [[0, 6, "g"], [0, 9, "g"], [7, 13, "g"], [8, 12, "g"], [8, 14, "g"], ...range(9, 14).map((r) => [r, 13, "A"])] },
+  boromir: { name: "Boromir", epithet: "of Gondor, who mends",
+    pal: { h: "#8a5a30", t: "#b03038", T: "#701820", p: "#4a3a2a", b: "#2a2018", A: "#e8e8e0" },
+    cells: [...range(8, 13).flatMap((r) => [[r, 0, "k"], [r, 1, "A"], [r, 2, "A"], [r, 3, "k"]]), [13, 1, "k"], [13, 2, "k"], [10, 1, "k"], [10, 2, "k"]] },
+  frodo: { name: "Frodo", epithet: "the Ring-bearer", short: true,
+    pal: { h: "#3a2818", t: "#e8e0c8", T: "#8a6a3a", p: "#5a6a3a", b: SKIN },
+    cells: [[10, 12, "g"], [9, 13, "w"]] },
+  merry: { name: "Merry", epithet: "Brandybuck", short: true,
+    pal: { h: "#b87838", t: "#d8c890", T: "#3a6a9a", p: "#6a5a3a", b: SKIN, A: "#c8c8d0" },
+    cells: [[8, 13, "g"], [9, 13, "A"], [10, 13, "A"]] },
+  pippin: { name: "Pippin", epithet: "a Took", short: true,
+    pal: { h: "#c89048", t: "#e0d0a0", T: "#8a3a5a", p: "#4a5a6a", b: SKIN },
+    cells: [[8, 13, "G"], [9, 12, "R"], [9, 13, "R"], [10, 12, "R"], [10, 13, "R"]] },
+};
+const BUILTIN_ROLES = {
+  planner: "gandalf", worker: "sam", implementer: "sam", builder: "sam",
+  reviewer: "legolas", tester: "gimli", merger: "aragorn", fixer: "boromir", agent: "frodo",
+};
+let ROLE_TO_CHARACTER = { ...BUILTIN_ROLES };
+const SPARE = ["frodo", "merry", "pippin"]; // any other role gets one of these, picked by name
+function character(role) {
+  const key = ROLE_TO_CHARACTER[role] ?? SPARE[hash(role) % SPARE.length];
+  return { ...CHARACTERS[key], key, role };
+}
+
+function spriteGrid(key, frame) {
+  const C = CHARACTERS[key];
+  let rows = [...SPR_BASE, ...SPR_LEGS[frame]].map((r) => r.split(""));
+  for (const [r, line] of Object.entries(C.over ?? {}))
+    line.split("").forEach((ch, c) => { if (ch !== "_") rows[r][c] = ch; });
+  for (const [r, c, ch] of C.cells ?? []) rows[r][c] = ch;
+  if (C.short) rows = [Array(16).fill("."), Array(16).fill("."), ...rows.slice(0, 11), ...rows.slice(13)];
+  return rows;
+}
+const spriteCache = new Map();
+function spriteCanvas(key, frame, flip = false) {
+  const id = `${key}|${frame}|${flip}`;
+  if (spriteCache.has(id)) return spriteCache.get(id);
+  const cv = document.createElement("canvas"); cv.width = cv.height = 16;
+  const ctx = cv.getContext("2d"), pal = { ...SPR_DEFAULT, ...CHARACTERS[key].pal };
+  spriteGrid(key, frame).forEach((row, r) => row.forEach((ch, c) => {
+    if (ch === "." || !pal[ch]) return;
+    ctx.fillStyle = pal[ch]; ctx.fillRect(flip ? 15 - c : c, r, 1, 1);
+  }));
+  spriteCache.set(id, cv); return cv;
+}
+const sheetCache = new Map();
+function spriteSheet(key) { // 2 frames side by side, as a data URL for CSS
+  if (sheetCache.has(key)) return sheetCache.get(key);
+  const cv = document.createElement("canvas"); cv.width = 32; cv.height = 16;
+  const ctx = cv.getContext("2d"); ctx.drawImage(spriteCanvas(key, 0), 0, 0); ctx.drawImage(spriteCanvas(key, 1), 16, 0);
+  const url = cv.toDataURL(); sheetCache.set(key, url); return url;
+}
+const spr = (run, size = "") => {
+  const C = character(run.role);
+  return `<span class="spr ${size} ${run.status === "running" ? "run" : run.status}" style="background-image:url(${spriteSheet(C.key)})" title="${esc(C.name)} (${esc(C.role)})"></span>`;
+};
+
+// ======================= TILES: 8×8, letters index the place palette =======================
+const TILE_KEYS = { g: "grass", G: "grassDark", t: "tree", e: "treeLight", d: "treeDark", b: "trunk", p: "path", P: "pathDark",
+  u: "water", v: "waterLight", r: "rock", R: "rockDark", q: "rockLight", w: "wall", m: "wallDark", s: "roof", S: "roofDark",
+  o: "door", k: "outline", n: "knob", i: "white", I: "whiteDark", y: "gold", Y: "goldDark", z: "goldLight",
+  x: "tower", X: "towerLight", f: "floor", F: "floorDark", c: "light", a: "field", A: "fieldDark", h: "hill", H: "hillLight", 1: "flower1", 2: "flower2" };
+const TILES = {
+  ".": ["gggggggg", "ggGggggg", "gggggggg", "gggggggg", "gggggggg", "gggggGgg", "gggggggg", "gggggggg"],
+  ",": ["gggggggg", "g1gggggg", "gggggggg", "gggggggg", "gggggggg", "ggggg2gg", "gggggggg", "gggggggg"],
+  "=": ["pppppppp", "pPpppppp", "pppppppp", "ppppPppp", "pppppppp", "pppppppp", "pPpppppp", "pppppppp"],
+  ":": ["aaaaaaaa", "aAaaaAaa", "aAaaaAaa", "aaaaaaaa", "aaaAaaaA", "aaaAaaaA", "aaaaaaaa", "aaaaaaaa"],
+  "~": ["uuuuuuuu", "uvvuuuuu", "uuuuuuuu", "uuuuuvvu", "uuuuuuuu", "uvvuuuuu", "uuuuuuuu", "uuuuuvvu"],
+  "w": ["uiuuuiuu", "uuuiuuui", "uiuuuiuu", "iuuiuuuu", "uuuiuiuu", "uiuuuuui", "uuiuuiuu", "iuuuiuuu"],
+  "T": ["ggddddgg", "gdteetdg", "dteetttd", "dtettetd", "dttttttd", "gddttddg", "gggbbggg", "ggdbbdgg"],
+  "L": ["ggiiIggg", "ggiiIggg", "ggiiIggg", "ggiiIggg", "ggiiIggg", "ggiiIggg", "giiiIIgg", "gIiiiIIg"],
+  "^": ["rrrrrrrr", "rrrqrrrr", "rrqqRrrr", "rqqrRRrr", "qqrrrRRr", "rrrrrrRR", "rrrrrrrr", "RrrrrrrR"],
+  "#": ["wwwmwwww", "wwwmwwww", "wwwmwwww", "mmmmmmmm", "wwwwwwwm", "wwwwwwwm", "wwwwwwwm", "mmmmmmmm"],
+  "R": ["ssssssss", "SSSSSSSS", "ssssssss", "ssssssss", "SSSSSSSS", "ssssssss", "ssssssss", "SSSSSSSS"],
+  "D": ["mmmmmmmm", "mkkkkkkm", "mkooookm", "mkooookm", "mkooonkm", "mkooookm", "mkooookm", "mkooookm"],
+  "W": ["iiiIiiii", "iiiIiiii", "iiiIiiii", "IIIIIIII", "iiiiiiiI", "iiiiiiiI", "iiiiiiiI", "IIIIIIII"],
+  "$": ["yyyyyyyy", "yzyyyYyy", "yyyyyyyy", "yyYyyyzy", "yyyyyyyy", "yzyyyyyy", "yyyyYyyy", "yyyyyyyy"],
+  "X": ["xxxxxxxx", "xXxxxxxx", "xXxxxxXx", "xxxxxxXx", "xxxXxxxx", "xxxXxxxx", "xxxxxxxx", "xXxxxxxx"],
+  "H": ["hhhhhhhh", "hHhhhhHh", "hhhhhhhh", "hhhHhhhh", "hhhhhhhh", "hHhhhhhh", "hhhhhhHh", "hhhhhhhh"],
+  "o": ["hhhhhhhh", "hhkkkkhh", "hkookkoh", "kooooook", "koooonok", "kooooook", "kooooook", "kkkkkkkk"],
+  "F": ["ffffffff", "ffffffff", "ffffffff", "ffffffff", "ffffffff", "ffffffff", "ffffffff", "FFFFFFFF"],
+  "*": ["fffcffff", "ffcccfff", "fffcffff", "ffffffff", "ffffffff", "ffffffcf", "fffffcccf", "ffffffcf"],
+};
+const WALKABLE = new Set([".", ",", "=", ":", "F", "*"]);
+const BASE_PAL = {
+  grass: "#8cd068", grassDark: "#58a048", tree: "#3f9a3f", treeLight: "#78c858", treeDark: "#1f5a2a", trunk: "#8a5a2a",
+  path: "#e8d8a0", pathDark: "#c8b070", water: "#4890e8", waterLight: "#a8d8f8",
+  rock: "#a09888", rockDark: "#6a6058", rockLight: "#d0c8b8", wall: "#c8b8a0", wallDark: "#8a7860",
+  roof: "#d05838", roofDark: "#903828", door: "#7a4a28", outline: "#202018", knob: "#f0c830",
+  white: "#f8f8f0", whiteDark: "#c0c0b8", gold: "#f0c030", goldDark: "#c08818", goldLight: "#fff8b0",
+  tower: "#282830", towerLight: "#585868", floor: "#706860", floorDark: "#504840", light: "#f8f0a8",
+  field: "#e0c060", fieldDark: "#b89838", hill: "#58a048", hillLight: "#78c060", flower1: "#f8f8f8", flower2: "#f87890",
+};
+
+// ======================= PLACES: one per project =======================
+// Which place each project gets comes from palantir.config.json ("places"); unlisted projects take a free place by name.
+let PROJECT_TO_PLACE = {};
+const PLACES = {
+  "shire": { name: "The Shire", quiet: "All is quiet in the Shire. Second breakfast, perhaps.",
+    pal: { door: "#f0c030", knob: "#7a4a18" },
+    map: ["TT.....,......TT..TT", "T..HHHH......HHHH..T", "..HHHHHH....HHHHHH..", "..HHHoHH....HHHoHH..", "..,..=.........=..,.",
+          ".....=====..====....", "TT.......====.....TT", "....,.....=......,..", "..TT......=....TT...", "..TT......=....TT...",
+          "~~~~~~....=...~~~~~~", "~~~~~~~~..=..~~~~~~~"] },
+  "rivendell": { name: "Rivendell", quiet: "The Last Homely House rests. Only the waterfalls speak.",
+    pal: { grass: "#98c888", grassDark: "#6a9a6a", roof: "#c8a868", roofDark: "#987838", wall: "#f0e8d8", wallDark: "#c0b098", door: "#6a8aa8", water: "#68a8e0" },
+    map: ["^^^w^^........^^w^^^", "^^^w^...RRRRR..^w^^^", "^^.w...RRRRRRR..w.^^", "^..w...#######..w..^", "^..~...##D#D##..~..^",
+          "...~.....=.=....~...", "T..~~....===...~~..T", "TT..~~....=...~~..TT", "T....~~~~===~~~....T", "TT.......===......TT",
+          "TTT.......=......TTT", "TTTT......=.....TTTT"] },
+  "rohan": { name: "Rohan", quiet: "The grass of the Riddermark waves. No riders today.",
+    pal: { roof: "#e0a828", roofDark: "#a87818", wall: "#a06838", wallDark: "#704820", rock: "#b8c0c8", rockLight: "#e0e8f0", rockDark: "#7888a0" },
+    map: ["^^^^^^^^^^^^^^^^^^^^", "^^^^^........^^^^^^^", ":::::::RRRRRR:::::::", "::::::RRRRRRRR::::::", "::::::########::::::",
+          "::::::###DD###::::::", ":::::::::==:::::::::", ":::::::::==:::::::::", "::::==========::::::", "::::=::::::::=::::::",
+          "::,:=::::,:::=:::,::", "::::=::::::::=::::::"] },
+  "minas-tirith": { name: "Minas Tirith", quiet: "The White City keeps watch. No beacons are lit.",
+    pal: { rock: "#9898a0", rockDark: "#686870", rockLight: "#c8c8d0", door: "#404048", field: "#b8b878", fieldDark: "#909050" },
+    map: ["^^^^^^^^^^^^^^^^^^^^", "^^^^^^^^WWWW^^^^^^^^", "^^^^^^WWWWWWWW^^^^^^", "^^^^WWWWWDWWWWWW^^^^", "^^WWWWWWW=WWWWWWWW^^",
+          "WWWWWWWWW=WWWWWWWWWW", "WWWWWWWWWDWWWWWWWWWW", "====================", "::::::::.=.:::::::::", "::::::::.=.:::::::::",
+          ":::::::::=::::::::::", ":::::::::=::::::::::"] },
+  "lothlorien": { name: "Lothlórien", quiet: "The Golden Wood is still. Time passes strangely here.",
+    pal: { grass: "#c8c878", grassDark: "#a0a050", tree: "#e0b830", treeLight: "#f8e070", treeDark: "#a07818", path: "#f0e8c0", white: "#e8f0f0", whiteDark: "#a8b8b8" },
+    map: ["TTTT.TTTTT..TTTTT.TT", "TLTT.TTLTT..TTLTT.TL", ".L.....L......L....L", ".L..=..L...=..L..=.L", "..=====..=====..===.",
+          "TTT...=====....TTTT.", "TLT.....=......TTLT.", ".L......=........L..", "..,.....=.....,.....", "TTT.....=.....TTT...",
+          "TLT.....=.....TLT...", ".L......=......L...."] },
+  "erebor": { name: "Erebor", quiet: "The Lonely Mountain sleeps on its gold.",
+    pal: { rock: "#7a6e64", rockDark: "#4a4038", rockLight: "#a89888", grass: "#a0a868", grassDark: "#788048", water: "#5878b8", door: "#201810", wall: "#6a6058", wallDark: "#3a3028" },
+    map: ["^^^^^^^^^^^^^^^^^^^^", "^^^^^^^^^^^^^^^^^^^^", "^^^^^^^^^^^^^^^^^^^^", "^^^^^^^^#DD#^^^^^^^^", "^^^^^^^$#==#$^^^^^^^",
+          "^^^^^^$$.==.$$^^^^^^", "..^^^^^.====.^^^^^..", "..........==........", "....,.....==....,...", "~~~~~.....==.....~~~",
+          "~~~~~~~...==...~~~~~", "~~~~~~~~~====~~~~~~~"] },
+  "isengard": { name: "Isengard", quiet: "Orthanc stands dark and silent.",
+    pal: { floor: "#585048", floorDark: "#403830", wall: "#3a3a40", wallDark: "#202028", rock: "#686460", rockDark: "#403e3a", rockLight: "#8a8680", grass: "#788060", grassDark: "#586040", path: "#8a8070", pathDark: "#686050" },
+    map: ["^^^^^^^^^^^^^^^^^^^^", "^##################^", "^#FFFFFFFFFFFFFFFF#^", "^#FFFFFFFXXFFFFFFF#^", "^#FFFFFFXXXXFFFFFF#^",
+          "^#FFFFFFXXXXFFFFFF#^", "^#FFFFFFFFFFFFFFFF#^", "^#FFFFFFFFFFFFFFFF#^", "^########FF########^", "^.......====.......^",
+          "^^.......==.......^^", "^^^^.....==.....^^^^"] },
+  "helms-deep": { name: "Helm's Deep", quiet: "The Hornburg holds. No horns sound.",
+    pal: { rock: "#8a8880", rockDark: "#5a5850", rockLight: "#b8b4a8", wall: "#a8a090", wallDark: "#787060", grass: "#90a870", grassDark: "#688050", roof: "#707880", roofDark: "#505860", path: "#c8c0a0" },
+    map: ["^^^^^^^^^^^^^^^^^^^^", "^^^^^^^^^RRRR^^^^^^^", "^^^^^^^^RRRRRR^^^^^^", "^^^^^^^^######^^^^^^", "^^^^^^^^##D###^^^^^^",
+          "^^^##########=####^^", "^^^.......=.......^^", "^^.......===......^^", "^........===.......^", ".......=====........",
+          "......=====.........", ".....=====.........."] },
+  "moria": { name: "Moria", quiet: "Speak, friend, and enter. No one is inside.",
+    pal: { rock: "#303038", rockDark: "#18181e", rockLight: "#484858", floor: "#3a3a44", floorDark: "#26262e", wall: "#50505c", wallDark: "#2a2a34", door: "#8898c8", light: "#c8d8ff" },
+    map: ["^^^^^^^^^^^^^^^^^^^^", "^FFFFFFFFFFFFFFFFFF^", "^F#FF#FF#FF#FF#FF#F^", "^FFFFFFFFFFFFFFFFFF^", "^FFFFFFF*FFFFFFFFFF^",
+          "^F#FF#FF#FF#FF#FF#F^", "^FFFFFFFFFFFF*FFFFF^", "^FFFFFFFFFFFFFFFFFF^", "^F#FF#FF#FF#FF#FF#F^", "^FFFFFFFFFFFFFFFFFF^",
+          "^^^^^^^^FDDF^^^^^^^^", "^^^^^^^^FFFF^^^^^^^^"] },
+  "bree": { name: "Bree", quiet: "The Prancing Pony is quiet tonight.",
+    pal: { grass: "#80b860", roof: "#8a5a3a", roofDark: "#5a3a22", wall: "#d8c8a0", wallDark: "#a89870" },
+    map: ["TT..TT....TT....TT..", "T.RRRR..RRRRRR..RRRT", "..####..######..###.", "..#D##..##D#D#..#D#.", "..=.......=.=....=..",
+          "====================", "..=......=......=...", ".RRRR...RRRR...RRRR.", ".####...####...####.", ".#D##...##D#...#D##.",
+          "...=.......=.....=..", "===================="] },
+};
+const COLS = 20, ROWS = 12, T = 8;
+for (const p of Object.values(PLACES)) {
+  p.grid = range(0, ROWS).map((r) => (p.map[r] ?? p.map.at(-1)).padEnd(COLS, ".").slice(0, COLS).split(""));
+  p.palette = { ...BASE_PAL, ...p.pal };
+  p.walk = []; p.grid.forEach((row, y) => row.forEach((ch, x) => { if (WALKABLE.has(ch) && y >= 1) p.walk.push([x, y]); }));
+}
+const PLACE_ORDER = Object.keys(PLACES);
+function assignPlaces(names) {
+  const taken = new Set(names.map((n) => PROJECT_TO_PLACE[n]).filter(Boolean));
+  const out = {};
+  for (const n of names) {
+    let id = PROJECT_TO_PLACE[n];
+    if (!id) {
+      const free = PLACE_ORDER.filter((p) => !taken.has(p));
+      const pool = free.length ? free : PLACE_ORDER;
+      id = pool[hash(n) % pool.length]; taken.add(id);
+    }
+    out[n] = { ...PLACES[id], id };
+  }
+  return out;
+}
+
+function paintTile(ctx, ch, x0, y0, pal, frame) {
+  let rows = TILES[ch] ?? TILES["."];
+  if (ch === "~") rows = rows.map((r) => { const k = (frame * 2) % 8; return r.slice(k) + r.slice(0, k); });
+  if (ch === "w") { const k = (8 - (frame * 2) % 8) % 8; rows = [...rows.slice(k), ...rows.slice(0, k)]; }
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    ctx.fillStyle = pal[TILE_KEYS[rows[y][x]]] ?? pal.grass; ctx.fillRect(x0 + x, y0 + y, 1, 1);
+  }
+}
+const bgCache = new Map();
+function placeBackground(id, frame) {
+  const key = `${id}|${frame}`;
+  if (bgCache.has(key)) return bgCache.get(key);
+  const P = PLACES[id], cv = document.createElement("canvas"); cv.width = COLS * T; cv.height = ROWS * T;
+  const ctx = cv.getContext("2d");
+  P.grid.forEach((row, y) => row.forEach((ch, x) => paintTile(ctx, ch, x * T, y * T, P.palette, frame)));
+  bgCache.set(key, cv); return cv;
+}
+const bannerCache = new Map();
+const bannerURL = (id) => bannerCache.get(id) ?? (bannerCache.set(id, placeBackground(id, 0).toDataURL()), bannerCache.get(id));
+
+// ======================= walkers: live agents wander their map =======================
+const walkers = new Map();
+function walkerFor(key, place) {
+  let w = walkers.get(key);
+  if (!w || w.place !== place.id) {
+    const [x, y] = place.walk[hash(key) % place.walk.length];
+    w = { place: place.id, x: x * T, y: y * T, tx: x, ty: y, dir: [1, 0], flip: false, dist: 0, wait: hash(key) % 10 };
+    walkers.set(key, w);
+  }
+  return w;
+}
+function stepWalker(w, place) {
+  if (w.x === w.tx * T && w.y === w.ty * T) {
+    if (w.wait > 0) { w.wait--; return; }
+    if (Math.random() < 0.15) { w.wait = 6 + Math.floor(Math.random() * 18); return; }
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]].sort(() => Math.random() - 0.5);
+    if (Math.random() < 0.6) dirs.unshift(w.dir);
+    const ok = dirs.find(([dx, dy]) => { const nx = w.tx + dx, ny = w.ty + dy; return ny >= 1 && WALKABLE.has(place.grid[ny]?.[nx]); });
+    if (!ok) { w.wait = 5; return; }
+    w.dir = ok; w.tx += ok[0]; w.ty += ok[1]; if (ok[0]) w.flip = ok[0] < 0;
+  }
+  w.x += Math.sign(w.tx * T - w.x); w.y += Math.sign(w.ty * T - w.y); w.dist++;
+}
+const runKey = (project, r) => `${project}|${r.file ?? r.agent + r.branch}`;
+let current = null, places = {}, tick = 0;
+setInterval(() => {
+  tick++;
+  if (!current) return;
+  const frame = Math.floor(tick / 6) % 4;
+  for (const cv of document.querySelectorAll("canvas.map")) {
+    const p = current.projects.find((x) => x.name === cv.dataset.p), place = places[cv.dataset.p];
+    if (!p || !place) continue;
+    const ctx = cv.getContext("2d");
+    ctx.drawImage(placeBackground(place.id, frame), 0, 0);
+    const live = p.runs.filter(isLive).map((r) => ({ r, w: walkerFor(runKey(p.name, r), place) }));
+    live.forEach(({ w }) => stepWalker(w, place));
+    live.sort((a, b) => a.w.y - b.w.y).forEach(({ r, w }) => {
+      const moving = w.x !== w.tx * T || w.y !== w.ty * T;
+      ctx.drawImage(spriteCanvas(character(r.role).key, moving ? Math.floor(w.dist / 4) % 2 : 0, w.flip), w.x - 4, w.y - 8);
+    });
+  }
+}, 70);
+
+// ======================= shared bits =======================
+const STATUS_WORDS = { running: "on the road", done: "quest done", failed: "fallen", stalled: "lost" };
+const chip = (s) => `<span class="chip c-${s}" title="${s}">${STATUS_WORDS[s] ?? s}</span>`;
+const ago = (iso) => { const s = Math.round((Date.now() - new Date(iso)) / 1000); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s/60)}m ago` : s < 86400 ? `${Math.round(s/3600)}h ago` : `${Math.round(s/86400)}d ago`; };
+const shortBranch = (b) => (b ?? "").replace(/^sandcastle\//, "");
+const lastAction = (run) => {
+  const a = [...run.actions].reverse().find((x) => x.kind !== "phase") ?? run.actions.at(-1);
+  if (!a) return esc(run.phase);
+  return a.kind === "tool" ? `${esc(a.tool)}: ${esc(a.text)}` : esc(a.text);
+};
+const isLive = (r) => r.status === "running";
+const banner = (place, project, extra = "") =>
+  `<div class="banner" style="background-image:url(${bannerURL(place.id)})"><div class="label"><span class="place">${esc(place.name.toUpperCase())}</span>${esc(project)}</div>${extra}</div>`;
+
+// ======================= layouts =======================
+const VARIANTS = {
+  A: { name: "Council (board)", render: (s) => `<div class="board">${s.projects.map((p) => {
+      const live = p.runs.filter(isLive), rest = p.runs.filter((r) => !isLive(r));
+      const card = (r) => { const C = character(r.role); const pct = r.maxIter ? Math.round(100 * r.iteration / r.maxIter) : 0; return `
+        <div class="card">${spr(r, "lg")}
+          <div class="body">
+            <div class="row"><span class="who">${esc(C.name.toUpperCase())}</span>${chip(r.status)}</div>
+            <div class="muted ellipsis">${esc(r.agent ?? "agent")} · ${esc(shortBranch(r.branch))}</div>
+            <div class="muted">${esc(r.phase)} · iter ${r.iteration}/${r.maxIter ?? "?"} · ${r.toolCalls} tool calls · ${ago(r.updatedAt)}</div>
+            <div class="bar"><i style="width:${pct}%"></i></div>
+            <div class="ellipsis">${r.error ? `<span class="t-failed">${esc(r.error)}</span>` : lastAction(r)}</div>
+          </div></div>`; };
+      return `<section class="col win">${banner(places[p.name], p.name, `<span class="count">${chip(live.length ? "running" : "done").replace(/>[^<]*</, `>${live.length} on the road<`)}</span>`)}
+        ${live.map(card).join("") || `<div>${esc(places[p.name].quiet)}</div>`}
+        ${rest.length ? `<details class="older"${live.length ? "" : " open"}><summary>${rest.length} TALES TOLD</summary>
+          ${rest.map((r) => `<div class="mini">${spr(r, "sm")}<span class="ellipsis" style="flex:1">${esc(character(r.role).name)} <span class="muted">${esc(shortBranch(r.branch))}</span></span>${chip(r.status)}<span class="muted">${ago(r.updatedAt)}</span></div>`).join("")}
+        </details>` : ""}</section>`; }).join("")}</div>` },
+
+  B: { name: "Chronicle (24h)", render: (s) => {
+      const now = Date.now(), from = now - 24 * 3600e3;
+      const x = (t) => Math.max(0, Math.min(100, (100 * (t - from)) / (now - from)));
+      return `<div class="win tl"><div class="tl-head"><span>WHO</span><span>A DAY AGO ......... NOW</span><span>LATEST DEED</span></div>` +
+        s.projects.map((p) => `<div class="tl-proj">${banner(places[p.name], p.name)}</div>` + p.runs.map((r) => {
+          const C = character(r.role), a = x(new Date(r.startedAt ?? r.updatedAt).getTime()), b = isLive(r) ? 100 : x(new Date(r.updatedAt).getTime());
+          const color = { ...SPR_DEFAULT, ...C.pal }.t;
+          return `<div class="lane"><div class="who">${spr(r, "sm")}<div style="min-width:0"><b>${esc(C.name.toUpperCase())}</b><div class="muted ellipsis">${esc(shortBranch(r.branch))}</div></div></div>
+            <div class="track">${b === 0 ? `<span class="muted" style="margin-left:6px;line-height:12px;background:#fff;padding:0 4px">elder days · ${ago(r.updatedAt)}</span>` : `<div class="seg ${r.status}" style="--c:${color};left:${a}%;width:${Math.max(0.6, b - a)}%" title="${esc(r.phase)}"></div>`}</div>
+            <div class="ellipsis">${chip(r.status)} ${r.error ? `<span class="t-failed">${esc(r.error)}</span>` : lastAction(r)}</div></div>`;
+        }).join("")).join("") + `</div>`;
+    } },
+
+  C: { name: "Realms (maps)",
+    render: (s) => `<div class="town">${s.projects.map((p) => `
+      <section class="plot win" data-p="${esc(p.name)}">
+        <div class="plot-head"><span class="place-title">${esc(places[p.name].name.toUpperCase())}</span><span class="muted">${esc(p.name)}</span><span class="count" data-count></span></div>
+        <div class="screen"><canvas class="map" width="${COLS * T}" height="${ROWS * T}" data-p="${esc(p.name)}"></canvas></div>
+        <div class="dialog" data-dialog></div>
+        <div class="bench" data-bench></div>
+      </section>`).join("")}</div>`,
+    update: (s) => {
+      for (const p of s.projects) {
+        const el = [...document.querySelectorAll(".plot")].find((x) => x.dataset.p === p.name);
+        if (!el) continue;
+        const live = p.runs.filter(isLive), rest = p.runs.filter((r) => !isLive(r)).slice(0, 12);
+        el.querySelector("[data-count]").innerHTML = live.length ? `<span class="chip c-running">${live.length} on the road</span>` : `<span class="chip c-done">at rest</span>`;
+        el.querySelector("[data-dialog]").innerHTML = live.length
+          ? live.map((r) => `<div class="line">${spr(r, "sm")}<b>${esc(character(r.role).name.toUpperCase())}:</b><span class="ellipsis">${r.error ? esc(r.error) : lastAction(r)}</span></div>`).join("") + `<span class="more blink">▼</span>`
+          : `<div>${esc(places[p.name].quiet)}</div><span class="more blink">▼</span>`;
+        el.querySelector("[data-bench]").innerHTML = `<span class="lbl">AT THE INN:</span>` + (rest.map((r) =>
+          `<span title="${esc(character(r.role).name)} · ${esc(r.agent)} · ${STATUS_WORDS[r.status]} · ${ago(r.updatedAt)}${r.error ? " · " + esc(r.error) : ""}">${spr(r, "sm")}</span>`).join("") || `<span class="muted">no one</span>`);
+      }
+    } },
+};
+
+// ======================= demo data (client-side only, nothing touches disk) =======================
+const DEMO_LINES = [
+  ["tool", "Read", "src/cart/checkout.ts"], ["text", "", "The total ignores discounts; adding a failing test first."],
+  ["tool", "Edit", "tests/checkout.test.ts"], ["tool", "Bash", "npm test -- checkout"], ["text", "", "Red as expected. Fixing applyDiscount."],
+  ["tool", "Edit", "src/cart/checkout.ts"], ["tool", "Bash", "npm test && npm run typecheck"], ["tool", "Grep", "applyDiscount"],
+];
+const t0 = Date.now();
+function demoProject() {
+  const tk = Math.floor((Date.now() - t0) / 1500);
+  const mk = (agent, branch, startMinAgo, k, status = "running") => {
+    const actions = Array.from({ length: 5 }, (_, i) => { const [kind, tool, text] = DEMO_LINES[(tk + k + i) % DEMO_LINES.length]; return { kind, tool, text }; });
+    return { agent, role: agent.split(/[-:_/ ]/)[0], branch, status, phase: status === "running" ? "working" : status, iteration: 1, maxIter: 3,
+      toolCalls: 3 + tk + k * 4, actions, startedAt: new Date(Date.now() - startMinAgo * 60e3).toISOString(), updatedAt: new Date().toISOString(), error: null };
+  };
+  return { name: "demo-shop (fake)", worktrees: ["a", "b", "c"], runs: [
+    mk("planner", "sandcastle/planner/checkout", 50, 0),
+    mk("worker:02-discounts", "sandcastle/checkout/02-discounts", 22, 2),
+    mk("reviewer:01-cart-model", "sandcastle/checkout/01-cart-model", 8, 5),
+    mk("tester:01-cart-model", "sandcastle/checkout/01-cart-model", 3, 6),
+    mk("merger:00-setup", "sandcastle/checkout/00-setup", 2, 1),
+    { ...mk("fixer:01-cart-model", "sandcastle/checkout/01-cart-model", 300, 1, "failed"), updatedAt: new Date(Date.now() - 4 * 3600e3).toISOString(), error: "Agent invocation failed: exited with code 1" },
+    { ...mk("agent", "sandcastle/checkout/00-ring", 400, 3, "done"), updatedAt: new Date(Date.now() - 5 * 3600e3).toISOString() },
+  ] };
+}
+
+// ======================= wiring =======================
+const params = new URLSearchParams(location.search);
+const keys = Object.keys(VARIANTS);
+let variant = VARIANTS[params.get("variant")] ? params.get("variant") : "C";
+let demo = params.get("demo") === "1";
+let state = null, layoutKey = "";
+
+(function orb() {
+  const rows = ["..kkkk..", ".kpplpk.", "kpppllpk", "kpPpplpk", "kpPPpppk", "kPPPPppk", ".kPPPpk.", "..kkkk.."];
+  const pal = { k: "#181828", p: "#8a6ae8", l: "#e8e0ff", P: "#4a32a0" };
+  const cv = document.createElement("canvas"); cv.width = cv.height = 8; const ctx = cv.getContext("2d");
+  rows.forEach((r, y) => [...r].forEach((ch, x) => { if (pal[ch]) { ctx.fillStyle = pal[ch]; ctx.fillRect(x, y, 1, 1); } }));
+  document.getElementById("orb").src = cv.toDataURL();
+})();
+
+function setUrl() { const p = new URLSearchParams(); p.set("variant", variant); if (demo) p.set("demo", "1"); history.replaceState(null, "", "?" + p); }
+function draw() {
+  document.getElementById("vname").textContent = `${variant} · ${VARIANTS[variant].name}`;
+  document.getElementById("demo").checked = demo;
+  if (!state) return;
+  const s = demo ? { ...state, projects: [demoProject(), ...state.projects] } : state;
+  PROJECT_TO_PLACE = { ...(s.config?.places ?? {}) };
+  ROLE_TO_CHARACTER = { ...BUILTIN_ROLES, ...(s.config?.roles ?? {}) };
+  places = assignPlaces(s.projects.map((p) => p.name)); current = s;
+  const all = s.projects.flatMap((p) => p.runs), live = all.filter(isLive).length;
+  document.getElementById("orb").classList.toggle("live", live > 0);
+  document.getElementById("meta").textContent = `${live ? `${live} of the company on the road` : "the company rests"} · ${s.projects.length} realms · seen ${new Date(s.scannedAt).toLocaleTimeString()}`;
+  const roles = [...new Set(all.map((r) => r.role))];
+  document.getElementById("legend").innerHTML = roles.map((r) => `<span>${spr({ role: r, status: "running" })}<b>${esc(character(r).name.toUpperCase())}</b><em>${esc(r)}</em></span>`).join("");
+  const app = document.getElementById("app");
+  if (!s.projects.length) { app.innerHTML = `<div class="win empty">The stone shows nothing: no .sandcastle/logs under ${esc(s.root)}.</div>`; layoutKey = ""; return; }
+  const key = variant + "|" + s.projects.map((p) => p.name).join(",");
+  if (!(variant === "C" && key === layoutKey)) app.innerHTML = VARIANTS[variant].render(s);
+  VARIANTS[variant].update?.(s);
+  layoutKey = key;
+}
+function go(d) { variant = keys[(keys.indexOf(variant) + d + keys.length) % keys.length]; setUrl(); draw(); }
+document.getElementById("prev").onclick = () => go(-1);
+document.getElementById("next").onclick = () => go(1);
+document.getElementById("demo").onchange = (e) => { demo = e.target.checked; setUrl(); draw(); };
+addEventListener("keydown", (e) => {
+  if (e.target.closest?.("input, textarea, [contenteditable]")) return;
+  if (e.key === "ArrowLeft") go(-1); if (e.key === "ArrowRight") go(1);
+});
+async function poll() { try { state = await (await fetch("/state")).json(); } catch {} draw(); setTimeout(poll, 1500); }
+setUrl(); poll();
+</script>
+</body>
+</html>
