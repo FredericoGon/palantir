@@ -4,6 +4,14 @@
   "private": true,
   "description": "Read-only, pixel-art viewer for Sandcastle agent runs across your projects",
   "type": "module",
-  "engines": { "node": ">=18" },
-  "scripts": { "start": "node server.mjs" }
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "devDependencies": {
+    "@ai-hero/sandcastle": "^0.14.1",
+    "tsx": "^4.23.15"
+  }
 }

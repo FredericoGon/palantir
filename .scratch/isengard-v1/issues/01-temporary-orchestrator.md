@@ -4,9 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] Sandcastle is installed in palantir as a dev dependency, with its credentials in a gitignored env file and a committed example
-- [ ] A dry run lists ticket 02 as the only ready ticket
-- [ ] The script's prompt contains nothing specific to the project it was copied from (no npm-only commands that palantir can't run, no paths from that project)
-- [ ] The script is committed, marked in a comment as temporary until ticket 09
+- [x] Sandcastle is installed in palantir as a dev dependency, with its credentials in a gitignored env file and a committed example
+- [x] A dry run lists ticket 02 as the only ready ticket
+- [x] The script's prompt contains nothing specific to the project it was copied from (no npm-only commands that palantir can't run, no paths from that project)
+- [x] The script is committed, marked in a comment as temporary until ticket 09
