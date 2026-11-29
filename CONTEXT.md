@@ -1,0 +1,77 @@
+# Palantír and Isengard
+
+Tools for running AI coding agents on a project's tickets and watching them work. Isengard runs the agents; Palantír is the window onto them.
+
+## Products
+
+**Isengard**:
+The engine that picks ready tickets and runs roles on them, built on Sandcastle. Works on its own, without Palantír.
+_Avoid_: orchestrator, runner
+
+**Palantír**:
+The visual interface onto Isengard's runs across projects, from which a human can also act on them.
+_Avoid_: dashboard, viewer
+
+## Work
+
+**Feature**:
+A folder holding one spec and the tickets split from it.
+
+**Ticket**:
+One unit of work belonging to a feature, small enough for a single pull request.
+_Avoid_: task, issue
+
+**Ready ticket**:
+A ticket marked ready for an agent whose blocking tickets are all done tickets.
+
+**Done ticket**:
+A ticket marked done on the base branch, meaning its pull request has been merged.
+
+**Awaiting review**:
+A ticket marked done on its own unmerged ticket branch, with its pull request open for a human to review.
+_Avoid_: closed, finished
+
+## Agents
+
+**Role**:
+A job description an agent takes on for a run, such as implementer or reviewer: its instructions, model and tools. Roles belong to Isengard and are the same in every project; a project chooses which roles to use but does not rewrite them.
+_Avoid_: agent type, character
+
+**Retro**:
+A look back at all of a ticket's runs once its pipeline ends: both what went wrong in the work and how efficiently the agents got there, to find what should change so future runs go better.
+_Avoid_: postmortem, review (a review checks the code; a retro checks how the work went)
+
+**Lesson**:
+Something a retro found that should change how future runs go.
+
+**Lesson inbox**:
+The place on a human's own machine where role lessons wait to be reviewed. Never part of a project's repo.
+
+**Lesson review**:
+A step a human starts that gathers role lessons from the lesson inbox, rewords them generically and proposes one change to Isengard's role descriptions for the human to approve.
+
+**Project lesson**:
+A lesson that only holds for one project, such as a quirk of its build. It stays with that project.
+
+**Role lesson**:
+A lesson that holds for a role in any project. Isengard reviews it, and it may become a change to that role's description.
+
+**Run**:
+One execution of one role on one ticket, in its own sandbox.
+
+**Pipeline**:
+The ordered roles a ticket goes through, such as implementer then reviewer.
+
+**Run record**:
+Isengard's account of one run: what ran, on which ticket, with which model, how it ended and how many tokens it used.
+_Avoid_: log
+
+**Question**:
+A point where an agent has stopped its run because it needs a human decision, written into the ticket; the run continues once a human answers.
+_Avoid_: escalation, blocker
+
+## Interface
+
+**Place**:
+The Middle-earth map a project is shown on in Palantír. Isengard is not a place: its map shows Isengard itself.
+_Avoid_: realm, location
