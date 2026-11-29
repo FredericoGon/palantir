@@ -2,7 +2,7 @@
 <!-- Palantír: a read-only viewer of Sandcastle runs, styled like an 8-bit handheld RPG.
      Every project is a place drawn as a small tile map; every role is a Fellowship member drawn as a 16×16 sprite
      who walks the map while their run is live. All art is original and drawn in code below (SPRITES, TILES, PLACES).
-     Switch layouts with ?variant=A|B|C or ← →. &demo=1 adds a fake project with live agents. -->
+     Switch layouts with ?variant=A|B|C or ← →. &demo=1 adds one fake project per place, with live agents. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -479,22 +479,28 @@ const DEMO_LINES = [
   ["tool", "Edit", "src/cart/checkout.ts"], ["tool", "Bash", "npm test && npm run typecheck"], ["tool", "Grep", "applyDiscount"],
 ];
 const t0 = Date.now();
-function demoProject() {
+// One fake project per place, pinned to it, so every map can be checked.
+const DEMO_ROLES = ["planner", "worker", "reviewer", "tester", "merger", "fixer", "agent", "scout"];
+function demoProjects() {
   const tk = Math.floor((Date.now() - t0) / 1500);
   const mk = (agent, branch, startMinAgo, k, status = "running") => {
     const actions = Array.from({ length: 5 }, (_, i) => { const [kind, tool, text] = DEMO_LINES[(tk + k + i) % DEMO_LINES.length]; return { kind, tool, text }; });
     return { agent, role: agent.split(/[-:_/ ]/)[0], branch, status, phase: status === "running" ? "working" : status, iteration: 1, maxIter: 3,
       toolCalls: 3 + tk + k * 4, actions, startedAt: new Date(Date.now() - startMinAgo * 60e3).toISOString(), updatedAt: new Date().toISOString(), error: null };
   };
-  return { name: "demo-shop (fake)", worktrees: ["a", "b", "c"], runs: [
-    mk("planner", "sandcastle/planner/checkout", 50, 0),
-    mk("worker:02-discounts", "sandcastle/checkout/02-discounts", 22, 2),
-    mk("reviewer:01-cart-model", "sandcastle/checkout/01-cart-model", 8, 5),
-    mk("tester:01-cart-model", "sandcastle/checkout/01-cart-model", 3, 6),
-    mk("merger:00-setup", "sandcastle/checkout/00-setup", 2, 1),
-    { ...mk("fixer:01-cart-model", "sandcastle/checkout/01-cart-model", 300, 1, "failed"), updatedAt: new Date(Date.now() - 4 * 3600e3).toISOString(), error: "Agent invocation failed: exited with code 1" },
-    { ...mk("agent", "sandcastle/checkout/00-ring", 400, 3, "done"), updatedAt: new Date(Date.now() - 5 * 3600e3).toISOString() },
-  ] };
+  return PLACE_ORDER.map((id, i) => {
+    const feat = id.replace(/-.*/, "");
+    const live = 2 + (i % 3);
+    const runs = range(0, live).map((j) => {
+      const role = DEMO_ROLES[(i + j * 3) % DEMO_ROLES.length], ticket = `0${j + 1}-${feat}`;
+      return mk(role === "agent" || role === "planner" ? role : `${role}:${ticket}`, `sandcastle/${feat}/${ticket}`, 5 + j * 12 + i, i + j * 2);
+    });
+    const old = new Date(Date.now() - (3 + i % 4) * 3600e3).toISOString();
+    runs.push(i % 2
+      ? { ...mk(`fixer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 300, i, "failed"), updatedAt: old, error: "Agent invocation failed: exited with code 1" }
+      : { ...mk("agent", `sandcastle/${feat}/00-setup`, 400, i, "done"), updatedAt: old });
+    return { name: `demo-${id} (fake)`, demoPlace: id, worktrees: ["a", "b"], runs };
+  });
 }
 
 // ======================= wiring =======================
@@ -517,8 +523,9 @@ function draw() {
   document.getElementById("vname").textContent = `${variant} · ${VARIANTS[variant].name}`;
   document.getElementById("demo").checked = demo;
   if (!state) return;
-  const s = demo ? { ...state, projects: [demoProject(), ...state.projects] } : state;
-  PROJECT_TO_PLACE = { ...(s.config?.places ?? {}) };
+  const fakes = demo ? demoProjects() : [];
+  const s = demo ? { ...state, projects: [...fakes, ...state.projects] } : state;
+  PROJECT_TO_PLACE = { ...(s.config?.places ?? {}), ...Object.fromEntries(fakes.map((p) => [p.name, p.demoPlace])) };
   ROLE_TO_CHARACTER = { ...BUILTIN_ROLES, ...(s.config?.roles ?? {}) };
   places = assignPlaces(s.projects.map((p) => p.name)); current = s;
   const all = s.projects.flatMap((p) => p.runs), live = all.filter(isLive).length;

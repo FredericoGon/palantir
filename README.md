@@ -17,7 +17,7 @@ Needs Node 18 or newer. No dependencies to install.
 Open http://localhost:4321. The server listens on your own machine only.
 
 - `?variant=A|B|C` or the ← → keys switch layout: Council (board), Chronicle (24-hour timeline), Realms (maps, the default).
-- Tick **demo** (or add `&demo=1`) to add a fake project with agents at work.
+- Tick **demo** (or add `&demo=1`) to add one fake project per place, each with agents at work, so you can check every map.
 
 ## Where it looks
 
