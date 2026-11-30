@@ -1,0 +1,22 @@
+{
+  "name": "@isengard/engine",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Isengard: runs agents on a project's ready tickets",
+  "type": "module",
+  "bin": {
+    "isengard": "./src/cli.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
