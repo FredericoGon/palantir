@@ -1,11 +1,11 @@
-import { claudeCode, createSandbox, type AgentProvider, type SandboxProvider } from "@ai-hero/sandcastle";
-import { bwrap } from "@ai-hero/sandcastle/sandboxes/bwrap";
+import { createSandbox, type AgentProvider, type SandboxProvider } from "@ai-hero/sandcastle";
+import { buildAgent, buildSandbox } from "./agents.ts";
 import { basename } from "node:path";
-import { loadConfig } from "./config.ts";
+import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
 import { ghPublisher, type Publisher } from "./publisher.ts";
 import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type Tokens } from "./records.ts";
-import { assertRolesExist, buildPrompt } from "./roles.ts";
+import { buildPrompt, type AgentSettings } from "./roles.ts";
 import { findReadyTickets, statusOnBranch, type Ticket } from "./tickets.ts";
 
 export type Outcome = "done" | "blocked" | "no-commits" | "failed";
@@ -19,9 +19,7 @@ export interface RunOptions {
   log?: (line: string) => void;
   warn?: (line: string) => void;
   /** Overrides, for tests: the agent a role runs with, the sandbox and the publisher. */
-  agent?: (role: string) => AgentProvider;
-  /** The model name to record when `agent` is overridden. */
-  model?: string;
+  agent?: (role: string, settings: AgentSettings) => AgentProvider;
   sandbox?: SandboxProvider;
   publisher?: Publisher;
 }
@@ -31,8 +29,6 @@ export interface RunResult {
   results: { ticket: Ticket; outcome: Outcome; pullRequest?: string; error?: string }[];
   skipped: { ticket: Ticket; reason: string }[];
 }
-
-const DEFAULT_MODEL = "sonnet";
 
 function preflight(cwd: string, baseBranch: string): void {
   const current = git(cwd, "branch", "--show-current");
@@ -50,7 +46,6 @@ export async function run(options: RunOptions): Promise<RunResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
   const config = loadConfig(options.cwd);
-  assertRolesExist(config.pipeline);
   if (!options.dryRun) preflight(options.cwd, config.baseBranch);
   const { ready, skipped, warnings } = findReadyTickets(options.cwd, config);
 
@@ -71,7 +66,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
   for (const ticket of taken) {
     log(`\n=== ${ticket.path} on ${ticket.branch}`);
     try {
-      results.push({ ticket, ...(await runTicket(options, ticket, config.baseBranch, config.pipeline)) });
+      results.push({ ticket, ...(await runTicket(options, ticket, config)) });
     } catch (error) {
       warn(`Ticket ${ticket.path} failed: ${(error as Error).message}`);
       removeIfEmpty(options.cwd, ticket.branch, config.baseBranch);
@@ -116,6 +111,7 @@ function removeIfEmpty(cwd: string, branch: string, baseBranch: string): void {
 interface RoleRun {
   role: string;
   provider: string;
+  model: string;
   startedAt: string;
   endedAt: string;
   tokens: Tokens;
@@ -125,12 +121,12 @@ interface RoleRun {
 async function runTicket(
   options: RunOptions,
   ticket: Ticket,
-  baseBranch: string,
-  pipeline: string[],
+  config: Config,
 ): Promise<{ outcome: Outcome; pullRequest?: string }> {
   const log = options.log ?? console.log;
   const cwd = options.cwd;
-  const agentFor = options.agent ?? (() => claudeCode(DEFAULT_MODEL));
+  const { baseBranch, pipeline } = config;
+  const agentFor = (role: string) => (options.agent ?? buildAgent)(role, config.agents[role]);
   const runs: RoleRun[] = [];
   let outcome: Outcome = "failed";
   let pullRequest: string | undefined;
@@ -138,8 +134,12 @@ async function runTicket(
     const sandbox = await createSandbox({
       branch: ticket.branch,
       baseBranch,
-      sandbox: options.sandbox ?? bwrap(),
+      sandbox: options.sandbox ?? (await buildSandbox(config.sandbox)),
       cwd,
+      hooks: config.setup.length
+        ? { sandbox: { onSandboxReady: config.setup.map((command) => ({ command })) } }
+        : undefined,
+      copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
     });
     try {
       for (const role of pipeline) {
@@ -149,6 +149,7 @@ async function runTicket(
         const run: RoleRun = {
           role,
           provider: agent.name,
+          model: config.agents[role].model,
           startedAt: new Date().toISOString(),
           endedAt: "",
           tokens: { ...UNKNOWN_TOKENS },
@@ -203,6 +204,7 @@ async function runTicket(
       runs.push({
         role: pipeline[0],
         provider: agentFor(pipeline[0]).name,
+        model: config.agents[pipeline[0]].model,
         startedAt: now,
         endedAt: now,
         tokens: { ...UNKNOWN_TOKENS },
@@ -217,7 +219,7 @@ async function runTicket(
         ticketPath: ticket.path,
         role: r.role,
         provider: r.provider,
-        model: options.agent ? (options.model ?? null) : DEFAULT_MODEL,
+        model: r.model,
         startedAt: r.startedAt,
         endedAt: r.endedAt,
         outcome,

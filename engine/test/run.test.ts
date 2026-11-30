@@ -315,7 +315,7 @@ describe("the pipeline", () => {
     writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ pipeline: ["implementer", "wizard"] }));
     git(dir, "add", "-A");
     git(dir, "commit", "-qm", "config");
-    await expect(runWith(setStatus("done"))).rejects.toThrow(/Unknown role "wizard".*Available roles: implementer, reviewer/);
+    await expect(runWith(setStatus("done"))).rejects.toThrow(/unknown role "wizard".*Available roles: implementer, reviewer/);
     expect(git(dir, "branch", "--list", BRANCH)).toBe("");
   });
 });
