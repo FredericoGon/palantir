@@ -26,6 +26,10 @@ describe.skipIf(!enabled)("end to end: a real Claude Code agent in a real bwrap 
       );
       git(dir, "add", "-A");
       git(dir, "commit", "-m", "tickets");
+      // Sandcastle only passes keys declared in the repo's .sandcastle/.env into the
+      // sandbox; an empty value falls back to the same variable in the environment.
+      mkdirSync(join(dir, ".sandcastle"), { recursive: true });
+      writeFileSync(join(dir, ".sandcastle/.env"), "CLAUDE_CODE_OAUTH_TOKEN=\n");
 
       const opened: string[] = [];
       const publisher: Publisher = {
