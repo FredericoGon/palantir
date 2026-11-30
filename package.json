@@ -11,7 +11,6 @@
     "start": "node server.mjs"
   },
   "devDependencies": {
-    "@ai-hero/sandcastle": "^0.14.1",
-    "tsx": "^4.23.15"
+    "@fredericogon/isengard": "file:engine"
   }
 }
