@@ -4,11 +4,11 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Each run appends exactly one record with every field above and a schema version
-- [ ] A run that fails still writes a record, with outcome `failed`
-- [ ] Tokens are `null` when the provider gives none, and carry Sandcastle's figures when it does
-- [ ] Pull request link is `null` for runs that opened none
-- [ ] After a session, `git status` in the project shows nothing from the records folder, and the project's `.gitignore` is unchanged
-- [ ] Tests cover records for each outcome through the top-level run entry point
+- [x] Each run appends exactly one record with every field above and a schema version
+- [x] A run that fails still writes a record, with outcome `failed`
+- [x] Tokens are `null` when the provider gives none, and carry Sandcastle's figures when it does
+- [x] Pull request link is `null` for runs that opened none
+- [x] After a session, `git status` in the project shows nothing from the records folder, and the project's `.gitignore` is unchanged
+- [x] Tests cover records for each outcome through the top-level run entry point
