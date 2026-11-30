@@ -2,7 +2,7 @@ import { claudeCode, createSandbox, type AgentProvider, type SandboxProvider } f
 import { bwrap } from "@ai-hero/sandcastle/sandboxes/bwrap";
 import { basename } from "node:path";
 import { loadConfig } from "./config.ts";
-import { git } from "./git.ts";
+import { git, gitOk } from "./git.ts";
 import { ghPublisher, type Publisher } from "./publisher.ts";
 import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type Tokens } from "./records.ts";
 import { buildPrompt } from "./roles.ts";
@@ -14,6 +14,8 @@ export interface RunOptions {
   /** The project's root directory. */
   cwd: string;
   dryRun: boolean;
+  /** Limits how many tickets this session takes; overrides the config's `maxTickets`. */
+  maxTickets?: number;
   log?: (line: string) => void;
   warn?: (line: string) => void;
   /** Overrides, for tests: the agent a role runs with, the sandbox and the publisher. */
@@ -26,7 +28,8 @@ export interface RunOptions {
 
 export interface RunResult {
   ready: Ticket[];
-  results: { ticket: Ticket; outcome: Outcome; pullRequest?: string }[];
+  results: { ticket: Ticket; outcome: Outcome; pullRequest?: string; error?: string }[];
+  skipped: { ticket: Ticket; reason: string }[];
 }
 
 const ROLE = "implementer";
@@ -57,19 +60,57 @@ export async function run(options: RunOptions): Promise<RunResult> {
   if (ready.length === 0) log("No ready tickets.");
   else log(`Ready tickets:\n${ready.map((t) => `  ${t.path} -> ${t.branch}`).join("\n")}`);
 
-  if (options.dryRun) return { ready, results: [] };
+  if (options.dryRun) return { ready, results: [], skipped };
 
   const results: RunResult["results"] = [];
-  for (const ticket of ready) {
+  const limit = options.maxTickets ?? config.maxTickets ?? ready.length;
+  const taken = ready.slice(0, limit);
+  const skippedForLimit = ready
+    .slice(limit)
+    .map((ticket) => ({ ticket, reason: `maximum of ${limit} tickets per session reached` }));
+  for (const ticket of taken) {
     log(`\n=== ${ticket.path} on ${ticket.branch}`);
     try {
       results.push({ ticket, ...(await runTicket(options, ticket, config.baseBranch)) });
     } catch (error) {
       warn(`Ticket ${ticket.path} failed: ${(error as Error).message}`);
-      results.push({ ticket, outcome: "failed" });
+      removeIfEmpty(options.cwd, ticket.branch, config.baseBranch);
+      results.push({ ticket, outcome: "failed", error: (error as Error).message });
     }
   }
-  return { ready, results };
+  const allSkipped = [...skipped, ...skippedForLimit];
+  log(summary(results, allSkipped));
+  return { ready, results, skipped: allSkipped };
+}
+
+function summary(results: RunResult["results"], skipped: RunResult["skipped"]): string {
+  const lines = ["\n=== Summary"];
+  const section = (title: string, items: string[]) => {
+    lines.push(`${title}:`);
+    lines.push(...(items.length ? items.map((i) => `  ${i}`) : ["  none"]));
+  };
+  const withPr = (outcome: Outcome) =>
+    results.filter((r) => r.outcome === outcome).map((r) => `${r.ticket.path}: ${r.pullRequest}`);
+  section("Pull requests opened", withPr("done"));
+  section("Draft pull requests opened", withPr("blocked"));
+  section(
+    "Skipped",
+    [
+      ...skipped.map((s) => `${s.ticket.path}: ${s.reason}`),
+      ...results.filter((r) => r.outcome === "no-commits").map((r) => `${r.ticket.path}: no commits, branch removed`),
+    ],
+  );
+  section(
+    "Failed",
+    results.filter((r) => r.outcome === "failed").map((r) => `${r.ticket.path}: ${r.error}`),
+  );
+  return lines.join("\n");
+}
+
+/** A failed run that committed nothing must not leave a branch that looks awaiting review. */
+function removeIfEmpty(cwd: string, branch: string, baseBranch: string): void {
+  if (!gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)) return;
+  if (git(cwd, "rev-list", "--count", `${baseBranch}..${branch}`) === "0") gitOk(cwd, "branch", "-D", branch);
 }
 
 async function runTicket(

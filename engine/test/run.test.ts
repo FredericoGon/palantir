@@ -48,12 +48,13 @@ function fakePublisher() {
   return { requests, publisher };
 }
 
-async function runWith(script: string, seen?: { prompts: string[] }) {
+async function runWith(script: string, seen?: { prompts: string[] }, maxTickets?: number) {
   const { requests, publisher } = fakePublisher();
   const logs: string[] = [];
   const result = await run({
     cwd: dir,
     dryRun: false,
+    maxTickets,
     log: (l) => logs.push(l),
     warn: (l) => logs.push(l),
     agent: () => fakeAgent(script, seen),
@@ -126,6 +127,47 @@ describe("isengard run", () => {
     const { requests, result } = await runWith("exit 1");
     expect(result.results.map((r) => r.outcome)).toEqual(["failed"]);
     expect(requests).toEqual([]);
+  });
+
+  it("gives a blocked ticket a draft pull request pointing to its comments", async () => {
+    const { requests } = await runWith(setStatus("ready-for-human"));
+    expect(requests[0].draft).toBe(true);
+    expect(requests[0].body).toContain("## Comments");
+    expect(requests[0].body).toContain("could not finish");
+  });
+
+  it("moves on to the next ticket after a failure and reports a summary", async () => {
+    const second = ".scratch/f/issues/02-b.md";
+    writeFileSync(join(dir, second), "# Second\n\n**Blocked by:** None\n\n**Status:** ready-for-agent\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-m", "more tickets");
+    const script = `if [ "$(git branch --show-current)" = ${BRANCH} ]; then exit 1; fi; ${setStatus("done").replaceAll(TICKET, second)}`;
+    const { requests, result, logs } = await runWith(script);
+    expect(result.results.map((r) => r.outcome)).toEqual(["failed", "done"]);
+    expect(requests).toHaveLength(1);
+    expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+    const summary = logs.join("\n");
+    expect(summary).toContain("=== Summary");
+    expect(summary).toContain(`${second}: https://example.test/pull/1`);
+    expect(summary).toContain(`${TICKET}: `);
+  });
+
+  it("stops after the maximum number of tickets and lists the rest as skipped", async () => {
+    writeFileSync(join(dir, ".scratch/f/issues/02-b.md"), "# Second\n\n**Blocked by:** None\n\n**Status:** ready-for-agent\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-m", "more tickets");
+    const { requests, result } = await runWith("true", undefined, 1);
+    expect(result.results).toHaveLength(1);
+    expect(requests).toEqual([]);
+    expect(result.skipped.map((s) => s.reason)).toEqual([expect.stringContaining("maximum of 1")]);
+  });
+
+  it("lists tickets awaiting review as skipped with the reason", async () => {
+    git(dir, "branch", BRANCH);
+    const { result, logs } = await runWith(setStatus("done"));
+    expect(result.results).toEqual([]);
+    expect(logs.join("\n")).toContain("awaiting review");
+    expect(result.skipped).toHaveLength(1);
   });
 
   it("refuses to start when not on the base branch", async () => {
