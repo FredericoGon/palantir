@@ -5,6 +5,8 @@ export interface Config {
   baseBranch: string;
   /** Branch name pattern; `{feature}` and `{name}` (`<NN>-<slug>`) are replaced. */
   branchPattern: string;
+  /** How many tickets one session takes; unlimited when absent. */
+  maxTickets?: number;
 }
 
 export const CONFIG_PATH = ".isengard/config.json";
@@ -30,13 +32,20 @@ export function loadConfig(projectDir: string): Config {
   }
   const config: Config = { ...DEFAULTS };
   for (const [key, value] of Object.entries(raw)) {
+    if (key === "maxTickets") {
+      if (!Number.isInteger(value) || (value as number) < 1) {
+        throw new ConfigError(`${CONFIG_PATH}: "maxTickets" must be a positive integer`);
+      }
+      config.maxTickets = value as number;
+      continue;
+    }
     if (key !== "baseBranch" && key !== "branchPattern") {
       throw new ConfigError(`${CONFIG_PATH}: unknown key "${key}"`);
     }
     if (typeof value !== "string" || value === "") {
       throw new ConfigError(`${CONFIG_PATH}: "${key}" must be a non-empty string`);
     }
-    config[key as keyof Config] = value;
+    config[key] = value;
   }
   return config;
 }
