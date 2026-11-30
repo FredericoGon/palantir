@@ -1,8 +1,10 @@
 import { claudeCode, createSandbox, type AgentProvider, type SandboxProvider } from "@ai-hero/sandcastle";
 import { bwrap } from "@ai-hero/sandcastle/sandboxes/bwrap";
+import { basename } from "node:path";
 import { loadConfig } from "./config.ts";
 import { git } from "./git.ts";
 import { ghPublisher, type Publisher } from "./publisher.ts";
+import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type Tokens } from "./records.ts";
 import { buildPrompt } from "./roles.ts";
 import { findReadyTickets, statusOnBranch, type Ticket } from "./tickets.ts";
 
@@ -16,6 +18,8 @@ export interface RunOptions {
   warn?: (line: string) => void;
   /** Overrides, for tests: the agent a role runs with, the sandbox and the publisher. */
   agent?: (role: string) => AgentProvider;
+  /** The model name to record when `agent` is overridden. */
+  model?: string;
   sandbox?: SandboxProvider;
   publisher?: Publisher;
 }
@@ -26,6 +30,7 @@ export interface RunResult {
 }
 
 const ROLE = "implementer";
+const DEFAULT_MODEL = "sonnet";
 
 function preflight(cwd: string, baseBranch: string): void {
   const current = git(cwd, "branch", "--show-current");
@@ -72,47 +77,75 @@ async function runTicket(
   ticket: Ticket,
   baseBranch: string,
 ): Promise<{ outcome: Outcome; pullRequest?: string }> {
+  const log = options.log ?? console.log;
   const cwd = options.cwd;
-  const sandbox = await createSandbox({
-    branch: ticket.branch,
-    baseBranch,
-    sandbox: options.sandbox ?? bwrap(),
-    cwd,
-  });
-  let commits: number;
+  const agent = (options.agent ?? (() => claudeCode(DEFAULT_MODEL)))(ROLE);
+  const startedAt = new Date().toISOString();
+  let outcome: Outcome = "failed";
+  let tokens: Tokens = { ...UNKNOWN_TOKENS };
+  let commits: string[] = [];
+  let pullRequest: string | undefined;
   try {
-    const result = await sandbox.run({
-      agent: (options.agent ?? (() => claudeCode("sonnet")))(ROLE),
-      prompt: buildPrompt(ROLE, { projectDir: cwd, ticket, baseBranch }),
-      name: `${ROLE}-${ticket.feature}-${ticket.number}`,
+    const sandbox = await createSandbox({
+      branch: ticket.branch,
+      baseBranch,
+      sandbox: options.sandbox ?? bwrap(),
+      cwd,
     });
-    commits = result.commits.length;
+    try {
+      const result = await sandbox.run({
+        agent,
+        prompt: buildPrompt(ROLE, { projectDir: cwd, ticket, baseBranch }),
+        name: `${ROLE}-${ticket.feature}-${ticket.number}`,
+      });
+      commits = result.commits.map((c) => c.sha);
+      tokens = sumUsage(result.iterations);
+    } finally {
+      await sandbox.close();
+    }
+
+    if (commits.length === 0) {
+      git(cwd, "branch", "-D", ticket.branch);
+      log(`No commits for ${ticket.path}; branch removed so it can be tried again.`);
+      outcome = "no-commits";
+      return { outcome };
+    }
+
+    const status = statusOnBranch(cwd, ticket.branch, ticket);
+    const done = status === "done";
+    pullRequest = await (options.publisher ?? ghPublisher).openPullRequest({
+      cwd,
+      branch: ticket.branch,
+      base: baseBranch,
+      title: `${ticket.feature}: ${ticket.title}`,
+      body: [
+        `Implements \`${ticket.path}\`.`,
+        "",
+        done
+          ? "The agent marked the ticket done. Review the code and the ticket's ticked acceptance criteria."
+          : `**The agent could not finish this ticket.** Its status is \`${status ?? "unknown"}\`; see \`## Comments\` in the ticket file.`,
+      ].join("\n"),
+      draft: !done,
+    });
+    log(`${done ? "Pull request" : "Draft pull request"} opened: ${pullRequest}`);
+    outcome = done ? "done" : "blocked";
+    return { outcome, pullRequest };
   } finally {
-    await sandbox.close();
+    appendRecord(cwd, {
+      schemaVersion: RECORD_SCHEMA_VERSION,
+      project: basename(cwd),
+      ticket: ticket.id,
+      ticketPath: ticket.path,
+      role: ROLE,
+      provider: agent.name,
+      model: options.agent ? (options.model ?? null) : DEFAULT_MODEL,
+      startedAt,
+      endedAt: new Date().toISOString(),
+      outcome,
+      tokens,
+      branch: ticket.branch,
+      commits,
+      pullRequest: pullRequest ?? null,
+    });
   }
-
-  if (commits === 0) {
-    git(cwd, "branch", "-D", ticket.branch);
-    (options.log ?? console.log)(`No commits for ${ticket.path}; branch removed so it can be tried again.`);
-    return { outcome: "no-commits" };
-  }
-
-  const status = statusOnBranch(cwd, ticket.branch, ticket);
-  const done = status === "done";
-  const pullRequest = await (options.publisher ?? ghPublisher).openPullRequest({
-    cwd,
-    branch: ticket.branch,
-    base: baseBranch,
-    title: `${ticket.feature}: ${ticket.title}`,
-    body: [
-      `Implements \`${ticket.path}\`.`,
-      "",
-      done
-        ? "The agent marked the ticket done. Review the code and the ticket's ticked acceptance criteria."
-        : `**The agent could not finish this ticket.** Its status is \`${status ?? "unknown"}\`; see \`## Comments\` in the ticket file.`,
-    ].join("\n"),
-    draft: !done,
-  });
-  (options.log ?? console.log)(`${done ? "Pull request" : "Draft pull request"} opened: ${pullRequest}`);
-  return { outcome: done ? "done" : "blocked", pullRequest };
 }

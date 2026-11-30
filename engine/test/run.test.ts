@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
@@ -7,6 +7,7 @@ import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ROLES, buildPrompt } from "../src/roles.ts";
 import type { Publisher, PullRequestRequest } from "../src/publisher.ts";
+import { sumUsage } from "../src/records.ts";
 import { run } from "../src/session.ts";
 
 let dir: string;
@@ -164,5 +165,58 @@ describe("the implementer role", () => {
     expect(() => buildPrompt("wizard", { projectDir: dir, ticket: {} as never, baseBranch: "main" })).toThrow(
       /Available roles: implementer/,
     );
+  });
+});
+
+describe("run records", () => {
+  const records = () =>
+    readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+
+  it("records a done run with every field and unknown tokens", async () => {
+    await runWith(setStatus("done"));
+    const [r, ...rest] = records();
+    expect(rest).toEqual([]);
+    expect(r).toMatchObject({
+      schemaVersion: 1,
+      project: expect.any(String),
+      ticket: "f/01",
+      ticketPath: TICKET,
+      role: "implementer",
+      provider: "fake",
+      outcome: "done",
+      tokens: { input: null, output: null, cacheRead: null, cacheWrite: null },
+      branch: BRANCH,
+      pullRequest: "https://example.test/pull/1",
+    });
+    expect(r.commits).toEqual([git(dir, "rev-parse", BRANCH)]);
+    expect(new Date(r.startedAt).getTime()).toBeLessThanOrEqual(new Date(r.endedAt).getTime());
+  });
+
+  it("records blocked, no-commits and failed runs", async () => {
+    await runWith(setStatus("ready-for-human"));
+    git(dir, "branch", "-D", BRANCH);
+    git(remote, "branch", "-D", BRANCH);
+    await runWith("true");
+    await runWith("exit 1");
+    const all = records();
+    expect(all.map((r) => r.outcome)).toEqual(["blocked", "no-commits", "failed"]);
+    expect(all[0].pullRequest).toMatch(/pull/);
+    expect(all[1].pullRequest).toBeNull();
+    expect(all[2]).toMatchObject({ pullRequest: null, commits: [], tokens: { input: null } });
+  });
+
+  it("adds up Sandcastle's per-iteration usage, and leaves tokens unknown when none is reported", () => {
+    const usage = { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4 };
+    expect(sumUsage([{ usage }, { usage }, {}])).toEqual({ input: 2, output: 4, cacheRead: 6, cacheWrite: 8 });
+    expect(sumUsage([{}])).toEqual({ input: null, output: null, cacheRead: null, cacheWrite: null });
+  });
+
+  it("keeps records out of git without touching .gitignore", async () => {
+    await runWith(setStatus("done"));
+    expect(git(dir, "status", "--porcelain", "--", ".isengard")).toBe("");
+    expect(existsSync(join(dir, ".gitignore"))).toBe(false);
   });
 });
