@@ -52,6 +52,46 @@ A run's role is the first word of its `name` option: `worker`, `reviewer:01-logi
 
 Places: `shire`, `rivendell`, `rohan`, `minas-tirith`, `lothlorien`, `erebor`, `isengard`, `helms-deep`, `moria`, `bree`. A project with no place assigned takes a free one, always the same for the same name.
 
+## Isengard
+
+Isengard (in `engine/`) runs Sandcastle agents on a project's ready tickets: `isengard run` takes each ticket in `.scratch/`, runs the pipeline (implementer, then reviewer) in its own sandbox and branch, and opens a pull request for it (a draft one if the agent got blocked). It needs only Node 20 or newer, so the project can be in any language.
+
+### Install
+
+Until it is published to npm, install from a local copy of this repo:
+
+    cd path/to/palantir/engine
+    npm install && npm run build
+    cd path/to/your-project
+    npm install --save-exact path/to/palantir/engine
+
+For a project that isn't a JavaScript project, install it into a folder of your choice instead and call `node_modules/.bin/isengard` from the project. Sandcastle is a pinned dependency of Isengard, so you don't install it yourself.
+
+### Config
+
+The project's settings live in the committed file `.isengard/config.json`. Every key is optional and unknown keys are rejected:
+
+    {
+      "baseBranch": "main",
+      "branchPattern": "sandcastle/{feature}/{name}",
+      "pipeline": ["implementer", "reviewer"],
+      "agents": { "reviewer": { "model": "claude-opus-5-5" } },
+      "sandbox": "bwrap",
+      "setup": ["npm install"],
+      "copyToWorktree": ["node_modules"],
+      "maxTickets": 3
+    }
+
+`agents` changes a role's agent settings (`provider`, `model`, `effort`, `tools`, `mcpServers`), never its instructions. `sandbox` is one of `bwrap`, `docker`, `podman`, `seatbelt`, `no-sandbox`. Put no secrets in the file. Run records go to `.isengard/`, which ignores its own contents.
+
+### Run
+
+    isengard run --dry-run         # list the ready tickets and their branches, change nothing
+    isengard run                   # work through the ready tickets
+    isengard run --max-tickets 2   # stop after two tickets
+
+Run it from the base branch with no uncommitted changes to tracked files. It exits non-zero on a config error or failed preflight check, and zero after a session even if some tickets failed.
+
 ## Config
 
 Copy `palantir.config.example.json` to `palantir.config.json` (gitignored) to choose the projects folder, give projects their places, and map extra roles to characters (`gandalf`, `sam`, `legolas`, `gimli`, `aragorn`, `boromir`, `frodo`, `merry`, `pippin`). Changes to places and roles apply without a restart; `projectsDir` needs one.
