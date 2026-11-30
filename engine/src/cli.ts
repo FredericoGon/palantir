@@ -1,4 +1,4 @@
-#!/usr/bin/env -S node --experimental-strip-types
+#!/usr/bin/env node
 import { run } from "./session.ts";
 
 const args = process.argv.slice(2);

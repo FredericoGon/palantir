@@ -1,16 +1,17 @@
 {
   "name": "@fredericogon/isengard",
   "version": "0.0.0",
-  "private": true,
   "description": "Isengard: runs agents on a project's ready tickets",
   "type": "module",
   "bin": {
-    "isengard": "./src/cli.ts"
+    "isengard": "./dist/cli.js"
   },
   "engines": {
     "node": ">=20"
   },
   "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js",
+    "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
@@ -21,5 +22,8 @@
   },
   "dependencies": {
     "@ai-hero/sandcastle": "0.15.0"
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }

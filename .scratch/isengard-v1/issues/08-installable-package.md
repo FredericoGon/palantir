@@ -4,11 +4,11 @@
 
 **Blocked by:** 07
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Building the package produces an `isengard` command
-- [ ] Installing the built package from a local path into a separate temporary project lets `isengard run --dry-run` work there
-- [ ] It works in a project that isn't a JavaScript project, needing only Node
-- [ ] Sandcastle is a pinned dependency
-- [ ] The package contains no project names, paths or account details
-- [ ] The README explains installing, the config file and `isengard run`
+- [x] Building the package produces an `isengard` command
+- [x] Installing the built package from a local path into a separate temporary project lets `isengard run --dry-run` work there
+- [x] It works in a project that isn't a JavaScript project, needing only Node
+- [x] Sandcastle is a pinned dependency
+- [x] The package contains no project names, paths or account details
+- [x] The README explains installing, the config file and `isengard run`
