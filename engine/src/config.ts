@@ -1,5 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { PROVIDERS, ROLE_DEFAULTS, ROLES, type AgentSettings } from "./roles.ts";
+
+export const SANDBOXES = ["bwrap", "docker", "podman", "seatbelt", "no-sandbox"] as const;
+export type SandboxName = (typeof SANDBOXES)[number];
 
 export interface Config {
   baseBranch: string;
@@ -9,6 +13,13 @@ export interface Config {
   maxTickets?: number;
   /** Ordered role names a ticket goes through; each runs only if the one before it committed. */
   pipeline: string[];
+  /** Every pipeline role's agent settings: the role's defaults with the project's changes merged over them. */
+  agents: Record<string, AgentSettings>;
+  sandbox: SandboxName;
+  /** Commands run inside the sandbox once it is ready, before any role runs. */
+  setup: string[];
+  /** Paths, relative to the project root, copied into the sandbox. */
+  copyToWorktree: string[];
 }
 
 export const CONFIG_PATH = ".isengard/config.json";
@@ -17,45 +28,124 @@ const DEFAULTS: Config = {
   baseBranch: "main",
   branchPattern: "sandcastle/{feature}/{name}",
   pipeline: ["implementer", "reviewer"],
+  agents: {},
+  sandbox: "bwrap",
+  setup: [],
+  copyToWorktree: [],
 };
 
 export class ConfigError extends Error {}
 
+const fail = (message: string): never => {
+  throw new ConfigError(`${CONFIG_PATH}: ${message}`);
+};
+
+const roleList = () => Object.keys(ROLES).join(", ");
+
+function stringList(key: string, value: unknown): string[] {
+  if (!Array.isArray(value) || value.some((v) => typeof v !== "string" || v === "")) {
+    fail(`"${key}" must be a list of non-empty strings`);
+  }
+  return value as string[];
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function mergeAgent(role: string, value: unknown): AgentSettings {
+  const where = `agents.${role}`;
+  if (!isObject(value)) return fail(`"${where}" must be an object`);
+  const merged: AgentSettings = { ...ROLE_DEFAULTS[role] };
+  for (const [key, setting] of Object.entries(value)) {
+    switch (key) {
+      case "provider":
+        if (typeof setting !== "string" || !(PROVIDERS as readonly string[]).includes(setting)) {
+          fail(`"${where}.provider" must be one of: ${PROVIDERS.join(", ")}`);
+        }
+        merged.provider = setting as AgentSettings["provider"];
+        break;
+      case "model":
+      case "effort":
+        if (typeof setting !== "string" || setting === "") fail(`"${where}.${key}" must be a non-empty string`);
+        merged[key] = setting as string;
+        break;
+      case "tools":
+        merged.tools = stringList(`${where}.tools`, setting);
+        break;
+      case "mcpServers":
+        if (!isObject(setting)) fail(`"${where}.mcpServers" must be an object of servers by name`);
+        merged.mcpServers = setting as Record<string, unknown>;
+        break;
+      default:
+        fail(`unknown key "${where}.${key}"`);
+    }
+  }
+  if ((merged.tools || merged.mcpServers) && merged.provider !== "claude-code") {
+    fail(`"${where}": tools and mcpServers are only supported with the claude-code provider`);
+  }
+  return merged;
+}
+
 export function loadConfig(projectDir: string): Config {
   const file = join(projectDir, CONFIG_PATH);
-  if (!existsSync(file)) return { ...DEFAULTS, pipeline: [...DEFAULTS.pipeline] };
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(file, "utf8"));
-  } catch (error) {
-    throw new ConfigError(`${CONFIG_PATH}: not valid JSON (${(error as Error).message})`);
+  const config: Config = { ...DEFAULTS, pipeline: [...DEFAULTS.pipeline], agents: {}, setup: [], copyToWorktree: [] };
+  let raw: unknown = {};
+  if (existsSync(file)) {
+    try {
+      raw = JSON.parse(readFileSync(file, "utf8"));
+    } catch (error) {
+      throw new ConfigError(`${CONFIG_PATH}: not valid JSON (${(error as Error).message})`);
+    }
   }
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    throw new ConfigError(`${CONFIG_PATH}: expected a JSON object`);
-  }
-  const config: Config = { ...DEFAULTS, pipeline: [...DEFAULTS.pipeline] };
+  if (!isObject(raw)) return fail("expected a JSON object");
+  let agentChanges: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(raw)) {
-    if (key === "maxTickets") {
-      if (!Number.isInteger(value) || (value as number) < 1) {
-        throw new ConfigError(`${CONFIG_PATH}: "maxTickets" must be a positive integer`);
-      }
-      config.maxTickets = value as number;
-      continue;
+    switch (key) {
+      case "maxTickets":
+        if (!Number.isInteger(value) || (value as number) < 1) fail(`"maxTickets" must be a positive integer`);
+        config.maxTickets = value as number;
+        break;
+      case "pipeline":
+        if (!Array.isArray(value) || value.length === 0 || value.some((r) => typeof r !== "string" || r === "")) {
+          fail(`"pipeline" must be a non-empty list of role names`);
+        }
+        config.pipeline = value as string[];
+        break;
+      case "agents":
+        if (!isObject(value)) fail(`"agents" must be an object of agent settings by role name`);
+        agentChanges = value as Record<string, unknown>;
+        break;
+      case "sandbox":
+        if (typeof value !== "string" || !(SANDBOXES as readonly string[]).includes(value)) {
+          fail(`"sandbox" must be one of: ${SANDBOXES.join(", ")}`);
+        }
+        config.sandbox = value as SandboxName;
+        break;
+      case "setup":
+      case "copyToWorktree":
+        config[key] = stringList(key, value);
+        break;
+      case "baseBranch":
+      case "branchPattern":
+        if (typeof value !== "string" || value === "") fail(`"${key}" must be a non-empty string`);
+        config[key] = value as string;
+        break;
+      default:
+        fail(`unknown key "${key}"`);
     }
-    if (key === "pipeline") {
-      if (!Array.isArray(value) || value.length === 0 || value.some((r) => typeof r !== "string" || r === "")) {
-        throw new ConfigError(`${CONFIG_PATH}: "pipeline" must be a non-empty list of role names`);
-      }
-      config.pipeline = value as string[];
-      continue;
-    }
-    if (key !== "baseBranch" && key !== "branchPattern") {
-      throw new ConfigError(`${CONFIG_PATH}: unknown key "${key}"`);
-    }
-    if (typeof value !== "string" || value === "") {
-      throw new ConfigError(`${CONFIG_PATH}: "${key}" must be a non-empty string`);
-    }
-    config[key] = value;
+  }
+  for (const role of config.pipeline) {
+    if (!(role in ROLES)) fail(`pipeline names unknown role "${role}". Available roles: ${roleList()}`);
+  }
+  for (const role of Object.keys(agentChanges)) {
+    if (!(role in ROLES)) fail(`"agents" names unknown role "${role}". Available roles: ${roleList()}`);
+  }
+  for (const role of config.pipeline) {
+    config.agents[role] = mergeAgent(role, agentChanges[role] ?? {});
+  }
+  for (const role of Object.keys(agentChanges)) {
+    config.agents[role] ??= mergeAgent(role, agentChanges[role]);
   }
   return config;
 }

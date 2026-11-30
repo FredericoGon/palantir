@@ -73,6 +73,28 @@ When you are finished, output <promise>COMPLETE</promise>.
 
 export const ROLES: Record<string, string> = { implementer: IMPLEMENTER, reviewer: REVIEWER };
 
+export const PROVIDERS = ["claude-code", "codex", "copilot", "cursor", "opencode", "pi"] as const;
+export type ProviderName = (typeof PROVIDERS)[number];
+
+/** The agent settings a project may change for a role. Instructions are deliberately not among them (ADR 0002). */
+export interface AgentSettings {
+  provider: ProviderName;
+  model: string;
+  effort?: string;
+  /** Tools the agent may use (claude-code only). */
+  tools?: string[];
+  /** MCP servers available to the agent, keyed by name (claude-code only). */
+  mcpServers?: Record<string, unknown>;
+}
+
+const DEFAULT_SETTINGS: AgentSettings = { provider: "claude-code", model: "sonnet" };
+
+/** Each role's default agent settings; a project's settings are merged over these. */
+export const ROLE_DEFAULTS: Record<string, AgentSettings> = {
+  implementer: { ...DEFAULT_SETTINGS },
+  reviewer: { ...DEFAULT_SETTINGS },
+};
+
 export function assertRolesExist(roles: readonly string[]): void {
   for (const role of roles) {
     if (!(role in ROLES)) {

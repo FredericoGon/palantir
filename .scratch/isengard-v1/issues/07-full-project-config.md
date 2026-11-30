@@ -4,12 +4,12 @@
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A project can change a role's provider, model, effort, tools and MCP servers, and the run uses them
-- [ ] Settings a project doesn't change keep the role's defaults
-- [ ] There is no config setting that changes a role's instructions
-- [ ] A pipeline naming an unknown role is rejected before anything runs, listing the available roles
-- [ ] Unknown keys and wrong types are rejected before anything runs, with a message naming the problem
-- [ ] The sandbox, setup commands, files to copy and branch pattern can be set, and are used
-- [ ] Tests cover each setting and each kind of config error through the top-level run entry point
+- [x] A project can change a role's provider, model, effort, tools and MCP servers, and the run uses them
+- [x] Settings a project doesn't change keep the role's defaults
+- [x] There is no config setting that changes a role's instructions
+- [x] A pipeline naming an unknown role is rejected before anything runs, listing the available roles
+- [x] Unknown keys and wrong types are rejected before anything runs, with a message naming the problem
+- [x] The sandbox, setup commands, files to copy and branch pattern can be set, and are used
+- [x] Tests cover each setting and each kind of config error through the top-level run entry point
