@@ -8,9 +8,8 @@
     "node": ">=18"
   },
   "scripts": {
-    "start": "node server.mjs"
-  },
-  "devDependencies": {
-    "@fredericogon/isengard": "file:engine"
+    "start": "node server.mjs",
+    "postinstall": "npm --prefix engine ci && npm --prefix engine run build",
+    "isengard": "node engine/dist/cli.js"
   }
 }
