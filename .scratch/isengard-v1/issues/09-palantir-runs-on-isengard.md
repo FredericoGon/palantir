@@ -4,9 +4,9 @@
 
 **Blocked by:** 04, 05, 07, 08
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] palantir has a committed Isengard config, using the local package
-- [ ] `isengard run --dry-run` in palantir lists the same ready tickets the temporary script did
-- [ ] The temporary orchestrator script and its prompt are deleted
-- [ ] Run records appear in palantir's `.isengard/` folder and nothing from it shows in `git status`
+- [x] palantir has a committed Isengard config, using the local package
+- [x] `isengard run --dry-run` in palantir lists the same ready tickets the temporary script did
+- [x] The temporary orchestrator script and its prompt are deleted
+- [x] Run records appear in palantir's `.isengard/` folder and nothing from it shows in `git status`
