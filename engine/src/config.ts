@@ -7,6 +7,8 @@ export interface Config {
   branchPattern: string;
   /** How many tickets one session takes; unlimited when absent. */
   maxTickets?: number;
+  /** Ordered role names a ticket goes through; each runs only if the one before it committed. */
+  pipeline: string[];
 }
 
 export const CONFIG_PATH = ".isengard/config.json";
@@ -14,13 +16,14 @@ export const CONFIG_PATH = ".isengard/config.json";
 const DEFAULTS: Config = {
   baseBranch: "main",
   branchPattern: "sandcastle/{feature}/{name}",
+  pipeline: ["implementer", "reviewer"],
 };
 
 export class ConfigError extends Error {}
 
 export function loadConfig(projectDir: string): Config {
   const file = join(projectDir, CONFIG_PATH);
-  if (!existsSync(file)) return { ...DEFAULTS };
+  if (!existsSync(file)) return { ...DEFAULTS, pipeline: [...DEFAULTS.pipeline] };
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(file, "utf8"));
@@ -30,13 +33,20 @@ export function loadConfig(projectDir: string): Config {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     throw new ConfigError(`${CONFIG_PATH}: expected a JSON object`);
   }
-  const config: Config = { ...DEFAULTS };
+  const config: Config = { ...DEFAULTS, pipeline: [...DEFAULTS.pipeline] };
   for (const [key, value] of Object.entries(raw)) {
     if (key === "maxTickets") {
       if (!Number.isInteger(value) || (value as number) < 1) {
         throw new ConfigError(`${CONFIG_PATH}: "maxTickets" must be a positive integer`);
       }
       config.maxTickets = value as number;
+      continue;
+    }
+    if (key === "pipeline") {
+      if (!Array.isArray(value) || value.length === 0 || value.some((r) => typeof r !== "string" || r === "")) {
+        throw new ConfigError(`${CONFIG_PATH}: "pipeline" must be a non-empty list of role names`);
+      }
+      config.pipeline = value as string[];
       continue;
     }
     if (key !== "baseBranch" && key !== "branchPattern") {

@@ -48,7 +48,13 @@ function fakePublisher() {
   return { requests, publisher };
 }
 
-async function runWith(script: string, seen?: { prompts: string[] }, maxTickets?: number) {
+async function runWith(
+  script: string,
+  seen?: { prompts: string[] },
+  maxTickets?: number,
+  reviewerScript = "true",
+  roleLog?: string[],
+) {
   const { requests, publisher } = fakePublisher();
   const logs: string[] = [];
   const result = await run({
@@ -57,7 +63,10 @@ async function runWith(script: string, seen?: { prompts: string[] }, maxTickets?
     maxTickets,
     log: (l) => logs.push(l),
     warn: (l) => logs.push(l),
-    agent: () => fakeAgent(script, seen),
+    agent: (role) => {
+      roleLog?.push(role);
+      return fakeAgent(role === "reviewer" ? reviewerScript : script, role === "reviewer" ? undefined : seen);
+    },
     sandbox: noSandbox(),
     publisher,
   });
@@ -219,8 +228,9 @@ describe("run records", () => {
 
   it("records a done run with every field and unknown tokens", async () => {
     await runWith(setStatus("done"));
-    const [r, ...rest] = records();
+    const [r, reviewer, ...rest] = records();
     expect(rest).toEqual([]);
+    expect(reviewer).toMatchObject({ role: "reviewer", outcome: "done", commits: [] });
     expect(r).toMatchObject({
       schemaVersion: 1,
       project: expect.any(String),
@@ -244,10 +254,10 @@ describe("run records", () => {
     await runWith("true");
     await runWith("exit 1");
     const all = records();
-    expect(all.map((r) => r.outcome)).toEqual(["blocked", "no-commits", "failed"]);
+    expect(all.map((r) => r.outcome)).toEqual(["blocked", "blocked", "no-commits", "failed"]);
     expect(all[0].pullRequest).toMatch(/pull/);
-    expect(all[1].pullRequest).toBeNull();
-    expect(all[2]).toMatchObject({ pullRequest: null, commits: [], tokens: { input: null } });
+    expect(all[2].pullRequest).toBeNull();
+    expect(all[3]).toMatchObject({ pullRequest: null, commits: [], tokens: { input: null } });
   });
 
   it("adds up Sandcastle's per-iteration usage, and leaves tokens unknown when none is reported", () => {
@@ -260,5 +270,67 @@ describe("run records", () => {
     await runWith(setStatus("done"));
     expect(git(dir, "status", "--porcelain", "--", ".isengard")).toBe("");
     expect(existsSync(join(dir, ".gitignore"))).toBe(false);
+  });
+});
+
+describe("the pipeline", () => {
+  const records = () =>
+    readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+
+  it("runs the implementer then the reviewer on the same branch, with a record for each", async () => {
+    const roles: string[] = [];
+    const reviewer = `test "$(git branch --show-current)" = ${BRANCH} && echo x > review.txt && git add -A && git commit -qm refine`;
+    const { result } = await runWith(setStatus("done"), undefined, undefined, reviewer, roles);
+    expect(roles).toEqual(["implementer", "reviewer"]);
+    expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(git(dir, "rev-list", "--count", `main..${BRANCH}`)).toBe("2");
+    expect(records().map((r) => [r.role, r.commits.length])).toEqual([
+      ["implementer", 1],
+      ["reviewer", 1],
+    ]);
+  });
+
+  it("does not run the reviewer when the implementer committed nothing", async () => {
+    const roles: string[] = [];
+    await runWith("true", undefined, undefined, "true", roles);
+    expect(records().map((r) => r.role)).toEqual(["implementer"]);
+  });
+
+  it("decides the outcome from the branch after the whole pipeline", async () => {
+    const { result, requests } = await runWith(
+      setStatus("ready-for-human"),
+      undefined,
+      undefined,
+      `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm fix`,
+    );
+    expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(requests[0].draft).toBe(false);
+  });
+
+  it("rejects a pipeline naming an unknown role before anything runs", async () => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ pipeline: ["implementer", "wizard"] }));
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "config");
+    await expect(runWith(setStatus("done"))).rejects.toThrow(/Unknown role "wizard".*Available roles: implementer, reviewer/);
+    expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+  });
+});
+
+describe("the reviewer role", () => {
+  const text = ROLES.reviewer;
+
+  it("contains nothing project-specific", () => {
+    expect(text).not.toMatch(/\bnpm\b|npx|RALPH|server\.mjs|index\.html|palantir/i);
+  });
+
+  it("tells the agent to read project guidance and the standards it points to", () => {
+    expect(text).toMatch(/CLAUDE\.md/);
+    expect(text).toMatch(/AGENTS\.md/);
+    expect(text).toMatch(/docs\/adr/);
+    expect(text).toMatch(/coding standards/);
   });
 });
