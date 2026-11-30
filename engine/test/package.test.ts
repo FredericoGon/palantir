@@ -51,10 +51,12 @@ describe("installed package", () => {
 
   it("ships only built files, with no project or account details", () => {
     const listing = sh(engineDir, "npm", "pack", "--dry-run", "--json", "--ignore-scripts");
-    const files: string[] = JSON.parse(listing)["@isengard/isengard"].files.map((f: { path: string }) => f.path);
+    const files: string[] = JSON.parse(listing)["@fredericogon/isengard"].files.map((f: { path: string }) => f.path);
     expect(files.every((f) => f === "package.json" || f.startsWith("dist/") || /^readme/i.test(f))).toBe(true);
     for (const f of files.filter((f) => f.endsWith(".js") || f === "package.json")) {
-      const text = readFileSync(join(engineDir, f), "utf8");
+      let text = readFileSync(join(engineDir, f), "utf8");
+      // The npm scope in the package's own name is the maintainer's account by design.
+      if (f === "package.json") text = JSON.stringify({ ...JSON.parse(text), name: undefined });
       expect(text).not.toMatch(/fredericogon|\/home\/|palantir/i);
     }
   });

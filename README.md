@@ -84,6 +84,14 @@ The project's settings live in the committed file `.isengard/config.json`. Every
 
 `agents` changes a role's agent settings (`provider`, `model`, `effort`, `tools`, `mcpServers`), never its instructions. `sandbox` is one of `bwrap`, `docker`, `podman`, `seatbelt`, `no-sandbox`. Put no secrets in the file. Run records go to `.isengard/`, which ignores its own contents.
 
+### Credentials
+
+The agent's credentials stay out of the config. Sandcastle only passes into the sandbox the variables declared in the project's gitignored `.sandcastle/.env`, so declare the agent's token there, for Claude Code:
+
+    CLAUDE_CODE_OAUTH_TOKEN=
+
+Fill in the value (generate one with `claude setup-token`), or leave it empty to take it from the same variable in your environment. Gitignore `.sandcastle/.env` and commit a `.sandcastle/.env.example` without the value.
+
 ### Run
 
     isengard run --dry-run         # list the ready tickets and their branches, change nothing

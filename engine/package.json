@@ -1,5 +1,5 @@
 {
-  "name": "@isengard/isengard",
+  "name": "@fredericogon/isengard",
   "version": "0.0.0",
   "description": "Isengard: runs agents on a project's ready tickets",
   "type": "module",
