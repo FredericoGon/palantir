@@ -1,0 +1,125 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { branchFor, type Config } from "./config.ts";
+import { git, gitOk } from "./git.ts";
+
+export interface Ticket {
+  feature: string;
+  number: string;
+  /** `<feature>/<NN>` */
+  id: string;
+  /** `<NN>-<slug>` */
+  name: string;
+  /** Repo-relative path of the ticket file. */
+  path: string;
+  title: string;
+  status: string;
+  blockedBy: string[];
+  branch: string;
+}
+
+export interface Skipped {
+  ticket: Ticket;
+  reason: string;
+}
+
+export interface Readiness {
+  ready: Ticket[];
+  skipped: Skipped[];
+  warnings: string[];
+}
+
+const SCRATCH_DIR = ".scratch";
+
+/** Matches `**Status:** x`, `Status: x` and `**Status**: x`. */
+function readField(text: string, name: string): string | undefined {
+  const match = text.match(new RegExp(`^\\*{0,2}${name}(?::\\*{0,2}|\\*{1,2}:)[ \\t]*(.*)$`, "im"));
+  return match?.[1].replace(/\*/g, "").trim();
+}
+
+export function parseStatus(text: string): string {
+  return readField(text, "Status")?.split(/\s/)[0].toLowerCase() ?? "";
+}
+
+/** "None (can start immediately)" -> []; "01, 03" -> ["01", "03"]. */
+function parseBlockedBy(value: string | undefined): string[] {
+  if (!value || /^none\b/i.test(value)) return [];
+  return [...value.matchAll(/\b(\d{1,3})\b/g)].map((m) => m[1].padStart(2, "0"));
+}
+
+export function listTickets(projectDir: string, config: Config): Ticket[] {
+  const scratch = join(projectDir, SCRATCH_DIR);
+  if (!existsSync(scratch)) return [];
+  const tickets: Ticket[] = [];
+  for (const feature of readdirSync(scratch).sort()) {
+    const issuesDir = join(scratch, feature, "issues");
+    if (!existsSync(issuesDir)) continue;
+    for (const file of readdirSync(issuesDir).sort()) {
+      const match = file.match(/^(\d+)-.+\.md$/);
+      if (!match) continue;
+      const text = readFileSync(join(issuesDir, file), "utf8");
+      const name = file.replace(/\.md$/, "");
+      const number = match[1].padStart(2, "0");
+      tickets.push({
+        feature,
+        number,
+        id: `${feature}/${number}`,
+        name,
+        path: `${SCRATCH_DIR}/${feature}/issues/${file}`,
+        title: text.match(/^#\s+(.+)$/m)?.[1].trim() ?? name,
+        status: parseStatus(text),
+        blockedBy: parseBlockedBy(readField(text, "Blocked by")),
+        branch: branchFor(config, feature, name),
+      });
+    }
+  }
+  return tickets.sort(
+    (a, b) => a.feature.localeCompare(b.feature) || Number(a.number) - Number(b.number),
+  );
+}
+
+/** A ticket's status as committed on a branch, or undefined if it isn't there. */
+export function statusOnBranch(projectDir: string, branch: string, ticket: Ticket): string | undefined {
+  try {
+    return parseStatus(git(projectDir, "show", `${branch}:${ticket.path}`));
+  } catch {
+    return undefined;
+  }
+}
+
+function branchExists(projectDir: string, branch: string): boolean {
+  if (gitOk(projectDir, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)) return true;
+  try {
+    return git(projectDir, "ls-remote", "--heads", "origin", branch) !== "";
+  } catch {
+    return false;
+  }
+}
+
+export function findReadyTickets(projectDir: string, config: Config): Readiness {
+  const all = listTickets(projectDir, config);
+  const result: Readiness = { ready: [], skipped: [], warnings: [] };
+  for (const ticket of all) {
+    if (ticket.status !== "ready-for-agent") continue;
+    let blocked = false;
+    for (const number of ticket.blockedBy) {
+      const blocker = all.find((t) => t.feature === ticket.feature && t.number === number);
+      if (!blocker) {
+        result.warnings.push(`${ticket.path}: blocker ${number} not found, treating ticket as not ready`);
+        blocked = true;
+      } else if (statusOnBranch(projectDir, config.baseBranch, blocker) !== "done") {
+        blocked = true;
+      }
+    }
+    if (blocked) continue;
+    if (branchExists(projectDir, ticket.branch)) {
+      result.skipped.push({
+        ticket,
+        reason: `branch ${ticket.branch} already exists, awaiting review`,
+      });
+      continue;
+    }
+    result.ready.push(ticket);
+  }
+  return result;
+}
