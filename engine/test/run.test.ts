@@ -1,0 +1,168 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AgentProvider } from "@ai-hero/sandcastle";
+import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ROLES, buildPrompt } from "../src/roles.ts";
+import type { Publisher, PullRequestRequest } from "../src/publisher.ts";
+import { run } from "../src/session.ts";
+
+let dir: string;
+let remote: string;
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+const TICKET = ".scratch/f/issues/01-a.md";
+const BRANCH = "sandcastle/f/01-a";
+
+/** A fake agent: runs a shell script in the sandbox's worktree instead of calling a model. */
+function fakeAgent(script: string, seen?: { prompts: string[] }): AgentProvider {
+  return {
+    name: "fake",
+    env: {},
+    captureSessions: false,
+    buildPrintCommand: ({ prompt }) => {
+      seen?.prompts.push(prompt);
+      return { command: `sh -c '${script.replaceAll("'", "'\\''")}'` };
+    },
+    parseStreamLine: () => [],
+  };
+}
+
+const setStatus = (status: string) =>
+  `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** ${status}/' ${TICKET} && git add -A && git commit -qm "work"`;
+
+function fakePublisher() {
+  const requests: PullRequestRequest[] = [];
+  const publisher: Publisher = {
+    async openPullRequest(request) {
+      requests.push(request);
+      git(request.cwd, "push", "-u", "origin", request.branch);
+      return `https://example.test/pull/${requests.length}`;
+    },
+  };
+  return { requests, publisher };
+}
+
+async function runWith(script: string, seen?: { prompts: string[] }) {
+  const { requests, publisher } = fakePublisher();
+  const logs: string[] = [];
+  const result = await run({
+    cwd: dir,
+    dryRun: false,
+    log: (l) => logs.push(l),
+    warn: (l) => logs.push(l),
+    agent: () => fakeAgent(script, seen),
+    sandbox: noSandbox(),
+    publisher,
+  });
+  return { requests, result, logs };
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "isengard-"));
+  remote = mkdtempSync(join(tmpdir(), "isengard-remote-"));
+  git(remote, "init", "--bare", "-b", "main");
+  git(dir, "init", "-b", "main");
+  git(dir, "config", "user.email", "t@example.com");
+  git(dir, "config", "user.name", "Test");
+  git(dir, "remote", "add", "origin", remote);
+  mkdirSync(join(dir, ".scratch/f/issues"), { recursive: true });
+  writeFileSync(join(dir, ".scratch/f/spec.md"), "# Spec for f\n");
+  writeFileSync(join(dir, TICKET), "# Add the thing\n\n**Blocked by:** None\n\n**Status:** ready-for-agent\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-m", "tickets");
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(remote, { recursive: true, force: true });
+});
+
+describe("isengard run", () => {
+  it("pushes the branch and requests one pull request when the agent marks the ticket done", async () => {
+    const seen = { prompts: [] as string[] };
+    const { requests, result } = await runWith(setStatus("done"), seen);
+
+    expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      branch: BRANCH,
+      base: "main",
+      title: "f: Add the thing",
+      draft: false,
+    });
+    expect(requests[0].body).toContain(TICKET);
+    expect(git(remote, "branch", "--list", BRANCH)).toContain(BRANCH);
+    expect(git(dir, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+    expect(git(dir, "branch", "--show-current")).toBe("main");
+
+    expect(seen.prompts[0]).toContain("# Add the thing");
+    expect(seen.prompts[0]).toContain("# Spec for f");
+    expect(seen.prompts[0]).toContain(BRANCH);
+    expect(seen.prompts[0]).toContain("`main`");
+  });
+
+  it("reads the outcome from the committed ticket, not from what the agent says", async () => {
+    const { requests, result } = await runWith(`${setStatus("ready-for-human")}; echo "<promise>COMPLETE</promise>"`);
+    expect(result.results.map((r) => r.outcome)).toEqual(["blocked"]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].draft).toBe(true);
+  });
+
+  it("requests no pull request and leaves no branch when the agent commits nothing", async () => {
+    const { requests, result } = await runWith("true");
+    expect(result.results.map((r) => r.outcome)).toEqual(["no-commits"]);
+    expect(requests).toEqual([]);
+    expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+    expect(git(remote, "branch", "--list", BRANCH)).toBe("");
+  });
+
+  it("reports a failing agent and requests nothing", async () => {
+    const { requests, result } = await runWith("exit 1");
+    expect(result.results.map((r) => r.outcome)).toEqual(["failed"]);
+    expect(requests).toEqual([]);
+  });
+
+  it("refuses to start when not on the base branch", async () => {
+    git(dir, "checkout", "-b", "other");
+    await expect(runWith(setStatus("done"))).rejects.toThrow(/Check out main first \(on other\)/);
+    expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+  });
+
+  it("refuses to start when tracked files have uncommitted changes", async () => {
+    writeFileSync(join(dir, TICKET), "changed\n");
+    await expect(runWith(setStatus("done"))).rejects.toThrow(/uncommitted|Commit or stash/);
+  });
+
+  it("ignores untracked files in the preflight check", async () => {
+    writeFileSync(join(dir, "scratch.txt"), "x\n");
+    const { result } = await runWith(setStatus("done"));
+    expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
+  });
+});
+
+describe("the implementer role", () => {
+  const text = ROLES.implementer;
+
+  it("contains nothing project-specific", () => {
+    expect(text).not.toMatch(/\bnpm\b|npx|RALPH|server\.mjs|index\.html|palantir/i);
+  });
+
+  it("tells the agent to read project guidance and find the check commands", () => {
+    expect(text).toMatch(/CLAUDE\.md/);
+    expect(text).toMatch(/AGENTS\.md/);
+    expect(text).toMatch(/CONTEXT\.md/);
+    expect(text).toMatch(/docs\/adr/);
+    expect(text).toMatch(/find out how the project is checked and tested/i);
+  });
+
+  it("rejects an unknown role listing the available ones", () => {
+    expect(() => buildPrompt("wizard", { projectDir: dir, ticket: {} as never, baseBranch: "main" })).toThrow(
+      /Available roles: implementer/,
+    );
+  });
+});
