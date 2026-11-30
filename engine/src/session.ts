@@ -5,7 +5,7 @@ import { loadConfig } from "./config.ts";
 import { git, gitOk } from "./git.ts";
 import { ghPublisher, type Publisher } from "./publisher.ts";
 import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type Tokens } from "./records.ts";
-import { buildPrompt } from "./roles.ts";
+import { assertRolesExist, buildPrompt } from "./roles.ts";
 import { findReadyTickets, statusOnBranch, type Ticket } from "./tickets.ts";
 
 export type Outcome = "done" | "blocked" | "no-commits" | "failed";
@@ -32,7 +32,6 @@ export interface RunResult {
   skipped: { ticket: Ticket; reason: string }[];
 }
 
-const ROLE = "implementer";
 const DEFAULT_MODEL = "sonnet";
 
 function preflight(cwd: string, baseBranch: string): void {
@@ -51,6 +50,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
   const config = loadConfig(options.cwd);
+  assertRolesExist(config.pipeline);
   if (!options.dryRun) preflight(options.cwd, config.baseBranch);
   const { ready, skipped, warnings } = findReadyTickets(options.cwd, config);
 
@@ -71,7 +71,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
   for (const ticket of taken) {
     log(`\n=== ${ticket.path} on ${ticket.branch}`);
     try {
-      results.push({ ticket, ...(await runTicket(options, ticket, config.baseBranch)) });
+      results.push({ ticket, ...(await runTicket(options, ticket, config.baseBranch, config.pipeline)) });
     } catch (error) {
       warn(`Ticket ${ticket.path} failed: ${(error as Error).message}`);
       removeIfEmpty(options.cwd, ticket.branch, config.baseBranch);
@@ -113,18 +113,26 @@ function removeIfEmpty(cwd: string, branch: string, baseBranch: string): void {
   if (git(cwd, "rev-list", "--count", `${baseBranch}..${branch}`) === "0") gitOk(cwd, "branch", "-D", branch);
 }
 
+interface RoleRun {
+  role: string;
+  provider: string;
+  startedAt: string;
+  endedAt: string;
+  tokens: Tokens;
+  commits: string[];
+}
+
 async function runTicket(
   options: RunOptions,
   ticket: Ticket,
   baseBranch: string,
+  pipeline: string[],
 ): Promise<{ outcome: Outcome; pullRequest?: string }> {
   const log = options.log ?? console.log;
   const cwd = options.cwd;
-  const agent = (options.agent ?? (() => claudeCode(DEFAULT_MODEL)))(ROLE);
-  const startedAt = new Date().toISOString();
+  const agentFor = options.agent ?? (() => claudeCode(DEFAULT_MODEL));
+  const runs: RoleRun[] = [];
   let outcome: Outcome = "failed";
-  let tokens: Tokens = { ...UNKNOWN_TOKENS };
-  let commits: string[] = [];
   let pullRequest: string | undefined;
   try {
     const sandbox = await createSandbox({
@@ -134,18 +142,36 @@ async function runTicket(
       cwd,
     });
     try {
-      const result = await sandbox.run({
-        agent,
-        prompt: buildPrompt(ROLE, { projectDir: cwd, ticket, baseBranch }),
-        name: `${ROLE}-${ticket.feature}-${ticket.number}`,
-      });
-      commits = result.commits.map((c) => c.sha);
-      tokens = sumUsage(result.iterations);
+      for (const role of pipeline) {
+        const previous = runs[runs.length - 1];
+        if (previous && previous.commits.length === 0) break;
+        const agent = agentFor(role);
+        const run: RoleRun = {
+          role,
+          provider: agent.name,
+          startedAt: new Date().toISOString(),
+          endedAt: "",
+          tokens: { ...UNKNOWN_TOKENS },
+          commits: [],
+        };
+        runs.push(run);
+        try {
+          const result = await sandbox.run({
+            agent,
+            prompt: buildPrompt(role, { projectDir: cwd, ticket, baseBranch }),
+            name: `${role}-${ticket.feature}-${ticket.number}`,
+          });
+          run.commits = result.commits.map((c) => c.sha);
+          run.tokens = sumUsage(result.iterations);
+        } finally {
+          run.endedAt = new Date().toISOString();
+        }
+      }
     } finally {
       await sandbox.close();
     }
 
-    if (commits.length === 0) {
+    if (!runs.some((r) => r.commits.length > 0)) {
       git(cwd, "branch", "-D", ticket.branch);
       log(`No commits for ${ticket.path}; branch removed so it can be tried again.`);
       outcome = "no-commits";
@@ -172,21 +198,34 @@ async function runTicket(
     outcome = done ? "done" : "blocked";
     return { outcome, pullRequest };
   } finally {
-    appendRecord(cwd, {
-      schemaVersion: RECORD_SCHEMA_VERSION,
-      project: basename(cwd),
-      ticket: ticket.id,
-      ticketPath: ticket.path,
-      role: ROLE,
-      provider: agent.name,
-      model: options.agent ? (options.model ?? null) : DEFAULT_MODEL,
-      startedAt,
-      endedAt: new Date().toISOString(),
-      outcome,
-      tokens,
-      branch: ticket.branch,
-      commits,
-      pullRequest: pullRequest ?? null,
-    });
+    if (runs.length === 0) {
+      const now = new Date().toISOString();
+      runs.push({
+        role: pipeline[0],
+        provider: agentFor(pipeline[0]).name,
+        startedAt: now,
+        endedAt: now,
+        tokens: { ...UNKNOWN_TOKENS },
+        commits: [],
+      });
+    }
+    for (const r of runs) {
+      appendRecord(cwd, {
+        schemaVersion: RECORD_SCHEMA_VERSION,
+        project: basename(cwd),
+        ticket: ticket.id,
+        ticketPath: ticket.path,
+        role: r.role,
+        provider: r.provider,
+        model: options.agent ? (options.model ?? null) : DEFAULT_MODEL,
+        startedAt: r.startedAt,
+        endedAt: r.endedAt,
+        outcome,
+        tokens: r.tokens,
+        branch: ticket.branch,
+        commits: r.commits,
+        pullRequest: pullRequest ?? null,
+      });
+    }
   }
 }

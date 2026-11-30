@@ -4,12 +4,12 @@
 
 **Blocked by:** 03, 05
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The default pipeline is implementer then reviewer, and both run in the same sandbox on the ticket branch
-- [ ] The reviewer doesn't run when the implementer committed nothing
-- [ ] The reviewer's instructions contain nothing project-specific and tell it to read the project's guidance and any coding standards they point to
-- [ ] Each role's run writes its own run record
-- [ ] The ticket's outcome is decided after the whole pipeline, from the branch
-- [ ] The end-to-end test is skipped by default and, when enabled with credentials, takes a real ticket on a throwaway repo through both roles
-- [ ] Tests cover the pipeline rules through the top-level run entry point with the fake agent
+- [x] The default pipeline is implementer then reviewer, and both run in the same sandbox on the ticket branch
+- [x] The reviewer doesn't run when the implementer committed nothing
+- [x] The reviewer's instructions contain nothing project-specific and tell it to read the project's guidance and any coding standards they point to
+- [x] Each role's run writes its own run record
+- [x] The ticket's outcome is decided after the whole pipeline, from the branch
+- [x] The end-to-end test is skipped by default and, when enabled with credentials, takes a real ticket on a throwaway repo through both roles
+- [x] Tests cover the pipeline rules through the top-level run entry point with the fake agent
