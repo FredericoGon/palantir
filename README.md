@@ -98,6 +98,10 @@ Fill in the value (generate one with `claude setup-token`), or leave it empty to
     isengard run                   # work through the ready tickets
     isengard run --max-tickets 2   # stop after two tickets
 
+Never type a bare `npx isengard`: if the command isn't installed in the project, npx downloads and runs an unrelated npm package that happens to be called `isengard`. Use `npx --no isengard …` (which fails instead of downloading) or a package script.
+
+In this repo, `npm install` also installs and builds `engine/`, and `npm run isengard -- run` runs it.
+
 Run it from the base branch with no uncommitted changes to tracked files. It exits non-zero on a config error or failed preflight check, and zero after a session even if some tickets failed.
 
 ## Config
