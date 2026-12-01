@@ -58,14 +58,11 @@ Isengard (in `engine/`) runs Sandcastle agents on a project's ready tickets: `is
 
 ### Install
 
-Until it is published to npm, install from a local copy of this repo:
+    npm install --save-dev --save-exact @fredericogon/isengard
 
-    cd path/to/palantir/engine
-    npm install && npm run build
-    cd path/to/your-project
-    npm install --save-exact path/to/palantir/engine
+Pin the exact version, so a new release can't change how a project runs until you upgrade it. For a project that isn't a JavaScript project, install it into a folder of your choice instead and call `node_modules/.bin/isengard` from the project. Sandcastle is a pinned dependency of Isengard, so you don't install it yourself.
 
-For a project that isn't a JavaScript project, install it into a folder of your choice instead and call `node_modules/.bin/isengard` from the project. Sandcastle is a pinned dependency of Isengard, so you don't install it yourself.
+To try an unreleased version, build `engine/` from a clone of this repo (`npm install && npm run build`) and install it from that path instead.
 
 ### Config
 
