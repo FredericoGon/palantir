@@ -1,7 +1,27 @@
 {
   "name": "@fredericogon/isengard",
-  "version": "0.0.0",
-  "description": "Isengard: runs agents on a project's ready tickets",
+  "version": "0.1.0",
+  "description": "Runs AI coding agents on a project's ready tickets, one branch and pull request per ticket, built on Sandcastle",
+  "license": "MIT",
+  "keywords": [
+    "sandcastle",
+    "agents",
+    "claude-code",
+    "tickets",
+    "automation"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FredericoGon/palantir.git",
+    "directory": "engine"
+  },
+  "homepage": "https://github.com/FredericoGon/palantir#isengard",
+  "bugs": {
+    "url": "https://github.com/FredericoGon/palantir/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "bin": {
     "isengard": "./dist/cli.js"
@@ -13,7 +33,8 @@
     "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js",
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepublishOnly": "npm run typecheck && npm test"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
