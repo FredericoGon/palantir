@@ -28,3 +28,11 @@ Used by `/wayfinder`. The **map** is a file with one **child** file per ticket.
 - **Frontier**: scan `.scratch/<effort>/issues/` for files that are open, unblocked, and unclaimed; first by number wins.
 - **Claim**: set `Status: claimed` and save before any work.
 - **Resolve**: append the answer under an `## Answer` heading, set `Status: resolved`, then append a context pointer (gist + link) to the map's Decisions-so-far in `map.md`.
+
+## Backlog: GitHub Issues labelled `idea`
+
+Ideas that haven't been grilled yet live in this repo's GitHub Issues with the `idea` label. They are not tickets: never create tickets as GitHub issues, never treat an issue as ready work, and never apply the triage statuses to issues.
+
+- An idea leaves the backlog when `/grill-with-docs` starts on it. Read it with `gh issue view <number>`.
+- Once its spec is committed to `.scratch/<feature-slug>/spec.md`, close the issue with a comment linking to that folder. From then on the spec is the source of truth.
+- This repo is public: an issue must not name other projects, people or work details.
