@@ -8,5 +8,19 @@
 
 - [ ] An npm account and scope exist for the package
 - [ ] The first version is published and installs in a fresh project
-- [ ] The steps for releasing a new version are written down in the repo
-- [ ] No credentials are committed
+- [x] The steps for releasing a new version are written down in the repo
+- [x] No credentials are committed
+
+## Comments
+
+**Paused on 2026-12-01 until the maintainer is back (about a week).** Everything except the publish itself is done and merged (PR #11): MIT license, npm metadata with version 0.1.0, the npm README, and the release steps in `docs/releasing.md`. `npm pack --dry-run` gives 12 files, 9.8 kB; the typecheck and 58 tests pass.
+
+To resume:
+
+1. Create the npm account with the username `fredericogon` (that is the `@fredericogon` scope), with two-factor authentication for authorization and writes.
+2. Log in on the machine that will publish: `npm login`.
+3. Check `npm whoami` prints `fredericogon`, then from an up-to-date `main` with a clean tree, in `engine/`: `npm publish` (it runs the typecheck and tests, builds, and asks for the 2FA code).
+4. Check it installs in a scratch folder, tag the release (`isengard-v0.1.0`), tick the remaining criteria and set this ticket to done.
+
+Tickets 11 and 12 (the migrations) start after this.
+
