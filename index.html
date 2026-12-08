@@ -507,7 +507,11 @@ const VARIANTS = {
         if (!el) continue;
         const live = p.runs.filter(isLive), rest = p.runs.filter((r) => !isLive(r)).slice(0, 12);
         el.querySelector("[data-count]").innerHTML = live.length ? `<span class="chip c-running">${live.length} on the road</span>` : `<span class="chip c-done">at rest</span>`;
-        el.querySelector("[data-queue]").innerHTML = queueBanner(p.session);
+        const issues = p.setupIssues ?? [];
+        const inbox = places[p.name].id === "isengard" ? (current.lessonInbox?.count ?? 0) : null;
+        el.querySelector("[data-queue]").innerHTML = queueBanner(p.session)
+          + (issues.length ? `<div class="queue win"><b>SETUP ISSUES</b> ${issues.map((i) => `<div title="${esc(i.detail)}">${esc(i.summary)}</div>`).join("")}</div>` : "")
+          + (inbox === null ? "" : `<div class="queue win"><b>LESSON INBOX</b> ${inbox} waiting</div>`);
         const se = p.session, headline = se ? `<div class="line"><b>${esc(sessionHeadline(se))}</b>${sessionChip(se.state)}</div>` : "";
         el.querySelector("[data-dialog]").innerHTML = headline + (live.length
           ? (se?.current ? sessionActions(se) : "") + (se?.current ? "" : live.map((r) => `<div class="line">${spr(r, "sm")}<b>${esc(character(r.role).name.toUpperCase())}:</b><span class="ellipsis">${r.error ? esc(r.error) : lastAction(r)}</span></div>`).join("")) + `<span class="more blink">▼</span>`
@@ -570,7 +574,8 @@ function demoProjects() {
       ? { ...mk(`fixer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 300, i, "failed"), ...figures("failed", 4), updatedAt: old, error: "Agent invocation failed: exited with code 1" }
       : { ...mk("agent", `sandcastle/${feat}/00-setup`, 400, i, "done"), ...figures("committed", 9), updatedAt: old });
     runs.push({ ...mk(`reviewer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 200, i, "done"), ...figures("no-commits", 3), updatedAt: old });
-    return { name: `demo-${id} (fake)`, demoPlace: id, worktrees: ["a", "b"], runs, tickets: demoTickets(feat), session: demoSession(i, feat, runs[0]) };
+    const setupIssues = i % 2 ? [] : [{ summary: "pandoc is not installed in the sandbox (fake)", detail: "A ticket needed pandoc, which the sandbox lacks.", role: "implementer", ticket: `${feat}/02` }];
+    return { name: `demo-${id} (fake)`, demoPlace: id, worktrees: ["a", "b"], runs, tickets: demoTickets(feat), session: demoSession(i, feat, runs[0]), setupIssues };
   });
 }
 
@@ -595,7 +600,7 @@ function draw() {
   document.getElementById("demo").checked = demo;
   if (!state) return;
   const fakes = demo ? demoProjects() : [];
-  const s = demo ? { ...state, projects: [...fakes, ...state.projects] } : state;
+  const s = demo ? { ...state, lessonInbox: { count: 3 }, projects: [...fakes, ...state.projects] } : state;
   PROJECT_TO_PLACE = { ...(s.config?.places ?? {}), ...Object.fromEntries(fakes.map((p) => [p.name, p.demoPlace])) };
   ROLE_TO_CHARACTER = { ...BUILTIN_ROLES, ...(s.config?.roles ?? {}) };
   places = assignPlaces(s.projects.map((p) => p.name)); current = s;

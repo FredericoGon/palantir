@@ -4,13 +4,13 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Fixtures:** copied from a real 0.3.0-engine run into `test/fixtures/retros/` by a human before this ticket runs. Use them; don't hand-make records or inbox files.
 
-- [ ] `/state` returns each project's open setup issues and the inbox count
-- [ ] Realms shows a project's open setup issues; Isengard's map shows the inbox count
-- [ ] A missing or empty Isengard home shows nothing and raises no error
-- [ ] Palantír never writes to Isengard's home
-- [ ] Demo mode fakes setup issues and lessons
-- [ ] Tested through `/state` with a temporary `ISENGARD_HOME` holding files copied from what a real run writes
+- [x] `/state` returns each project's open setup issues and the inbox count
+- [x] Realms shows a project's open setup issues; Isengard's map shows the inbox count
+- [x] A missing or empty Isengard home shows nothing and raises no error
+- [x] Palantír never writes to Isengard's home
+- [x] Demo mode fakes setup issues and lessons
+- [x] Tested through `/state` with a temporary `ISENGARD_HOME` holding files copied from what a real run writes
