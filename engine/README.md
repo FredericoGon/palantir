@@ -25,7 +25,7 @@ The project's settings live in the committed file `.isengard/config.json`. Every
       "maxTickets": 3
     }
 
-`agents` changes a role's agent settings (`provider`, `model`, `effort`, `tools`, `mcpServers`), never its instructions. `sandbox` is one of `bwrap`, `docker`, `podman`, `seatbelt`, `no-sandbox`. Put no secrets in the file. Run records go to `.isengard/`, which ignores its own contents.
+`agents` changes a role's agent settings (`provider`, `model`, `effort`, `tools`, `mcpServers`), never its instructions. `sandbox` is one of `bwrap`, `docker`, `podman`, `seatbelt`, `no-sandbox`. Put no secrets in the file. Run records and the live status go to `.isengard/`, which ignores its own contents (see below).
 
 ## Credentials
 
@@ -34,6 +34,19 @@ The agent's credentials stay out of the config. Sandcastle only passes into the 
     CLAUDE_CODE_OAUTH_TOKEN=
 
 Fill in the value (generate one with `claude setup-token`), or leave it empty to take it from the same variable in your environment. Gitignore `.sandcastle/.env` and commit a `.sandcastle/.env.example` without the value.
+
+## Records and live status
+
+Isengard writes two files to `.isengard/`, for you and for tools such as Palantír. Both carry a `schemaVersion`.
+
+`runs.jsonl` is append-only, one JSON object per line (schema version 2):
+
+- A `"kind": "run"` line is written as soon as each run ends. It holds the session id, ticket, role, provider, model, start and end time, outcome (`committed`, `no-commits` or `failed`), tokens (`input`, `output`, `cacheRead`, `cacheWrite`), branch and commits. Tokens are the whole run's totals, and `null` when the provider reports none.
+- A `"kind": "ticket"` line is written once a ticket's pipeline ends, with the session id, ticket, outcome (`done`, `blocked`, `no-commits` or `failed`) and pull request link (`null` when none was opened).
+
+Lines written by 0.1.0 have no `kind`. Each one describes a run and carries its ticket's outcome. Their token counts are too low, so treat them as unknown.
+
+`status.json` describes the session in progress: session id, start time, Isengard version, process id, `state` (`running` or `ended`), the queue, skipped tickets with their reasons, the ticket at work with each pipeline role's progress, finished tickets, and `updatedAt`. It's replaced atomically on every change and at least every 15 seconds. When the session ends it's marked `ended` and stays until the next session. If `state` is `running` but `updatedAt` has stopped moving, the session was interrupted. A dry run writes neither file.
 
 ## Run
 
