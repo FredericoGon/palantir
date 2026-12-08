@@ -4,9 +4,13 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] The engine README describes retros, the `retro` setting, Isengard's home and the version 3 record
-- [ ] The version is 0.3.0 and the release follows `docs/releasing.md`
-- [ ] It's published and installs in a fresh project
-- [ ] The release is tagged `isengard-v0.3.0`
+- [x] The engine README describes retros, the `retro` setting, Isengard's home and the version 3 record
+- [x] The version is 0.3.0 and the release follows `docs/releasing.md`
+- [x] It's published and installs in a fresh project
+- [x] The release is tagged `isengard-v0.3.0`
+
+## Comments
+
+**Done on 2026-12-08.** Published `@fredericogon/isengard@0.3.0` from `main` and tagged it `isengard-v0.3.0`. The first publish stopped in `prepublishOnly`: three tests ran git inside the bare test remote by working folder, which git refuses when `safe.bareRepository` is `explicit`. They now name it with `--git-dir`, and pass with and without that setting. The release installs with `npm install --save-exact @fredericogon/isengard@0.3.0` in a fresh project, its dry run writes no `.isengard/` files, and the installed package carries the retro, Isengard's home and the implementer's real-output rule.
