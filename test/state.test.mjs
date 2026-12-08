@@ -188,7 +188,8 @@ const sessionOf = async (name) => (await state()).projects.find((p) => p.name ==
 
 test("a fresh running status from a live process is a running session with its progress", async () => {
   await writeStatus("gamma");
-  await writeLog("gamma", "reviewer-feat-02.log", log("reviewer-feat-02", "Edit(a.ts)\nBash(npm test)\n"));
+  // Named the way Sandcastle names logs: sandcastle-<branch>-<run name>.log
+  await writeLog("gamma", "sandcastle-sandcastle-feat-02-x-reviewer-feat-02.log", log("reviewer-feat-02", "Edit(a.ts)\nBash(npm test)\n"));
   const se = await sessionOf("gamma");
   assert.equal(se.state, "running");
   assert.equal(se.done, 1);

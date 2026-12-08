@@ -184,7 +184,13 @@ async function readSession(projectPath, logDir) {
   let actions = [];
   if (current?.role && state === "running") {
     const name = `${current.role}-${String(current.ticket).replace("/", "-")}`.toLowerCase();
-    try { actions = parseRun(await readFile(join(logDir, `${name}.log`), "utf8")).actions; } catch {}
+    // Sandcastle names a log `sandcastle-<branch>-<run name>.log`; take the newest log ending in the run name.
+    const suffix = `${name}.log`;
+    let newest = null, newestAt = -1;
+    for (const f of (await safeReaddir(logDir)).filter((f) => f === suffix || f.endsWith(`-${suffix}`))) {
+      try { const at = (await stat(join(logDir, f))).mtimeMs; if (at > newestAt) { newest = f; newestAt = at; } } catch {}
+    }
+    if (newest) try { actions = parseRun(await readFile(join(logDir, newest), "utf8")).actions; } catch {}
   }
   const total = finished.length + queue.length + (current ? 1 : 0);
   return {

@@ -17,3 +17,7 @@ Demo mode fakes running, ended and lost sessions.
 - [x] Projects with no live status look exactly as before
 - [x] Demo mode shows running, ended and lost sessions
 - [x] Covered by `/state` tests against hand-made status files and logs
+
+## Comments
+
+Fixed before merge: the current run's log was looked up as `<run name>.log`, but Sandcastle names its logs `sandcastle-<branch>-<run name>.log`, so real sessions showed no latest actions. It now takes the newest log ending in the run name, and the test uses a log named the way Sandcastle names them.
