@@ -5,7 +5,7 @@ import { basename } from "node:path";
 import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
 import { ghPublisher, type Publisher } from "./publisher.ts";
-import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type Tokens, type RunRecord } from "./records.ts";
+import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type Tokens, type RunRecord, type RunOutcome } from "./records.ts";
 import { buildPrompt, type AgentSettings } from "./roles.ts";
 import { findReadyTickets, statusOnBranch, type Ticket } from "./tickets.ts";
 
@@ -156,7 +156,7 @@ async function runTicket(
         const startedAt = new Date().toISOString();
         let commits: string[] = [];
         let runTokens: Tokens = { ...UNKNOWN_TOKENS };
-        let runOutcome: Outcome = "failed";
+        let runOutcome: RunOutcome = "failed";
         try {
           const result = await sandbox.run({
             agent,
@@ -165,7 +165,7 @@ async function runTicket(
           });
           commits = result.commits.map((c) => c.sha);
           runTokens = tokens() ?? sumUsage(result.iterations);
-          runOutcome = commits.length > 0 ? "done" : "no-commits";
+          runOutcome = commits.length > 0 ? "committed" : "no-commits";
         } finally {
           record({
             role,

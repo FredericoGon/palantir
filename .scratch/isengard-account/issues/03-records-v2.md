@@ -12,3 +12,7 @@
 - [x] Every line has schema version 2, a kind and the session id, and all lines from one session share the id
 - [x] A failed run still writes its run record, and its ticket gets a ticket record with outcome `failed`
 - [x] Tested through the top-level run entry point for each outcome, including what the file holds mid-pipeline
+
+## Comments
+
+Reviewed before merge: a run record's outcome now uses its own words, `committed`, `no-commits` or `failed`, and only a ticket record uses `done` and `blocked`. A reviewer that changes nothing is recorded `no-commits`, and an implementer that gave up and committed its explanation is recorded `committed`; the ticket record carries the ticket's real outcome. The spec and ticket 07 say the same.

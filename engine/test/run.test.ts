@@ -249,7 +249,7 @@ describe("run records", () => {
       ticketPath: TICKET,
       role: "implementer",
       provider: "fake",
-      outcome: "done",
+      outcome: "committed",
       tokens: { input: null, output: null, cacheRead: null, cacheWrite: null },
       branch: BRANCH,
     });

@@ -83,7 +83,7 @@ The change ships as Isengard 0.2.0. Palantír, Project A and Project B upgrade t
 
 - **Token totals.** Sandcastle's Claude Code provider reports only the last assistant message's usage, so Isengard wraps that provider. It takes the run's totals from the final result line that Claude Code prints at the end of its stream-json output. If that line is missing, the tokens are unknown. Isengard's own figures replace Sandcastle's for providers it wraps. For other providers it still adds up what Sandcastle reports.
 - **Record schema version 2.** `.isengard/runs.jsonl` stays one JSON object per line, append-only, and every line gets a `kind`:
-  - `run`: one per run, written when that run ends. The fields are those of version 1 minus the pull request link, plus the session it belongs to.
+  - `run`: one per run, written when that run ends. The fields are those of version 1 minus the pull request link, plus the session it belongs to. Its outcome is how the run itself ended: `committed`, `no-commits` or `failed`. The words `done` and `blocked` describe tickets only, so a reviewer that changes nothing reads `no-commits`, not as a failure.
   - `ticket`: one per ticket per session, written when the ticket's pipeline ends. It holds the ticket, the session, the outcome (`done`, `blocked`, `no-commits` or `failed`) and the pull request link (null when none was opened).
 
   Version 1 lines stay valid to read.
@@ -110,7 +110,7 @@ The change ships as Isengard 0.2.0. Palantír, Project A and Project B upgrade t
 - **Views.**
   - Realms: the session headline and the latest actions in the dialog box, plus a queue-and-skipped banner.
   - Council: the session summary at the top of each project's column, then tickets with their runs, totals, attempts and a pull request link.
-  - Chronicle: bars coloured by outcome, figures on hover, and a broken bar for a lost session.
+  - Chronicle: bars coloured by the run's outcome, figures on hover, and a broken bar for a lost session. A reviewer's `no-commits` shows as "no changes", not as a problem.
   - Tokens show as a total plus output, with the breakdown in a run's details, and never in dollars.
 - **Read-only.** Palantír changes nothing in projects. Pull request links open GitHub in a new tab. The server keeps listening on localhost only (ADR 0003).
 - **Demo mode** generates fake sessions in every state, along with records and tokens.

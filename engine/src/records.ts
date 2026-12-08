@@ -14,9 +14,13 @@ export interface Tokens {
 
 export const UNKNOWN_TOKENS: Tokens = { input: null, output: null, cacheRead: null, cacheWrite: null };
 
-export type RecordOutcome = "done" | "blocked" | "no-commits" | "failed";
+/** How a ticket's pipeline ended: the ticket's own outcome. */
+export type TicketOutcome = "done" | "blocked" | "no-commits" | "failed";
 
-/** One per run, appended as soon as the run ends. `outcome` is how the run itself ended. */
+/** How one run ended: it committed, it ended without committing, or it failed. Never a ticket outcome. */
+export type RunOutcome = "committed" | "no-commits" | "failed";
+
+/** One per run, appended as soon as the run ends. `outcome` is how the run itself ended, not the ticket. */
 export interface RunRecord {
   schemaVersion: typeof RECORD_SCHEMA_VERSION;
   kind: "run";
@@ -29,7 +33,7 @@ export interface RunRecord {
   model: string | null;
   startedAt: string;
   endedAt: string;
-  outcome: RecordOutcome;
+  outcome: RunOutcome;
   tokens: Tokens;
   branch: string;
   commits: string[];
@@ -45,7 +49,7 @@ export interface TicketRecord {
   ticketPath: string;
   branch: string;
   endedAt: string;
-  outcome: RecordOutcome;
+  outcome: TicketOutcome;
   pullRequest: string | null;
 }
 
