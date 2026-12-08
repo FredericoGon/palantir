@@ -66,6 +66,16 @@ The ordered roles a ticket goes through, such as implementer then reviewer.
 Isengard's account of one run: what ran, on which ticket, with which model, how it ended and how many tokens it used.
 _Avoid_: log
 
+**Ticket record**:
+Isengard's account of how a ticket's pipeline ended in a session: its outcome and its pull request, if one was opened. Written once the pipeline ends, after the ticket's run records.
+
+**Session**:
+One `isengard run`: the ready tickets it found, the ones it skipped and why, and the tickets it works through in turn.
+
+**Live status**:
+Isengard's account of a session while it runs: which ticket and role are at work, what's queued and what was skipped. It's kept up to date during the session and replaced each time, unlike records, which are only ever appended.
+_Avoid_: heartbeat, state file
+
 **Question**:
 A point where an agent has stopped its run because it needs a human decision, written into the ticket; the run continues once a human answers.
 _Avoid_: escalation, blocker
