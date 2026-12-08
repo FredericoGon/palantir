@@ -8,12 +8,12 @@ Demo mode fakes running, ended and lost sessions.
 
 **Blocked by:** 01, 04
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `/state` returns the session with running, ended or lost, and lost covers both a stale timestamp and a dead process
-- [ ] The current run's latest actions come from its log, matched by run name
-- [ ] Realms shows the session headline, latest actions, and queued and skipped tickets
-- [ ] Council shows a session summary for each project with a live status
-- [ ] Projects with no live status look exactly as before
-- [ ] Demo mode shows running, ended and lost sessions
-- [ ] Covered by `/state` tests against hand-made status files and logs
+- [x] `/state` returns the session with running, ended or lost, and lost covers both a stale timestamp and a dead process
+- [x] The current run's latest actions come from its log, matched by run name
+- [x] Realms shows the session headline, latest actions, and queued and skipped tickets
+- [x] Council shows a session summary for each project with a live status
+- [x] Projects with no live status look exactly as before
+- [x] Demo mode shows running, ended and lost sessions
+- [x] Covered by `/state` tests against hand-made status files and logs

@@ -169,3 +169,71 @@ test("a log from before a record's run is not taken over by it, and logs without
   assert.equal(a.status, "done");
   assert.deepEqual((await state()).projects.find((x) => x.name === "alpha").tickets, []);
 });
+
+// ---------- live status ----------
+const ref = (n) => ({ ticket: `feat/0${n}`, path: `.scratch/feat/issues/0${n}.md`, title: `Ticket ${n}` });
+async function writeStatus(project, overrides = {}, ageMs = 0) {
+  const dir = join(projects, project, ".isengard");
+  await mkdir(dir, { recursive: true });
+  const status = {
+    schemaVersion: 1, session: `s-${project}`, startedAt: "2026-03-01T10:00:00Z", isengardVersion: "0.2.0", pid: process.pid,
+    state: "running", queue: [ref(3)], skipped: [{ ...ref(4), reason: "blocked" }],
+    current: { ...ref(2), role: "reviewer", startedAt: "2026-03-01T10:05:00Z", pipeline: [{ role: "implementer", state: "done" }, { role: "reviewer", state: "working" }] },
+    finished: [{ ...ref(1), outcome: "done", pullRequest: "https://github.com/o/r/pull/9" }],
+    updatedAt: new Date(Date.now() - ageMs).toISOString(), ...overrides,
+  };
+  await writeFile(join(dir, "status.json"), JSON.stringify(status));
+}
+const sessionOf = async (name) => (await state()).projects.find((p) => p.name === name)?.session;
+
+test("a fresh running status from a live process is a running session with its progress", async () => {
+  await writeStatus("gamma");
+  await writeLog("gamma", "reviewer-feat-02.log", log("reviewer-feat-02", "Edit(a.ts)\nBash(npm test)\n"));
+  const se = await sessionOf("gamma");
+  assert.equal(se.state, "running");
+  assert.equal(se.done, 1);
+  assert.equal(se.total, 3);
+  assert.equal(se.current.role, "reviewer");
+  assert.equal(se.current.position, 2);
+  assert.deepEqual(se.queue.map((q) => q.ticket), ["feat/03"]);
+  assert.deepEqual(se.skipped.map((q) => [q.ticket, q.reason]), [["feat/04", "blocked"]]);
+  assert.equal(se.finished[0].pullRequest, "https://github.com/o/r/pull/9");
+  assert.equal(se.isengardVersion, "0.2.0");
+});
+
+test("the current run's latest actions come from the log matched by run name", async () => {
+  await writeLog("gamma", "implementer-feat-02.log", log("implementer-feat-02", "Grep(other)\n"));
+  const se = await sessionOf("gamma");
+  const tools = se.current.actions.filter((a) => a.kind === "tool").map((a) => a.tool);
+  assert.deepEqual(tools, ["Read", "Edit", "Bash"]);
+});
+
+test("a running status with no log yet has no actions", async () => {
+  await writeStatus("delta");
+  const se = await sessionOf("delta");
+  assert.deepEqual(se.current.actions, []);
+});
+
+test("a running status older than 90 seconds is lost", async () => {
+  await writeStatus("stale", {}, 91_000);
+  assert.equal((await sessionOf("stale")).state, "lost");
+});
+
+test("a running status whose process is gone is lost", async () => {
+  const dead = spawn(process.execPath, ["-e", ""]);
+  await new Promise((r) => dead.on("exit", r));
+  await writeStatus("dead", { pid: dead.pid });
+  assert.equal((await sessionOf("dead")).state, "lost");
+});
+
+test("an ended status stays ended however old it is", async () => {
+  await writeStatus("done", { state: "ended", current: null, queue: [] }, 3600_000);
+  const se = await sessionOf("done");
+  assert.equal(se.state, "ended");
+  assert.equal(se.current, null);
+});
+
+test("projects without a live status have no session", async () => {
+  assert.equal(await sessionOf("alpha"), null);
+  assert.equal(await sessionOf("beta"), null);
+});
