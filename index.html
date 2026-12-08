@@ -60,6 +60,9 @@
   .banner .label { position: absolute; left: 6px; bottom: 6px; background: var(--win); border: 2px solid var(--ink); padding: 4px 6px 2px; }
   .banner .label .place { font: 10px var(--pixel); display: block; }
   .banner .count { position: absolute; right: 6px; top: 6px; }
+  .queue { padding: 6px 8px; margin-bottom: 8px; font-size: 12px; }
+  .queue b { font: 9px var(--pixel); margin-right: 6px; }
+  .session { margin-bottom: 8px; justify-content: flex-start; }
   .place-title { font: 11px var(--pixel); }
 
   /* ---------- A: council (board) ---------- */
@@ -433,6 +436,19 @@ const ticketsHtml = (p) => !p.tickets?.length ? "" : `<div class="tickets"><b>TI
       <div class="muted">input ${fmtNum(r.tokens.input)} · output ${fmtNum(r.tokens.output)} · cache read ${fmtNum(r.tokens.cacheRead)} · cache write ${fmtNum(r.tokens.cacheWrite)}</div></details>`).join("")}</div>`;
 }).join("")}</div>`;
 const isLive = (r) => r.status === "running";
+const SESSION_WORDS = { running: "running", ended: "ended", lost: "lost" };
+const sessionChip = (st) => `<span class="chip c-${st === "running" ? "running" : st === "ended" ? "done" : "stalled"}" title="session ${st}">${SESSION_WORDS[st] ?? st}</span>`;
+const sessionSummary = (se) => !se ? "" : `<div class="session row"><b>SESSION</b>${sessionChip(se.state)}<span class="muted">${se.done}/${se.total} tickets done${se.isengardVersion ? ` · isengard ${esc(se.isengardVersion)}` : ""}</span></div>`;
+const sessionHeadline = (se) => {
+  const c = se?.current;
+  if (!c) return se ? `Session ${se.state} · ${se.done}/${se.total} tickets done` : "";
+  return `Ticket ${c.position} of ${se.total} · ${c.role ?? "waiting"} · ${c.title ?? c.ticket}`;
+};
+const sessionActions = (se) => (se?.current?.actions ?? []).slice(-4).map((a) => `<div class="line"><span class="ellipsis">${a.kind === "tool" ? `${esc(a.tool)}: ${esc(a.text)}` : esc(a.text)}</span></div>`).join("");
+const queueBanner = (se) => {
+  if (!se || (!se.queue.length && !se.skipped.length)) return "";
+  return `<div class="queue win">${se.queue.length ? `<div><b>QUEUED</b> ${se.queue.map((q) => esc(q.ticket)).join(", ")}</div>` : ""}${se.skipped.length ? `<div><b>SKIPPED</b> ${se.skipped.map((q) => `${esc(q.ticket)} <span class="muted">(${esc(q.reason)})</span>`).join(", ")}</div>` : ""}</div>`;
+};
 const banner = (place, project, extra = "") =>
   `<div class="banner" style="background-image:url(${bannerURL(place.id)})"><div class="label"><span class="place">${esc(place.name.toUpperCase())}</span>${esc(project)}</div>${extra}</div>`;
 
@@ -450,6 +466,7 @@ const VARIANTS = {
             <div class="ellipsis">${r.error ? `<span class="t-failed">${esc(r.error)}</span>` : lastAction(r)}</div>
           </div></div>`; };
       return `<section class="col win">${banner(places[p.name], p.name, `<span class="count">${chip(live.length ? "running" : "done").replace(/>[^<]*</, `>${live.length} on the road<`)}</span>`)}
+        ${sessionSummary(p.session)}
         ${live.map(card).join("") || `<div>${esc(places[p.name].quiet)}</div>`}
         ${rest.length ? `<details class="older"${live.length ? "" : " open"}><summary>${rest.length} TALES TOLD</summary>
           ${rest.map((r) => `<div class="mini">${spr(r, "sm")}<span class="ellipsis" style="flex:1">${esc(character(r.role).name)} <span class="muted">${esc(shortBranch(r.branch))}</span></span>${chip(r.status)}<span class="muted">${ago(r.updatedAt)}</span></div>`).join("")}
@@ -473,6 +490,7 @@ const VARIANTS = {
       <section class="plot win" data-p="${esc(p.name)}">
         <div class="plot-head"><span class="place-title">${esc(places[p.name].name.toUpperCase())}</span><span class="muted">${esc(p.name)}</span><span class="count" data-count></span></div>
         <div class="screen"><canvas class="map" width="${COLS * T}" height="${ROWS * T}" data-p="${esc(p.name)}"></canvas></div>
+        <div data-queue></div>
         <div class="dialog" data-dialog></div>
         <div class="bench" data-bench></div>
       </section>`).join("")}</div>`,
@@ -482,9 +500,11 @@ const VARIANTS = {
         if (!el) continue;
         const live = p.runs.filter(isLive), rest = p.runs.filter((r) => !isLive(r)).slice(0, 12);
         el.querySelector("[data-count]").innerHTML = live.length ? `<span class="chip c-running">${live.length} on the road</span>` : `<span class="chip c-done">at rest</span>`;
-        el.querySelector("[data-dialog]").innerHTML = live.length
-          ? live.map((r) => `<div class="line">${spr(r, "sm")}<b>${esc(character(r.role).name.toUpperCase())}:</b><span class="ellipsis">${r.error ? esc(r.error) : lastAction(r)}</span></div>`).join("") + `<span class="more blink">▼</span>`
-          : `<div>${esc(places[p.name].quiet)}</div><span class="more blink">▼</span>`;
+        el.querySelector("[data-queue]").innerHTML = queueBanner(p.session);
+        const se = p.session, headline = se ? `<div class="line"><b>${esc(sessionHeadline(se))}</b>${sessionChip(se.state)}</div>` : "";
+        el.querySelector("[data-dialog]").innerHTML = headline + (live.length
+          ? (se?.current ? sessionActions(se) : "") + (se?.current ? "" : live.map((r) => `<div class="line">${spr(r, "sm")}<b>${esc(character(r.role).name.toUpperCase())}:</b><span class="ellipsis">${r.error ? esc(r.error) : lastAction(r)}</span></div>`).join("")) + `<span class="more blink">▼</span>`
+          : (se ? "" : `<div>${esc(places[p.name].quiet)}</div>`) + `<span class="more blink">▼</span>`);
         el.querySelector("[data-bench]").innerHTML = `<span class="lbl">AT THE INN:</span>` + (rest.map((r) =>
           `<span title="${esc(character(r.role).name)} · ${esc(r.agent)} · ${STATUS_WORDS[r.status]} · ${ago(r.updatedAt)}${r.error ? " · " + esc(r.error) : ""}">${spr(r, "sm")}</span>`).join("") || `<span class="muted">no one</span>`);
       }
@@ -513,6 +533,16 @@ function demoTickets(feat) {
       runs: [run("implementer", "committed", 300e3, tk(null, null, null, null))] },
   ];
 }
+// Cycles running, ended and lost sessions across the fake projects.
+function demoSession(i, feat, run) {
+  const ref = (n, title) => ({ ticket: `${feat}/0${n}`, path: `.scratch/${feat}/issues/0${n}.md`, title });
+  const state = ["running", "ended", "lost"][i % 3];
+  const finished = [{ ...ref(1, "First step"), outcome: "done", pullRequest: "https://github.com/example/demo/pull/1" }];
+  const base = { id: `demo-${i}`, state, startedAt: new Date(Date.now() - 30 * 60e3).toISOString(), updatedAt: new Date().toISOString(), isengardVersion: "0.2.0", pid: null, finished };
+  if (state === "ended") return { ...base, current: null, queue: [], skipped: [{ ...ref(3, "Third step"), reason: "awaiting review" }], total: 1, done: 1 };
+  const current = { ...ref(2, "Second step"), role: "reviewer", startedAt: base.startedAt, position: 2, pipeline: [{ role: "implementer", state: "done" }, { role: "reviewer", state: "working" }], actions: state === "running" ? run.actions : [] };
+  return { ...base, current, queue: [ref(4, "Fourth step")], skipped: [{ ...ref(3, "Third step"), reason: "blocked" }], total: 3, done: 1 };
+}
 function demoProjects() {
   const tk = Math.floor((Date.now() - t0) / 1500);
   const mk = (agent, branch, startMinAgo, k, status = "running") => {
@@ -531,7 +561,7 @@ function demoProjects() {
     runs.push(i % 2
       ? { ...mk(`fixer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 300, i, "failed"), updatedAt: old, error: "Agent invocation failed: exited with code 1" }
       : { ...mk("agent", `sandcastle/${feat}/00-setup`, 400, i, "done"), updatedAt: old });
-    return { name: `demo-${id} (fake)`, demoPlace: id, worktrees: ["a", "b"], runs, tickets: demoTickets(feat) };
+    return { name: `demo-${id} (fake)`, demoPlace: id, worktrees: ["a", "b"], runs, tickets: demoTickets(feat), session: demoSession(i, feat, runs[0]) };
   });
 }
 

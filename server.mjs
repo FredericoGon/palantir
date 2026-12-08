@@ -165,6 +165,42 @@ function applyRecord(run, records) {
   run.tokens = tokenFigures(rec.tokens);
 }
 
+// ---------- Isengard's live status (.isengard/status.json) ----------
+const pidAlive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+};
+
+// A running session is lost when its status went stale or its process is gone from this machine.
+async function readSession(projectPath, logDir) {
+  let status;
+  try { status = JSON.parse(await readFile(join(projectPath, ".isengard", "status.json"), "utf8")); } catch { return null; }
+  if (!status || typeof status !== "object" || typeof status.session !== "string") return null;
+  const age = Date.now() - Date.parse(status.updatedAt);
+  const lost = status.state === "running" && !(age <= LIVE_WINDOW_MS && pidAlive(status.pid));
+  const state = lost ? "lost" : status.state === "running" ? "running" : "ended";
+  const queue = status.queue ?? [], skipped = status.skipped ?? [], finished = status.finished ?? [];
+  const current = status.current ?? null;
+  let actions = [];
+  if (current?.role && state === "running") {
+    const name = `${current.role}-${String(current.ticket).replace("/", "-")}`.toLowerCase();
+    // Sandcastle names a log `sandcastle-<branch>-<run name>.log`; take the newest log ending in the run name.
+    const suffix = `${name}.log`;
+    let newest = null, newestAt = -1;
+    for (const f of (await safeReaddir(logDir)).filter((f) => f === suffix || f.endsWith(`-${suffix}`))) {
+      try { const at = (await stat(join(logDir, f))).mtimeMs; if (at > newestAt) { newest = f; newestAt = at; } } catch {}
+    }
+    if (newest) try { actions = parseRun(await readFile(join(logDir, newest), "utf8")).actions; } catch {}
+  }
+  const total = finished.length + queue.length + (current ? 1 : 0);
+  return {
+    id: status.session, state, startedAt: status.startedAt ?? null, updatedAt: status.updatedAt ?? null,
+    isengardVersion: status.isengardVersion ?? null, pid: status.pid ?? null,
+    current: current && { ...current, position: finished.length + 1, actions },
+    queue, skipped, finished, total, done: finished.length,
+  };
+}
+
 async function safeReaddir(p) { try { return await readdir(p); } catch { return []; } }
 
 async function scan() {
@@ -174,7 +210,8 @@ async function scan() {
     const logDir = join(sc, "logs");
     const logs = (await safeReaddir(logDir)).filter((f) => f.endsWith(".log"));
     const records = await readRecords(join(ROOT, name, ".isengard", "runs.jsonl"));
-    if (!logs.length && !records.length) continue;
+    const session = await readSession(join(ROOT, name), logDir);
+    if (!logs.length && !records.length && !session) continue;
     const worktrees = await safeReaddir(join(sc, "worktrees"));
     const runs = [];
     for (const file of logs) {
@@ -191,7 +228,7 @@ async function scan() {
       runs.push(run);
     }
     runs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    projects.push({ name, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets: buildTickets(records) });
+    projects.push({ name, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets: buildTickets(records), session });
   }
   const { places = {}, roles = {} } = await loadConfig();
   return { root: ROOT, scannedAt: new Date().toISOString(), config: { places, roles }, projects };
