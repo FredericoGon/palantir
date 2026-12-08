@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const RECORD_SCHEMA_VERSION = 2;
@@ -75,11 +75,24 @@ export function sumUsage(
   };
 }
 
-/** Appends one record to the project's run log, creating the folder and its own ignore file first. */
-export function appendRecord(projectDir: string, record: RunRecord | TicketRecord): void {
+const IGNORE_CONTENT = "*\n";
+
+/** Creates the folder and its own ignore file, which hides everything in it from git. */
+export function ensureRecordsDir(projectDir: string): string {
   const dir = join(projectDir, RECORDS_DIR);
   mkdirSync(dir, { recursive: true });
   const ignore = join(dir, ".gitignore");
-  if (!existsSync(ignore)) writeFileSync(ignore, `/${RECORDS_FILE}\n/.gitignore\n`);
-  appendFileSync(join(dir, RECORDS_FILE), `${JSON.stringify(record)}\n`);
+  let current: string | undefined;
+  try {
+    current = readFileSync(ignore, "utf8");
+  } catch {
+    current = undefined;
+  }
+  if (current !== IGNORE_CONTENT) writeFileSync(ignore, IGNORE_CONTENT);
+  return dir;
+}
+
+/** Appends one record to the project's run log, creating the folder and its own ignore file first. */
+export function appendRecord(projectDir: string, record: RunRecord | TicketRecord): void {
+  appendFileSync(join(ensureRecordsDir(projectDir), RECORDS_FILE), `${JSON.stringify(record)}\n`);
 }
