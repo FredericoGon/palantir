@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const RECORD_SCHEMA_VERSION = 1;
+export const RECORD_SCHEMA_VERSION = 2;
 export const RECORDS_DIR = ".isengard";
 export const RECORDS_FILE = "runs.jsonl";
 
@@ -14,8 +14,13 @@ export interface Tokens {
 
 export const UNKNOWN_TOKENS: Tokens = { input: null, output: null, cacheRead: null, cacheWrite: null };
 
+export type RecordOutcome = "done" | "blocked" | "no-commits" | "failed";
+
+/** One per run, appended as soon as the run ends. `outcome` is how the run itself ended. */
 export interface RunRecord {
   schemaVersion: typeof RECORD_SCHEMA_VERSION;
+  kind: "run";
+  session: string;
   project: string;
   ticket: string;
   ticketPath: string;
@@ -24,10 +29,23 @@ export interface RunRecord {
   model: string | null;
   startedAt: string;
   endedAt: string;
-  outcome: "done" | "blocked" | "no-commits" | "failed";
+  outcome: RecordOutcome;
   tokens: Tokens;
   branch: string;
   commits: string[];
+}
+
+/** One per ticket per session, appended once the ticket's pipeline ends, after its run records. */
+export interface TicketRecord {
+  schemaVersion: typeof RECORD_SCHEMA_VERSION;
+  kind: "ticket";
+  session: string;
+  project: string;
+  ticket: string;
+  ticketPath: string;
+  branch: string;
+  endedAt: string;
+  outcome: RecordOutcome;
   pullRequest: string | null;
 }
 
@@ -54,7 +72,7 @@ export function sumUsage(
 }
 
 /** Appends one record to the project's run log, creating the folder and its own ignore file first. */
-export function appendRecord(projectDir: string, record: RunRecord): void {
+export function appendRecord(projectDir: string, record: RunRecord | TicketRecord): void {
   const dir = join(projectDir, RECORDS_DIR);
   mkdirSync(dir, { recursive: true });
   const ignore = join(dir, ".gitignore");

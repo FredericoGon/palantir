@@ -45,7 +45,9 @@ describe.skipIf(!enabled)("end to end: a real Claude Code agent in a real bwrap 
       const roles = readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")
         .trim()
         .split("\n")
-        .map((l) => JSON.parse(l).role);
+        .map((l) => JSON.parse(l))
+        .filter((r) => r.kind === "run")
+        .map((r) => r.role);
       expect(roles[0]).toBe("implementer");
     } finally {
       rmSync(dir, { recursive: true, force: true });
