@@ -104,6 +104,17 @@ async function readRecords(path) {
   return records;
 }
 
+// A retro as /state shows it: version 1 and 2 records have none.
+const retroOf = (r) => {
+  const x = r.retro;
+  if (!x || typeof x !== "object") return null;
+  return {
+    outcome: x.outcome ?? null, reason: x.reason ?? null, tokens: tokenFigures(x.tokens),
+    commits: Array.isArray(x.commits) ? x.commits : [],
+    findings: (Array.isArray(x.findings) ? x.findings : []).map((f) => ({ kind: f?.kind ?? null, summary: f?.summary ?? "" })),
+  };
+};
+
 const runNameOf = (r) => `${r.role}-${String(r.ticket).replace("/", "-")}`.toLowerCase();
 const runOutcomeStatus = { committed: "done", "no-commits": "done", failed: "failed" };
 
@@ -138,6 +149,7 @@ function buildTickets(records) {
       schemaVersion: r.schemaVersion ?? 1, startedAt: r.startedAt ?? null, endedAt: r.endedAt ?? null,
       durationMs: Number.isFinite(started) && Number.isFinite(ended) ? ended - started : null,
       tokens: tokenFigures(v1 ? null : r.tokens),
+      retro: v1 ? null : retroOf(r),
     });
   }
   return [...byTicket.values()].sort((a, b) => b.lastEnd.localeCompare(a.lastEnd)).map(({ lastEnd, outcomeAt, lastV1End, ...t }) => {
@@ -145,6 +157,9 @@ function buildTickets(records) {
     const known = t.runs.filter((r) => r.tokens.total !== null);
     const sum = (k) => (known.length ? known.reduce((n, r) => n + (r.tokens[k] ?? 0), 0) : null);
     t.tokens = { total: sum("total"), output: sum("output"), input: sum("input"), cacheRead: sum("cacheRead"), cacheWrite: sum("cacheWrite") };
+    const retros = t.runs.filter((r) => r.retro && r.retro.tokens.total !== null);
+    const rsum = (k) => (retros.length ? retros.reduce((n, r) => n + (r.retro.tokens[k] ?? 0), 0) : null);
+    t.retroTokens = { total: rsum("total"), output: rsum("output"), input: rsum("input"), cacheRead: rsum("cacheRead"), cacheWrite: rsum("cacheWrite") };
     return t;
   });
 }
@@ -171,6 +186,7 @@ function applyRecord(run, records) {
   run.durationMs = Date.parse(rec.endedAt) - Date.parse(rec.startedAt);
   run.model = rec.model ?? null;
   run.tokens = tokenFigures(rec.kind === "run" ? rec.tokens : null);
+  run.retro = rec.kind === "run" ? retroOf(rec) : null;
 }
 
 // ---------- Isengard's live status (.isengard/status.json) ----------
@@ -216,7 +232,11 @@ async function scan() {
   for (const name of (await safeReaddir(ROOT)).sort()) {
     const sc = join(ROOT, name, ".sandcastle");
     const logDir = join(sc, "logs");
-    const logs = (await safeReaddir(logDir)).filter((f) => f.endsWith(".log"));
+    const allLogs = (await safeReaddir(logDir)).filter((f) => f.endsWith(".log"));
+    // A retro's log is named after its run's with "-retro" added; it belongs to that run, never a run of its own.
+    const isRetroLog = (f) => f.endsWith("-retro.log");
+    const logs = allLogs.filter((f) => !isRetroLog(f));
+    const retroLogs = allLogs.filter(isRetroLog);
     const records = await readRecords(join(ROOT, name, ".isengard", "runs.jsonl"));
     const session = await readSession(join(ROOT, name), logDir);
     if (!logs.length && !records.length && !session) continue;
@@ -231,6 +251,8 @@ async function scan() {
       run.role = roleOf(run.agent);
       run.file = file;
       run.updatedAt = st.mtime.toISOString();
+      const retroLog = retroLogs.find((f) => f === file.replace(/\.log$/, "-retro.log"));
+      if (retroLog) try { run.actions = [...run.actions, ...parseRun(await readFile(join(logDir, retroLog), "utf8")).actions].slice(-8); } catch {}
       applyRecord(run, records);
       run.worktreePresent = worktrees.some((w) => run.branch?.replaceAll("/", "-").endsWith(w) || run.branch?.endsWith(w));
       runs.push(run);

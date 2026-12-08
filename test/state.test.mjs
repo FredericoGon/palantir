@@ -269,3 +269,42 @@ test("a version 1 record is matched to its log too, with unknown tokens", async 
   assert.equal(r.model, "sonnet");
   assert.equal(r.tokens.total, null);
 });
+
+// ---------- retros: records and logs copied from real 0.3.0-engine runs ----------
+test("retros from real version 3 records and their -retro logs", async () => {
+  const fixtures = fileURLToPath(new URL("./fixtures/retros/projects", import.meta.url));
+  const tmp2 = await mkdtemp(join(tmpdir(), "palantir-retro-"));
+  const p2 = await spare();
+  const cfg = join(tmp2, "none.json");
+  const srv = spawn(process.execPath, [SERVER], { env: { ...process.env, PORT: String(p2), PROJECTS_DIR: fixtures, PALANTIR_CONFIG: cfg }, stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    await new Promise((resolve, reject) => { srv.once("error", reject); srv.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); }); });
+    const s = await (await fetch(`http://127.0.0.1:${p2}/state`)).json();
+    const trial = s.projects.find((p) => p.name === "retro-trial");
+    const pal = s.projects.find((p) => p.name === "palantir");
+    // retro logs are never runs of their own
+    for (const p of [trial, pal]) assert.ok(p.runs.every((r) => !r.file.endsWith("-retro.log") && r.role !== "agent"), "no retro log as a run");
+    assert.equal(trial.runs.length, 1);
+    assert.equal(pal.runs.length, 2);
+    // the run carries its retro's actions
+    const impl = pal.runs.find((r) => r.role === "implementer");
+    assert.ok(impl.actions.some((a) => /Collecting commits/.test(a.text)) && impl.actions.some((a) => /Run complete: reached 1 iteration/.test(a.text)), "retro action attached");
+    assert.deepEqual(impl.retro.findings, []);
+    assert.equal(impl.retro.tokens.total, 2 + 653 + 56444 + 1511);
+    // /state's tickets carry each run's retro, and work tokens stay apart from retro tokens
+    const t = pal.tickets[0];
+    assert.equal(t.runs[0].retro.outcome, "done");
+    assert.equal(t.tokens.total, 20 + 8720 + 403644 + 42720 + 6 + 874 + 65644 + 17640);
+    assert.equal(t.retroTokens.total, 2 + 653 + 56444 + 1511 + 2 + 82 + 31364 + 1467);
+    const tt = trial.tickets[0].runs[0].retro;
+    assert.deepEqual(tt.findings, [{ kind: "setup-issue", summary: "pandoc is not installed in the implementer sandbox" }]);
+  } finally { srv.kill(); await rm(tmp2, { recursive: true, force: true }); }
+});
+
+test("version 1 and 2 records have no retro", async () => {
+  const t = await ticketOf("feat/01");
+  assert.ok(t.runs.every((r) => r.retro === null));
+  assert.equal(t.retroTokens.total, null);
+  const old = (await beta()).tickets.find((x) => x.id === "feat/02");
+  assert.ok(old.runs.every((r) => r.retro === null));
+});

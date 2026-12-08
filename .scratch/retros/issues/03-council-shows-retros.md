@@ -4,14 +4,18 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Fixtures:** copied from a real 0.3.0-engine run into `test/fixtures/retros/` by a human before this ticket runs. Use them; don't hand-make records or inbox files.
 
-- [ ] `/state` returns each run's retro from version 3 records
-- [ ] Council shows each run's retro outcome, tokens and finding summaries, and a ticket's retro tokens beside its work tokens
-- [ ] A retro's `-retro` log is attached to its run and never shown as a separate run (today it appears as an extra run with role `agent` and no ticket)
-- [ ] Version 1 and 2 records show exactly as before
-- [ ] Demo mode fakes retros of each outcome and findings of each kind
-- [ ] Tested through `/state` with records copied from a real version 3 run, not hand-made ones
+- [x] `/state` returns each run's retro from version 3 records
+- [x] Council shows each run's retro outcome, tokens and finding summaries, and a ticket's retro tokens beside its work tokens
+- [x] A retro's `-retro` log is attached to its run and never shown as a separate run (today it appears as an extra run with role `agent` and no ticket)
+- [x] Version 1 and 2 records show exactly as before
+- [x] Demo mode fakes retros of each outcome and findings of each kind
+- [x] Tested through `/state` with records copied from a real version 3 run, not hand-made ones
 - [ ] Checked by eye against a real project's records (Palantír with `PORT=4399`)
+
+## Comments
+
+The by-eye check in a browser was not done here. `/state` was checked with `PORT=4399` against the real fixtures, but the page itself, including demo mode, still needs a human look.
