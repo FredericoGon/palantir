@@ -7,6 +7,7 @@ import { git, gitOk } from "./git.ts";
 import { ghPublisher, type Publisher } from "./publisher.ts";
 import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type Tokens, type RunRecord, type RunOutcome } from "./records.ts";
 import { buildPrompt, type AgentSettings } from "./roles.ts";
+import { StatusWriter } from "./status.ts";
 import { findReadyTickets, statusOnBranch, type Ticket } from "./tickets.ts";
 
 export type Outcome = "done" | "blocked" | "no-commits" | "failed";
@@ -17,6 +18,8 @@ export interface RunOptions {
   dryRun: boolean;
   /** Limits how many tickets this session takes; overrides the config's `maxTickets`. */
   maxTickets?: number;
+  /** How often the live status is refreshed when nothing changes; for tests. */
+  statusRefreshMs?: number;
   log?: (line: string) => void;
   warn?: (line: string) => void;
   /** Overrides, for tests: the agent a role runs with, the sandbox and the publisher. */
@@ -48,7 +51,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
   const warn = options.warn ?? console.warn;
   const config = loadConfig(options.cwd);
   if (!options.dryRun) preflight(options.cwd, config.baseBranch);
-  const { ready, skipped, warnings } = findReadyTickets(options.cwd, config);
+  const { ready, skipped, blocked, warnings } = findReadyTickets(options.cwd, config);
 
   for (const message of warnings) warn(`Warning: ${message}`);
   for (const { ticket, reason } of skipped) log(`Skipping ${ticket.path}: ${reason}`);
@@ -65,15 +68,30 @@ export async function run(options: RunOptions): Promise<RunResult> {
   const skippedForLimit = ready
     .slice(limit)
     .map((ticket) => ({ ticket, reason: `maximum of ${limit} tickets per session reached` }));
-  for (const ticket of taken) {
-    log(`\n=== ${ticket.path} on ${ticket.branch}`);
-    try {
-      results.push({ ticket, ...(await runTicket(options, ticket, config, session)) });
-    } catch (error) {
-      warn(`Ticket ${ticket.path} failed: ${(error as Error).message}`);
-      removeIfEmpty(options.cwd, ticket.branch, config.baseBranch);
-      results.push({ ticket, outcome: "failed", error: (error as Error).message });
+  const status = new StatusWriter(
+    options.cwd,
+    session,
+    taken,
+    [...skipped, ...blocked, ...skippedForLimit].sort((a, b) => a.ticket.path.localeCompare(b.ticket.path)),
+    options.statusRefreshMs,
+  );
+  try {
+    for (const ticket of taken) {
+      log(`\n=== ${ticket.path} on ${ticket.branch}`);
+      status.startTicket(ticket, config.pipeline);
+      let result: RunResult["results"][number];
+      try {
+        result = { ticket, ...(await runTicket(options, ticket, config, session, status)) };
+      } catch (error) {
+        warn(`Ticket ${ticket.path} failed: ${(error as Error).message}`);
+        removeIfEmpty(options.cwd, ticket.branch, config.baseBranch);
+        result = { ticket, outcome: "failed", error: (error as Error).message };
+      }
+      results.push(result);
+      status.finishTicket(ticket, result.outcome, result.pullRequest ?? null);
     }
+  } finally {
+    status.end();
   }
   const allSkipped = [...skipped, ...skippedForLimit];
   log(summary(results, allSkipped));
@@ -115,6 +133,7 @@ async function runTicket(
   ticket: Ticket,
   config: Config,
   session: string,
+  live: StatusWriter,
 ): Promise<{ outcome: Outcome; pullRequest?: string }> {
   const log = options.log ?? console.log;
   const cwd = options.cwd;
@@ -154,6 +173,7 @@ async function runTicket(
         runCount++;
         const { agent, tokens } = withRunTotals(agentFor(role));
         const startedAt = new Date().toISOString();
+        live.setRole(role, "working");
         let commits: string[] = [];
         let runTokens: Tokens = { ...UNKNOWN_TOKENS };
         let runOutcome: RunOutcome = "failed";
@@ -167,6 +187,7 @@ async function runTicket(
           runTokens = tokens() ?? sumUsage(result.iterations);
           runOutcome = commits.length > 0 ? "committed" : "no-commits";
         } finally {
+          live.setRole(role, runOutcome === "failed" ? "failed" : "done");
           record({
             role,
             provider: agent.name,

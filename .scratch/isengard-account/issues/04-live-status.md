@@ -12,12 +12,12 @@ It carries a schema version. It's written atomically, so a reader never sees hal
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] During the implementer, the status names the ticket, the role `implementer` as working and the reviewer as waiting
-- [ ] During the reviewer, the implementer shows as done and the reviewer as working
-- [ ] The queue lists the remaining ready tickets in order, and skipped tickets appear with their reasons
-- [ ] Finished tickets appear with outcome and pull request as the session goes on
-- [ ] `updatedAt` refreshes at least every 15 seconds during a long run
-- [ ] At the end the state is `ended`, and `isengard run --dry-run` writes no status
-- [ ] Tested through the top-level run entry point, with the fake agent copying the status file mid-run so the test can check what it said
+- [x] During the implementer, the status names the ticket, the role `implementer` as working and the reviewer as waiting
+- [x] During the reviewer, the implementer shows as done and the reviewer as working
+- [x] The queue lists the remaining ready tickets in order, and skipped tickets appear with their reasons
+- [x] Finished tickets appear with outcome and pull request as the session goes on
+- [x] `updatedAt` refreshes at least every 15 seconds during a long run
+- [x] At the end the state is `ended`, and `isengard run --dry-run` writes no status
+- [x] Tested through the top-level run entry point, with the fake agent copying the status file mid-run so the test can check what it said

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -179,5 +179,14 @@ describe("isengard run --dry-run", () => {
     writeFileSync(join(dir, ".isengard", "config.json"), JSON.stringify({ nope: 1 }));
     commit();
     await expect(dryRun()).rejects.toThrow(/unknown key "nope"/);
+  });
+});
+
+describe("dry run status", () => {
+  it("writes no live status", async () => {
+    ticket("f", "01-a.md", { status: "ready-for-agent" });
+    commit();
+    await dryRun();
+    expect(existsSync(join(dir, ".isengard"))).toBe(false);
   });
 });

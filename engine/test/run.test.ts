@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
@@ -407,5 +407,105 @@ describe("the reviewer role", () => {
     expect(text).toMatch(/AGENTS\.md/);
     expect(text).toMatch(/docs\/adr/);
     expect(text).toMatch(/coding standards/);
+  });
+});
+
+describe("live status", () => {
+  const STATUS = () => join(dir, ".isengard/status.json");
+  const readStatus = () => JSON.parse(readFileSync(STATUS(), "utf8"));
+  const copyTo = (name: string) => `cp '${STATUS()}' '${join(dir, name)}'`;
+  const copy = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"));
+
+  it("names the ticket and role during each pipeline role, then ends", async () => {
+    await runWith(`${copyTo("during-impl.json")}; ${setStatus("done")}`, undefined, undefined, copyTo("during-review.json"));
+
+    const impl = copy("during-impl.json");
+    expect(impl).toMatchObject({ schemaVersion: 1, state: "running", pid: process.pid });
+    expect(impl.session).toMatch(/\S/);
+    expect(impl.isengardVersion).toMatch(/^\d+\.\d+\.\d+/);
+    expect(impl.current).toMatchObject({
+      ticket: "f/01",
+      role: "implementer",
+      pipeline: [
+        { role: "implementer", state: "working" },
+        { role: "reviewer", state: "waiting" },
+      ],
+    });
+
+    const review = copy("during-review.json");
+    expect(review.current.role).toBe("reviewer");
+    expect(review.current.pipeline.map((p: { state: string }) => p.state)).toEqual(["done", "working"]);
+
+    const ended = readStatus();
+    expect(ended).toMatchObject({ state: "ended", current: null, queue: [] });
+    expect(ended.finished).toEqual([
+      { ticket: "f/01", path: TICKET, title: "Add the thing", outcome: "done", pullRequest: "https://example.test/pull/1" },
+    ]);
+  });
+
+  it("lists the remaining queue, skipped tickets with reasons, and finished tickets as it goes", async () => {
+    const add = (n: string, status: string, blockedBy = "None") =>
+      writeFileSync(join(dir, `.scratch/f/issues/${n}.md`), `# T${n}\n\n**Blocked by:** ${blockedBy}\n\n**Status:** ${status}\n`);
+    add("02-b", "ready-for-agent");
+    add("03-c", "ready-for-agent");
+    add("04-d", "ready-for-agent", "01");
+    add("05-e", "ready-for-agent", "09");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "more");
+    git(dir, "branch", "sandcastle/f/03-c");
+
+    await runWith(`if [ ! -e '${join(dir, "seen1")}' ]; then touch '${join(dir, "seen1")}'; ${copyTo("first.json")}; fi`, undefined, undefined, "true");
+    const first = copy("first.json");
+    expect(first.current.ticket).toBe("f/01");
+    expect(first.queue.map((q: { ticket: string }) => q.ticket)).toEqual(["f/02"]);
+    expect(first.skipped.map((s: { ticket: string; reason: string }) => [s.ticket, s.reason])).toEqual([
+      ["f/03", "branch sandcastle/f/03-c already exists, awaiting review"],
+      ["f/04", "blocked by 01"],
+      ["f/05", "blocker 09 missing"],
+    ]);
+    const ended = readStatus();
+    expect(ended.finished.map((f: { ticket: string; outcome: string }) => [f.ticket, f.outcome])).toEqual([
+      ["f/01", "no-commits"],
+      ["f/02", "no-commits"],
+    ]);
+  });
+
+  it("shows the queue shrinking while a later ticket is at work", async () => {
+    writeFileSync(join(dir, ".scratch/f/issues/02-b.md"), "# B\n\n**Blocked by:** None\n\n**Status:** ready-for-agent\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "more");
+    await runWith(`if [ ! -e '${join(dir, "seen1")}' ]; then touch '${join(dir, "seen1")}'; else ${copyTo("second.json")}; fi`);
+    const second = copy("second.json");
+    expect(second.current.ticket).toBe("f/02");
+    expect(second.queue).toEqual([]);
+    expect(second.finished.map((f: { ticket: string }) => f.ticket)).toEqual(["f/01"]);
+  });
+
+  it("refreshes updatedAt on a timer during a long run", async () => {
+    const { publisher } = fakePublisher();
+    await run({
+      cwd: dir,
+      dryRun: false,
+      statusRefreshMs: 50,
+      log: () => {},
+      warn: () => {},
+      agent: () => fakeAgent(`${copyTo("a.json")}; sleep 1; ${copyTo("b.json")}`),
+      sandbox: noSandbox(),
+      publisher,
+    });
+    expect(Date.parse(copy("b.json").updatedAt)).toBeGreaterThan(Date.parse(copy("a.json").updatedAt) + 500);
+  });
+
+  it("is written atomically and kept out of git", async () => {
+    await runWith("true");
+    expect(existsSync(join(dir, ".isengard"))).toBe(true);
+    expect(readdirSync(join(dir, ".isengard")).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+    expect(git(dir, "status", "--porcelain", "--", ".isengard")).toBe("");
+  });
+
+  it("marks the session ended even when a ticket fails", async () => {
+    await runWith("exit 1");
+    expect(readStatus()).toMatchObject({ state: "ended" });
+    expect(readStatus().finished[0].outcome).toBe("failed");
   });
 });

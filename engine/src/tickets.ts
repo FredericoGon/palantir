@@ -26,6 +26,8 @@ export interface Skipped {
 export interface Readiness {
   ready: Ticket[];
   skipped: Skipped[];
+  /** Tickets marked ready whose blockers are not done; not logged, but part of the live status. */
+  blocked: Skipped[];
   warnings: string[];
 }
 
@@ -98,20 +100,26 @@ function branchExists(projectDir: string, branch: string): boolean {
 
 export function findReadyTickets(projectDir: string, config: Config): Readiness {
   const all = listTickets(projectDir, config);
-  const result: Readiness = { ready: [], skipped: [], warnings: [] };
+  const result: Readiness = { ready: [], skipped: [], blocked: [], warnings: [] };
   for (const ticket of all) {
     if (ticket.status !== "ready-for-agent") continue;
     let blocked = false;
+    const reasons: string[] = [];
     for (const number of ticket.blockedBy) {
       const blocker = all.find((t) => t.feature === ticket.feature && t.number === number);
       if (!blocker) {
         result.warnings.push(`${ticket.path}: blocker ${number} not found, treating ticket as not ready`);
+        reasons.push(`blocker ${number} missing`);
         blocked = true;
       } else if (statusOnBranch(projectDir, config.baseBranch, blocker) !== "done") {
+        reasons.push(`blocked by ${number}`);
         blocked = true;
       }
     }
-    if (blocked) continue;
+    if (blocked) {
+      result.blocked.push({ ticket, reason: reasons.join(", ") });
+      continue;
+    }
     if (branchExists(projectDir, ticket.branch)) {
       result.skipped.push({
         ticket,
