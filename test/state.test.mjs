@@ -70,7 +70,7 @@ before(async () => {
 
   port = await spare();
   child = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: config },
+    env: { ...process.env, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: config, ISENGARD_HOME: join(tmp, "no-home") },
     stdio: ["ignore", "pipe", "inherit"],
   });
   await new Promise((resolve, reject) => {

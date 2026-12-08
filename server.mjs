@@ -15,6 +15,8 @@ const expandHome = (p) => p.replace(/^~(?=$|[\\/])/, homedir());
 
 const START_CONFIG = await loadConfig();
 const ROOT = expandHome(process.env.PROJECTS_DIR ?? START_CONFIG.projectsDir ?? join(homedir(), "projects"));
+// Isengard's home holds the developer's private lessons and setup issues. Palantír only reads it.
+const isengardHome = () => expandHome(process.env.ISENGARD_HOME || join(homedir(), ".isengard"));
 const PORT = Number(process.env.PORT ?? 4321);
 const LIVE_WINDOW_MS = 90_000; // no end marker + log touched within this → "running"
 const MAX_RUNS_PER_PROJECT = 12;
@@ -227,7 +229,33 @@ async function readSession(projectPath, logDir) {
 
 async function safeReaddir(p) { try { return await readdir(p); } catch { return []; } }
 
+// Each file is markdown with a small front matter block (see Isengard's home.ts).
+function parseHomeFile(file, text) {
+  const m = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+  if (!m) return null;
+  const front = {};
+  for (const line of m[1].split("\n")) {
+    const kv = line.match(/^([\w-]+):\s*(.*)$/);
+    if (!kv) continue;
+    try { front[kv[1]] = JSON.parse(kv[2]); } catch { front[kv[1]] = kv[2]; }
+  }
+  const title = m[2].match(/^#\s+(.+)$/m);
+  return { file, kind: front.kind ?? null, role: front.role ?? null, project: front.project ?? null, ticket: front.ticket ?? null,
+    session: front.session ?? null, startedAt: front.started ?? null, summary: title ? title[1].trim() : file.replace(/\.md$/, ""), detail: m[2].replace(/^#.*\n+/, "").trim() };
+}
+
+async function readHome() {
+  const home = isengardHome();
+  const markdown = async (dir) => (await safeReaddir(join(home, dir))).filter((f) => f.endsWith(".md")).sort();
+  const setupIssues = [];
+  for (const f of await markdown("setup-issues")) {
+    try { const issue = parseHomeFile(f, await readFile(join(home, "setup-issues", f), "utf8")); if (issue) setupIssues.push(issue); } catch {}
+  }
+  return { setupIssues, lessonInbox: { count: (await markdown(join("lessons", "inbox"))).length } };
+}
+
 async function scan() {
+  const home = await readHome();
   const projects = [];
   for (const name of (await safeReaddir(ROOT)).sort()) {
     const sc = join(ROOT, name, ".sandcastle");
@@ -239,7 +267,8 @@ async function scan() {
     const retroLogs = allLogs.filter(isRetroLog);
     const records = await readRecords(join(ROOT, name, ".isengard", "runs.jsonl"));
     const session = await readSession(join(ROOT, name), logDir);
-    if (!logs.length && !records.length && !session) continue;
+    const setupIssues = home.setupIssues.filter((i) => i.project === name);
+    if (!logs.length && !records.length && !session && !setupIssues.length) continue;
     const worktrees = await safeReaddir(join(sc, "worktrees"));
     const runs = [];
     for (const file of logs) {
@@ -258,10 +287,10 @@ async function scan() {
       runs.push(run);
     }
     runs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    projects.push({ name, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets: buildTickets(records), session });
+    projects.push({ name, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets: buildTickets(records), session, setupIssues });
   }
   const { places = {}, roles = {} } = await loadConfig();
-  return { root: ROOT, scannedAt: new Date().toISOString(), config: { places, roles }, projects };
+  return { root: ROOT, scannedAt: new Date().toISOString(), config: { places, roles }, lessonInbox: home.lessonInbox, projects };
 }
 
 const html = new URL("./index.html", import.meta.url);
