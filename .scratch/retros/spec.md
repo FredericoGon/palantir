@@ -72,7 +72,7 @@ Run records gain the retro's outcome, tokens and finding summaries, and Palantí
 29. As a developer, I want each run record to carry its retro's outcome, tokens, commits and finding summaries, so that Palantír can show what each retro found and cost.
 30. As a developer, I want the retro's tokens kept apart from the run's, so that I can see what retros cost.
 31. As a developer, I want Council to show each run's retro (outcome, tokens and finding summaries), so that I can review how a ticket went and what it taught.
-32. As a developer, I want Isengard's own map in Palantír to show how many role lessons are waiting in the inbox, so that I know when a lesson review is due.
+32. As a developer, I want Palantír's header to show how many lessons are waiting in the inbox, so that I know when a lesson review is due.
 33. As a developer, I want Palantír to keep reading version 2 records, so that history from before retros stays visible.
 34. As a developer, I want Palantír to stay read-only, so that dismissing a setup issue or reviewing lessons is always something I do myself (ADR 0003).
 
@@ -111,7 +111,7 @@ Run records gain the retro's outcome, tokens and finding summaries, and Palantí
   - `/state` gains each run's retro from its record, each project's open setup issues (read from Isengard's home and matched to the project by its folder name), and the number of lessons in the inbox.
   - Council: under each run, its retro's outcome, tokens and finding summaries. A ticket's totals stay the work's tokens, with retro tokens shown beside them.
   - Realms: a project's open setup issues.
-  - Isengard's own map: the number of lessons waiting in the inbox.
+  - The header: the number of lessons waiting in the inbox, shown whenever it isn't empty.
   - Palantír reads Isengard's home through `ISENGARD_HOME` the same way, and stays read-only.
 - **Lesson review.** A skill committed to this repo at `.claude/skills/lesson-review/SKILL.md`. It reads the lesson inbox, groups related role lessons, rewords them generically, scans the proposed change for project names, local paths and other private details, and proposes one change to Isengard's role descriptions (the role texts or the shared retro text) for the developer to approve. On approval it makes a branch, commits, opens a pull request on this repo and moves the lessons it handled to `lessons/done/`. Project lessons found in the inbox are shown to the developer to apply by hand in their project. The skill never runs unattended.
 - **Demo mode** generates retros with each outcome, findings of each kind, setup issues and a lesson inbox.
@@ -130,7 +130,7 @@ Run records gain the retro's outcome, tokens and finding summaries, and Palantí
   - version 3 run records carry the retro's outcome, tokens, commits and findings;
   - the session summary lists setup issues.
 - **Palantír**: tested through `/state` with Node's built-in test runner, a temporary `PROJECTS_DIR` and a temporary `ISENGARD_HOME`, using records and inbox files copied from a real 0.3.0 run. The tests check retros on runs, setup issues per project, the inbox count, and version 2 records still read.
-- **The page** has no automated tests. Council, Realms and Isengard's map are reviewed by eye, in demo mode and against a real project's data (Palantír on a spare port, `PORT=4399`).
+- **The page** has no automated tests. Council, Realms and the header are reviewed by eye, in demo mode and against a real project's data (Palantír on a spare port, `PORT=4399`).
 - **The lesson review skill** is checked by running it once on a real inbox. That inbox holds at least the first role lesson, added by hand: tests built on hand-made data that differs from real output pass while the code breaks; copy fixtures from real output and run against real data before calling a ticket done.
 - Prior art: `engine/test/run.test.ts`, `engine/test/project-config.test.ts`, and the `/state` tests in `test/`.
 

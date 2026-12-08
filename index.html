@@ -508,10 +508,8 @@ const VARIANTS = {
         const live = p.runs.filter(isLive), rest = p.runs.filter((r) => !isLive(r)).slice(0, 12);
         el.querySelector("[data-count]").innerHTML = live.length ? `<span class="chip c-running">${live.length} on the road</span>` : `<span class="chip c-done">at rest</span>`;
         const issues = p.setupIssues ?? [];
-        const inbox = places[p.name].id === "isengard" ? (current.lessonInbox?.count ?? 0) : null;
         el.querySelector("[data-queue]").innerHTML = queueBanner(p.session)
-          + (issues.length ? `<div class="queue win"><b>SETUP ISSUES</b> ${issues.map((i) => `<div title="${esc(i.detail)}">${esc(i.summary)}</div>`).join("")}</div>` : "")
-          + (inbox === null ? "" : `<div class="queue win"><b>LESSON INBOX</b> ${inbox} waiting</div>`);
+          + (issues.length ? `<div class="queue win"><b>SETUP ISSUES</b> ${issues.map((i) => `<div title="${esc(i.detail)}">${esc(i.summary)}</div>`).join("")}</div>` : "");
         const se = p.session, headline = se ? `<div class="line"><b>${esc(sessionHeadline(se))}</b>${sessionChip(se.state)}</div>` : "";
         el.querySelector("[data-dialog]").innerHTML = headline + (live.length
           ? (se?.current ? sessionActions(se) : "") + (se?.current ? "" : live.map((r) => `<div class="line">${spr(r, "sm")}<b>${esc(character(r.role).name.toUpperCase())}:</b><span class="ellipsis">${r.error ? esc(r.error) : lastAction(r)}</span></div>`).join("")) + `<span class="more blink">▼</span>`
@@ -606,7 +604,7 @@ function draw() {
   places = assignPlaces(s.projects.map((p) => p.name)); current = s;
   const all = s.projects.flatMap((p) => p.runs), live = all.filter(isLive).length;
   document.getElementById("orb").classList.toggle("live", live > 0);
-  document.getElementById("meta").textContent = `${live ? `${live} of the company on the road` : "the company rests"} · ${s.projects.length} realms · seen ${new Date(s.scannedAt).toLocaleTimeString()}`;
+  document.getElementById("meta").textContent = `${live ? `${live} of the company on the road` : "the company rests"} · ${s.projects.length} realms${s.lessonInbox?.count ? ` · ${s.lessonInbox.count} lesson${s.lessonInbox.count === 1 ? "" : "s"} waiting` : ""} · seen ${new Date(s.scannedAt).toLocaleTimeString()}`;
   const roles = [...new Set(all.map((r) => r.role))];
   document.getElementById("legend").innerHTML = roles.map((r) => `<span>${spr({ role: r, status: "running" })}<b>${esc(character(r).name.toUpperCase())}</b><em>${esc(r)}</em></span>`).join("");
   const app = document.getElementById("app");
