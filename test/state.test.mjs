@@ -238,3 +238,34 @@ test("projects without a live status have no session", async () => {
   assert.equal(await sessionOf("alpha"), null);
   assert.equal(await sessionOf("beta"), null);
 });
+
+test("an Isengard run's log, which has no Agent line, is matched to its record by file name", async () => {
+  const at = new Date(Date.now() - 5 * 60_000);
+  const iso = (ms) => new Date(at.getTime() + ms).toISOString();
+  const rec = { schemaVersion: 2, kind: "run", session: "s9", project: "epsilon", ticket: "feat/09", ticketPath: "p", role: "reviewer", provider: "claude-code", model: "sonnet", startedAt: iso(0), endedAt: iso(60_000), outcome: "no-commits", tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }, branch: "sandcastle/feat/09-x", commits: [] };
+  await mkdir(join(projects, "epsilon", ".isengard"), { recursive: true });
+  await writeFile(join(projects, "epsilon", ".isengard", "runs.jsonl"), JSON.stringify(rec) + "\n");
+  await writeLog("epsilon", "sandcastle-feat-09-x-reviewer-feat-09.log", `\n--- Run started: ${iso(0)} ---\nIteration 1/1\nAgent started\nRead(a.ts)\nRun complete: agent finished after 1 iteration(s).\n`);
+  const p = (await state()).projects.find((x) => x.name === "epsilon");
+  const r = p.runs[0];
+  assert.equal(r.record, true);
+  assert.equal(r.role, "reviewer");
+  assert.equal(r.outcome, "no-commits");
+  assert.equal(r.model, "sonnet");
+  assert.equal(r.tokens.total, 10);
+  assert.equal(r.branch, "sandcastle/feat/09-x");
+});
+
+test("a version 1 record is matched to its log too, with unknown tokens", async () => {
+  const at = new Date(Date.now() - 5 * 60_000);
+  const iso = (ms) => new Date(at.getTime() + ms).toISOString();
+  const rec = { schemaVersion: 1, project: "zeta", ticket: "feat/08", ticketPath: "p", role: "implementer", provider: "claude-code", model: "sonnet", startedAt: iso(0), endedAt: iso(60_000), outcome: "done", tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }, branch: "b", commits: [], pullRequest: null };
+  await mkdir(join(projects, "zeta", ".isengard"), { recursive: true });
+  await writeFile(join(projects, "zeta", ".isengard", "runs.jsonl"), JSON.stringify(rec) + "\n");
+  await writeLog("zeta", "sandcastle-feat-08-x-implementer-feat-08.log", `\n--- Run started: ${iso(0)} ---\nIteration 1/1\nAgent started\nRun complete: agent finished after 1 iteration(s).\n`);
+  const r = (await state()).projects.find((x) => x.name === "zeta").runs[0];
+  assert.equal(r.record, true);
+  assert.equal(r.role, "implementer");
+  assert.equal(r.model, "sonnet");
+  assert.equal(r.tokens.total, null);
+});

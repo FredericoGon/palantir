@@ -152,17 +152,25 @@ function buildTickets(records) {
 // A log's run takes role, outcome and duration from its record, when one was written for that attempt.
 function applyRecord(run, records) {
   const name = (run.agent ?? "").toLowerCase();
+  const file = (run.file ?? "").toLowerCase();
+  // Isengard's runs log no "Agent:" line: their run name is only the end of the log's file name,
+  // which Sandcastle writes as sandcastle-<branch>-<run name>.log.
+  const matches = (r) => { const n = runNameOf(r); return n === name || file === `${n}.log` || file.endsWith(`-${n}.log`); };
   const started = Date.parse(run.startedAt);
-  const rec = records.filter((r) => r.kind === "run" && runNameOf(r) === name && (!Number.isFinite(started) || Date.parse(r.endedAt) >= started))
+  // Version 1 lines have no kind but are run records too; their tokens are unknown (see buildTickets).
+  const isRun = (r) => r.kind === "run" || (r.kind === undefined && typeof r.role === "string");
+  const rec = records.filter((r) => isRun(r) && matches(r) && (!Number.isFinite(started) || Date.parse(r.endedAt) >= started))
     .sort((a, b) => b.endedAt.localeCompare(a.endedAt))[0];
   if (!rec) return;
   run.record = true;
+  run.agent ??= runNameOf(rec);
+  run.branch ??= rec.branch ?? null;
   run.role = rec.role;
   run.outcome = rec.outcome;
   run.status = runOutcomeStatus[rec.outcome] ?? run.status;
   run.durationMs = Date.parse(rec.endedAt) - Date.parse(rec.startedAt);
   run.model = rec.model ?? null;
-  run.tokens = tokenFigures(rec.tokens);
+  run.tokens = tokenFigures(rec.kind === "run" ? rec.tokens : null);
 }
 
 // ---------- Isengard's live status (.isengard/status.json) ----------
