@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node server.mjs",
+    "test": "node --test test/",
     "postinstall": "npm --prefix engine ci && npm --prefix engine run build",
     "isengard": "node engine/dist/cli.js"
   }
