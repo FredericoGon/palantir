@@ -38,7 +38,7 @@ A job description an agent takes on for a run, such as implementer or reviewer: 
 _Avoid_: agent type, character
 
 **Retro**:
-A look back at all of a ticket's runs once its pipeline ends: both what went wrong in the work and how efficiently the agents got there, to find what should change so future runs go better.
+The last step of every run: the role looks back at its own work, both what went wrong and how efficiently it got there, and works out why each failed command failed, to find what should change so future runs go better. Every role does its own retro; there is no separate retro role.
 _Avoid_: postmortem, review (a review checks the code; a retro checks how the work went)
 
 **Lesson**:
@@ -51,10 +51,13 @@ The place on a human's own machine where role lessons wait to be reviewed. Never
 A step a human starts that gathers role lessons from the lesson inbox, rewords them generically and proposes one change to Isengard's role descriptions for the human to approve.
 
 **Project lesson**:
-A lesson that only holds for one project, such as a quirk of its build. It stays with that project.
+A lesson that only holds for one project, such as a quirk of its build. The retro writes it into the project's own guidance on the ticket branch, so it is reviewed in the ticket's pull request.
 
 **Role lesson**:
-A lesson that holds for a role in any project. Isengard reviews it, and it may become a change to that role's description.
+A lesson that holds for a role in any project, including that the role's description should say more about something. It goes to the lesson inbox, and a lesson review may turn it into a change to that role's description.
+
+**Setup issue**:
+Something a retro found that only a human can fix, on their machine or in the project's Isengard setup, such as a missing tool, a credential or sandbox access. It is not a lesson: it waits on the human's own machine until they deal with it, and is never part of a project's repo.
 
 **Run**:
 One execution of one role on one ticket, in its own sandbox.
