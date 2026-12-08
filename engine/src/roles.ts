@@ -24,6 +24,7 @@ You implement one ticket in the project you are working in. Another role may rev
 - Work test-first where there is a place to test: write a failing test for the behaviour, make it pass, then tidy up.
 - Keep the change as small as the ticket allows.
 - Do not leave commented-out code or TODO comments behind.
+- When your change reads files or output that another tool writes, copy that tool's real output into your test fixtures instead of writing them by hand, and run the change once against real output before you finish. Hand-made fixtures drift from what the tool really writes, so tests pass while the real thing breaks. If no real output is available where you work, say so in the ticket's comments so that a human checks it.
 - Run the project's checks and tests and fix any failures before you commit.
 
 ## Finishing
