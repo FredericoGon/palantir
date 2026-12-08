@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
@@ -11,6 +11,7 @@ import { run } from "../src/session.ts";
 
 let dir: string;
 let scratch: string;
+let home: string;
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -155,6 +156,8 @@ const runRecord = (role: string) => records().find((r) => r.kind === "run" && r.
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "isengard-retro-"));
   scratch = mkdtempSync(join(tmpdir(), "isengard-retro-scratch-"));
+  home = mkdtempSync(join(tmpdir(), "isengard-retro-home-"));
+  process.env.ISENGARD_HOME = home;
   git(dir, "init", "-b", "main");
   git(dir, "config", "user.email", "t@example.com");
   git(dir, "config", "user.name", "Test");
@@ -167,6 +170,7 @@ beforeEach(() => {
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
   rmSync(scratch, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
 });
 
 describe("the retro", () => {
@@ -343,5 +347,107 @@ describe("the retro", () => {
     git(dir, "add", "-A");
     git(dir, "commit", "-qm", "config");
     await expect(runWith({})).rejects.toThrow(/"retro" must be a boolean/);
+  });
+});
+
+describe("where findings go", () => {
+  const ROLE_RETRO = {
+    findings: [
+      { kind: "role-lesson", summary: "Read the ticket's blockers first", detail: "Check Blocked by before starting.", command: "cat ticket.md" },
+      { kind: "setup-issue", summary: "No docker in the sandbox", detail: "The sandbox has no docker.", command: "docker ps" },
+      { kind: "project-lesson", summary: "Tests run with vitest", detail: "Use npm test." },
+    ],
+    failedCommands: [],
+  };
+  const empty = retroText({ findings: [], failedCommands: [] });
+  const files = (folder: string) => (existsSync(join(home, folder)) ? readdirSync(join(home, folder)).sort() : []);
+
+  it("writes role lessons and setup issues as one file each under Isengard's home", async () => {
+    await runWith({
+      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(ROLE_RETRO))],
+      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", empty)],
+    });
+    const started: string = runRecord("implementer").startedAt;
+    const date = started.slice(0, 10);
+    expect(files("lessons/inbox")).toEqual([`${date}-implementer-read-the-ticket-s-blockers-first.md`]);
+    expect(files("setup-issues")).toEqual([`${date}-implementer-no-docker-in-the-sandbox.md`]);
+    const lesson = readFileSync(join(home, "lessons/inbox", files("lessons/inbox")[0]), "utf8");
+    expect(lesson).toBe(
+      [
+        "---",
+        "kind: role-lesson",
+        `role: "implementer"`,
+        `project: "${dir.split("/").pop()}"`,
+        `ticket: "${runRecord("implementer").ticket}"`,
+        `session: "${runRecord("implementer").session}"`,
+        `started: "${started}"`,
+        "---",
+        "",
+        "# Read the ticket's blockers first",
+        "",
+        "Check Blocked by before starting.",
+        "",
+        "Command:",
+        "",
+        "```",
+        "cat ticket.md",
+        "```",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("never writes anything from Isengard's home into the project or the branch", async () => {
+    await runWith({
+      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(ROLE_RETRO))],
+      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", empty)],
+    });
+    expect(git(dir, "ls-tree", "-r", "--name-only", BRANCH)).not.toMatch(/lessons|setup-issues/);
+    expect(git(dir, "status", "--porcelain")).not.toMatch(/lessons|setup-issues/);
+  });
+
+  it("keeps a project lesson out of the inbox when the branch stays", async () => {
+    await runWith({
+      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(ROLE_RETRO))],
+      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", empty)],
+    });
+    expect(files("lessons/inbox")).toHaveLength(1);
+  });
+
+  it("sends a project lesson to the inbox, marked project-lesson, when the branch is removed", async () => {
+    await runWith({ implementer: [workStep("s-impl", "true"), retroStep("s-impl-2", retroText(ROLE_RETRO))] });
+    expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+    const inbox = files("lessons/inbox");
+    expect(inbox).toHaveLength(2);
+    const lesson = inbox.map((f) => readFileSync(join(home, "lessons/inbox", f), "utf8")).find((t) => t.includes("kind: project-lesson"));
+    expect(lesson).toContain(`project: "${dir.split("/").pop()}"`);
+    expect(lesson).toContain("# Tests run with vitest");
+  });
+
+  it("does the same for a run that threw", async () => {
+    await runWith({
+      implementer: [{ lines: [init("s-crash")], fail: true }, retroStep("s-crash-2", retroText(ROLE_RETRO))],
+    });
+    expect(files("lessons/inbox")).toHaveLength(2);
+    expect(files("setup-issues")).toHaveLength(1);
+  });
+
+  it("lists the session's setup issues, with their files, in the summary", async () => {
+    const { logs, results } = await runWith({
+      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(ROLE_RETRO))],
+      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", empty)],
+    });
+    const file = join(home, "setup-issues", files("setup-issues")[0]);
+    const summary = logs.find((l) => l.includes("=== Summary"))!;
+    expect(summary).toContain(`Setup issues:\n  No docker in the sandbox: ${file}`);
+    expect(results.setupIssues).toEqual([{ summary: "No docker in the sandbox", file }]);
+  });
+
+  it("says none when the session found no setup issue", async () => {
+    const { logs } = await runWith({
+      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", empty)],
+      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", empty)],
+    });
+    expect(logs.find((l) => l.includes("=== Summary"))).toMatch(/Setup issues:\n  none/);
   });
 });
