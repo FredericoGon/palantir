@@ -43,6 +43,23 @@ before(async () => {
   await writeLog("alpha", "reviewer-feat-01.log", log("reviewer-feat-01", "Run failed: boom\n"));
   await writeLog("alpha", "implementer-feat-02.log", log("implementer-feat-02"), 0);
   await writeLog("alpha", "implementer-feat-03.log", log("implementer-feat-03"), 10 * 60_000);
+  const T = (m) => `2026-02-01T10:${m}:00Z`;
+  const tok = (input, output, cacheRead, cacheWrite) => ({ input, output, cacheRead, cacheWrite });
+  const run2 = (role, ticket, session, start, end, outcome, tokens) => ({ schemaVersion: 2, kind: "run", session, project: "beta", ticket, ticketPath: `.scratch/${ticket.split("/")[0]}/issues/${ticket.split("/")[1]}-x.md`, role, provider: "claude-code", model: "opus", startedAt: T(start), endedAt: T(end), outcome, tokens, branch: "b", commits: [] });
+  const ticket2 = (ticket, session, end, outcome, pullRequest) => ({ schemaVersion: 2, kind: "ticket", session, project: "beta", ticket, ticketPath: "p", branch: "b", endedAt: T(end), outcome, pullRequest });
+  const v1 = { schemaVersion: 1, project: "beta", ticket: "feat/02", ticketPath: "p", role: "implementer", provider: null, model: "opus", startedAt: T("00"), endedAt: T("05"), outcome: "done", tokens: tok(5, 5, 5, 5), branch: "b", commits: [], pullRequest: "https://github.com/o/r/pull/2" };
+  const recs = [
+    v1,
+    run2("implementer", "feat/01", "s1", "10", "20", "committed", tok(10, 20, 30, 40)),
+    run2("reviewer", "feat/01", "s1", "20", "25", "no-commits", tok(1, 2, 3, 4)),
+    ticket2("feat/01", "s1", "25", "failed", null),
+    run2("implementer", "feat/01", "s2", "30", "40", "committed", tok(null, null, null, null)),
+    ticket2("feat/01", "s2", "41", "done", "https://github.com/o/r/pull/1"),
+  ];
+  await mkdir(join(projects, "beta", ".isengard"), { recursive: true });
+  await writeFile(join(projects, "beta", ".isengard", "runs.jsonl"), recs.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  await writeLog("beta", "implementer-feat-01.log", log("implementer-feat-01", "Run failed: log says failed\n").replace("2026-01-01T10:00:00Z", T("29")));
+  await writeLog("beta", "reviewer-feat-01.log", log("reviewer-feat-01").replace("2026-01-01T10:00:00Z", T("20")));
   await mkdir(join(projects, "empty", ".sandcastle", "logs"), { recursive: true });
   await mkdir(join(projects, "no-sandcastle"), { recursive: true });
 
@@ -101,5 +118,50 @@ test("a project's place and role names come from the config", async () => {
 
 test("projects with no Sandcastle logs are left out", async () => {
   const names = (await state()).projects.map((p) => p.name);
-  assert.deepEqual(names, ["alpha"]);
+  assert.deepEqual(names, ["alpha", "beta"]);
+});
+
+const beta = async () => (await state()).projects.find((p) => p.name === "beta");
+const ticketOf = async (id) => (await beta()).tickets.find((t) => t.id === id);
+
+test("tickets carry runs, total tokens, attempts and the pull request", async () => {
+  const t = await ticketOf("feat/01");
+  assert.equal(t.attempts, 2);
+  assert.equal(t.outcome, "done");
+  assert.equal(t.pullRequest, "https://github.com/o/r/pull/1");
+  assert.equal(t.runs.length, 3);
+  assert.deepEqual(t.runs.map((r) => [r.role, r.outcome, r.durationMs]), [["implementer", "committed", 600000], ["reviewer", "no-commits", 300000], ["implementer", "committed", 600000]]);
+  assert.deepEqual(t.tokens, { total: 110, output: 22, input: 11, cacheRead: 33, cacheWrite: 44 });
+  assert.equal(t.runs[0].tokens.total, 100);
+  assert.equal(t.runs[2].tokens.total, null);
+});
+
+test("version 1 records count as attempts with unknown tokens", async () => {
+  const t = await ticketOf("feat/02");
+  assert.equal(t.attempts, 1);
+  assert.equal(t.pullRequest, "https://github.com/o/r/pull/2");
+  assert.equal(t.tokens.total, null);
+  assert.equal(t.runs[0].tokens.total, null);
+  assert.equal(t.runs[0].tokens.output, null);
+});
+
+test("a run with a record and a log takes role, outcome and duration from the record", async () => {
+  const p = await beta();
+  const r = p.runs.find((x) => x.file === "implementer-feat-01.log");
+  assert.equal(r.record, true);
+  assert.equal(r.status, "done");
+  assert.equal(r.outcome, "committed");
+  assert.equal(r.durationMs, 600000);
+  assert.equal(r.tokens.total, null);
+});
+
+test("a log from before a record's run is not taken over by it, and logs without records stay as before", async () => {
+  const p = await beta();
+  const r = p.runs.find((x) => x.file === "reviewer-feat-01.log");
+  assert.equal(r.record, true);
+  assert.equal(r.outcome, "no-commits");
+  const a = run(await state(), "implementer-feat-01.log");
+  assert.equal(a.record, undefined);
+  assert.equal(a.status, "done");
+  assert.deepEqual((await state()).projects.find((x) => x.name === "alpha").tickets, []);
 });

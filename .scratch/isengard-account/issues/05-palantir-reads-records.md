@@ -4,12 +4,12 @@
 
 **Blocked by:** 01, 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `/state` returns tickets with runs, totals, attempts and pull request links from version 2 records
-- [ ] A run with both a record and a log takes its role, outcome and duration from the record
-- [ ] Version 1 records count as attempts, and their tokens are returned as unknown
-- [ ] Projects without records, and runs without one, look exactly as before
-- [ ] Council shows each ticket's runs, total, attempts and a pull request link that opens in a new tab, with no dollar figures
-- [ ] Demo mode shows every case above
-- [ ] Covered by `/state` tests against hand-made records
+- [x] `/state` returns tickets with runs, totals, attempts and pull request links from version 2 records
+- [x] A run with both a record and a log takes its role, outcome and duration from the record
+- [x] Version 1 records count as attempts, and their tokens are returned as unknown
+- [x] Projects without records, and runs without one, look exactly as before
+- [x] Council shows each ticket's runs, total, attempts and a pull request link that opens in a new tab, with no dollar figures
+- [x] Demo mode shows every case above
+- [x] Covered by `/state` tests against hand-made records

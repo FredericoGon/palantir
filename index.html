@@ -74,6 +74,13 @@
   details.older summary { cursor: pointer; font: 9px var(--pixel); margin-top: 6px; }
   .mini { display: flex; gap: 8px; align-items: center; padding: 2px; }
 
+  .tickets { margin-top: 10px; }
+  .tickets > b { font: 9px var(--pixel); }
+  .ticket { border: 2px solid var(--ink); padding: 6px; margin-top: 6px; background: #fff; }
+  .ticket .row { display: flex; gap: 8px; justify-content: space-between; align-items: baseline; flex-wrap: wrap; }
+  .ticket .run { display: flex; gap: 6px; justify-content: space-between; font-size: 12px; }
+  .ticket .run summary { cursor: pointer; }
+
   /* ---------- B: chronicle (24h timeline) ---------- */
   .tl { padding: 14px; }
   .tl-head { display: grid; grid-template-columns: 230px 1fr 300px; gap: 12px; font: 8px var(--pixel); color: var(--muted); padding-bottom: 6px; }
@@ -413,6 +420,18 @@ const lastAction = (run) => {
   if (!a) return esc(run.phase);
   return a.kind === "tool" ? `${esc(a.tool)}: ${esc(a.text)}` : esc(a.text);
 };
+const fmtNum = (n) => (n === null || n === undefined ? "—" : n.toLocaleString());
+const fmtTokens = (t) => (!t || t.total === null ? "—" : `${fmtNum(t.total)} tokens (${fmtNum(t.output)} out)`);
+const fmtDur = (ms) => (ms === null || ms === undefined ? "—" : ms < 60e3 ? `${Math.round(ms / 1e3)}s` : `${Math.round(ms / 60e3)}m`);
+const runWord = (o) => (o === "no-commits" ? "no changes" : o);
+const safeUrl = (u) => (/^https:\/\//.test(u ?? "") ? u : null);
+const ticketsHtml = (p) => !p.tickets?.length ? "" : `<div class="tickets"><b>TICKETS</b>${p.tickets.map((t) => {
+  const pr = safeUrl(t.pullRequest);
+  return `<div class="ticket"><div class="row"><b>${esc(t.id)}</b><span class="muted">${t.outcome ? esc(t.outcome) : "in progress"} · ${t.attempts} attempt${t.attempts === 1 ? "" : "s"}</span></div>
+    <div class="row"><span>${esc(fmtTokens(t.tokens))}</span>${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">pull request</a>` : `<span class="muted">no pull request</span>`}</div>
+    ${t.runs.map((r) => `<details class="run"><summary>${esc(r.role)} · ${esc(r.model ?? "?")} · ${esc(runWord(r.outcome))} · ${fmtDur(r.durationMs)} · ${esc(fmtTokens(r.tokens))}</summary>
+      <div class="muted">input ${fmtNum(r.tokens.input)} · output ${fmtNum(r.tokens.output)} · cache read ${fmtNum(r.tokens.cacheRead)} · cache write ${fmtNum(r.tokens.cacheWrite)}</div></details>`).join("")}</div>`;
+}).join("")}</div>`;
 const isLive = (r) => r.status === "running";
 const banner = (place, project, extra = "") =>
   `<div class="banner" style="background-image:url(${bannerURL(place.id)})"><div class="label"><span class="place">${esc(place.name.toUpperCase())}</span>${esc(project)}</div>${extra}</div>`;
@@ -434,7 +453,7 @@ const VARIANTS = {
         ${live.map(card).join("") || `<div>${esc(places[p.name].quiet)}</div>`}
         ${rest.length ? `<details class="older"${live.length ? "" : " open"}><summary>${rest.length} TALES TOLD</summary>
           ${rest.map((r) => `<div class="mini">${spr(r, "sm")}<span class="ellipsis" style="flex:1">${esc(character(r.role).name)} <span class="muted">${esc(shortBranch(r.branch))}</span></span>${chip(r.status)}<span class="muted">${ago(r.updatedAt)}</span></div>`).join("")}
-        </details>` : ""}</section>`; }).join("")}</div>` },
+        </details>` : ""}${ticketsHtml(p)}</section>`; }).join("")}</div>` },
 
   B: { name: "Chronicle (24h)", render: (s) => {
       const now = Date.now(), from = now - 24 * 3600e3;
@@ -481,6 +500,19 @@ const DEMO_LINES = [
 const t0 = Date.now();
 // One fake project per place, pinned to it, so every map can be checked.
 const DEMO_ROLES = ["planner", "worker", "reviewer", "tester", "merger", "fixer", "agent", "scout"];
+function demoTickets(feat) {
+  const tk = (i, o, c, w) => ({ input: i, output: o, cacheRead: c, cacheWrite: w, total: i === null ? null : i + o + c + w });
+  const run = (role, outcome, durationMs, tokens) => ({ role, model: "opus", outcome, durationMs, tokens, schemaVersion: tokens.total === null ? 1 : 2 });
+  const sum = { ...tk(1200, 5400, 80000, 9000) };
+  return [
+    { id: `${feat}/01`, outcome: "done", attempts: 1, pullRequest: "https://github.com/example/demo/pull/1", tokens: sum,
+      runs: [run("implementer", "committed", 540e3, tk(900, 4000, 60000, 7000)), run("reviewer", "no-commits", 180e3, tk(300, 1400, 20000, 2000))] },
+    { id: `${feat}/02`, outcome: "done", attempts: 3, pullRequest: "https://github.com/example/demo/pull/2", tokens: tk(2500, 9000, 150000, 16000),
+      runs: [run("implementer", "failed", 120e3, tk(500, 1000, 9000, 1000)), run("implementer", "committed", 600e3, tk(2000, 8000, 141000, 15000)), run("reviewer", "no-commits", 90e3, tk(null, null, null, null))] },
+    { id: `${feat}/03`, outcome: "failed", attempts: 1, pullRequest: null, tokens: { input: null, output: null, cacheRead: null, cacheWrite: null, total: null },
+      runs: [run("implementer", "committed", 300e3, tk(null, null, null, null))] },
+  ];
+}
 function demoProjects() {
   const tk = Math.floor((Date.now() - t0) / 1500);
   const mk = (agent, branch, startMinAgo, k, status = "running") => {
@@ -499,7 +531,7 @@ function demoProjects() {
     runs.push(i % 2
       ? { ...mk(`fixer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 300, i, "failed"), updatedAt: old, error: "Agent invocation failed: exited with code 1" }
       : { ...mk("agent", `sandcastle/${feat}/00-setup`, 400, i, "done"), updatedAt: old });
-    return { name: `demo-${id} (fake)`, demoPlace: id, worktrees: ["a", "b"], runs };
+    return { name: `demo-${id} (fake)`, demoPlace: id, worktrees: ["a", "b"], runs, tickets: demoTickets(feat) };
   });
 }
 
