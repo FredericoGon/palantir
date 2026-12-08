@@ -4,7 +4,7 @@
 
 **Blocked by:** 01, 02
 
-**Status:** done
+**Status:** ready-for-human
 
 **Fixtures:** copied from a real 0.3.0-engine run into `test/fixtures/retros/` by a human before this ticket runs. Use them; don't hand-make records or inbox files.
 

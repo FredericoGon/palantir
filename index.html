@@ -448,7 +448,7 @@ const ticketsHtml = (p) => !p.tickets?.length ? "" : `<div class="tickets"><b>TI
   return `<div class="ticket"><div class="row"><b>${esc(t.id)}</b><span class="muted">${t.outcome ? esc(t.outcome) : "in progress"} · ${t.attempts} attempt${t.attempts === 1 ? "" : "s"}</span></div>
     <div class="row"><span>${esc(fmtTokens(t.tokens))}${t.retroTokens?.total != null ? ` <span class="muted">+ ${esc(fmtTokens(t.retroTokens))} in retros</span>` : ""}</span>${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">pull request</a>` : `<span class="muted">no pull request</span>`}</div>
     ${t.runs.map((r) => `<details class="run"><summary>${esc(r.role)} · ${esc(r.model ?? "?")} · ${esc(runWord(r.outcome))} · ${fmtDur(r.durationMs)} · ${esc(fmtTokens(r.tokens))}</summary>
-      <div class="muted">input ${fmtNum(r.tokens.input)} · output ${fmtNum(r.tokens.output)} · cache read ${fmtNum(r.tokens.cacheRead)} · cache write ${fmtNum(r.tokens.cacheWrite)}</div>${retroHtml(r.retro)}</details>`).join("")}</div>`;
+      <div class="muted">input ${fmtNum(r.tokens.input)} · output ${fmtNum(r.tokens.output)} · cache read ${fmtNum(r.tokens.cacheRead)} · cache write ${fmtNum(r.tokens.cacheWrite)}</div></details>${retroHtml(r.retro)}`).join("")}</div>`;
 }).join("")}</div>`;
 const isLive = (r) => r.status === "running";
 const SESSION_WORDS = { running: "running", ended: "ended", lost: "lost" };
