@@ -4,9 +4,9 @@
 
 **Blocked by:** 05, 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Bars are coloured by the run's outcome: committed, no commits, failed, or still running. A reviewer's `no-commits` reads as "no changes", not as a problem
-- [ ] Hovering a bar shows the run's figures, with "—" for unknown tokens
-- [ ] A lost session's run shows as a broken bar
-- [ ] Demo mode shows each outcome and a lost session
+- [x] Bars are coloured by the run's outcome: committed, no commits, failed, or still running. A reviewer's `no-commits` reads as "no changes", not as a problem
+- [x] Hovering a bar shows the run's figures, with "—" for unknown tokens
+- [x] A lost session's run shows as a broken bar
+- [x] Demo mode shows each outcome and a lost session

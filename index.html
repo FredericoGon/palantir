@@ -94,7 +94,10 @@
   .lane .who b { font: 9px var(--pixel); }
   .track { position: relative; height: 16px; border: 2px solid var(--ink); background: repeating-linear-gradient(90deg, #fff 0 calc(100%/12 - 2px), #d8d8e0 calc(100%/12 - 2px) calc(100%/12)); }
   .seg { position: absolute; top: 2px; bottom: 2px; min-width: 6px; background: var(--c); }
-  .seg.running { animation: blink .8s steps(1) infinite; } .seg.failed { background: var(--fail); } .seg.done, .seg.stalled { opacity: .45; }
+  .seg.running { animation: blink .8s steps(1) infinite; }
+  .seg.o-committed { background: var(--run); } .seg.o-no-commits { background: var(--done); } .seg.o-failed { background: var(--fail); } .seg.o-running { background: var(--c); }
+  .seg.o-done { opacity: .45; background: var(--c); }
+  .seg.lost { background: repeating-linear-gradient(90deg, var(--stall) 0 5px, transparent 5px 8px); border-right: 3px dashed var(--stall); animation: none; }
   @media (max-width: 860px) { .tl-head { display: none; } .lane { grid-template-columns: 1fr; } }
 
   /* ---------- C: realms (maps) ---------- */
@@ -479,8 +482,12 @@ const VARIANTS = {
         s.projects.map((p) => `<div class="tl-proj">${banner(places[p.name], p.name)}</div>` + p.runs.map((r) => {
           const C = character(r.role), a = x(new Date(r.startedAt ?? r.updatedAt).getTime()), b = isLive(r) ? 100 : x(new Date(r.updatedAt).getTime());
           const color = { ...SPR_DEFAULT, ...C.pal }.t;
+          const lost = r.status === "stalled" || (p.session?.state === "lost" && r.status === "running");
+          const kind = lost ? "lost" : isLive(r) ? "running o-running" : `o-${r.outcome ?? "done"}`;
+          const word = lost ? "lost session" : isLive(r) ? "still running" : runWord(r.outcome ?? r.status);
+          const tip = `${r.role} · ${r.model ?? "—"} · ${word} · ${fmtDur(r.durationMs)} · ${fmtTokens(r.tokens)}`;
           return `<div class="lane"><div class="who">${spr(r, "sm")}<div style="min-width:0"><b>${esc(C.name.toUpperCase())}</b><div class="muted ellipsis">${esc(shortBranch(r.branch))}</div></div></div>
-            <div class="track">${b === 0 ? `<span class="muted" style="margin-left:6px;line-height:12px;background:#fff;padding:0 4px">elder days · ${ago(r.updatedAt)}</span>` : `<div class="seg ${r.status}" style="--c:${color};left:${a}%;width:${Math.max(0.6, b - a)}%" title="${esc(r.phase)}"></div>`}</div>
+            <div class="track">${b === 0 ? `<span class="muted" style="margin-left:6px;line-height:12px;background:#fff;padding:0 4px">elder days · ${ago(r.updatedAt)}</span>` : `<div class="seg ${kind}" style="--c:${color};left:${a}%;width:${Math.max(0.6, b - a)}%" title="${esc(tip)}"></div>`}</div>
             <div class="ellipsis">${chip(r.status)} ${r.error ? `<span class="t-failed">${esc(r.error)}</span>` : lastAction(r)}</div></div>`;
         }).join("")).join("") + `</div>`;
     } },
@@ -558,9 +565,11 @@ function demoProjects() {
       return mk(role === "agent" || role === "planner" ? role : `${role}:${ticket}`, `sandcastle/${feat}/${ticket}`, 5 + j * 12 + i, i + j * 2);
     });
     const old = new Date(Date.now() - (3 + i % 4) * 3600e3).toISOString();
+    const figures = (outcome, min) => ({ outcome, model: "opus", durationMs: min * 60e3, tokens: { input: 900, output: 4000, cacheRead: 60000, cacheWrite: 7000, total: 71900 } });
     runs.push(i % 2
-      ? { ...mk(`fixer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 300, i, "failed"), updatedAt: old, error: "Agent invocation failed: exited with code 1" }
-      : { ...mk("agent", `sandcastle/${feat}/00-setup`, 400, i, "done"), updatedAt: old });
+      ? { ...mk(`fixer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 300, i, "failed"), ...figures("failed", 4), updatedAt: old, error: "Agent invocation failed: exited with code 1" }
+      : { ...mk("agent", `sandcastle/${feat}/00-setup`, 400, i, "done"), ...figures("committed", 9), updatedAt: old });
+    runs.push({ ...mk(`reviewer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 200, i, "done"), ...figures("no-commits", 3), updatedAt: old });
     return { name: `demo-${id} (fake)`, demoPlace: id, worktrees: ["a", "b"], runs, tickets: demoTickets(feat), session: demoSession(i, feat, runs[0]) };
   });
 }
