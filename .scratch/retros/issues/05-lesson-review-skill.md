@@ -4,7 +4,7 @@
 
 **Blocked by:** 02
 
-**Status:** done
+**Status:** ready-for-human
 
 - [x] The skill exists, follows the repo's skill conventions, and uses the glossary's terms
 - [x] It proposes one change at a time and changes nothing without the developer's approval
@@ -15,4 +15,4 @@
 
 ## Comments
 
-The last criterion (a human running the skill once on a real inbox) is left unticked: it needs the developer to run it.
+The last criterion (a human running the skill once on a real inbox) is left unticked: it needs the developer to run it, so the ticket waits for a human.
