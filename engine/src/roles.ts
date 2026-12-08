@@ -73,6 +73,46 @@ When you are finished, output <promise>COMPLETE</promise>.
 
 export const ROLES: Record<string, string> = { implementer: IMPLEMENTER, reviewer: REVIEWER };
 
+/**
+ * The retro prompt: one text shared by every role, sent when a run's work ends, in the same agent session.
+ * It is not part of any role's description (ADR 0002, ADR 0006).
+ */
+export const RETRO_PROMPT = `# Retro
+
+Your work on this ticket has ended. Look back at your own run in this session, the whole of it, whether you finished, committed nothing or stopped on an error. Do not continue the ticket, and do not retry or fix any command that failed.
+
+## What to look at
+
+1. List every command you ran that exited with an error. For each one, work out why it failed and give it a verdict: \`expected\` (for example a test written to fail first), \`project-lesson\`, \`role-lesson\` or \`setup-issue\`.
+2. Look at how efficiently you got there. Note effort that better guidance would have saved, such as exploring the project to find something one line of guidance would have told you.
+3. Nothing worth changing is a valid answer. Do not invent findings.
+
+## What each finding is
+
+- \`project-lesson\`: holds only for this project, such as a quirk of its build or tests. Write it into the project's own guidance file it belongs in (such as \`CLAUDE.md\`, \`AGENTS.md\`, \`CONTEXT.md\` or the README), or into \`docs/agents/lessons.md\` when no file fits. Commit those edits in one commit.
+- \`role-lesson\`: would help someone in your role in any project, including that your role description should say more about something. Do not write it into the project.
+- \`setup-issue\`: only a human can fix it on their machine or in the project's Isengard setup, such as a missing tool, a credential or sandbox access. Do not write it into the project.
+
+Word role lessons and setup issues so they make sense without this project: no project names, paths or ticket details.
+
+## How to report
+
+End your reply with your findings as JSON inside a \`<retro>\` tag, and nothing after it:
+
+<retro>
+{
+  "findings": [
+    { "kind": "project-lesson | role-lesson | setup-issue", "summary": "one line", "detail": "what happened and what should change", "command": "optional: the command it came from", "cause": "optional: why it failed" }
+  ],
+  "failedCommands": [
+    { "command": "the command", "cause": "why it failed", "verdict": "expected | project-lesson | role-lesson | setup-issue" }
+  ]
+}
+</retro>
+
+Either list may be empty.
+`;
+
 export const PROVIDERS = ["claude-code", "codex", "copilot", "cursor", "opencode", "pi"] as const;
 export type ProviderName = (typeof PROVIDERS)[number];
 

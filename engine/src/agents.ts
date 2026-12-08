@@ -102,3 +102,17 @@ function parseResultLine(line: string): Tokens | undefined {
     return undefined;
   }
 }
+
+/** Remembers the last session id the agent's stream reported, so a run that threw can still be resumed. */
+export function withSessionId(agent: AgentProvider): { agent: AgentProvider; sessionId: () => string | undefined } {
+  let id: string | undefined;
+  const wrapped: AgentProvider = {
+    ...agent,
+    parseStreamLine: (line) => {
+      const events = agent.parseStreamLine(line);
+      for (const event of events) if (event.type === "session_id" && event.sessionId) id = event.sessionId;
+      return events;
+    },
+  };
+  return { agent: wrapped, sessionId: () => id };
+}

@@ -1,11 +1,12 @@
 import { createSandbox, type AgentProvider, type SandboxProvider } from "@ai-hero/sandcastle";
-import { buildAgent, buildSandbox, withRunTotals } from "./agents.ts";
+import { buildAgent, buildSandbox, withRunTotals, withSessionId } from "./agents.ts";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
 import { ghPublisher, type Publisher } from "./publisher.ts";
 import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type Tokens, type RunRecord, type RunOutcome } from "./records.ts";
+import { runRetro } from "./retro.ts";
 import { buildPrompt, type AgentSettings } from "./roles.ts";
 import { StatusWriter } from "./status.ts";
 import { findReadyTickets, statusOnBranch, type Ticket } from "./tickets.ts";
@@ -171,22 +172,33 @@ async function runTicket(
       for (const role of pipeline) {
         if (runCount > 0 && lastCommits === 0) break;
         runCount++;
-        const { agent, tokens } = withRunTotals(agentFor(role));
+        const baseAgent = agentFor(role);
+        const stream = withSessionId(baseAgent);
+        const { agent, tokens } = withRunTotals(stream.agent);
         const startedAt = new Date().toISOString();
         live.setRole(role, "working");
         let commits: string[] = [];
         let runTokens: Tokens = { ...UNKNOWN_TOKENS };
         let runOutcome: RunOutcome = "failed";
+        let sessionId: string | undefined;
         try {
           const result = await sandbox.run({
             agent,
             prompt: buildPrompt(role, { projectDir: cwd, ticket, baseBranch }),
             name: `${role}-${ticket.feature}-${ticket.number}`,
           });
+          sessionId = result.iterations.at(-1)?.sessionId;
           commits = result.commits.map((c) => c.sha);
           runTokens = tokens() ?? sumUsage(result.iterations);
           runOutcome = commits.length > 0 ? "committed" : "no-commits";
         } finally {
+          const { record: retro } = await runRetro({
+            enabled: config.retro,
+            sandbox,
+            agent: baseAgent,
+            sessionId: sessionId || stream.sessionId(),
+            name: `${role}-${ticket.feature}-${ticket.number}`,
+          });
           live.setRole(role, runOutcome === "failed" ? "failed" : "done");
           record({
             role,
@@ -197,6 +209,7 @@ async function runTicket(
             outcome: runOutcome,
             tokens: runTokens,
             commits,
+            retro,
           });
         }
         lastCommits = commits.length;
@@ -233,6 +246,7 @@ async function runTicket(
     outcome = done ? "done" : "blocked";
     return { outcome, pullRequest };
   } finally {
+    if (outcome === "failed" && !anyCommits) gitOk(cwd, "branch", "-D", ticket.branch);
     if (runCount === 0) {
       const now = new Date().toISOString();
       record({
@@ -244,6 +258,13 @@ async function runTicket(
         outcome: "failed",
         tokens: { ...UNKNOWN_TOKENS },
         commits: [],
+        retro: {
+          outcome: "skipped",
+          reason: "the run did not start",
+          tokens: { ...UNKNOWN_TOKENS },
+          commits: [],
+          findings: [],
+        },
       });
     }
     appendRecord(cwd, {

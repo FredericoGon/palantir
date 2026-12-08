@@ -22,10 +22,11 @@ The project's settings live in the committed file `.isengard/config.json`. Every
       "sandbox": "bwrap",
       "setup": ["npm install"],
       "copyToWorktree": ["node_modules"],
-      "maxTickets": 3
+      "maxTickets": 3,
+      "retro": true
     }
 
-`agents` changes a role's agent settings (`provider`, `model`, `effort`, `tools`, `mcpServers`), never its instructions. `sandbox` is one of `bwrap`, `docker`, `podman`, `seatbelt`, `no-sandbox`. Put no secrets in the file. Run records and the live status go to `.isengard/`, which ignores its own contents (see below).
+`agents` changes a role's agent settings (`provider`, `model`, `effort`, `tools`, `mcpServers`), never its instructions. `sandbox` is one of `bwrap`, `docker`, `podman`, `seatbelt`, `no-sandbox`. `retro` (a boolean, default `true`) turns the retro on or off (see below). Put no secrets in the file. Run records and the live status go to `.isengard/`, which ignores its own contents (see below).
 
 ## Credentials
 
@@ -35,14 +36,22 @@ The agent's credentials stay out of the config. Sandcastle only passes into the 
 
 Fill in the value (generate one with `claude setup-token`), or leave it empty to take it from the same variable in your environment. Gitignore `.sandcastle/.env` and commit a `.sandcastle/.env.example` without the value.
 
+## Retro
+
+When a run's work ends, before the next role starts or the sandbox closes, Isengard resumes that run's agent session with one shared retro prompt. The role looks back at its own run: every command that failed and why, and where it wasted effort. It reports `findings` (each a `project-lesson`, `role-lesson` or `setup-issue`, with a summary and detail) and `failedCommands` inside a `<retro>` tag. Isengard checks the JSON against a schema and asks once more if it is invalid. The retro happens whether the run committed, committed nothing or threw. A project lesson is written to the project's guidance on the ticket branch, in a commit of its own.
+
+A retro never changes the outcome of its run or its ticket: a retro that fails is recorded as `failed` and nothing else changes, and its commits alone never make the next role run, keep a branch or open a pull request. The retro needs an agent provider that can resume a session; with any other provider, or with `"retro": false` in `.isengard/config.json`, it is recorded as `skipped` with its reason. This version only records the findings in the run record.
+
 ## Records and live status
 
 Isengard writes two files to `.isengard/`, for you and for tools such as Palantír. Both carry a `schemaVersion`.
 
-`runs.jsonl` is append-only, one JSON object per line (schema version 2):
+`runs.jsonl` is append-only, one JSON object per line (schema version 3):
 
-- A `"kind": "run"` line is written as soon as each run ends. It holds the session id, ticket, role, provider, model, start and end time, outcome (`committed`, `no-commits` or `failed`), tokens (`input`, `output`, `cacheRead`, `cacheWrite`), branch and commits. Tokens are the whole run's totals, and `null` when the provider reports none.
+- A `"kind": "run"` line is written as soon as each run ends. It holds the session id, ticket, role, provider, model, start and end time, outcome (`committed`, `no-commits` or `failed`), tokens (`input`, `output`, `cacheRead`, `cacheWrite`), branch and commits. Tokens are the whole run's totals, and `null` when the provider reports none. A `retro` object holds the retro's `outcome` (`done`, `skipped` or `failed`), a `reason` when it was skipped or failed, its own `tokens` (counted the same way), its `commits` (apart from the run's) and its `findings`, each with a `kind` and a `summary`.
 - A `"kind": "ticket"` line is written once a ticket's pipeline ends, with the session id, ticket, outcome (`done`, `blocked`, `no-commits` or `failed`) and pull request link (`null` when none was opened).
+
+Ticket lines are the same in version 3 apart from the version. Lines of version 1 and 2 have no `retro`, and stay valid to read.
 
 Lines written by 0.1.0 have no `kind`. Each one describes a run and carries its ticket's outcome. Their token counts are too low, so treat them as unknown.
 

@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const RECORD_SCHEMA_VERSION = 2;
+export const RECORD_SCHEMA_VERSION = 3;
 export const RECORDS_DIR = ".isengard";
 export const RECORDS_FILE = "runs.jsonl";
 
@@ -20,6 +20,19 @@ export type TicketOutcome = "done" | "blocked" | "no-commits" | "failed";
 /** How one run ended: it committed, it ended without committing, or it failed. Never a ticket outcome. */
 export type RunOutcome = "committed" | "no-commits" | "failed";
 
+export type RetroOutcome = "done" | "skipped" | "failed";
+export type FindingKind = "project-lesson" | "role-lesson" | "setup-issue";
+
+/** What a run's retro did. Its commits and tokens are kept apart from the run's. */
+export interface RetroRecord {
+  outcome: RetroOutcome;
+  /** Why the retro was skipped or failed. */
+  reason?: string;
+  tokens: Tokens;
+  commits: string[];
+  findings: { kind: FindingKind; summary: string }[];
+}
+
 /** One per run, appended as soon as the run ends. `outcome` is how the run itself ended, not the ticket. */
 export interface RunRecord {
   schemaVersion: typeof RECORD_SCHEMA_VERSION;
@@ -37,6 +50,7 @@ export interface RunRecord {
   tokens: Tokens;
   branch: string;
   commits: string[];
+  retro: RetroRecord;
 }
 
 /** One per ticket per session, appended once the ticket's pipeline ends, after its run records. */
