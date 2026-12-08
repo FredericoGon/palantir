@@ -4,8 +4,12 @@
 
 **Blocked by:** 08
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] Project A pins 0.2.0 exactly
-- [ ] A real run shows in Palantír as a live session while it works, then as ended
-- [ ] Its records are version 2, with token totals for the whole run
+- [x] Project A pins 0.2.0 exactly
+- [x] A real run shows in Palantír as a live session while it works, then as ended
+- [x] Its records are version 2, with token totals for the whole run
+
+## Comments
+
+**Done on 2026-12-08.** Project A pins 0.2.0. A small real ticket (sorting a list screen by recency or rating) went through Isengard to a pull request, with tests passing. Palantír showed the session live while it ran: the ticket, the implementer working with the reviewer waiting, and the agent's latest actions. It then showed the session as ended. The run records are version 2. The implementer's tokens are whole-run totals (2,744 output, 116k cache reads), and the reviewer, which changed nothing, is recorded `no-commits`.
