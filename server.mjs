@@ -83,6 +83,88 @@ function parseRun(text) {
   return run;
 }
 
+// ---------- Isengard's records (.isengard/runs.jsonl), re-read only when the file changes ----------
+const recordCache = new Map(); // path -> { mtimeMs, size, records }
+const tokenFigures = (t) => {
+  const { input = null, output = null, cacheRead = null, cacheWrite = null } = t ?? {};
+  const parts = [input, output, cacheRead, cacheWrite];
+  return { input, output, cacheRead, cacheWrite, total: parts.every((n) => typeof n === "number") ? parts.reduce((a, b) => a + b, 0) : null };
+};
+
+async function readRecords(path) {
+  let st;
+  try { st = await stat(path); } catch { return []; }
+  const hit = recordCache.get(path);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.records;
+  const records = [];
+  for (const line of (await readFile(path, "utf8")).split("\n")) {
+    try { const r = JSON.parse(line); if (r && typeof r === "object") records.push(r); } catch {}
+  }
+  recordCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, records });
+  return records;
+}
+
+const runNameOf = (r) => `${r.role}-${String(r.ticket).replace("/", "-")}`.toLowerCase();
+const runOutcomeStatus = { committed: "done", "no-commits": "done", failed: "failed" };
+
+function buildTickets(records) {
+  const byTicket = new Map();
+  const entry = (r) => {
+    if (!byTicket.has(r.ticket)) byTicket.set(r.ticket, { id: r.ticket, ticketPath: r.ticketPath ?? null, outcome: null, pullRequest: null, attempts: 0, runs: [], lastEnd: "" });
+    return byTicket.get(r.ticket);
+  };
+  for (const r of records) {
+    if (typeof r.ticket !== "string") continue;
+    const t = entry(r);
+    if ((r.endedAt ?? "") > t.lastEnd) t.lastEnd = r.endedAt;
+    if (r.kind === "ticket") {
+      t.attempts++;
+      if (!t.outcomeAt || (r.endedAt ?? "") >= t.outcomeAt) { t.outcome = r.outcome ?? null; t.pullRequest = r.pullRequest ?? t.pullRequest; t.outcomeAt = r.endedAt ?? ""; }
+      continue;
+    }
+    const v1 = r.kind !== "run";
+    if (v1) {
+      // Version 1 wrote one line per role, all at once when the attempt ended. A role that starts
+      // exactly when the previous one ended belongs to the same attempt.
+      if (r.startedAt !== t.lastV1End) t.attempts++;
+      t.lastV1End = r.endedAt;
+      // A version 1 line's outcome is its ticket's, so it stands in until a ticket record says otherwise.
+      if (!t.outcomeAt) t.outcome = r.outcome ?? t.outcome;
+      if (r.pullRequest && !t.outcomeAt) t.pullRequest = r.pullRequest;
+    }
+    const started = Date.parse(r.startedAt), ended = Date.parse(r.endedAt);
+    t.runs.push({
+      role: r.role ?? "agent", model: r.model ?? null, outcome: r.outcome ?? null, session: r.session ?? null,
+      schemaVersion: r.schemaVersion ?? 1, startedAt: r.startedAt ?? null, endedAt: r.endedAt ?? null,
+      durationMs: Number.isFinite(started) && Number.isFinite(ended) ? ended - started : null,
+      tokens: tokenFigures(v1 ? null : r.tokens),
+    });
+  }
+  return [...byTicket.values()].sort((a, b) => b.lastEnd.localeCompare(a.lastEnd)).map(({ lastEnd, outcomeAt, lastV1End, ...t }) => {
+    t.runs.sort((a, b) => (a.startedAt ?? "").localeCompare(b.startedAt ?? ""));
+    const known = t.runs.filter((r) => r.tokens.total !== null);
+    const sum = (k) => (known.length ? known.reduce((n, r) => n + (r.tokens[k] ?? 0), 0) : null);
+    t.tokens = { total: sum("total"), output: sum("output"), input: sum("input"), cacheRead: sum("cacheRead"), cacheWrite: sum("cacheWrite") };
+    return t;
+  });
+}
+
+// A log's run takes role, outcome and duration from its record, when one was written for that attempt.
+function applyRecord(run, records) {
+  const name = (run.agent ?? "").toLowerCase();
+  const started = Date.parse(run.startedAt);
+  const rec = records.filter((r) => r.kind === "run" && runNameOf(r) === name && (!Number.isFinite(started) || Date.parse(r.endedAt) >= started))
+    .sort((a, b) => b.endedAt.localeCompare(a.endedAt))[0];
+  if (!rec) return;
+  run.record = true;
+  run.role = rec.role;
+  run.outcome = rec.outcome;
+  run.status = runOutcomeStatus[rec.outcome] ?? run.status;
+  run.durationMs = Date.parse(rec.endedAt) - Date.parse(rec.startedAt);
+  run.model = rec.model ?? null;
+  run.tokens = tokenFigures(rec.tokens);
+}
+
 async function safeReaddir(p) { try { return await readdir(p); } catch { return []; } }
 
 async function scan() {
@@ -91,7 +173,8 @@ async function scan() {
     const sc = join(ROOT, name, ".sandcastle");
     const logDir = join(sc, "logs");
     const logs = (await safeReaddir(logDir)).filter((f) => f.endsWith(".log"));
-    if (!logs.length) continue;
+    const records = await readRecords(join(ROOT, name, ".isengard", "runs.jsonl"));
+    if (!logs.length && !records.length) continue;
     const worktrees = await safeReaddir(join(sc, "worktrees"));
     const runs = [];
     for (const file of logs) {
@@ -103,11 +186,12 @@ async function scan() {
       run.role = roleOf(run.agent);
       run.file = file;
       run.updatedAt = st.mtime.toISOString();
+      applyRecord(run, records);
       run.worktreePresent = worktrees.some((w) => run.branch?.replaceAll("/", "-").endsWith(w) || run.branch?.endsWith(w));
       runs.push(run);
     }
     runs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    projects.push({ name, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT) });
+    projects.push({ name, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets: buildTickets(records) });
   }
   const { places = {}, roles = {} } = await loadConfig();
   return { root: ROOT, scannedAt: new Date().toISOString(), config: { places, roles }, projects };
