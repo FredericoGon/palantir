@@ -9,6 +9,7 @@ import {
   type SandboxProvider,
 } from "@ai-hero/sandcastle";
 import type { SandboxName } from "./config.ts";
+import { UNKNOWN_TOKENS, type Tokens } from "./records.ts";
 import type { AgentSettings } from "./roles.ts";
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -59,5 +60,45 @@ export async function buildSandbox(name: SandboxName): Promise<SandboxProvider> 
       return (await import("@ai-hero/sandcastle/sandboxes/seatbelt")).seatbelt();
     case "no-sandbox":
       return (await import("@ai-hero/sandcastle/sandboxes/no-sandbox")).noSandbox() as unknown as SandboxProvider;
+  }
+}
+
+const CLAUDE_CODE = "claude-code";
+
+/**
+ * Sandcastle reports only the last assistant message's usage for Claude Code. This wraps that provider
+ * to remember the final result line of its stream, which carries the whole run's totals. Other providers
+ * are returned untouched, and `tokens()` then returns `undefined` so the caller keeps Sandcastle's figures.
+ */
+export function withRunTotals(agent: AgentProvider): { agent: AgentProvider; tokens: () => Tokens | undefined } {
+  if (agent.name !== CLAUDE_CODE) return { agent, tokens: () => undefined };
+  let totals: Tokens = { ...UNKNOWN_TOKENS };
+  const wrapped: AgentProvider = {
+    ...agent,
+    parseStreamLine: (line) => {
+      const parsed = parseResultLine(line);
+      if (parsed) totals = parsed;
+      return agent.parseStreamLine(line);
+    },
+  };
+  return { agent: wrapped, tokens: () => totals };
+}
+
+function parseResultLine(line: string): Tokens | undefined {
+  if (!line.startsWith("{")) return undefined;
+  try {
+    const obj = JSON.parse(line);
+    if (obj?.type !== "result") return undefined;
+    const u = obj.usage;
+    if (!u) return { ...UNKNOWN_TOKENS };
+    const num = (v: unknown) => (typeof v === "number" ? v : null);
+    return {
+      input: num(u.input_tokens),
+      output: num(u.output_tokens),
+      cacheRead: num(u.cache_read_input_tokens),
+      cacheWrite: num(u.cache_creation_input_tokens),
+    };
+  } catch {
+    return undefined;
   }
 }

@@ -20,9 +20,9 @@ const TICKET = ".scratch/f/issues/01-a.md";
 const BRANCH = "sandcastle/f/01-a";
 
 /** A fake agent: runs a shell script in the sandbox's worktree instead of calling a model. */
-function fakeAgent(script: string, seen?: { prompts: string[] }): AgentProvider {
+function fakeAgent(script: string, seen?: { prompts: string[] }, name = "fake"): AgentProvider {
   return {
-    name: "fake",
+    name,
     env: {},
     captureSessions: false,
     buildPrintCommand: ({ prompt }) => {
@@ -54,6 +54,7 @@ async function runWith(
   maxTickets?: number,
   reviewerScript = "true",
   roleLog?: string[],
+  providerName = "fake",
 ) {
   const { requests, publisher } = fakePublisher();
   const logs: string[] = [];
@@ -65,7 +66,7 @@ async function runWith(
     warn: (l) => logs.push(l),
     agent: (role) => {
       roleLog?.push(role);
-      return fakeAgent(role === "reviewer" ? reviewerScript : script, role === "reviewer" ? undefined : seen);
+      return fakeAgent(role === "reviewer" ? reviewerScript : script, role === "reviewer" ? undefined : seen, providerName);
     },
     sandbox: noSandbox(),
     publisher,
@@ -245,6 +246,30 @@ describe("run records", () => {
     });
     expect(r.commits).toEqual([git(dir, "rev-parse", BRANCH)]);
     expect(new Date(r.startedAt).getTime()).toBeLessThanOrEqual(new Date(r.endedAt).getTime());
+  });
+
+  describe("token totals", () => {
+    const result = (usage: object) =>
+      `echo '{"type":"assistant","message":{"usage":{"input_tokens":1,"output_tokens":1}}}'; echo '${JSON.stringify({ type: "result", usage })}'`;
+    const implementer = () => records().find((r) => r.role === "implementer");
+
+    it("records the totals from the result line of a Claude Code run", async () => {
+      const script = `${result({ input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 30, cache_creation_input_tokens: 40 })}; ${setStatus("done")}`;
+      await runWith(script, undefined, undefined, "true", undefined, "claude-code");
+      expect(implementer().tokens).toEqual({ input: 10, output: 20, cacheRead: 30, cacheWrite: 40 });
+    });
+
+    it("records unknown tokens, not zero, when there is no result line", async () => {
+      const script = `echo '{"type":"assistant","message":{"usage":{"input_tokens":5,"output_tokens":5}}}'; ${setStatus("done")}`;
+      await runWith(script, undefined, undefined, "true", undefined, "claude-code");
+      expect(implementer().tokens).toEqual({ input: null, output: null, cacheRead: null, cacheWrite: null });
+    });
+
+    it("ignores result lines from a provider it does not wrap", async () => {
+      const script = `${result({ input_tokens: 10, output_tokens: 20 })}; ${setStatus("done")}`;
+      await runWith(script);
+      expect(implementer().tokens).toEqual({ input: null, output: null, cacheRead: null, cacheWrite: null });
+    });
   });
 
   it("records blocked, no-commits and failed runs", async () => {
