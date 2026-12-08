@@ -1,5 +1,5 @@
 import { createSandbox, type AgentProvider, type SandboxProvider } from "@ai-hero/sandcastle";
-import { buildAgent, buildSandbox } from "./agents.ts";
+import { buildAgent, buildSandbox, withRunTotals } from "./agents.ts";
 import { basename } from "node:path";
 import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
@@ -145,7 +145,7 @@ async function runTicket(
       for (const role of pipeline) {
         const previous = runs[runs.length - 1];
         if (previous && previous.commits.length === 0) break;
-        const agent = agentFor(role);
+        const { agent, tokens } = withRunTotals(agentFor(role));
         const run: RoleRun = {
           role,
           provider: agent.name,
@@ -163,7 +163,7 @@ async function runTicket(
             name: `${role}-${ticket.feature}-${ticket.number}`,
           });
           run.commits = result.commits.map((c) => c.sha);
-          run.tokens = sumUsage(result.iterations);
+          run.tokens = tokens() ?? sumUsage(result.iterations);
         } finally {
           run.endedAt = new Date().toISOString();
         }

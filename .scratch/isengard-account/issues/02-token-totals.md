@@ -4,9 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A run whose agent output ends with a result line records that line's totals
-- [ ] A run whose output has no result line records unknown tokens, not zero
-- [ ] A run of a provider Isengard doesn't wrap still records Sandcastle's figures
-- [ ] Tested through the top-level run entry point with a fake agent that prints Claude Code-style output
+- [x] A run whose agent output ends with a result line records that line's totals
+- [x] A run whose output has no result line records unknown tokens, not zero
+- [x] A run of a provider Isengard doesn't wrap still records Sandcastle's figures
+- [x] Tested through the top-level run entry point with a fake agent that prints Claude Code-style output
