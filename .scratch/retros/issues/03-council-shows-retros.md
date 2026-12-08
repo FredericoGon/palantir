@@ -1,6 +1,6 @@
 # 03: Palantír shows each run's retro (Council)
 
-**What to build:** Palantír reads version 3 run records. `/state` gains each run's retro (outcome, reason, tokens, commits and finding summaries). Council shows it under each run: its outcome, its tokens and its findings' summaries marked by kind. A ticket's totals stay the work's tokens, with retro tokens shown beside them. Version 1 and 2 records read as before, with no retro. Demo mode fakes retros with each outcome and findings of each kind.
+**What to build:** Palantír reads version 3 run records. `/state` gains each run's retro (outcome, reason, tokens, commits and finding summaries). Council shows it under each run: its outcome, its tokens and its findings' summaries marked by kind. A ticket's totals stay the work's tokens, with retro tokens shown beside them. Version 1 and 2 records read as before, with no retro. Each retro writes its own Sandcastle log, named after its run with `-retro` added (for example `sandcastle-<feature>-<NN>-<slug>-implementer-<feature>-<NN>-retro.log`); Palantír attaches that log to its run, so the run's latest actions include the retro's, and never shows it as a run of its own. Demo mode fakes retros with each outcome and findings of each kind.
 
 **Blocked by:** 01, 02
 
@@ -10,6 +10,7 @@
 
 - [ ] `/state` returns each run's retro from version 3 records
 - [ ] Council shows each run's retro outcome, tokens and finding summaries, and a ticket's retro tokens beside its work tokens
+- [ ] A retro's `-retro` log is attached to its run and never shown as a separate run (today it appears as an extra run with role `agent` and no ticket)
 - [ ] Version 1 and 2 records show exactly as before
 - [ ] Demo mode fakes retros of each outcome and findings of each kind
 - [ ] Tested through `/state` with records copied from a real version 3 run, not hand-made ones
