@@ -1,0 +1,34 @@
+
+--- Run started: 2026-12-08T14:48:31.776Z ---
+Iteration 1/1
+Setting up sandbox
+Setting up sandbox done (0.1s)
+Resuming session
+Agent started
+Looking back at the run, I found nothing worth changing. Three commands exited with an error, and none of them needs a lesson:
+
+- **`cd engine; …` (twice):** I was already inside `engine/` because the shell's working directory carries between calls. This was my own slip, so it's expected.
+- **`ls vitest.config.*`:** zsh stops with an error when a glob matches nothing. I used it to check whether the file existed, and the failure answered the question, so it's expected.
+- **The first `vitest run`:** one test failed, as it should have. The test I had just written checked `git status` for a clean tree, but Sandcastle's own `.sandcastle/` log folder was untracked. I narrowed the assertion to the paths that matter. This was an error in my test, not a problem for guidance or setup.
+
+The only wasted effort was reading `session.ts`, `retro.ts` and the tests in full. That was needed to wire the change in, so no line of guidance would have saved it.
+
+<retro>
+{
+  "findings": [],
+  "failedCommands": [
+    { "command": "cd engine (when already inside engine/)", "cause": "the shell's working directory carried over between calls", "verdict": "expected" },
+    { "command": "ls vitest.config.*", "cause": "zsh errors when a glob matches no files; the check showed no config existed", "verdict": "expected" },
+    { "command": "npx vitest run", "cause": "my new test asserted a clean git status, but the sandbox's own log folder is untracked; narrowed the assertion", "verdict": "expected" }
+  ]
+}
+</retro>
+Agent stopped
+Capturing session
+No commits to sync out
+No commits to sync out done (0.0s)
+Collecting commits
+Collecting commits done (0.0s)
+Reached max iterations (1).
+Run complete: reached 1 iteration(s) without completion signal.
+Context window: 58k

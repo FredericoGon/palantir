@@ -1,0 +1,41 @@
+
+--- Run started: 2026-12-08T14:50:11.512Z ---
+Iteration 1/1
+Setting up sandbox
+Setting up sandbox done (0.1s)
+Resuming session
+Agent started
+One command failed in the run, and it was a missing tool.
+
+- **`pandoc README.md -o README.html`** exited with `command not found`. Pandoc isn't installed in the sandbox, which only a human can fix. I had chained it after reading the guidance files, so I found the problem on the first attempt. I then confirmed with `which -a pandoc` and a quick search that it wasn't installed anywhere else. I marked the ticket `ready-for-human` instead of hand-writing the HTML, because the ticket forbids that.
+- **Efficiency:** the run was short. A pre-flight check that required tools exist would have surfaced the missing pandoc before the ticket was picked up. That is a setup matter, not guidance I should write into the project.
+
+<retro>
+{
+  "findings": [
+    {
+      "kind": "setup-issue",
+      "summary": "pandoc is not installed in the implementer sandbox",
+      "detail": "A ticket required generating an HTML file with pandoc, but the binary was absent from PATH and from common install locations. The implementer correctly refused to hand-write the output and marked the ticket ready-for-human. Install pandoc in the sandbox image, or have the setup check that tools named in tickets exist before assigning them.",
+      "command": "pandoc README.md -o README.html",
+      "cause": "pandoc not installed (command not found)"
+    }
+  ],
+  "failedCommands": [
+    {
+      "command": "pandoc README.md -o README.html",
+      "cause": "pandoc is not installed in the environment",
+      "verdict": "setup-issue"
+    }
+  ]
+}
+</retro>
+Agent stopped
+Capturing session
+No commits to sync out
+No commits to sync out done (0.0s)
+Collecting commits
+Collecting commits done (0.0s)
+Reached max iterations (1).
+Run complete: reached 1 iteration(s) without completion signal.
+Context window: 22k
