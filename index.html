@@ -96,7 +96,7 @@
   .seg { position: absolute; top: 2px; bottom: 2px; min-width: 6px; background: var(--c); }
   .seg.running { animation: blink .8s steps(1) infinite; }
   .seg.o-committed { background: var(--run); } .seg.o-no-commits { background: var(--done); } .seg.o-failed { background: var(--fail); } .seg.o-running { background: var(--c); }
-  .seg.o-done { opacity: .45; background: var(--c); }
+  .seg.o-done, .seg.o-stalled { opacity: .45; background: var(--c); }
   .seg.lost { background: repeating-linear-gradient(90deg, var(--stall) 0 5px, transparent 5px 8px); border-right: 3px dashed var(--stall); animation: none; }
   @media (max-width: 860px) { .tl-head { display: none; } .lane { grid-template-columns: 1fr; } }
 
@@ -483,7 +483,7 @@ const VARIANTS = {
           const C = character(r.role), a = x(new Date(r.startedAt ?? r.updatedAt).getTime()), b = isLive(r) ? 100 : x(new Date(r.updatedAt).getTime());
           const color = { ...SPR_DEFAULT, ...C.pal }.t;
           const lost = r.status === "stalled" || (p.session?.state === "lost" && r.status === "running");
-          const kind = lost ? "lost" : isLive(r) ? "running o-running" : `o-${r.outcome ?? "done"}`;
+          const kind = lost ? "lost" : isLive(r) ? "running o-running" : `o-${r.outcome ?? r.status}`;
           const word = lost ? "lost session" : isLive(r) ? "still running" : runWord(r.outcome ?? r.status);
           const tip = `${r.role} · ${r.model ?? "—"} · ${word} · ${fmtDur(r.durationMs)} · ${fmtTokens(r.tokens)}`;
           return `<div class="lane"><div class="who">${spr(r, "sm")}<div style="min-width:0"><b>${esc(C.name.toUpperCase())}</b><div class="muted ellipsis">${esc(shortBranch(r.branch))}</div></div></div>
