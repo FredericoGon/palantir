@@ -124,7 +124,12 @@ function buildTickets(records) {
     }
     const v1 = r.kind !== "run";
     if (v1) {
-      t.attempts++;
+      // Version 1 wrote one line per role, all at once when the attempt ended. A role that starts
+      // exactly when the previous one ended belongs to the same attempt.
+      if (r.startedAt !== t.lastV1End) t.attempts++;
+      t.lastV1End = r.endedAt;
+      // A version 1 line's outcome is its ticket's, so it stands in until a ticket record says otherwise.
+      if (!t.outcomeAt) t.outcome = r.outcome ?? t.outcome;
       if (r.pullRequest && !t.outcomeAt) t.pullRequest = r.pullRequest;
     }
     const started = Date.parse(r.startedAt), ended = Date.parse(r.endedAt);
@@ -135,7 +140,7 @@ function buildTickets(records) {
       tokens: tokenFigures(v1 ? null : r.tokens),
     });
   }
-  return [...byTicket.values()].sort((a, b) => b.lastEnd.localeCompare(a.lastEnd)).map(({ lastEnd, outcomeAt, ...t }) => {
+  return [...byTicket.values()].sort((a, b) => b.lastEnd.localeCompare(a.lastEnd)).map(({ lastEnd, outcomeAt, lastV1End, ...t }) => {
     t.runs.sort((a, b) => (a.startedAt ?? "").localeCompare(b.startedAt ?? ""));
     const known = t.runs.filter((r) => r.tokens.total !== null);
     const sum = (k) => (known.length ? known.reduce((n, r) => n + (r.tokens[k] ?? 0), 0) : null);

@@ -13,3 +13,7 @@
 - [x] Council shows each ticket's runs, total, attempts and a pull request link that opens in a new tab, with no dollar figures
 - [x] Demo mode shows every case above
 - [x] Covered by `/state` tests against hand-made records
+
+## Comments
+
+Fixed before merge, both found on this repo's real records. A version 1 attempt wrote one line per role, so counting lines made each attempt look like two: lines whose role starts exactly when the previous one ended now count as one attempt. A ticket with only version 1 records showed "in progress": a version 1 line carries its ticket's outcome, so it now stands in until a ticket record says otherwise.

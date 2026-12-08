@@ -50,6 +50,8 @@ before(async () => {
   const v1 = { schemaVersion: 1, project: "beta", ticket: "feat/02", ticketPath: "p", role: "implementer", provider: null, model: "opus", startedAt: T("00"), endedAt: T("05"), outcome: "done", tokens: tok(5, 5, 5, 5), branch: "b", commits: [], pullRequest: "https://github.com/o/r/pull/2" };
   const recs = [
     v1,
+    { ...v1, role: "reviewer", startedAt: T("05"), endedAt: T("07") },
+    { ...v1, startedAt: T("08"), endedAt: T("09") },
     run2("implementer", "feat/01", "s1", "10", "20", "committed", tok(10, 20, 30, 40)),
     run2("reviewer", "feat/01", "s1", "20", "25", "no-commits", tok(1, 2, 3, 4)),
     ticket2("feat/01", "s1", "25", "failed", null),
@@ -136,9 +138,11 @@ test("tickets carry runs, total tokens, attempts and the pull request", async ()
   assert.equal(t.runs[2].tokens.total, null);
 });
 
-test("version 1 records count as attempts with unknown tokens", async () => {
+test("version 1 records count one attempt per pipeline, with unknown tokens", async () => {
   const t = await ticketOf("feat/02");
-  assert.equal(t.attempts, 1);
+  assert.equal(t.runs.length, 3);
+  assert.equal(t.attempts, 2);
+  assert.equal(t.outcome, "done");
   assert.equal(t.pullRequest, "https://github.com/o/r/pull/2");
   assert.equal(t.tokens.total, null);
   assert.equal(t.runs[0].tokens.total, null);
