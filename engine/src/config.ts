@@ -20,6 +20,8 @@ export interface Config {
   setup: string[];
   /** Paths, relative to the project root, copied into the sandbox. */
   copyToWorktree: string[];
+  /** Whether each run ends with a retro. */
+  retro: boolean;
 }
 
 export const CONFIG_PATH = ".isengard/config.json";
@@ -32,6 +34,7 @@ const DEFAULTS: Config = {
   sandbox: "bwrap",
   setup: [],
   copyToWorktree: [],
+  retro: true,
 };
 
 export class ConfigError extends Error {}
@@ -125,6 +128,10 @@ export function loadConfig(projectDir: string): Config {
       case "setup":
       case "copyToWorktree":
         config[key] = stringList(key, value);
+        break;
+      case "retro":
+        if (typeof value !== "boolean") fail(`"retro" must be a boolean`);
+        config.retro = value as boolean;
         break;
       case "baseBranch":
       case "branchPattern":

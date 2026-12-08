@@ -4,13 +4,13 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Every run, including one that threw, is followed by a retro in the same agent session, before the next role starts
-- [ ] The retro prompt is one text in the roles module, shared by every role and not part of any role's description
-- [ ] Run records are version 3 and carry the retro's outcome, tokens, commits and finding summaries; ticket records are unchanged apart from the version
-- [ ] Invalid retro output is retried once, then recorded `failed`, with the run's and ticket's outcomes unchanged
-- [ ] Retro commits alone never make the next role run, keep a branch or open a pull request
-- [ ] A provider without session resume, and `"retro": false`, record `skipped` with a reason; `"retro"` must be a boolean
-- [ ] The engine README describes the retro, the `retro` setting and the version 3 record
-- [ ] Tested through the top-level `run()` with a fake agent that supports resume; the fake agent's stream lines and retro output are copied from real Claude Code output
+- [x] Every run, including one that threw, is followed by a retro in the same agent session, before the next role starts
+- [x] The retro prompt is one text in the roles module, shared by every role and not part of any role's description
+- [x] Run records are version 3 and carry the retro's outcome, tokens, commits and finding summaries; ticket records are unchanged apart from the version
+- [x] Invalid retro output is retried once, then recorded `failed`, with the run's and ticket's outcomes unchanged
+- [x] Retro commits alone never make the next role run, keep a branch or open a pull request
+- [x] A provider without session resume, and `"retro": false`, record `skipped` with a reason; `"retro"` must be a boolean
+- [x] The engine README describes the retro, the `retro` setting and the version 3 record
+- [x] Tested through the top-level `run()` with a fake agent that supports resume; the fake agent's stream lines and retro output are copied from real Claude Code output

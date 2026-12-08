@@ -1,0 +1,347 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
+import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Publisher, PullRequestRequest } from "../src/publisher.ts";
+import { RETRO_PROMPT, ROLES } from "../src/roles.ts";
+import { run } from "../src/session.ts";
+
+let dir: string;
+let scratch: string;
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+const TICKET = ".scratch/f/issues/01-a.md";
+const BRANCH = "sandcastle/f/01-a";
+
+// Lines shaped like the real `claude -p --output-format stream-json --verbose` output (Claude Code 2.1.330),
+// with the session ids, text and usage filled in.
+const init = (session: string) =>
+  JSON.stringify({ type: "system", subtype: "init", cwd: "/work", session_id: session, model: "claude-sonnet-5-5", permissionMode: "default" });
+const assistant = (session: string, text: string) =>
+  JSON.stringify({
+    type: "assistant",
+    message: { role: "assistant", type: "message", content: [{ type: "text", text }], usage: { input_tokens: 1, output_tokens: 1 } },
+    parent_tool_use_id: null,
+    session_id: session,
+  });
+const result = (session: string, text: string, usage: { in: number; out: number; read: number; write: number }) =>
+  JSON.stringify({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    session_id: session,
+    usage: {
+      input_tokens: usage.in,
+      output_tokens: usage.out,
+      cache_read_input_tokens: usage.read,
+      cache_creation_input_tokens: usage.write,
+    },
+    result: text,
+  });
+
+const RETRO_JSON = {
+  findings: [
+    { kind: "project-lesson", summary: "Tests run with vitest", detail: "The test command is npm test, not jest.", command: "npx jest", cause: "wrong runner" },
+    { kind: "setup-issue", summary: "No docker in the sandbox", detail: "The sandbox has no docker.", command: "docker ps", cause: "not installed" },
+  ],
+  failedCommands: [{ command: "npx jest", cause: "wrong runner", verdict: "project-lesson" }],
+};
+
+const retroText = (json: unknown) => `Looking back.\n<retro>\n${JSON.stringify(json)}\n</retro>`;
+
+interface Call {
+  prompt: string;
+  resumeSession?: string;
+}
+
+/** Writes a stream to a file so the fake agent's command only has to cat it. */
+let fileCount = 0;
+const stream = (lines: string[]) => {
+  const file = join(scratch, `stream-${fileCount++}`);
+  writeFileSync(file, lines.map((l) => `${l}\n`).join(""));
+  return file;
+};
+
+interface Step {
+  /** Lines the agent prints. */
+  lines: string[];
+  /** A shell command run in the worktree first. */
+  shell?: string;
+  fail?: boolean;
+}
+
+/** A fake Claude Code: real stream parsing, resumable sessions, and one scripted step per call. */
+function fakeAgent(steps: Step[], calls: Call[], opts: { resumable?: boolean } = {}): AgentProvider {
+  const real = claudeCode("sonnet");
+  return {
+    ...real,
+    name: "claude-code",
+    env: {},
+    captureSessions: false,
+    sessionStorage: opts.resumable === false ? undefined : {
+      captureToHost: async () => {},
+      resumeIntoSandbox: async () => {},
+      readHostSession: async () => undefined,
+      existsOnHost: async () => true,
+      hostSessionFilePath: () => undefined,
+      findByIdOnHost: async () => ({ path: "/fake", searchedRoot: "/fake" }),
+    },
+    buildPrintCommand: ({ prompt, resumeSession }) => {
+      calls.push({ prompt, resumeSession });
+      const step = steps[calls.length - 1] ?? { lines: [] };
+      const script = `${step.shell ?? "true"}; cat '${stream(step.lines)}'${step.fail ? "; exit 1" : ""}`;
+      return { command: `sh -c '${script.replaceAll("'", "'\\''")}'` };
+    },
+  };
+}
+
+const setStatus = (status: string) =>
+  `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** ${status}/' ${TICKET} && git add -A && git commit -qm work`;
+
+const workStep = (session: string, shell: string, usage = { in: 10, out: 20, read: 30, write: 40 }): Step => ({
+  shell,
+  lines: [init(session), assistant(session, "done"), result(session, "done", usage)],
+});
+const retroStep = (session: string, text: string, shell?: string, usage = { in: 1, out: 2, read: 3, write: 4 }): Step => ({
+  shell,
+  lines: [init(session), assistant(session, text), result(session, text, usage)],
+});
+
+async function runWith(perRole: Record<string, Step[]>, opts: { resumable?: boolean } = {}) {
+  const requests: PullRequestRequest[] = [];
+  const publisher: Publisher = {
+    async openPullRequest(request) {
+      requests.push(request);
+      return "https://example.test/pull/1";
+    },
+  };
+  const calls: Record<string, Call[]> = { implementer: [], reviewer: [] };
+  const order: string[] = [];
+  const logs: string[] = [];
+  const results = await run({
+    cwd: dir,
+    dryRun: false,
+    log: (l) => logs.push(l),
+    warn: (l) => logs.push(l),
+    agent: (role) => {
+      const agent = fakeAgent(perRole[role] ?? [], calls[role], opts);
+      const build = agent.buildPrintCommand;
+      return {
+        ...agent,
+        buildPrintCommand: (o) => {
+          order.push(`${role}:${o.resumeSession ? "retro" : "work"}`);
+          return build(o);
+        },
+      };
+    },
+    sandbox: noSandbox(),
+    publisher,
+  });
+  return { requests, results, calls, order, logs };
+}
+
+const records = () =>
+  readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+const runRecord = (role: string) => records().find((r) => r.kind === "run" && r.role === role);
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "isengard-retro-"));
+  scratch = mkdtempSync(join(tmpdir(), "isengard-retro-scratch-"));
+  git(dir, "init", "-b", "main");
+  git(dir, "config", "user.email", "t@example.com");
+  git(dir, "config", "user.name", "Test");
+  mkdirSync(join(dir, ".scratch/f/issues"), { recursive: true });
+  writeFileSync(join(dir, TICKET), "# Add the thing\n\n**Blocked by:** None\n\n**Status:** ready-for-agent\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-m", "tickets");
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(scratch, { recursive: true, force: true });
+});
+
+describe("the retro", () => {
+  it("follows each run in the same session, before the next role starts", async () => {
+    const { calls, order } = await runWith({
+      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(RETRO_JSON))],
+      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
+    });
+    expect(order).toEqual(["implementer:work", "implementer:retro", "reviewer:work", "reviewer:retro"]);
+    expect(calls.implementer[1]).toEqual({ prompt: RETRO_PROMPT, resumeSession: "s-impl" });
+    expect(calls.reviewer[1].resumeSession).toBe("s-rev");
+  });
+
+  it("shares one prompt that no role description contains", () => {
+    for (const text of Object.values(ROLES)) expect(text).not.toContain("<retro>");
+    expect(RETRO_PROMPT).toContain("<retro>");
+    expect(RETRO_PROMPT).toContain("docs/agents/lessons.md");
+  });
+
+  it("records the retro in a version 3 run record, with its tokens kept apart from the run's", async () => {
+    await runWith({
+      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(RETRO_JSON))],
+      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
+    });
+    const impl = runRecord("implementer");
+    expect(impl).toMatchObject({
+      schemaVersion: 3,
+      outcome: "committed",
+      tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 },
+      retro: {
+        outcome: "done",
+        tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
+        commits: [],
+        findings: [
+          { kind: "project-lesson", summary: "Tests run with vitest" },
+          { kind: "setup-issue", summary: "No docker in the sandbox" },
+        ],
+      },
+    });
+    expect(impl.retro).not.toHaveProperty("reason");
+    expect(runRecord("reviewer").retro).toMatchObject({ outcome: "done", findings: [] });
+    expect(records().find((r) => r.kind === "ticket")).toMatchObject({ schemaVersion: 3, outcome: "done" });
+  });
+
+  it("records the retro's commits apart from the run's", async () => {
+    const lesson = `mkdir -p docs/agents && echo lesson > docs/agents/lessons.md && git add -A && git commit -qm "Add lesson"`;
+    await runWith({
+      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(RETRO_JSON), lesson)],
+      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
+    });
+    const impl = runRecord("implementer");
+    expect(impl.commits).toHaveLength(1);
+    expect(impl.retro.commits).toHaveLength(1);
+    expect(impl.retro.commits[0]).not.toBe(impl.commits[0]);
+    expect(git(dir, "rev-list", "--count", `main..${BRANCH}`)).toBe("2");
+  });
+
+  it("holds a retro after a run that committed nothing, and then does not start the next role", async () => {
+    const { order, results } = await runWith({
+      implementer: [workStep("s-impl", "true"), retroStep("s-impl-2", retroText({ findings: [], failedCommands: [] }))],
+    });
+    expect(order).toEqual(["implementer:work", "implementer:retro"]);
+    expect(results.results.map((r) => r.outcome)).toEqual(["no-commits"]);
+    expect(runRecord("implementer")).toMatchObject({ outcome: "no-commits", retro: { outcome: "done" } });
+  });
+
+  it("holds a retro after a run that threw, resuming through the session id its stream reported", async () => {
+    const { calls, results, requests } = await runWith({
+      implementer: [
+        { lines: [init("s-crash"), assistant("s-crash", "starting")], fail: true },
+        retroStep("s-crash-2", retroText(RETRO_JSON)),
+      ],
+    });
+    expect(calls.implementer[1].resumeSession).toBe("s-crash");
+    expect(results.results.map((r) => r.outcome)).toEqual(["failed"]);
+    expect(requests).toEqual([]);
+    expect(runRecord("implementer")).toMatchObject({ outcome: "failed", retro: { outcome: "done" } });
+  });
+
+  it("never lets retro commits alone make a branch stay or a pull request open", async () => {
+    const lesson = `echo lesson > lessons.md && git add -A && git commit -qm "Add lesson"`;
+    const { results, requests, order } = await runWith({
+      implementer: [workStep("s-impl", "true"), retroStep("s-impl-2", retroText(RETRO_JSON), lesson)],
+    });
+    expect(order).toEqual(["implementer:work", "implementer:retro"]);
+    expect(results.results.map((r) => r.outcome)).toEqual(["no-commits"]);
+    expect(requests).toEqual([]);
+    expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+    expect(runRecord("implementer").retro.commits).toHaveLength(1);
+  });
+
+  it("removes the branch of a failed ticket whose only commits came from a retro", async () => {
+    const lesson = `echo lesson > lessons.md && git add -A && git commit -qm "Add lesson"`;
+    await runWith({
+      implementer: [{ lines: [init("s-crash")], fail: true }, retroStep("s-crash-2", retroText(RETRO_JSON), lesson)],
+    });
+    expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+  });
+
+  it("retries invalid output once, then records the retro done", async () => {
+    const { calls } = await runWith({
+      implementer: [
+        workStep("s-impl", setStatus("done")),
+        retroStep("s-impl-2", "no tag here"),
+        retroStep("s-impl-3", retroText(RETRO_JSON)),
+      ],
+      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
+    });
+    expect(calls.implementer).toHaveLength(3);
+    expect(calls.implementer[2].resumeSession).toBe("s-impl-2");
+    expect(calls.implementer[2].prompt).toContain("no <retro> tag");
+    expect(runRecord("implementer").retro).toMatchObject({
+      outcome: "done",
+      tokens: { input: 2, output: 4, cacheRead: 6, cacheWrite: 8 },
+    });
+  });
+
+  it("records a retro that stays invalid after one retry as failed, with the outcomes unchanged", async () => {
+    const bad = retroText({ findings: [{ kind: "wish", summary: "x", detail: "y" }], failedCommands: [] });
+    const { calls, results, requests } = await runWith({
+      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", bad), retroStep("s-impl-3", bad)],
+      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
+    });
+    expect(calls.implementer).toHaveLength(3);
+    expect(runRecord("implementer")).toMatchObject({
+      outcome: "committed",
+      retro: { outcome: "failed", reason: expect.stringContaining("findings[0]"), findings: [] },
+    });
+    expect(results.results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(requests).toHaveLength(1);
+    expect(records().find((r) => r.kind === "ticket").outcome).toBe("done");
+  });
+
+  it("records a retro whose agent crashes as failed without changing the ticket's outcome", async () => {
+    const { results } = await runWith({
+      implementer: [workStep("s-impl", setStatus("done")), { lines: [init("s-impl-2")], fail: true }],
+      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
+    });
+    expect(runRecord("implementer").retro.outcome).toBe("failed");
+    expect(results.results.map((r) => r.outcome)).toEqual(["done"]);
+  });
+
+  it("records the retro skipped, with a reason, when the provider cannot resume", async () => {
+    const { calls } = await runWith(
+      { implementer: [workStep("s-impl", setStatus("done"))], reviewer: [workStep("s-rev", "true")] },
+      { resumable: false },
+    );
+    expect(calls.implementer).toHaveLength(1);
+    expect(runRecord("implementer").retro).toEqual({
+      outcome: "skipped",
+      reason: expect.stringContaining("cannot resume"),
+      tokens: { input: null, output: null, cacheRead: null, cacheWrite: null },
+      commits: [],
+      findings: [],
+    });
+  });
+
+  it("records the retro skipped when it is turned off in the config, and runs no retro", async () => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ retro: false }));
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "config");
+    const { calls } = await runWith({
+      implementer: [workStep("s-impl", setStatus("done"))],
+      reviewer: [workStep("s-rev", "true")],
+    });
+    expect(calls.implementer).toHaveLength(1);
+    expect(runRecord("implementer").retro).toMatchObject({ outcome: "skipped", reason: expect.stringContaining("retro") });
+  });
+
+  it("requires the retro setting to be a boolean", async () => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ retro: "yes" }));
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "config");
+    await expect(runWith({})).rejects.toThrow(/"retro" must be a boolean/);
+  });
+});
