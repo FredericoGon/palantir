@@ -108,7 +108,7 @@ describe("isengard run", () => {
       draft: false,
     });
     expect(requests[0].body).toContain(TICKET);
-    expect(git(remote, "branch", "--list", BRANCH)).toContain(BRANCH);
+    expect(git(dir, "--git-dir", remote, "branch", "--list", BRANCH)).toContain(BRANCH);
     expect(git(dir, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
     expect(git(dir, "branch", "--show-current")).toBe("main");
 
@@ -130,7 +130,7 @@ describe("isengard run", () => {
     expect(result.results.map((r) => r.outcome)).toEqual(["no-commits"]);
     expect(requests).toEqual([]);
     expect(git(dir, "branch", "--list", BRANCH)).toBe("");
-    expect(git(remote, "branch", "--list", BRANCH)).toBe("");
+    expect(git(dir, "--git-dir", remote, "branch", "--list", BRANCH)).toBe("");
   });
 
   it("reports a failing agent and requests nothing", async () => {
@@ -287,7 +287,7 @@ describe("run records", () => {
   it("writes a ticket record with each outcome and the pull request link or null", async () => {
     await runWith(setStatus("ready-for-human"));
     git(dir, "branch", "-D", BRANCH);
-    git(remote, "branch", "-D", BRANCH);
+    git(dir, "--git-dir", remote, "branch", "-D", BRANCH);
     await runWith("true");
     await runWith("exit 1");
     const tickets = records().filter((r) => r.kind === "ticket");
