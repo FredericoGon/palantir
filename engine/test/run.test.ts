@@ -229,21 +229,33 @@ describe("run records", () => {
 
   it("records a done run with every field and unknown tokens", async () => {
     await runWith(setStatus("done"));
-    const [r, reviewer, ...rest] = records();
+    const [r, reviewer, ticket, ...rest] = records();
     expect(rest).toEqual([]);
-    expect(reviewer).toMatchObject({ role: "reviewer", outcome: "done", commits: [] });
+    expect(reviewer).toMatchObject({ kind: "run", role: "reviewer", outcome: "no-commits", commits: [] });
+    expect(ticket).toMatchObject({
+      schemaVersion: 2,
+      kind: "ticket",
+      ticket: "f/01",
+      ticketPath: TICKET,
+      branch: BRANCH,
+      outcome: "done",
+      pullRequest: "https://example.test/pull/1",
+    });
     expect(r).toMatchObject({
-      schemaVersion: 1,
+      schemaVersion: 2,
+      kind: "run",
       project: expect.any(String),
       ticket: "f/01",
       ticketPath: TICKET,
       role: "implementer",
       provider: "fake",
-      outcome: "done",
+      outcome: "committed",
       tokens: { input: null, output: null, cacheRead: null, cacheWrite: null },
       branch: BRANCH,
-      pullRequest: "https://example.test/pull/1",
     });
+    expect(r).not.toHaveProperty("pullRequest");
+    expect(new Set([r.session, reviewer.session, ticket.session]).size).toBe(1);
+    expect(r.session).toEqual(expect.any(String));
     expect(r.commits).toEqual([git(dir, "rev-parse", BRANCH)]);
     expect(new Date(r.startedAt).getTime()).toBeLessThanOrEqual(new Date(r.endedAt).getTime());
   });
@@ -251,7 +263,7 @@ describe("run records", () => {
   describe("token totals", () => {
     const result = (usage: object) =>
       `echo '{"type":"assistant","message":{"usage":{"input_tokens":1,"output_tokens":1}}}'; echo '${JSON.stringify({ type: "result", usage })}'`;
-    const implementer = () => records().find((r) => r.role === "implementer");
+    const implementer = () => records().find((r) => r.kind === "run" && r.role === "implementer");
 
     it("records the totals from the result line of a Claude Code run", async () => {
       const script = `${result({ input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 30, cache_creation_input_tokens: 40 })}; ${setStatus("done")}`;
@@ -272,17 +284,55 @@ describe("run records", () => {
     });
   });
 
-  it("records blocked, no-commits and failed runs", async () => {
+  it("writes a ticket record with each outcome and the pull request link or null", async () => {
     await runWith(setStatus("ready-for-human"));
     git(dir, "branch", "-D", BRANCH);
     git(remote, "branch", "-D", BRANCH);
     await runWith("true");
     await runWith("exit 1");
+    const tickets = records().filter((r) => r.kind === "ticket");
+    expect(tickets.map((r) => r.outcome)).toEqual(["blocked", "no-commits", "failed"]);
+    expect(tickets[0].pullRequest).toMatch(/pull/);
+    expect(tickets[1].pullRequest).toBeNull();
+    expect(tickets[2].pullRequest).toBeNull();
+    const sessions = new Set(records().map((r) => r.session));
+    expect(sessions.size).toBe(3);
+  });
+
+  it("writes a failed run record, then a failed ticket record, for a failing agent", async () => {
+    await runWith("exit 1");
+    expect(records().map((r) => [r.kind, r.outcome, r.commits])).toEqual([
+      ["run", "failed", []],
+      ["ticket", "failed", undefined],
+    ]);
+  });
+
+  it("gives each ticket exactly one ticket record, after its run records, all sharing the session", async () => {
+    writeFileSync(join(dir, ".scratch/f/issues/02-b.md"), "# Second\n\n**Blocked by:** None\n\n**Status:** ready-for-agent\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-m", "more tickets");
+    await runWith(`if [ "$(git branch --show-current)" = ${BRANCH} ]; then ${setStatus("done")}; else ${setStatus("done").replaceAll(TICKET, ".scratch/f/issues/02-b.md")}; fi`);
     const all = records();
-    expect(all.map((r) => r.outcome)).toEqual(["blocked", "blocked", "no-commits", "failed"]);
-    expect(all[0].pullRequest).toMatch(/pull/);
-    expect(all[2].pullRequest).toBeNull();
-    expect(all[3]).toMatchObject({ pullRequest: null, commits: [], tokens: { input: null } });
+    expect(all.map((r) => [r.ticket, r.kind])).toEqual([
+      ["f/01", "run"],
+      ["f/01", "run"],
+      ["f/01", "ticket"],
+      ["f/02", "run"],
+      ["f/02", "run"],
+      ["f/02", "ticket"],
+    ]);
+    expect(new Set(all.map((r) => r.session)).size).toBe(1);
+  });
+
+  it("holds the implementer's run record before the reviewer starts, and no ticket record yet", async () => {
+    const reviewer = `cp "${dir}/.isengard/runs.jsonl" "${dir}/mid.jsonl"`;
+    await runWith(setStatus("done"), undefined, undefined, reviewer);
+    const mid = readFileSync(join(dir, "mid.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    expect(mid.map((r) => [r.kind, r.role])).toEqual([["run", "implementer"]]);
+    expect(records().map((r) => r.kind)).toEqual(["run", "run", "ticket"]);
   });
 
   it("adds up Sandcastle's per-iteration usage, and leaves tokens unknown when none is reported", () => {
@@ -312,7 +362,7 @@ describe("the pipeline", () => {
     expect(roles).toEqual(["implementer", "reviewer"]);
     expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
     expect(git(dir, "rev-list", "--count", `main..${BRANCH}`)).toBe("2");
-    expect(records().map((r) => [r.role, r.commits.length])).toEqual([
+    expect(records().filter((r) => r.kind === "run").map((r) => [r.role, r.commits.length])).toEqual([
       ["implementer", 1],
       ["reviewer", 1],
     ]);
@@ -321,7 +371,7 @@ describe("the pipeline", () => {
   it("does not run the reviewer when the implementer committed nothing", async () => {
     const roles: string[] = [];
     await runWith("true", undefined, undefined, "true", roles);
-    expect(records().map((r) => r.role)).toEqual(["implementer"]);
+    expect(records().filter((r) => r.kind === "run").map((r) => r.role)).toEqual(["implementer"]);
   });
 
   it("decides the outcome from the branch after the whole pipeline", async () => {

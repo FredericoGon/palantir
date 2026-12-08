@@ -4,11 +4,15 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The implementer's run record is in the records file before the reviewer starts
-- [ ] Each ticket that reaches the end of its pipeline gets exactly one ticket record, after its run records
-- [ ] A ticket record carries the outcome and the pull request link, or null when none was opened
-- [ ] Every line has schema version 2, a kind and the session id, and all lines from one session share the id
-- [ ] A failed run still writes its run record, and its ticket gets a ticket record with outcome `failed`
-- [ ] Tested through the top-level run entry point for each outcome, including what the file holds mid-pipeline
+- [x] The implementer's run record is in the records file before the reviewer starts
+- [x] Each ticket that reaches the end of its pipeline gets exactly one ticket record, after its run records
+- [x] A ticket record carries the outcome and the pull request link, or null when none was opened
+- [x] Every line has schema version 2, a kind and the session id, and all lines from one session share the id
+- [x] A failed run still writes its run record, and its ticket gets a ticket record with outcome `failed`
+- [x] Tested through the top-level run entry point for each outcome, including what the file holds mid-pipeline
+
+## Comments
+
+Reviewed before merge: a run record's outcome now uses its own words, `committed`, `no-commits` or `failed`, and only a ticket record uses `done` and `blocked`. A reviewer that changes nothing is recorded `no-commits`, and an implementer that gave up and committed its explanation is recorded `committed`; the ticket record carries the ticket's real outcome. The spec and ticket 07 say the same.

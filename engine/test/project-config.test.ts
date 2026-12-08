@@ -93,7 +93,7 @@ describe("project config: agent settings", () => {
       mcpServers: { docs: { command: "docs-server" } },
     });
     expect(seen.reviewer).toEqual({ provider: "claude-code", model: "sonnet" });
-    const records = readFileSync(join(dir, RECORDS_DIR, RECORDS_FILE), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const records = readFileSync(join(dir, RECORDS_DIR, RECORDS_FILE), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((r) => r.kind === "run");
     expect(records.map((r) => [r.role, r.model])).toEqual([
       ["implementer", "opus"],
       ["reviewer", "sonnet"],
