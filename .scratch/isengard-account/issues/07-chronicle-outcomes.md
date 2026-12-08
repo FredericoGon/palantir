@@ -10,3 +10,7 @@
 - [x] Hovering a bar shows the run's figures, with "—" for unknown tokens
 - [x] A lost session's run shows as a broken bar
 - [x] Demo mode shows each outcome and a lost session
+
+## Comments
+
+Fixed before merge, found by checking Chronicle against real runs: Isengard's runs log no `Agent:` line, so Palantír couldn't tell their role and never matched them to their records (ticket 05's tests used hand-made logs that had the line). A log is now matched to its record by the end of its file name, which Sandcastle writes as `sandcastle-<branch>-<run name>.log`, and version 1 records match too, with unknown tokens.
