@@ -4,10 +4,10 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A test command runs Palantír's tests with no dependencies installed
-- [ ] Tests cover runs that are running, done, failed and stalled, judged from the log's end markers and how recently it changed
-- [ ] Tests cover a run's role taken from its name, and a project's place taken from the config
-- [ ] A project with no Sandcastle logs is left out, as today
-- [ ] The server can be started on any port and projects folder without changing what `npm start` does
+- [x] A test command runs Palantír's tests with no dependencies installed
+- [x] Tests cover runs that are running, done, failed and stalled, judged from the log's end markers and how recently it changed
+- [x] Tests cover a run's role taken from its name, and a project's place taken from the config
+- [x] A project with no Sandcastle logs is left out, as today
+- [x] The server can be started on any port and projects folder without changing what `npm start` does

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Optional local settings, gitignored: see palantir.config.example.json.
-const CONFIG_PATH = fileURLToPath(new URL("./palantir.config.json", import.meta.url));
+const CONFIG_PATH = process.env.PALANTIR_CONFIG ?? fileURLToPath(new URL("./palantir.config.json", import.meta.url));
 async function loadConfig() { try { return JSON.parse(await readFile(CONFIG_PATH, "utf8")); } catch { return {}; } }
 const expandHome = (p) => p.replace(/^~(?=$|[\\/])/, homedir());
 
