@@ -4,11 +4,15 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] The skill exists, follows the repo's skill conventions, and uses the glossary's terms
-- [ ] It proposes one change at a time and changes nothing without the developer's approval
-- [ ] It scans the proposed wording for private details before committing, and says what it checked
-- [ ] Handled lessons move to `lessons/done/`; unhandled ones stay in the inbox
-- [ ] It respects `ISENGARD_HOME`
+- [x] The skill exists, follows the repo's skill conventions, and uses the glossary's terms
+- [x] It proposes one change at a time and changes nothing without the developer's approval
+- [x] It scans the proposed wording for private details before committing, and says what it checked
+- [x] Handled lessons move to `lessons/done/`; unhandled ones stay in the inbox
+- [x] It respects `ISENGARD_HOME`
 - [ ] Checked by a human running it once on a real inbox holding the first role lesson (spec, Testing Decisions)
+
+## Comments
+
+The last criterion (a human running the skill once on a real inbox) is left unticked: it needs the developer to run it, so the ticket waits for a human.
