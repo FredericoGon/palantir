@@ -6,7 +6,8 @@ import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
 import { ghPublisher, type Publisher } from "./publisher.ts";
 import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type Tokens, type RunRecord, type RunOutcome } from "./records.ts";
-import { runRetro } from "./retro.ts";
+import { writeFinding, type FindingSource } from "./home.ts";
+import { runRetro, type Finding } from "./retro.ts";
 import { buildPrompt, type AgentSettings } from "./roles.ts";
 import { StatusWriter } from "./status.ts";
 import { findReadyTickets, statusOnBranch, type Ticket } from "./tickets.ts";
@@ -33,6 +34,8 @@ export interface RunResult {
   ready: Ticket[];
   results: { ticket: Ticket; outcome: Outcome; pullRequest?: string; error?: string }[];
   skipped: { ticket: Ticket; reason: string }[];
+  /** The setup issues the session found, each with the file it was written to. */
+  setupIssues: { summary: string; file: string }[];
 }
 
 function preflight(cwd: string, baseBranch: string): void {
@@ -60,10 +63,11 @@ export async function run(options: RunOptions): Promise<RunResult> {
   if (ready.length === 0) log("No ready tickets.");
   else log(`Ready tickets:\n${ready.map((t) => `  ${t.path} -> ${t.branch}`).join("\n")}`);
 
-  if (options.dryRun) return { ready, results: [], skipped };
+  if (options.dryRun) return { ready, results: [], skipped, setupIssues: [] };
 
   const session = randomUUID();
   const results: RunResult["results"] = [];
+  const setupIssues: RunResult["setupIssues"] = [];
   const limit = options.maxTickets ?? config.maxTickets ?? ready.length;
   const taken = ready.slice(0, limit);
   const skippedForLimit = ready
@@ -82,7 +86,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
       status.startTicket(ticket, config.pipeline);
       let result: RunResult["results"][number];
       try {
-        result = { ticket, ...(await runTicket(options, ticket, config, session, status)) };
+        result = { ticket, ...(await runTicket(options, ticket, config, session, status, setupIssues)) };
       } catch (error) {
         warn(`Ticket ${ticket.path} failed: ${(error as Error).message}`);
         removeIfEmpty(options.cwd, ticket.branch, config.baseBranch);
@@ -95,11 +99,11 @@ export async function run(options: RunOptions): Promise<RunResult> {
     status.end();
   }
   const allSkipped = [...skipped, ...skippedForLimit];
-  log(summary(results, allSkipped));
-  return { ready, results, skipped: allSkipped };
+  log(summary(results, allSkipped, setupIssues));
+  return { ready, results, skipped: allSkipped, setupIssues };
 }
 
-function summary(results: RunResult["results"], skipped: RunResult["skipped"]): string {
+function summary(results: RunResult["results"], skipped: RunResult["skipped"], setupIssues: RunResult["setupIssues"]): string {
   const lines = ["\n=== Summary"];
   const section = (title: string, items: string[]) => {
     lines.push(`${title}:`);
@@ -120,6 +124,10 @@ function summary(results: RunResult["results"], skipped: RunResult["skipped"]): 
     "Failed",
     results.filter((r) => r.outcome === "failed").map((r) => `${r.ticket.path}: ${r.error}`),
   );
+  section(
+    "Setup issues",
+    setupIssues.map((i) => `${i.summary}: ${i.file}`),
+  );
   return lines.join("\n");
 }
 
@@ -135,6 +143,7 @@ async function runTicket(
   config: Config,
   session: string,
   live: StatusWriter,
+  setupIssues: RunResult["setupIssues"],
 ): Promise<{ outcome: Outcome; pullRequest?: string }> {
   const log = options.log ?? console.log;
   const cwd = options.cwd;
@@ -144,6 +153,8 @@ async function runTicket(
   let runCount = 0;
   let lastCommits = 0;
   let anyCommits = false;
+  const projectLessons: { finding: Finding; source: FindingSource }[] = [];
+  const warn = options.warn ?? console.warn;
   const record = (r: Omit<RunRecord, "schemaVersion" | "kind" | "session" | "project" | "ticket" | "ticketPath" | "branch">) =>
     appendRecord(cwd, {
       schemaVersion: RECORD_SCHEMA_VERSION,
@@ -192,13 +203,26 @@ async function runTicket(
           runTokens = tokens() ?? sumUsage(result.iterations);
           runOutcome = commits.length > 0 ? "committed" : "no-commits";
         } finally {
-          const { record: retro } = await runRetro({
+          const { record: retro, output } = await runRetro({
             enabled: config.retro,
             sandbox,
             agent: baseAgent,
             sessionId: sessionId || stream.sessionId(),
             name: `${role}-${ticket.feature}-${ticket.number}`,
           });
+          const source = { role, project, ticket: ticket.id, session, startedAt };
+          for (const finding of output?.findings ?? []) {
+            if (finding.kind === "project-lesson") {
+              projectLessons.push({ finding, source });
+              continue;
+            }
+            try {
+              const file = writeFinding(finding.kind, finding, source);
+              if (finding.kind === "setup-issue") setupIssues.push({ summary: finding.summary, file });
+            } catch (error) {
+              warn(`Could not write the ${finding.kind} "${finding.summary}": ${(error as Error).message}`);
+            }
+          }
           live.setRole(role, runOutcome === "failed" ? "failed" : "done");
           record({
             role,
@@ -246,6 +270,15 @@ async function runTicket(
     outcome = done ? "done" : "blocked";
     return { outcome, pullRequest };
   } finally {
+    if (!anyCommits) {
+      for (const { finding, source } of projectLessons) {
+        try {
+          writeFinding("project-lesson", finding, source);
+        } catch (error) {
+          warn(`Could not write the project lesson "${finding.summary}": ${(error as Error).message}`);
+        }
+      }
+    }
     if (outcome === "failed" && !anyCommits) gitOk(cwd, "branch", "-D", ticket.branch);
     if (runCount === 0) {
       const now = new Date().toISOString();

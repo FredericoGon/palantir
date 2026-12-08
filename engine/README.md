@@ -40,7 +40,17 @@ Fill in the value (generate one with `claude setup-token`), or leave it empty to
 
 When a run's work ends, before the next role starts or the sandbox closes, Isengard resumes that run's agent session with one shared retro prompt. The role looks back at its own run: every command that failed and why, and where it wasted effort. It reports `findings` (each a `project-lesson`, `role-lesson` or `setup-issue`, with a summary and detail) and `failedCommands` inside a `<retro>` tag. Isengard checks the JSON against a schema and asks once more if it is invalid. The retro happens whether the run committed, committed nothing or threw. A project lesson is written to the project's guidance on the ticket branch, in a commit of its own.
 
-A retro never changes the outcome of its run or its ticket: a retro that fails is recorded as `failed` and nothing else changes, and its commits alone never make the next role run, keep a branch or open a pull request. The retro needs an agent provider that can resume a session; with any other provider, or with `"retro": false` in `.isengard/config.json`, it is recorded as `skipped` with its reason. This version only records the findings in the run record.
+A retro never changes the outcome of its run or its ticket: a retro that fails is recorded as `failed` and nothing else changes, and its commits alone never make the next role run, keep a branch or open a pull request. The retro needs an agent provider that can resume a session; with any other provider, or with `"retro": false` in `.isengard/config.json`, it is recorded as `skipped` with its reason. Isengard sends each finding to its place (see Isengard's home below). Project lessons are the retro's own commits on the ticket branch; if the ticket's work committed nothing and its branch is removed, they go to the lesson inbox instead, marked `project-lesson`.
+
+## Isengard's home
+
+Role lessons and setup issues are yours, not the project's, so they are kept on your machine under `~/.isengard/`, or under the folder named by the `ISENGARD_HOME` environment variable when it is set. Nothing from it is ever written into a project or committed.
+
+- `lessons/inbox/`: role lessons, and project lessons from tickets whose branch was removed.
+- `lessons/done/`: lessons a lesson review has handled.
+- `setup-issues/`: open setup issues. Delete a file once you have fixed the issue.
+
+Each finding is one markdown file named `<date>-<role>-<slug>.md`. Its front matter holds `kind`, `role`, `project`, `ticket`, `session` and `started` (when the run started), and its body holds the finding's summary, detail and command. The session summary at the end of `isengard run` lists the setup issues the session found, with their files.
 
 ## Records and live status
 
