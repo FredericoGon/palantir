@@ -42,6 +42,17 @@ Every role is told the same thing when it cannot go on without a human. If the s
 
 After each run Isengard reads the ticket's status on the branch. `needs-info` with an unanswered Question ends the run `asked`: the retro is skipped (its reason is recorded, and the retro runs when the work really ends), the later roles do not run, nothing is pushed, no pull request opens, and the branch is kept even if the Question is its only commit. The ticket record gets the `asked` outcome and the Question. The session summary lists "Questions asked" with the first line of each. `isengard run` skips a ticket whose branch is `needs-info`, saying "waiting for an answer". A ticket whose branch has an answered Question (status back to `ready-for-agent`) is resumed: its pipeline restarts at the role named in the ticket's last `asked` run record, in a new run that resumes that run's agent session (record `start: resumed`). When the provider cannot resume, no session id was captured or Sandcastle's precheck fails, the same role starts fresh with a prompt pointing at the answer (`start: fresh`, with `startReason`). The retro runs when the resumed run really ends, and the pull request opens when the pipeline finishes.
 
+## Answering a Question
+
+    isengard answer <ticket> "<text>"
+    isengard answer <ticket> --file answer.md
+    echo "<text>" | isengard answer <ticket>
+    isengard answer <ticket> "<text>" --no-resume
+
+`<ticket>` is the id the records use, `<feature>/<NN>`. The command adds `**Answer** (<date>):` and the text under the open Question in the ticket file, sets the status to `ready-for-agent` and commits `Answer question <n> on <ticket>` on the ticket branch. It works in a temporary git worktree outside the project folder and removes it afterwards, so your checkout (its branch, working tree and index) is never touched. It then appends an `answer` record. A Question is open until an `answer` record names its ticket and number.
+
+It fails, writing nothing, when the ticket has no branch here, when it has no open Question, or when its branch is checked out in another worktree. Resuming the ticket is not built yet: for now every answer is only recorded (`--no-resume` is accepted, and `resumed` is `false`).
+
 ## Retro
 
 When a run's work ends, before the next role starts or the sandbox closes, Isengard resumes that run's agent session with one shared retro prompt. The role looks back at its own run: every command that failed and why, and where it wasted effort. It reports `findings` (each a `project-lesson`, `role-lesson` or `setup-issue`, with a summary and detail) and `failedCommands` inside a `<retro>` tag. Isengard checks the JSON against a schema and asks once more if it is invalid. The retro happens whether the run committed, committed nothing or threw. A project lesson is written to the project's guidance on the ticket branch, in a commit of its own.
@@ -67,6 +78,8 @@ Isengard writes two files to `.isengard/`, for you and for tools such as Palant√
 - A `"kind": "run"` line is written as soon as each run ends. It holds the session id, ticket, role, provider, model, start and end time, outcome (`committed`, `no-commits`, `failed` or `asked`), `start` (always `new` for now), `question` (the Question's number, when the run asked) and `agentSession` (when the provider reported one), tokens (`input`, `output`, `cacheRead`, `cacheWrite`), branch and commits. Tokens are the whole run's totals, and `null` when the provider reports none. A `retro` object holds the retro's `outcome` (`done`, `skipped` or `failed`), a `reason` when it was skipped or failed, its own `tokens` (counted the same way), its `commits` (apart from the run's) and its `findings`, each with a `kind` and a `summary`.
 - A `"kind": "ticket"` line is written once a ticket's pipeline ends, with the session id, ticket, outcome (`done`, `blocked`, `no-commits`, `failed` or `asked`) and pull request link (`null` when none was opened). An `asked` ticket line also has `question`: its `number`, `text` and the `role` that asked. `blocked` means the pipeline ended with the ticket not done and no Question; nothing is pushed and the branch is kept, and `isengard run` then skips the ticket as "stopped without finishing or asking" until a human deals with the branch.
 
+- A `"kind": "answer"` line is written by `isengard answer`, with the `project`, `ticket`, `question` (the number answered), `text`, `answeredAt` and `resumed` (whether a resume started).
+
 Lines of version 3 have no `asked` outcome, `start` or `question`. Lines of version 1 and 2 have no `retro`, and stay valid to read.
 
 Lines written by 0.1.0 have no `kind`. Each one describes a run and carries its ticket's outcome. Their token counts are too low, so treat them as unknown.
@@ -78,6 +91,7 @@ Lines written by 0.1.0 have no `kind`. Each one describes a run and carries its 
     isengard run --dry-run         # list the ready tickets and their branches, change nothing
     isengard run                   # work through the ready tickets
     isengard run --max-tickets 2   # stop after two tickets
+    isengard answer <ticket> "<text>"   # answer a Question (see above)
 
 Never type a bare `npx isengard`: if the command isn't installed in the project, npx downloads and runs an unrelated npm package that happens to be called `isengard`. Use `npx --no isengard ‚Ä¶` (which fails instead of downloading) or a package script.
 
