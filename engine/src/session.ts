@@ -12,7 +12,7 @@ import { buildAnswerPrompt, buildPrompt, type AgentSettings } from "./roles.ts";
 import { StatusWriter } from "./status.ts";
 import { findReadyTickets, openQuestionOnBranch, statusOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
-export type Outcome = "done" | "blocked" | "no-commits" | "failed" | "asked";
+export type Outcome = "done" | "ready-for-human" | "blocked" | "no-commits" | "failed" | "asked";
 
 export interface RunOptions {
   /** The project's root directory. */
@@ -34,7 +34,15 @@ export interface RunOptions {
 
 export interface RunResult {
   ready: Ticket[];
-  results: { ticket: Ticket; outcome: Outcome; pullRequest?: string; question?: TicketRecord["question"]; error?: string }[];
+  results: {
+    ticket: Ticket;
+    outcome: Outcome;
+    pullRequest?: string;
+    question?: TicketRecord["question"];
+    /** The ticket's status on its branch, when its pipeline stopped without finishing or asking. */
+    status?: string;
+    error?: string;
+  }[];
   skipped: { ticket: Ticket; reason: string }[];
   /** The setup issues the session found, each with the file it was written to. */
   setupIssues: { summary: string; file: string }[];
@@ -120,6 +128,7 @@ function summary(results: RunResult["results"], skipped: RunResult["skipped"], s
   const withPr = (outcome: Outcome) =>
     results.filter((r) => r.outcome === outcome).map((r) => `${r.ticket.path}: ${r.pullRequest}`);
   section("Pull requests opened", withPr("done"));
+  section("Draft pull requests opened (a human check remains)", withPr("ready-for-human"));
   section(
     "Questions asked",
     results.flatMap((r) => (r.question ? [`${r.ticket.path}: ${firstLine(r.question.text)}`] : [])),
@@ -130,6 +139,10 @@ function summary(results: RunResult["results"], skipped: RunResult["skipped"], s
       ...skipped.map((s) => `${s.ticket.path}: ${s.reason}`),
       ...results.filter((r) => r.outcome === "no-commits").map((r) => `${r.ticket.path}: no commits, branch removed`),
     ],
+  );
+  section(
+    "Stopped without finishing or asking (no pull request, branch kept)",
+    results.filter((r) => r.outcome === "blocked").map((r) => `${r.ticket.path}: status ${r.status ?? "unknown"}, branch ${r.ticket.branch}`),
   );
   section(
     "Failed",
@@ -155,7 +168,7 @@ async function runTicket(
   session: string,
   live: StatusWriter,
   setupIssues: RunResult["setupIssues"],
-): Promise<{ outcome: Outcome; pullRequest?: string; question?: TicketRecord["question"] }> {
+): Promise<{ outcome: Outcome; pullRequest?: string; question?: TicketRecord["question"]; status?: string }> {
   const log = options.log ?? console.log;
   const cwd = options.cwd;
   const { baseBranch, pipeline } = config;
@@ -315,10 +328,11 @@ async function runTicket(
     }
 
     const status = statusOnBranch(cwd, ticket.branch, ticket);
-    if (status !== "done") {
+    const humanCheck = status === "ready-for-human";
+    if (status !== "done" && !humanCheck) {
       log(`${ticket.path} ended with status ${status ?? "unknown"}, not done; no pull request opened, branch ${ticket.branch} kept.`);
       outcome = "blocked";
-      return { outcome };
+      return { outcome, status };
     }
     pullRequest = await (options.publisher ?? ghPublisher).openPullRequest({
       cwd,
@@ -328,11 +342,14 @@ async function runTicket(
       body: [
         `Implements \`${ticket.path}\`.`,
         "",
-        "The agent marked the ticket done. Review the code and the ticket's ticked acceptance criteria.",
+        humanCheck
+          ? "The agent finished the work but left a check only a human can do: see the ticket's unticked acceptance criteria and its `## Comments`. Do that check, then mark the ticket done on this branch before merging."
+          : "The agent marked the ticket done. Review the code and the ticket's ticked acceptance criteria.",
       ].join("\n"),
+      ...(humanCheck ? { draft: true } : {}),
     });
-    log(`Pull request opened: ${pullRequest}`);
-    outcome = "done";
+    log(`${humanCheck ? "Draft pull request" : "Pull request"} opened: ${pullRequest}`);
+    outcome = humanCheck ? "ready-for-human" : "done";
     return { outcome, pullRequest };
   } finally {
     if (!anyCommits) {
