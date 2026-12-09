@@ -51,7 +51,7 @@
   .spr.failed { filter: grayscale(.6) sepia(.6) hue-rotate(-30deg) opacity(.8); }
 
   .chip { font: 8px var(--pixel); padding: 4px 5px 3px; color: #fff; white-space: nowrap; text-transform: uppercase; }
-  .c-running { background: var(--run); } .c-done { background: var(--done); } .c-failed { background: var(--fail); } .c-stalled { background: var(--stall); }
+  .c-running { background: var(--run); } .c-done { background: var(--done); } .c-failed { background: var(--fail); } .c-stalled { background: var(--stall); } .c-asked { background: var(--stall); }
   .t-failed { color: var(--fail); }
   .blink { animation: blink 1s steps(1) infinite; } @keyframes blink { 50% { opacity: 0; } }
 
@@ -86,6 +86,11 @@
   .ticket .findings { margin: 2px 0 0; padding-left: 16px; }
   .ticket .findings .chip { background: var(--stall); }
   .ticket .findings .kind-project-lesson { background: var(--done); } .ticket .findings .kind-setup-issue { background: var(--fail); }
+  .ticket.asking { border-color: var(--stall); }
+  .question { margin-top: 4px; font-size: 12px; } .question summary { cursor: pointer; }
+  .question .qtext { white-space: pre-wrap; margin: 4px 0; font: 12px ui-monospace, monospace; }
+  .question .qtext code { background: rgba(0,0,0,.08); padding: 0 2px; }
+  .question .qtext .rec { background: var(--done); padding: 0 2px; }
   .ticket .run summary { cursor: pointer; }
 
   /* ---------- B: chronicle (24h timeline) ---------- */
@@ -421,7 +426,7 @@ setInterval(() => {
 }, 70);
 
 // ======================= shared bits =======================
-const STATUS_WORDS = { running: "on the road", done: "quest done", failed: "fallen", stalled: "lost" };
+const STATUS_WORDS = { running: "on the road", done: "quest done", failed: "fallen", stalled: "lost", asked: "seeks counsel" };
 const chip = (s) => `<span class="chip c-${s}" title="${s}">${STATUS_WORDS[s] ?? s}</span>`;
 const ago = (iso) => { const s = Math.round((Date.now() - new Date(iso)) / 1000); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s/60)}m ago` : s < 86400 ? `${Math.round(s/3600)}h ago` : `${Math.round(s/86400)}d ago`; };
 const shortBranch = (b) => (b ?? "").replace(/^sandcastle\//, "");
@@ -443,11 +448,28 @@ const retroHtml = (r) => {
   const finds = r.findings?.length ? `<ul class="findings">${r.findings.map((f) => `<li><span class="chip kind-${esc(f.kind)}">${esc(KIND_WORDS[f.kind] ?? f.kind ?? "finding")}</span> ${esc(f.summary)}</li>`).join("")}</ul>` : r.outcome === "done" ? `<div class="muted">nothing worth changing</div>` : "";
   return `<div class="retro"><div class="muted"><b>RETRO</b> ${esc(r.outcome ?? "?")}${why}${tokens}</div>${finds}</div>`;
 };
+// Questions open in the page stay open across the 1.5s redraws.
+const openQs = new Set();
+addEventListener("toggle", (e) => { const k = e.target.dataset?.q; if (k) e.target.open ? openQs.add(k) : openQs.delete(k); }, true);
+const startWord = (r) => (r.start === "resumed" ? "resumed" : r.start === "fresh" ? `fresh${r.startReason ? ` (${r.startReason})` : ""}` : r.start === "new" ? "new" : "");
+// The agent's Question is markdown: show bold and code, and mark its recommendation. Escaped first, so nothing else renders.
+const questionText = (text) => esc(text)
+  .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+  .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
+  .replace(/\(?\b(recommended)\b\)?/gi, (m) => `<span class="rec">${m}</span>`);
+const answeredHtml = (a) => `<span class="chip c-done">answered</span><span class="muted">${a.resumed ? "resuming" : "waiting for the next isengard run"}${a.answeredAt ? ` · ${ago(a.answeredAt)}` : ""}</span>`;
+const questionHtml = (p, q) => {
+  const k = `${p.name}|${q.ticket}|${q.number}`;
+  return `<details class="question" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><span class="chip c-stalled">asked</span> <b>${esc(q.ticket)}</b> ${esc(q.title)} <span class="muted">· ${esc(q.role ?? "agent")}${q.askedAt ? ` · ${ago(q.askedAt)}` : ""}</span></summary>
+    <div class="qtext">${questionText(q.text)}</div>
+    <div class="muted">ticket file ${esc(q.ticketPath ?? "?")} · branch ${esc(q.branch ?? "?")} · question ${esc(q.number)}</div></details>`;
+};
+const openQuestionCount = (s) => s.projects.reduce((n, p) => n + (p.questions?.length ?? 0), 0);
 const ticketsHtml = (p) => !p.tickets?.length ? "" : `<div class="tickets"><b>TICKETS</b>${p.tickets.map((t) => {
   const pr = safeUrl(t.pullRequest);
-  return `<div class="ticket"><div class="row"><b>${esc(t.id)}</b><span class="muted">${t.outcome ? esc(t.outcome) : "in progress"} · ${t.attempts} attempt${t.attempts === 1 ? "" : "s"}</span></div>
+  return `<div class="ticket${t.question ? " asking" : ""}"><div class="row"><b>${esc(t.id)}</b>${t.question ? `<span class="chip c-stalled">open question</span>` : ""}${t.answered ? answeredHtml(t.answered) : ""}<span class="muted">${t.outcome ? esc(t.outcome) : "in progress"} · ${t.attempts} attempt${t.attempts === 1 ? "" : "s"}</span></div>
     <div class="row"><span>${esc(fmtTokens(t.tokens))}${t.retroTokens?.total != null ? ` <span class="muted">+ ${esc(fmtTokens(t.retroTokens))} in retros</span>` : ""}</span>${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">pull request</a>` : `<span class="muted">no pull request</span>`}</div>
-    ${t.runs.map((r) => `<details class="run"><summary>${esc(r.role)} · ${esc(r.model ?? "?")} · ${esc(runWord(r.outcome))} · ${fmtDur(r.durationMs)} · ${esc(fmtTokens(r.tokens))}</summary>
+    ${t.question ? questionHtml(p, t.question) : ""}${t.runs.map((r) => `<details class="run"><summary>${esc(r.role)} · ${esc(r.model ?? "?")} · ${esc(runWord(r.outcome))}${startWord(r) ? ` · ${esc(startWord(r))}` : ""} · ${fmtDur(r.durationMs)} · ${esc(fmtTokens(r.tokens))}</summary>
       <div class="muted">input ${fmtNum(r.tokens.input)} · output ${fmtNum(r.tokens.output)} · cache read ${fmtNum(r.tokens.cacheRead)} · cache write ${fmtNum(r.tokens.cacheWrite)}</div></details>${retroHtml(r.retro)}`).join("")}</div>`;
 }).join("")}</div>`;
 const isLive = (r) => r.status === "running";
@@ -482,6 +504,7 @@ const VARIANTS = {
           </div></div>`; };
       return `<section class="col win">${banner(places[p.name], p.name, `<span class="count">${chip(live.length ? "running" : "done").replace(/>[^<]*</, `>${live.length} on the road<`)}</span>`)}
         ${sessionSummary(p.session)}
+        ${(p.questions ?? []).length ? `<div class="queue win"><b>QUESTIONS</b> ${p.questions.length} open</div>` : ""}
         ${live.map(card).join("") || `<div>${esc(places[p.name].quiet)}</div>`}
         ${rest.length ? `<details class="older"${live.length ? "" : " open"}><summary>${rest.length} TALES TOLD</summary>
           ${rest.map((r) => `<div class="mini">${spr(r, "sm")}<span class="ellipsis" style="flex:1">${esc(character(r.role).name)} <span class="muted">${esc(shortBranch(r.branch))}</span></span>${chip(r.status)}<span class="muted">${ago(r.updatedAt)}</span></div>`).join("")}
@@ -521,6 +544,8 @@ const VARIANTS = {
         el.querySelector("[data-count]").innerHTML = live.length ? `<span class="chip c-running">${live.length} on the road</span>` : `<span class="chip c-done">at rest</span>`;
         const issues = p.setupIssues ?? [];
         el.querySelector("[data-queue]").innerHTML = queueBanner(p.session)
+          + ((p.questions ?? []).length ? `<div class="queue win"><b>OPEN QUESTIONS</b> ${p.questions.map((q) => questionHtml(p, q)).join("")}</div>` : "")
+          + ((p.tickets ?? []).some((t) => t.answered) ? `<div class="queue win"><b>ANSWERED</b> ${p.tickets.filter((t) => t.answered).map((t) => `<div><b>${esc(t.id)}</b> ${answeredHtml(t.answered)}</div>`).join("")}</div>` : "")
           + (issues.length ? `<div class="queue win"><b>SETUP ISSUES</b> ${issues.map((i) => `<div title="${esc(i.detail)}">${esc(i.summary)}</div>`).join("")}</div>` : "");
         const se = p.session, headline = se ? `<div class="line"><b>${esc(sessionHeadline(se))}</b>${sessionChip(se.state)}</div>` : "";
         el.querySelector("[data-dialog]").innerHTML = headline + (live.length
@@ -545,16 +570,24 @@ function demoTickets(feat) {
   const tk = (i, o, c, w) => ({ input: i, output: o, cacheRead: c, cacheWrite: w, total: i === null ? null : i + o + c + w });
   const run = (role, outcome, durationMs, tokens, retro = null) => ({ role, model: "opus", outcome, durationMs, tokens, retro, schemaVersion: retro ? 3 : tokens.total === null ? 1 : 2 });
   const retro = (outcome, tokens, findings = [], reason = null) => ({ outcome, reason, tokens, commits: [], findings });
+  const asked = (start, startReason = null) => ({ ...run("implementer", "asked", 200e3, tk(700, 1500, 30000, 3000), retro("skipped", tk(null, null, null, null), [], "the run asked a Question; the retro runs when the work ends")), start, startReason, question: 1 });
   const rt = tk(100, 600, 20000, 1500);
   const sum = { ...tk(1200, 5400, 80000, 9000) };
-  return [
+  const ask = (n, role, tail) => ({ ticket: `${feat}/0${n}`, title: `Demo step ${n}`, role, number: 1, askedAt: new Date(Date.now() - 20 * 60e3).toISOString(), branch: `sandcastle/${feat}/0${n}-demo`, ticketPath: `.scratch/${feat}/issues/0${n}-demo.md`, text: tail });
+  const qText = "**What**: Which date format should exports use?\n**Why**: The spec doesn't say, and changing it later breaks consumers.\n**Options**:\n1. (Recommended) ISO 8601: unambiguous.\n2. Local format: friendlier, but locale-dependent.";
+  const tickets = [
     { id: `${feat}/01`, outcome: "done", attempts: 1, pullRequest: "https://github.com/example/demo/pull/1", tokens: sum,
       runs: [run("implementer", "committed", 540e3, tk(900, 4000, 60000, 7000), retro("done", rt, [{ kind: "project-lesson", summary: "Tests run with npm test, not jest" }, { kind: "role-lesson", summary: "The role should say to read CONTEXT.md first" }, { kind: "setup-issue", summary: "pandoc is not installed in the sandbox" }])), run("reviewer", "no-commits", 180e3, tk(300, 1400, 20000, 2000), retro("done", rt))], retroTokens: tk(200, 1200, 40000, 3000) },
     { id: `${feat}/02`, outcome: "done", attempts: 3, pullRequest: "https://github.com/example/demo/pull/2", tokens: tk(2500, 9000, 150000, 16000),
       runs: [run("implementer", "failed", 120e3, tk(500, 1000, 9000, 1000), retro("failed", tk(null, null, null, null), [], "invalid retro output")), run("implementer", "committed", 600e3, tk(2000, 8000, 141000, 15000), retro("skipped", tk(null, null, null, null), [], "provider cannot resume")), run("reviewer", "no-commits", 90e3, tk(null, null, null, null))], retroTokens: tk(null, null, null, null) },
     { id: `${feat}/03`, outcome: "failed", attempts: 1, pullRequest: null, tokens: { input: null, output: null, cacheRead: null, cacheWrite: null, total: null },
       runs: [run("implementer", "committed", 300e3, tk(null, null, null, null))] },
+    { id: `${feat}/04`, outcome: "asked", attempts: 1, pullRequest: null, tokens: tk(700, 1500, 30000, 3000), question: ask(4, "implementer", qText), runs: [asked("new")] },
+    { id: `${feat}/05`, outcome: "done", attempts: 1, pullRequest: null, tokens: tk(1400, 3000, 60000, 6000), question: null, runs: [asked("new"), { ...run("implementer", "committed", 150e3, tk(700, 1500, 30000, 3000), retro("done", rt)), start: "resumed" }] },
+    { id: `${feat}/06`, outcome: "asked", attempts: 1, pullRequest: null, tokens: tk(700, 1500, 30000, 3000), question: null, answered: { number: 1, answeredAt: new Date(Date.now() - 5 * 60e3).toISOString(), resumed: false }, runs: [asked("new")] },
   ];
+  for (const t of tickets) { t.question ??= null; t.answered ??= null; }
+  return tickets;
 }
 // Cycles running, ended and lost sessions across the fake projects.
 function demoSession(i, feat, run) {
@@ -587,7 +620,8 @@ function demoProjects() {
       : { ...mk("agent", `sandcastle/${feat}/00-setup`, 400, i, "done"), ...figures("committed", 9), updatedAt: old });
     runs.push({ ...mk(`reviewer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 200, i, "done"), ...figures("no-commits", 3), updatedAt: old });
     const setupIssues = i % 2 ? [] : [{ summary: "pandoc is not installed in the sandbox (fake)", detail: "A ticket needed pandoc, which the sandbox lacks.", role: "implementer", ticket: `${feat}/02` }];
-    return { name: `demo-${id} (fake)`, demoPlace: id, worktrees: ["a", "b"], runs, tickets: demoTickets(feat), session: demoSession(i, feat, runs[0]), setupIssues };
+    const tickets = demoTickets(feat);
+    return { name: `demo-${id} (fake)`, demoPlace: id, worktrees: ["a", "b"], runs, tickets, questions: tickets.filter((t) => t.question).map((t) => t.question), session: demoSession(i, feat, runs[0]), setupIssues };
   });
 }
 
@@ -618,7 +652,7 @@ function draw() {
   places = assignPlaces(s.projects.map((p) => p.name)); current = s;
   const all = s.projects.flatMap((p) => p.runs), live = all.filter(isLive).length;
   document.getElementById("orb").classList.toggle("live", live > 0);
-  document.getElementById("meta").textContent = `${live ? `${live} of the company on the road` : "the company rests"} · ${s.projects.length} realms${s.lessonInbox?.count ? ` · ${s.lessonInbox.count} lesson${s.lessonInbox.count === 1 ? "" : "s"} waiting` : ""} · seen ${new Date(s.scannedAt).toLocaleTimeString()}`;
+  document.getElementById("meta").textContent = `${live ? `${live} of the company on the road` : "the company rests"} · ${s.projects.length} realms${openQuestionCount(s) ? ` · ${openQuestionCount(s)} question${openQuestionCount(s) === 1 ? "" : "s"} open` : ""}${s.lessonInbox?.count ? ` · ${s.lessonInbox.count} lesson${s.lessonInbox.count === 1 ? "" : "s"} waiting` : ""} · seen ${new Date(s.scannedAt).toLocaleTimeString()}`;
   const roles = [...new Set(all.map((r) => r.role))];
   document.getElementById("legend").innerHTML = roles.map((r) => `<span>${spr({ role: r, status: "running" })}<b>${esc(character(r).name.toUpperCase())}</b><em>${esc(r)}</em></span>`).join("");
   const app = document.getElementById("app");

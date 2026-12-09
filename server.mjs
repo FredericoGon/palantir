@@ -117,8 +117,39 @@ const retroOf = (r) => {
   };
 };
 
+// A Question is open from its `asked` ticket record until an `answer` record names the same ticket and number.
+async function openQuestions(projectPath, records) {
+  const answered = new Set(records.filter((r) => r.kind === "answer").map((r) => `${r.ticket}#${r.question}`));
+  const open = [];
+  for (const r of records) {
+    if (r.kind !== "ticket" || r.outcome !== "asked" || !r.question || typeof r.ticket !== "string") continue;
+    const q = r.question;
+    if (answered.has(`${r.ticket}#${q.number}`)) continue;
+    let title = null;
+    if (typeof r.ticketPath === "string" && !r.ticketPath.startsWith("/") && !r.ticketPath.includes("..")) {
+      try { title = (await readFile(join(projectPath, r.ticketPath), "utf8")).match(/^#\s+(.+)$/m)?.[1].trim() ?? null; } catch {}
+    }
+    open.push({
+      ticket: r.ticket, title: title ?? r.ticket, role: q.role ?? null, number: q.number ?? null, text: q.text ?? "",
+      branch: r.branch ?? null, ticketPath: r.ticketPath ?? null, askedAt: r.endedAt ?? null,
+    });
+  }
+  return open.sort((a, b) => (a.askedAt ?? "").localeCompare(b.askedAt ?? ""));
+}
+
+// Answers no run has picked up yet, by ticket: an `answer` record with no `run` record for that ticket after it.
+function waitingAnswers(records) {
+  const waiting = new Map();
+  for (const r of records) {
+    if (typeof r.ticket !== "string") continue;
+    if (r.kind === "answer") waiting.set(r.ticket, { number: r.question ?? null, answeredAt: r.answeredAt ?? null, resumed: r.resumed === true });
+    else if (r.kind === "run") waiting.delete(r.ticket);
+  }
+  return waiting;
+}
+
 const runNameOf = (r) => `${r.role}-${String(r.ticket).replace("/", "-")}`.toLowerCase();
-const runOutcomeStatus = { committed: "done", "no-commits": "done", failed: "failed" };
+const runOutcomeStatus = { committed: "done", "no-commits": "done", failed: "failed", asked: "asked" };
 
 function buildTickets(records) {
   const byTicket = new Map();
@@ -127,7 +158,7 @@ function buildTickets(records) {
     return byTicket.get(r.ticket);
   };
   for (const r of records) {
-    if (typeof r.ticket !== "string") continue;
+    if (typeof r.ticket !== "string" || r.kind === "answer") continue;
     const t = entry(r);
     if ((r.endedAt ?? "") > t.lastEnd) t.lastEnd = r.endedAt;
     if (r.kind === "ticket") {
@@ -148,6 +179,7 @@ function buildTickets(records) {
     const started = Date.parse(r.startedAt), ended = Date.parse(r.endedAt);
     t.runs.push({
       role: r.role ?? "agent", model: r.model ?? null, outcome: r.outcome ?? null, session: r.session ?? null,
+      start: v1 ? null : r.start ?? null, startReason: r.startReason ?? null, question: r.question ?? null,
       schemaVersion: r.schemaVersion ?? 1, startedAt: r.startedAt ?? null, endedAt: r.endedAt ?? null,
       durationMs: Number.isFinite(started) && Number.isFinite(ended) ? ended - started : null,
       tokens: tokenFigures(v1 ? null : r.tokens),
@@ -184,6 +216,7 @@ function applyRecord(run, records) {
   run.branch ??= rec.branch ?? null;
   run.role = rec.role;
   run.outcome = rec.outcome;
+  run.start = rec.kind === "run" ? rec.start ?? null : null;
   run.status = runOutcomeStatus[rec.outcome] ?? run.status;
   run.durationMs = Date.parse(rec.endedAt) - Date.parse(rec.startedAt);
   run.model = rec.model ?? null;
@@ -287,7 +320,14 @@ async function scan() {
       runs.push(run);
     }
     runs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    projects.push({ name, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets: buildTickets(records), session, setupIssues });
+    const questions = await openQuestions(join(ROOT, name), records);
+    const tickets = buildTickets(records);
+    const answers = waitingAnswers(records);
+    for (const t of tickets) {
+      t.question = questions.find((q) => q.ticket === t.id) ?? null;
+      t.answered = answers.get(t.id) ?? null;
+    }
+    projects.push({ name, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets, questions, session, setupIssues });
   }
   const { places = {}, roles = {} } = await loadConfig();
   return { root: ROOT, scannedAt: new Date().toISOString(), config: { places, roles }, lessonInbox: home.lessonInbox, projects };
