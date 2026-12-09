@@ -451,6 +451,21 @@ const retroHtml = (r) => {
 // Questions open in the page stay open across the 1.5s redraws.
 const openQs = new Set();
 addEventListener("toggle", (e) => { const k = e.target.dataset?.q; if (k) e.target.open ? openQs.add(k) : openQs.delete(k); }, true);
+addEventListener("input", (e) => { const b = e.target.closest?.(".answerbox"); if (b && e.target.tagName === "TEXTAREA") drafts.set(b.dataset.k, e.target.value); });
+addEventListener("click", async (e) => {
+  const btn = e.target.closest?.(".answerbox button");
+  if (!btn) return;
+  const box = btn.closest(".answerbox"), k = box.dataset.k, text = drafts.get(k) ?? box.querySelector("textarea").value;
+  if (!text.trim()) { replies.set(k, { error: "Write an answer first." }); draw(); return; }
+  btn.disabled = true;
+  try {
+    const res = await fetch("/answer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: box.dataset.project, ticket: box.dataset.ticket, text, resume: btn.dataset.resume === "1" }) });
+    const body = await res.json();
+    replies.set(k, res.ok ? { output: body.output || "Answered." } : { error: body.error || "Isengard failed." });
+    if (res.ok) drafts.delete(k);
+  } catch (err) { replies.set(k, { error: String(err) }); }
+  draw();
+});
 const startWord = (r) => (r.start === "resumed" ? "resumed" : r.start === "fresh" ? `fresh${r.startReason ? ` (${r.startReason})` : ""}` : r.start === "new" ? "new" : "");
 // The agent's Question is markdown: show bold and code, and mark its recommendation. Escaped first, so nothing else renders.
 const questionText = (text) => esc(text)
@@ -458,11 +473,22 @@ const questionText = (text) => esc(text)
   .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
   .replace(/\(?\b(recommended)\b\)?/gi, (m) => `<span class="rec">${m}</span>`);
 const answeredHtml = (a) => `<span class="chip c-done">answered</span><span class="muted">${a.resumed ? "resuming" : "waiting for the next isengard run"}${a.answeredAt ? ` · ${ago(a.answeredAt)}` : ""}</span>`;
+// Answer boxes keep what was typed, and the reply, across the 1.5s redraws.
+const drafts = new Map(), replies = new Map();
+const answerBoxHtml = (p, q, k) => {
+  if (p.demoPlace) return `<div class="muted">demo: nothing to answer</div>`;
+  if (!p.isengardInstalled) return `<div class="muted answerbox">Palantír can't answer here: ${esc(p.name)} has no Isengard installed (node_modules/.bin/isengard). Install it in the project, or answer in a terminal with <code>isengard answer</code>.</div>`;
+  const r = replies.get(k);
+  return `<div class="answerbox" data-k="${esc(k)}" data-project="${esc(p.name)}" data-ticket="${esc(q.ticket)}"><b>ANSWER</b>
+    <textarea rows="4" style="width:100%" placeholder="Your answer to question ${esc(q.number)}">${esc(drafts.get(k) ?? "")}</textarea>
+    <button data-resume="1">Answer and resume</button> <button data-resume="0">Answer only</button>
+    ${r ? `<pre class="qtext" style="${r.error ? "color:#a00" : ""}">${esc(r.error ?? r.output)}</pre>` : ""}</div>`;
+};
 const questionHtml = (p, q) => {
   const k = `${p.name}|${q.ticket}|${q.number}`;
   return `<details class="question" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><span class="chip c-stalled">asked</span> <b>${esc(q.ticket)}</b> ${esc(q.title)} <span class="muted">· ${esc(q.role ?? "agent")}${q.askedAt ? ` · ${ago(q.askedAt)}` : ""}</span></summary>
     <div class="qtext">${questionText(q.text)}</div>
-    <div class="muted">ticket file ${esc(q.ticketPath ?? "?")} · branch ${esc(q.branch ?? "?")} · question ${esc(q.number)}</div></details>`;
+    <div class="muted">ticket file ${esc(q.ticketPath ?? "?")} · branch ${esc(q.branch ?? "?")} · question ${esc(q.number)}</div>${answerBoxHtml(p, q, k)}</details>`;
 };
 const openQuestionCount = (s) => s.projects.reduce((n, p) => n + (p.questions?.length ?? 0), 0);
 const ticketsHtml = (p) => !p.tickets?.length ? "" : `<div class="tickets"><b>TICKETS</b>${p.tickets.map((t) => {
@@ -670,7 +696,7 @@ addEventListener("keydown", (e) => {
   if (e.target.closest?.("input, textarea, [contenteditable]")) return;
   if (e.key === "ArrowLeft") go(-1); if (e.key === "ArrowRight") go(1);
 });
-async function poll() { try { state = await (await fetch("/state")).json(); } catch {} draw(); setTimeout(poll, 1500); }
+async function poll() { try { state = await (await fetch("/state")).json(); } catch {} if (!document.activeElement?.matches?.(".answerbox textarea")) draw(); setTimeout(poll, 1500); }
 setUrl(); poll();
 </script>
 </body>

@@ -1,8 +1,9 @@
-// Palantír: read-only viewer for Sandcastle runs across a folder of projects.
+// Palantír: viewer for Sandcastle runs across a folder of projects. The one thing it does to a project, answering a Question, is a call to the project's own Isengard (ADR 0003).
 // Run: node server.mjs   (then open http://localhost:4321, ?variant=A|B|C, &demo=1 for fake live runs)
-// Zero dependencies. Never writes anywhere; only reads .sandcastle/logs and .sandcastle/worktrees.
+// Zero dependencies. Writes nothing itself; only reads .sandcastle/logs and .sandcastle/worktrees.
 
 import { createServer } from "node:http";
+import { spawn } from "node:child_process";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -327,14 +328,54 @@ async function scan() {
       t.question = questions.find((q) => q.ticket === t.id) ?? null;
       t.answered = answers.get(t.id) ?? null;
     }
-    projects.push({ name, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets, questions, session, setupIssues });
+    const isengardInstalled = await stat(join(ROOT, name, "node_modules", ".bin", "isengard")).then(() => true, () => false);
+    projects.push({ name, isengardInstalled, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets, questions, session, setupIssues });
   }
   const { places = {}, roles = {} } = await loadConfig();
   return { root: ROOT, scannedAt: new Date().toISOString(), config: { places, roles }, lessonInbox: home.lessonInbox, projects };
 }
 
+// ---------- POST /answer: runs the project's own installed Isengard, never a shell, global copy or npx ----------
+const RESUME_STARTED = /^Resuming /m;
+const reply = (res, code, body) => { res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(body)); };
+const readBody = async (req, limit = 1_000_000) => {
+  let size = 0; const chunks = [];
+  for await (const c of req) { size += c.length; if (size > limit) throw new Error("body too large"); chunks.push(c); }
+  return Buffer.concat(chunks).toString("utf8");
+};
+
+async function answerQuestion(req, res) {
+  let input;
+  try { input = JSON.parse(await readBody(req)); } catch { return reply(res, 400, { error: "the request body must be JSON" }); }
+  const { project, ticket, text, resume = true } = input ?? {};
+  if (typeof project !== "string" || typeof ticket !== "string") return reply(res, 400, { error: "project and ticket are required" });
+  if (typeof text !== "string" || !text.trim()) return reply(res, 400, { error: "the answer is empty" });
+  const found = (await scan()).projects.find((p) => p.name === project);
+  if (!found || !found.questions.some((q) => q.ticket === ticket)) {
+    return reply(res, found ? 409 : 404, { error: found ? `${ticket} has no open Question` : `unknown project ${project}` });
+  }
+  const bin = join(ROOT, project, "node_modules", ".bin", "isengard");
+  try { await stat(bin); } catch { return reply(res, 409, { error: `${project} has no Isengard installed (node_modules/.bin/isengard), so Palantír cannot answer for it`, noIsengard: true }); }
+  const wantResume = resume !== false;
+  const child = spawn(bin, ["answer", ticket, ...(wantResume ? [] : ["--no-resume"])], { cwd: join(ROOT, project), shell: false, detached: wantResume, stdio: ["pipe", "pipe", "pipe"] });
+  let out = "", err = "", answered = false;
+  const finish = (code, body) => { if (!answered) { answered = true; reply(res, code, body); } };
+  const early = () => { if (wantResume && RESUME_STARTED.test(out)) finish(200, { ok: true, resumed: true, output: out.trim() }); };
+  child.stdout.on("data", (d) => { out += d; early(); });
+  child.stderr.on("data", (d) => { err += d; });
+  child.on("error", (e) => finish(500, { error: `could not run Isengard: ${e.message}` }));
+  child.on("close", (code) => {
+    if (code === 0) finish(200, { ok: true, resumed: false, output: out.trim() });
+    else finish(500, { error: (err || out).trim() || `isengard exited with ${code}` });
+  });
+  child.stdin.on("error", () => {});
+  child.stdin.end(text);
+  if (wantResume) child.unref();
+}
+
 const html = new URL("./index.html", import.meta.url);
 createServer(async (req, res) => {
+  if (req.method === "POST" && req.url === "/answer") { await answerQuestion(req, res); return; }
   if (req.url.startsWith("/state")) {
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
     res.end(JSON.stringify(await scan()));
