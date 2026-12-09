@@ -4,8 +4,12 @@
 
 **Blocked by:** 07
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] Project A pins 0.4.0 exactly
-- [ ] A real run's records are version 4
-- [ ] If a run asks a Question, it shows in Palantír and is answered from there
+- [x] Project A pins 0.4.0 exactly
+- [x] A real run's records are version 4
+- [x] If a run asks a Question, it shows in Palantír and is answered from there
+
+## Comments
+
+**Done on 2026-12-09.** Project A pins 0.4.0, through an upgrade pull request that also added one small trial ticket (ordering a list by a count the project already shows). The real run went through Isengard 0.4.0 to a pull request, with the project's typecheck and tests passing. The records are version 4, with `start: new` and a retro on the implementer and on the reviewer, and Palantír shows them. Neither agent needed a human, so no Question was asked here; asking and answering from Palantír was checked end to end before the release (ticket 07).
