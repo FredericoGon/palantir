@@ -137,8 +137,19 @@ async function openQuestions(projectPath, records) {
   return open.sort((a, b) => (a.askedAt ?? "").localeCompare(b.askedAt ?? ""));
 }
 
+// Answers no run has picked up yet, by ticket: an `answer` record with no `run` record for that ticket after it.
+function waitingAnswers(records) {
+  const waiting = new Map();
+  for (const r of records) {
+    if (typeof r.ticket !== "string") continue;
+    if (r.kind === "answer") waiting.set(r.ticket, { number: r.question ?? null, answeredAt: r.answeredAt ?? null, resumed: r.resumed === true });
+    else if (r.kind === "run") waiting.delete(r.ticket);
+  }
+  return waiting;
+}
+
 const runNameOf = (r) => `${r.role}-${String(r.ticket).replace("/", "-")}`.toLowerCase();
-const runOutcomeStatus = { committed: "done", "no-commits": "done", failed: "failed", asked: "done" };
+const runOutcomeStatus = { committed: "done", "no-commits": "done", failed: "failed", asked: "asked" };
 
 function buildTickets(records) {
   const byTicket = new Map();
@@ -311,7 +322,11 @@ async function scan() {
     runs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     const questions = await openQuestions(join(ROOT, name), records);
     const tickets = buildTickets(records);
-    for (const t of tickets) t.question = questions.find((q) => q.ticket === t.id) ?? null;
+    const answers = waitingAnswers(records);
+    for (const t of tickets) {
+      t.question = questions.find((q) => q.ticket === t.id) ?? null;
+      t.answered = answers.get(t.id) ?? null;
+    }
     projects.push({ name, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets, questions, session, setupIssues });
   }
   const { places = {}, roles = {} } = await loadConfig();

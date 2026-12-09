@@ -339,14 +339,21 @@ test("open Questions from real version 4 records; answered ones drop out", async
     assert.equal(byId["services/03"].outcome, "asked");
     assert.deepEqual(byId["services/01"].runs.map((r) => [r.outcome, r.start]), [["asked", "new"], ["committed", "resumed"]]);
     assert.equal(byId["services/01"].runs[0].question, 1);
-    // the asking run's log reads as a run of its own, with the record's outcome
+    // the asking run's log reads as a run of its own, with the record's outcome, and as asking, not done
     assert.ok(p.runs.some((r) => r.outcome === "asked" && r.start === "new"));
+    assert.ok(p.runs.filter((r) => r.outcome === "asked").every((r) => r.status === "asked"));
+    // services/03 was answered but no run has picked it up; services/01's answer was picked up by its resumed run
+    assert.equal(byId["services/03"].answered.number, 1);
+    assert.equal(byId["services/03"].answered.resumed, false);
+    assert.match(byId["services/03"].answered.answeredAt, /^2026-12-09T/);
+    assert.equal(byId["services/01"].answered, null);
+    assert.equal(byId["services/02"].answered, null);
   } finally { srv.kill(); await rm(tmp3, { recursive: true, force: true }); }
 });
 
 test("version 3 and older tickets have no Question", async () => {
   const s = await state();
-  assert.ok((await beta()).tickets.every((t) => t.question === null));
+  assert.ok((await beta()).tickets.every((t) => t.question === null && t.answered === null));
   assert.deepEqual((await beta()).questions, []);
   assert.ok((await beta()).tickets.flatMap((t) => t.runs).every((r) => r.start === null));
 });
