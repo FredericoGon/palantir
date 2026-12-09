@@ -4,13 +4,20 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] An answered ticket is picked up by `isengard run` and continues from the role that asked; roles before it don't run again
-- [ ] The resumed run continues the asking run's agent session, and its record says `resumed` with the session id
-- [ ] When the session can't be resumed, the same role starts fresh, and its record says `fresh` and why
-- [ ] A resumed run that asks again ends `asked`, and the ticket waits for a new answer
-- [ ] The retro runs when the resumed run ends, and the pull request opens when the pipeline finishes
-- [ ] Tickets with `needs-info` and tickets awaiting review are still skipped, with their reasons
-- [ ] Tickets blocked by a ticket with an open Question stay blocked
-- [ ] Tested through the top-level `run()` with a fake agent that supports resume
+- [x] An answered ticket is picked up by `isengard run` and continues from the role that asked; roles before it don't run again
+- [x] The resumed run continues the asking run's agent session, and its record says `resumed` with the session id
+- [x] When the session can't be resumed, the same role starts fresh, and its record says `fresh` and why
+- [x] A resumed run that asks again ends `asked`, and the ticket waits for a new answer
+- [x] The retro runs when the resumed run ends, and the pull request opens when the pipeline finishes
+- [x] Tickets with `needs-info` and tickets awaiting review are still skipped, with their reasons
+- [x] Tickets blocked by a ticket with an open Question stay blocked
+- [x] Tested through the top-level `run()` with a fake agent that supports resume
+
+## Comments
+
+- Fixtures: the agent stream lines and ticket files in `engine/test/questions.test.ts` are the same shapes ticket 01 used; no real Claude Code resume was run here (no real agent available in this sandbox), so a human should check a real resume in the end-to-end run the spec plans.
+- A fresh start sends the role's normal prompt (with the ticket read from the branch, so the Question and answer show) followed by the "continue the ticket" prompt.
+- The resume precheck failure is detected by Sandcastle's error message mentioning `resumeSession`; other errors still fail the run.
+- Blockers are unchanged (only `done` on the base branch unblocks), so tickets blocked by a ticket with an open Question stay blocked.

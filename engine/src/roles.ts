@@ -6,6 +6,13 @@ export interface RunDetails {
   projectDir: string;
   ticket: Ticket;
   baseBranch: string;
+  /** The ticket's text on its branch, when it differs from the project folder's. */
+  ticketText?: string;
+}
+
+/** The prompt for a run that picks up after a Question was answered. */
+export function buildAnswerPrompt(ticket: Ticket, question: number): string {
+  return `A human answered Question ${question} in \`${ticket.path}\`, on branch \`${ticket.branch}\`. Read the answer under that Question in the ticket, then continue the ticket from where you stopped. Note your decisions under \`## Comments\`, and mark the ticket done when you are finished. If you still cannot go on, ask a new Question.`;
 }
 
 /** The text every role gets for the times it cannot go on without a human (ADR 0007). */
@@ -168,7 +175,7 @@ export function buildPrompt(role: string, details: RunDetails): string {
   const spec = existsSync(join(projectDir, specPath))
     ? readFileSync(join(projectDir, specPath), "utf8")
     : "(this feature has no spec file)";
-  const ticketText = readFileSync(join(projectDir, ticket.path), "utf8");
+  const ticketText = details.ticketText ?? readFileSync(join(projectDir, ticket.path), "utf8");
   return [
     instructions,
     "# Context",

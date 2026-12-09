@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { branchFor, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
-import { lastTicketOutcomes } from "./records.ts";
+import { lastAskedRun, lastTicketOutcomes } from "./records.ts";
 
 export interface Ticket {
   feature: string;
@@ -17,6 +17,8 @@ export interface Ticket {
   status: string;
   blockedBy: string[];
   branch: string;
+  /** Set on a ready ticket whose Question was answered: where its pipeline picks up again. */
+  resume?: { role: string; question: number; agentSession?: string; answer: string };
 }
 
 export interface Skipped {
@@ -107,6 +109,17 @@ export function parseOpenQuestion(ticketText: string): OpenQuestion | undefined 
   return { number: Number(last[1]), text };
 }
 
+/** The ticket's last Question when it has an answer and the status is back to `ready-for-agent`. */
+export function parseAnsweredQuestion(ticketText: string): { number: number; answer: string } | undefined {
+  if (parseStatus(ticketText) !== "ready-for-agent") return undefined;
+  const entries = [...ticketText.matchAll(/^### Question (\d+)[^\n]*\n([\s\S]*?)(?=^#{1,3} |(?![\s\S]))/gm)];
+  const last = entries.at(-1);
+  if (!last) return undefined;
+  const answer = last[2].match(/^\*\*Answer\*\*[^\n]*\n?([\s\S]*)$/m);
+  if (!answer) return undefined;
+  return { number: Number(last[1]), answer: answer[1].trim() };
+}
+
 /** A ticket's open Question as committed on a branch. */
 export function openQuestionOnBranch(projectDir: string, branch: string, ticket: Ticket): OpenQuestion | undefined {
   try {
@@ -137,6 +150,19 @@ function branchExists(projectDir: string, branch: string): boolean {
   }
 }
 
+function resumeFor(projectDir: string, ticket: Ticket): Ticket["resume"] {
+  let text: string;
+  try {
+    text = git(projectDir, "show", `${ticket.branch}:${ticket.path}`);
+  } catch {
+    return undefined;
+  }
+  const answered = parseAnsweredQuestion(text);
+  const asked = lastAskedRun(projectDir, ticket.id);
+  if (!answered || !asked) return undefined;
+  return { role: asked.role, question: answered.number, agentSession: asked.agentSession, answer: answered.answer };
+}
+
 export function findReadyTickets(projectDir: string, config: Config): Readiness {
   const all = listTickets(projectDir, config);
   const result: Readiness = { ready: [], skipped: [], blocked: [], warnings: [] };
@@ -161,6 +187,11 @@ export function findReadyTickets(projectDir: string, config: Config): Readiness 
       continue;
     }
     if (branchExists(projectDir, ticket.branch)) {
+      const resume = resumeFor(projectDir, ticket);
+      if (resume) {
+        result.ready.push({ ...ticket, resume });
+        continue;
+      }
       result.skipped.push({
         ticket,
         reason: existingBranchReason(
