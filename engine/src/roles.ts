@@ -50,7 +50,7 @@ You implement one ticket in the project you are working in. Another role may rev
 
 ## Finishing
 
-1. In the ticket file, tick each acceptance criterion you met and change its status line to \`Status: done\`, keeping the line's existing format.
+1. In the ticket file, tick each acceptance criterion you met and change its status line to \`Status: done\`, keeping the line's existing format. If the work is finished but a criterion needs a check only a human can do (such as looking at a page by eye), leave that criterion unticked, say what to check under \`## Comments\`, and set the status line to \`ready-for-human\` instead. Isengard then opens a draft pull request.
 2. Commit the code and the ticket update together in one commit. The message starts with the ticket's title, lists the key decisions, lists the files changed and notes anything the reviewer should check. Follow any commit message convention the project's guidance describes.
 3. Do not push, open a pull request or switch branches. Isengard does that after you finish.
 
@@ -80,7 +80,7 @@ Check that the changes:
 - have tests that describe behaviour and would fail if the behaviour broke;
 - are correct, simple and free of commented-out code, TODO comments and leftover debugging.
 
-Fix what you find: small, targeted refinements only. Do not widen the scope, rewrite working code for taste, or touch other tickets. Do not change the ticket's status unless it is wrong: a ticket marked done whose criteria are not actually met should not be marked done.
+Fix what you find: small, targeted refinements only. Do not widen the scope, rewrite working code for taste, or touch other tickets. Do not change the ticket's status unless it is wrong: a ticket marked done whose criteria are not actually met should not be marked done. When only a check a human must do is left, set it to \`ready-for-human\` and say what to check under \`## Comments\`.
 
 ## Finishing
 

@@ -169,7 +169,7 @@ describe("a Question", () => {
 
     const summary = logs.join("\n");
     expect(summary).toContain("Questions asked:\n  " + `${TICKET}: **What:** Which storage should the cache use?`);
-    expect(summary).not.toContain("Draft pull requests");
+    expect(summary).toContain("Draft pull requests opened (a human check remains):\n  none");
   });
 
   it("keeps the branch when the Question is its only commit, and the next run skips the ticket", async () => {
@@ -190,17 +190,20 @@ describe("a Question", () => {
 });
 
 describe("a pipeline that stops without finishing or asking", () => {
-  it("is blocked with no pull request and its branch kept, and the next run says why it skips it", async () => {
-    const stopped = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** ready-for-human/' ${TICKET} && git add -A && git commit -qm stopped`;
-    const { requests, result } = await runWith(stopped);
+  it("is blocked with no pull request and its branch kept, the summary lists it, and the next run says why it skips it", async () => {
+    const stopped = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** in-progress/' ${TICKET} && git add -A && git commit -qm stopped`;
+    const { requests, result, logs } = await runWith(stopped);
     expect(result.results.map((r) => r.outcome)).toEqual(["blocked"]);
     expect(requests).toEqual([]);
     expect(git(dir, "branch", "--list", BRANCH)).toContain(BRANCH);
+    expect(logs.join("\n")).toContain(
+      `Stopped without finishing or asking (no pull request, branch kept):\n  ${TICKET}: status in-progress, branch ${BRANCH}`,
+    );
 
     const again = await runWith("exit 1");
     expect(again.result.results).toEqual([]);
     expect(again.result.skipped.map((s) => s.reason)).toEqual([
-      `stopped without finishing or asking (status ready-for-human), no pull request; see branch ${BRANCH}`,
+      `stopped without finishing or asking (status in-progress), no pull request; see branch ${BRANCH}`,
     ]);
   });
 
@@ -208,6 +211,34 @@ describe("a pipeline that stops without finishing or asking", () => {
     await runWith(doneShell);
     const again = await runWith("exit 1");
     expect(again.result.skipped.map((s) => s.reason)).toEqual([`branch ${BRANCH} already exists, awaiting review`]);
+  });
+});
+
+describe("a ticket left ready-for-human for a human check", () => {
+  const humanCheck = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** ready-for-human/' ${TICKET} && git add -A && git commit -qm "work, check by eye left"`;
+
+  it("opens a draft pull request saying a human check remains", async () => {
+    const { requests, result, logs } = await runWith(humanCheck);
+    expect(result.results.map((r) => r.outcome)).toEqual(["ready-for-human"]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].draft).toBe(true);
+    expect(requests[0].body).toContain("a check only a human can do");
+    expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "ready-for-human", pullRequest: "https://example.test/pull/1" });
+    expect(logs.join("\n")).toContain(
+      `Draft pull requests opened (a human check remains):\n  ${TICKET}: https://example.test/pull/1`,
+    );
+  });
+
+  it("is skipped as awaiting review on the next run", async () => {
+    await runWith(humanCheck);
+    const again = await runWith("exit 1");
+    expect(again.result.skipped.map((s) => s.reason)).toEqual([`branch ${BRANCH} already exists, awaiting review`]);
+  });
+
+  it("opens a normal pull request when the ticket is done", async () => {
+    const { requests } = await runWith(doneShell);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].draft).toBeUndefined();
   });
 });
 

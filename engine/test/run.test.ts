@@ -118,7 +118,7 @@ describe("isengard run", () => {
   });
 
   it("reads the outcome from the committed ticket, not from what the agent says", async () => {
-    const { requests, result } = await runWith(`${setStatus("ready-for-human")}; echo "<promise>COMPLETE</promise>"`);
+    const { requests, result } = await runWith(`${setStatus("in-progress")}; echo "<promise>COMPLETE</promise>"`);
     expect(result.results.map((r) => r.outcome)).toEqual(["blocked"]);
     expect(requests).toEqual([]);
   });
@@ -138,7 +138,7 @@ describe("isengard run", () => {
   });
 
   it("opens no pull request for a ticket that ends neither done nor asking, and keeps its branch", async () => {
-    const { requests } = await runWith(setStatus("ready-for-human"));
+    const { requests } = await runWith(setStatus("in-progress"));
     expect(requests).toEqual([]);
     expect(git(dir, "branch", "--list", BRANCH)).toContain(BRANCH);
     expect(git(dir, "--git-dir", remote, "branch", "--list", BRANCH)).toBe("");

@@ -13,3 +13,5 @@ A human answers with `isengard answer`, either in a terminal or from Palantír, 
 ## Consequences
 
 Readiness has to look at the ticket's status on its existing branch: `needs-info` means waiting for an answer, `ready-for-agent` with an answered Question means ready to resume, and `done` means awaiting review. The run and ticket record schemas gain the `asked` outcome, the Question's text and an answer record, and their schema versions go up. Retros run only when a run really ends, so after a Question one retro covers the work from before and after the answer. Dismissing a Question without answering it is left to Palantír actions.
+
+A draft pull request still has one use: when the work is finished but a check only a human can do is left (such as looking at a page by eye), the role sets the ticket to `ready-for-human`, and Isengard opens a draft pull request for the human to check and then mark done. Nothing is waiting on an answer there, so it isn't a Question. A ticket that ends in any other state that isn't done, with no Question, is `blocked`: its branch is kept, no pull request opens, and the session summary and `isengard run` both say it stopped.
