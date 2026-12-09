@@ -1,0 +1,157 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
+import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { answer } from "../src/answer.ts";
+import { run } from "../src/session.ts";
+
+let dir: string;
+let scratch: string;
+let home: string;
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+const TICKET = ".scratch/f/issues/01-a.md";
+const BRANCH = "sandcastle/f/01-a";
+const SESSION = "6f1c0d0e-52d1-4a4e-9a57-3c2f4c1d9b10";
+const LINES = [
+  JSON.stringify({ type: "system", subtype: "init", cwd: "/work", session_id: SESSION, model: "claude-sonnet-5-5", permissionMode: "default" }),
+  JSON.stringify({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    session_id: SESSION,
+    usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 30, cache_creation_input_tokens: 40 },
+    result: "I need a decision.",
+  }),
+];
+const QUESTION_TEXT = "**What:** Which storage?\n\n**Options:**\n1. Memory (recommended)\n2. Disk";
+const ask = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET} && printf '\\n## Questions\\n\\n### Question 1\\n\\n%s\\n' '${QUESTION_TEXT}' >> ${TICKET} && git add -A && git commit -qm "Ask question 1"`;
+
+function fakeAgent(shell: string): AgentProvider {
+  const stream = join(scratch, "stream");
+  writeFileSync(stream, LINES.map((l) => `${l}\n`).join(""));
+  return {
+    ...claudeCode("sonnet"),
+    name: "claude-code",
+    env: {},
+    captureSessions: false,
+    sessionStorage: {
+      captureToHost: async () => {},
+      resumeIntoSandbox: async () => {},
+      readHostSession: async () => undefined,
+      existsOnHost: async () => true,
+      hostSessionFilePath: () => undefined,
+      findByIdOnHost: async () => ({ path: "/fake", searchedRoot: "/fake" }),
+    },
+    buildPrintCommand: () => ({ command: `sh -c '${`${shell}; cat '${stream}'`.replaceAll("'", "'\\''")}'` }),
+  };
+}
+
+async function runAsking() {
+  await run({
+    cwd: dir,
+    dryRun: false,
+    log: () => {},
+    warn: () => {},
+    agent: (role) => fakeAgent(role === "implementer" ? ask : "true"),
+    sandbox: noSandbox(),
+    publisher: { openPullRequest: async () => "https://example.test/pull/1" },
+  });
+}
+
+const records = () =>
+  readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "isengard-a-"));
+  scratch = mkdtempSync(join(tmpdir(), "isengard-a-scratch-"));
+  home = mkdtempSync(join(tmpdir(), "isengard-a-home-"));
+  process.env.ISENGARD_HOME = home;
+  git(dir, "init", "-b", "main");
+  git(dir, "config", "user.email", "t@example.com");
+  git(dir, "config", "user.name", "Test");
+  mkdirSync(join(dir, ".scratch/f/issues"), { recursive: true });
+  writeFileSync(join(dir, TICKET), "# Add the thing\n\n**Blocked by:** None\n\n**Status:** ready-for-agent\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-m", "tickets");
+});
+
+afterEach(() => {
+  for (const d of [dir, scratch, home]) rmSync(d, { recursive: true, force: true });
+});
+
+describe("isengard answer", () => {
+  it("commits the answer under the Question on the ticket branch and leaves the checkout alone", async () => {
+    await runAsking();
+    git(dir, "checkout", "-q", "-b", "other");
+    writeFileSync(join(dir, TICKET), "# Add the thing\n\n**Status:** ready-for-agent\n\nlocal edit\n");
+    writeFileSync(join(dir, "untracked.txt"), "x");
+    git(dir, "add", TICKET);
+    const before = { status: git(dir, "status", "--porcelain"), head: git(dir, "rev-parse", "HEAD"), diff: git(dir, "diff", "--cached") };
+    const worktrees = git(dir, "worktree", "list");
+
+    const result = answer({ cwd: dir, ticket: "f/1", text: "Use memory.", log: () => {} });
+
+    expect(result).toMatchObject({ ticket: "f/01", question: 1, branch: BRANCH, resumed: false });
+    expect(git(dir, "branch", "--show-current")).toBe("other");
+    expect(git(dir, "status", "--porcelain")).toBe(before.status);
+    expect(git(dir, "rev-parse", "HEAD")).toBe(before.head);
+    expect(git(dir, "diff", "--cached")).toBe(before.diff);
+    expect(git(dir, "worktree", "list")).toBe(worktrees);
+
+    expect(git(dir, "log", "-1", "--format=%s", BRANCH)).toBe("Answer question 1 on f/01");
+    const file = git(dir, "show", `${BRANCH}:${TICKET}`);
+    expect(file).toMatch(/\*\*Status:\*\* ready-for-agent/);
+    expect(file).toMatch(new RegExp(`${QUESTION_TEXT.split("\n").at(-1)}\\n\\n\\*\\*Answer\\*\\* \\(\\d{4}-\\d\\d-\\d\\d\\):\\n\\nUse memory\\.$`));
+
+    expect(records().at(-1)).toMatchObject({
+      schemaVersion: 4,
+      kind: "answer",
+      ticket: "f/01",
+      question: 1,
+      text: "Use memory.",
+      resumed: false,
+    });
+    expect(() => answer({ cwd: dir, ticket: "f/01", text: "again", log: () => {} })).toThrow(/no open Question/);
+  });
+
+  it("refuses a ticket with no branch or no open Question, writing nothing", async () => {
+    expect(() => answer({ cwd: dir, ticket: "f/01", text: "x", log: () => {} })).toThrow(/no branch/);
+    expect(() => answer({ cwd: dir, ticket: "f/09", text: "x", log: () => {} })).toThrow(/No ticket/);
+    await runAsking();
+    const count = records().length;
+    const tip = git(dir, "rev-parse", BRANCH);
+    git(dir, "branch", "-f", "sandcastle/f/02-b", "main");
+    expect(() => answer({ cwd: dir, ticket: "f/01", text: "  ", log: () => {} })).toThrow(/empty/);
+    expect(records()).toHaveLength(count);
+    expect(git(dir, "rev-parse", BRANCH)).toBe(tip);
+  });
+
+  it("removes the temporary worktree when it fails", async () => {
+    await runAsking();
+    git(dir, "checkout", "-q", BRANCH);
+    expect(() => answer({ cwd: dir, ticket: "f/01", text: "x", log: () => {} })).toThrow(/worktree/);
+    expect(git(dir, "worktree", "list").split("\n")).toHaveLength(1);
+    expect(records().filter((r) => r.kind === "answer")).toEqual([]);
+  });
+
+  it("takes the text from standard input, or --file, through the command", async () => {
+    await runAsking();
+    const cli = join(import.meta.dirname, "../src/cli.ts");
+    const result = spawnSync(process.execPath, [cli, "answer", "f/01", "--no-resume"], {
+      cwd: dir,
+      input: "Use memory.\nSecond line.\n",
+      encoding: "utf8",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(git(dir, "show", `${BRANCH}:${TICKET}`)).toContain("Use memory.\nSecond line.");
+    const again = spawnSync(process.execPath, [cli, "answer", "f/01", "x"], { cwd: dir, encoding: "utf8" });
+    expect(again.status).toBe(1);
+    expect(again.stderr).toContain("no open Question");
+  });
+});
