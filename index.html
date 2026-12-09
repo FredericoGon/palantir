@@ -89,6 +89,7 @@
   .ticket.asking { border-color: var(--stall); }
   .question { margin-top: 4px; font-size: 12px; } .question summary { cursor: pointer; }
   .question .qtext { white-space: pre-wrap; margin: 4px 0; font: 12px ui-monospace, monospace; }
+  .reply { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; font: 12px ui-monospace, monospace; }
   .question .qtext code { background: rgba(0,0,0,.08); padding: 0 2px; }
   .question .qtext .rec { background: var(--done); padding: 0 2px; }
   .ticket .run summary { cursor: pointer; }
@@ -462,7 +463,8 @@ addEventListener("click", async (e) => {
     const res = await fetch("/answer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: box.dataset.project, ticket: box.dataset.ticket, text, resume: btn.dataset.resume === "1" }) });
     const body = await res.json();
     replies.set(k, res.ok ? { output: body.output || "Answered." } : { error: body.error || "Isengard failed." });
-    if (res.ok) drafts.delete(k);
+    // Once answered the Question is no longer open and its box goes, so Isengard's reply moves to the answered line.
+    if (res.ok) { drafts.delete(k); answerReplies.set(`${box.dataset.project}|${box.dataset.ticket}`, body.output || "Answered."); }
   } catch (err) { replies.set(k, { error: String(err) }); }
   draw();
 });
@@ -472,7 +474,9 @@ const questionText = (text) => esc(text)
   .replace(/`([^`\n]+)`/g, "<code>$1</code>")
   .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
   .replace(/\(?\b(recommended)\b\)?/gi, (m) => `<span class="rec">${m}</span>`);
-const answeredHtml = (a) => `<span class="chip c-done">answered</span><span class="muted">${a.resumed ? "resuming" : "waiting for the next isengard run"}${a.answeredAt ? ` · ${ago(a.answeredAt)}` : ""}</span>`;
+// Isengard's reply to an answer given from this page, by project and ticket, kept for as long as the page is open.
+const answerReplies = new Map();
+const answeredHtml = (a, reply) => `<span class="chip c-done">answered</span><span class="muted">${a.resumed ? "resuming" : "waiting for the next isengard run"}${a.answeredAt ? ` · ${ago(a.answeredAt)}` : ""}</span>${reply ? `<div class="reply">${esc(reply)}</div>` : ""}`;
 // Answer boxes keep what was typed, and the reply, across the 1.5s redraws.
 const drafts = new Map(), replies = new Map();
 const answerBoxHtml = (p, q, k) => {
@@ -482,7 +486,7 @@ const answerBoxHtml = (p, q, k) => {
   return `<div class="answerbox" data-k="${esc(k)}" data-project="${esc(p.name)}" data-ticket="${esc(q.ticket)}"><b>ANSWER</b>
     <textarea rows="4" style="width:100%" placeholder="Your answer to question ${esc(q.number)}">${esc(drafts.get(k) ?? "")}</textarea>
     <button data-resume="1">Answer and resume</button> <button data-resume="0">Answer only</button>
-    ${r ? `<pre class="qtext" style="${r.error ? "color:#a00" : ""}">${esc(r.error ?? r.output)}</pre>` : ""}</div>`;
+    ${r ? `<div class="reply" style="${r.error ? "color:#a00" : ""}">${esc(r.error ?? r.output)}</div>` : ""}</div>`;
 };
 const questionHtml = (p, q) => {
   const k = `${p.name}|${q.ticket}|${q.number}`;
@@ -493,7 +497,7 @@ const questionHtml = (p, q) => {
 const openQuestionCount = (s) => s.projects.reduce((n, p) => n + (p.questions?.length ?? 0), 0);
 const ticketsHtml = (p) => !p.tickets?.length ? "" : `<div class="tickets"><b>TICKETS</b>${p.tickets.map((t) => {
   const pr = safeUrl(t.pullRequest);
-  return `<div class="ticket${t.question ? " asking" : ""}"><div class="row"><b>${esc(t.id)}</b>${t.question ? `<span class="chip c-stalled">open question</span>` : ""}${t.answered ? answeredHtml(t.answered) : ""}<span class="muted">${t.outcome ? esc(t.outcome) : "in progress"} · ${t.attempts} attempt${t.attempts === 1 ? "" : "s"}</span></div>
+  return `<div class="ticket${t.question ? " asking" : ""}"><div class="row"><b>${esc(t.id)}</b>${t.question ? `<span class="chip c-stalled">open question</span>` : ""}${t.answered ? answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`)) : ""}<span class="muted">${t.outcome ? esc(t.outcome) : "in progress"} · ${t.attempts} attempt${t.attempts === 1 ? "" : "s"}</span></div>
     <div class="row"><span>${esc(fmtTokens(t.tokens))}${t.retroTokens?.total != null ? ` <span class="muted">+ ${esc(fmtTokens(t.retroTokens))} in retros</span>` : ""}</span>${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">pull request</a>` : `<span class="muted">no pull request</span>`}</div>
     ${t.question ? questionHtml(p, t.question) : ""}${t.runs.map((r) => `<details class="run"><summary>${esc(r.role)} · ${esc(r.model ?? "?")} · ${esc(runWord(r.outcome))}${startWord(r) ? ` · ${esc(startWord(r))}` : ""} · ${fmtDur(r.durationMs)} · ${esc(fmtTokens(r.tokens))}</summary>
       <div class="muted">input ${fmtNum(r.tokens.input)} · output ${fmtNum(r.tokens.output)} · cache read ${fmtNum(r.tokens.cacheRead)} · cache write ${fmtNum(r.tokens.cacheWrite)}</div></details>${retroHtml(r.retro)}`).join("")}</div>`;
@@ -571,7 +575,7 @@ const VARIANTS = {
         const issues = p.setupIssues ?? [];
         el.querySelector("[data-queue]").innerHTML = queueBanner(p.session)
           + ((p.questions ?? []).length ? `<div class="queue win"><b>OPEN QUESTIONS</b> ${p.questions.map((q) => questionHtml(p, q)).join("")}</div>` : "")
-          + ((p.tickets ?? []).some((t) => t.answered) ? `<div class="queue win"><b>ANSWERED</b> ${p.tickets.filter((t) => t.answered).map((t) => `<div><b>${esc(t.id)}</b> ${answeredHtml(t.answered)}</div>`).join("")}</div>` : "")
+          + ((p.tickets ?? []).some((t) => t.answered) ? `<div class="queue win"><b>ANSWERED</b> ${p.tickets.filter((t) => t.answered).map((t) => `<div><b>${esc(t.id)}</b> ${answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`))}</div>`).join("")}</div>` : "")
           + (issues.length ? `<div class="queue win"><b>SETUP ISSUES</b> ${issues.map((i) => `<div title="${esc(i.detail)}">${esc(i.summary)}</div>`).join("")}</div>` : "");
         const se = p.session, headline = se ? `<div class="line"><b>${esc(sessionHeadline(se))}</b>${sessionChip(se.state)}</div>` : "";
         el.querySelector("[data-dialog]").innerHTML = headline + (live.length

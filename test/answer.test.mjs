@@ -1,6 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { request } from "node:http";
 import { createServer } from "node:net";
 import { mkdtemp, mkdir, writeFile, readFile, rm, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -42,7 +43,7 @@ process.stdin.on("end", () => {
 }
 
 const post = async (body) => {
-  const res = await fetch(`http://127.0.0.1:${port}/answer`, { method: "POST", body: JSON.stringify(body) });
+  const res = await fetch(`http://127.0.0.1:${port}/answer`, { method: "POST", headers: { "content-type": "application/json", origin: `http://localhost:${port}` }, body: JSON.stringify(body) });
   return { status: res.status, body: await res.json() };
 };
 const call = async (name) => JSON.parse(await readFile(join(projects, name, "call.json"), "utf8"));
@@ -121,4 +122,31 @@ test("the server listens on localhost only", async () => {
   });
   const mine = lines.split("\n").filter((l) => l.includes(`:${port} `));
   if (lines) assert.ok(mine.length && mine.every((l) => l.includes(`127.0.0.1:${port}`)), lines);
+});
+
+test("requests from other sites are refused and run nothing", async () => {
+  await rm(join(projects, "with", "call.json"), { force: true });
+  const body = JSON.stringify({ project: "with", ticket: "feat/01", text: "From elsewhere", resume: false });
+  const send = async (headers) => {
+    const res = await fetch(`http://127.0.0.1:${port}/answer`, { method: "POST", headers, body });
+    return { status: res.status, body: await res.json() };
+  };
+  // a form-style body, which a browser sends from any site without asking first
+  const plain = await send({ "content-type": "text/plain" });
+  assert.equal(plain.status, 403);
+  assert.match(plain.body.error, /JSON/);
+  // JSON from another site's page
+  const foreign = await send({ "content-type": "application/json", origin: "https://elsewhere.example" });
+  assert.equal(foreign.status, 403);
+  assert.match(foreign.body.error, /own page/);
+  // another host name pointed at this machine (DNS rebinding); fetch won't set Host, so use node:http
+  const rebound = await new Promise((resolve, reject) => {
+    const r = request({ host: "127.0.0.1", port, path: "/answer", method: "POST", headers: { "content-type": "application/json", host: `rebound.example:${port}` } }, (res) => {
+      let data = ""; res.on("data", (d) => (data += d)); res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(data) }));
+    });
+    r.on("error", reject); r.end(body);
+  });
+  assert.equal(rebound.status, 403);
+  assert.match(rebound.body.error, /localhost/);
+  assert.ok(await noCall("with"));
 });

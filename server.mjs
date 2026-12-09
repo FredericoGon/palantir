@@ -344,7 +344,21 @@ const readBody = async (req, limit = 1_000_000) => {
   return Buffer.concat(chunks).toString("utf8");
 };
 
+// Answering acts on a project, so only Palantír's own page may ask for it. Requiring a JSON content type makes a
+// browser on any other site send a preflight first, which this server never approves; checking Host and Origin
+// also turns away other sites and DNS-rebinding tricks that point another name at 127.0.0.1.
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"].map((h) => `${h}:${PORT}`));
+function fromOwnPage(req) {
+  if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return "the request must be JSON (content-type: application/json)";
+  if (!LOCAL_HOSTS.has(String(req.headers.host ?? "").toLowerCase())) return "the request must be addressed to this Palantír on localhost";
+  const origin = req.headers.origin;
+  if (origin !== undefined && !LOCAL_HOSTS.has(origin.toLowerCase().replace(/^http:\/\//, ""))) return "the request must come from Palantír's own page";
+  return null;
+}
+
 async function answerQuestion(req, res) {
+  const refused = fromOwnPage(req);
+  if (refused) return reply(res, 403, { error: refused });
   let input;
   try { input = JSON.parse(await readBody(req)); } catch { return reply(res, 400, { error: "the request body must be JSON" }); }
   const { project, ticket, text, resume = true } = input ?? {};
