@@ -91,10 +91,13 @@ export async function runRetro(params: {
   /** The session id the run's stream reported, or the one Sandcastle returned. */
   sessionId: string | undefined;
   name: string;
+  /** Skips the retro for this reason, before anything else is checked. */
+  skipReason?: string;
 }): Promise<RetroRun> {
   const skipped = (reason: string): RetroRun => ({
     record: { outcome: "skipped", reason, tokens: { ...UNKNOWN_TOKENS }, commits: [], findings: [] },
   });
+  if (params.skipReason) return skipped(params.skipReason);
   if (!params.enabled) return skipped(`retros are turned off ("retro": false in .isengard/config.json)`);
   if (!params.agent.sessionStorage) return skipped(`the ${params.agent.name} agent provider cannot resume a session`);
   if (!params.sessionId) return skipped("the run's agent session id was not captured, so the session cannot be resumed");

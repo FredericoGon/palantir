@@ -105,7 +105,6 @@ describe("isengard run", () => {
       branch: BRANCH,
       base: "main",
       title: "f: Add the thing",
-      draft: false,
     });
     expect(requests[0].body).toContain(TICKET);
     expect(git(dir, "--git-dir", remote, "branch", "--list", BRANCH)).toContain(BRANCH);
@@ -121,8 +120,7 @@ describe("isengard run", () => {
   it("reads the outcome from the committed ticket, not from what the agent says", async () => {
     const { requests, result } = await runWith(`${setStatus("ready-for-human")}; echo "<promise>COMPLETE</promise>"`);
     expect(result.results.map((r) => r.outcome)).toEqual(["blocked"]);
-    expect(requests).toHaveLength(1);
-    expect(requests[0].draft).toBe(true);
+    expect(requests).toEqual([]);
   });
 
   it("requests no pull request and leaves no branch when the agent commits nothing", async () => {
@@ -139,11 +137,11 @@ describe("isengard run", () => {
     expect(requests).toEqual([]);
   });
 
-  it("gives a blocked ticket a draft pull request pointing to its comments", async () => {
+  it("opens no pull request for a ticket that ends neither done nor asking, and keeps its branch", async () => {
     const { requests } = await runWith(setStatus("ready-for-human"));
-    expect(requests[0].draft).toBe(true);
-    expect(requests[0].body).toContain("## Comments");
-    expect(requests[0].body).toContain("could not finish");
+    expect(requests).toEqual([]);
+    expect(git(dir, "branch", "--list", BRANCH)).toContain(BRANCH);
+    expect(git(dir, "--git-dir", remote, "branch", "--list", BRANCH)).toBe("");
   });
 
   it("moves on to the next ticket after a failure and reports a summary", async () => {
@@ -233,7 +231,7 @@ describe("run records", () => {
     expect(rest).toEqual([]);
     expect(reviewer).toMatchObject({ kind: "run", role: "reviewer", outcome: "no-commits", commits: [] });
     expect(ticket).toMatchObject({
-      schemaVersion: 3,
+      schemaVersion: 4,
       kind: "ticket",
       ticket: "f/01",
       ticketPath: TICKET,
@@ -242,7 +240,7 @@ describe("run records", () => {
       pullRequest: "https://example.test/pull/1",
     });
     expect(r).toMatchObject({
-      schemaVersion: 3,
+      schemaVersion: 4,
       kind: "run",
       project: expect.any(String),
       ticket: "f/01",
@@ -285,13 +283,13 @@ describe("run records", () => {
   });
 
   it("writes a ticket record with each outcome and the pull request link or null", async () => {
-    await runWith(setStatus("ready-for-human"));
+    await runWith(setStatus("done"));
     git(dir, "branch", "-D", BRANCH);
     git(dir, "--git-dir", remote, "branch", "-D", BRANCH);
     await runWith("true");
     await runWith("exit 1");
     const tickets = records().filter((r) => r.kind === "ticket");
-    expect(tickets.map((r) => r.outcome)).toEqual(["blocked", "no-commits", "failed"]);
+    expect(tickets.map((r) => r.outcome)).toEqual(["done", "no-commits", "failed"]);
     expect(tickets[0].pullRequest).toMatch(/pull/);
     expect(tickets[1].pullRequest).toBeNull();
     expect(tickets[2].pullRequest).toBeNull();
@@ -382,7 +380,6 @@ describe("the pipeline", () => {
       `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm fix`,
     );
     expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
-    expect(requests[0].draft).toBe(false);
   });
 
   it("rejects a pipeline naming an unknown role before anything runs", async () => {

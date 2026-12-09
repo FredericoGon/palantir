@@ -5,14 +5,14 @@ import { basename } from "node:path";
 import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
 import { ghPublisher, type Publisher } from "./publisher.ts";
-import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type Tokens, type RunRecord, type RunOutcome } from "./records.ts";
+import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type Tokens, type RunRecord, type RunOutcome, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
 import { buildPrompt, type AgentSettings } from "./roles.ts";
 import { StatusWriter } from "./status.ts";
-import { findReadyTickets, statusOnBranch, type Ticket } from "./tickets.ts";
+import { findReadyTickets, openQuestionOnBranch, statusOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
-export type Outcome = "done" | "blocked" | "no-commits" | "failed";
+export type Outcome = "done" | "blocked" | "no-commits" | "failed" | "asked";
 
 export interface RunOptions {
   /** The project's root directory. */
@@ -32,7 +32,7 @@ export interface RunOptions {
 
 export interface RunResult {
   ready: Ticket[];
-  results: { ticket: Ticket; outcome: Outcome; pullRequest?: string; error?: string }[];
+  results: { ticket: Ticket; outcome: Outcome; pullRequest?: string; question?: TicketRecord["question"]; error?: string }[];
   skipped: { ticket: Ticket; reason: string }[];
   /** The setup issues the session found, each with the file it was written to. */
   setupIssues: { summary: string; file: string }[];
@@ -103,6 +103,10 @@ export async function run(options: RunOptions): Promise<RunResult> {
   return { ready, results, skipped: allSkipped, setupIssues };
 }
 
+function firstLine(text: string): string {
+  return text.split("\n").find((line) => line.trim() !== "")?.trim() ?? "";
+}
+
 function summary(results: RunResult["results"], skipped: RunResult["skipped"], setupIssues: RunResult["setupIssues"]): string {
   const lines = ["\n=== Summary"];
   const section = (title: string, items: string[]) => {
@@ -112,7 +116,10 @@ function summary(results: RunResult["results"], skipped: RunResult["skipped"], s
   const withPr = (outcome: Outcome) =>
     results.filter((r) => r.outcome === outcome).map((r) => `${r.ticket.path}: ${r.pullRequest}`);
   section("Pull requests opened", withPr("done"));
-  section("Draft pull requests opened", withPr("blocked"));
+  section(
+    "Questions asked",
+    results.flatMap((r) => (r.question ? [`${r.ticket.path}: ${firstLine(r.question.text)}`] : [])),
+  );
   section(
     "Skipped",
     [
@@ -144,7 +151,7 @@ async function runTicket(
   session: string,
   live: StatusWriter,
   setupIssues: RunResult["setupIssues"],
-): Promise<{ outcome: Outcome; pullRequest?: string }> {
+): Promise<{ outcome: Outcome; pullRequest?: string; question?: TicketRecord["question"] }> {
   const log = options.log ?? console.log;
   const cwd = options.cwd;
   const { baseBranch, pipeline } = config;
@@ -168,6 +175,7 @@ async function runTicket(
     });
   let outcome: Outcome = "failed";
   let pullRequest: string | undefined;
+  let question: TicketRecord["question"];
   try {
     const sandbox = await createSandbox({
       branch: ticket.branch,
@@ -192,6 +200,7 @@ async function runTicket(
         let runTokens: Tokens = { ...UNKNOWN_TOKENS };
         let runOutcome: RunOutcome = "failed";
         let sessionId: string | undefined;
+        let asked: OpenQuestion | undefined;
         try {
           const result = await sandbox.run({
             agent,
@@ -202,6 +211,8 @@ async function runTicket(
           commits = result.commits.map((c) => c.sha);
           runTokens = tokens() ?? sumUsage(result.iterations);
           runOutcome = commits.length > 0 ? "committed" : "no-commits";
+          asked = openQuestionOnBranch(cwd, ticket.branch, ticket);
+          if (asked) runOutcome = "asked";
         } finally {
           const { record: retro, output } = await runRetro({
             enabled: config.retro,
@@ -209,6 +220,7 @@ async function runTicket(
             agent: baseAgent,
             sessionId: sessionId || stream.sessionId(),
             name: `${role}-${ticket.feature}-${ticket.number}`,
+            skipReason: asked ? "the run asked a Question; the retro runs when the work ends" : undefined,
           });
           const source = { role, project, ticket: ticket.id, session, startedAt };
           for (const finding of output?.findings ?? []) {
@@ -231,6 +243,9 @@ async function runTicket(
             startedAt,
             endedAt: new Date().toISOString(),
             outcome: runOutcome,
+            ...(asked ? { question: asked.number } : {}),
+            start: "new",
+            ...(sessionId || stream.sessionId() ? { agentSession: sessionId || stream.sessionId() } : {}),
             tokens: runTokens,
             commits,
             retro,
@@ -238,9 +253,20 @@ async function runTicket(
         }
         lastCommits = commits.length;
         if (commits.length > 0) anyCommits = true;
+        if (asked) {
+          anyCommits = true;
+          question = { number: asked.number, text: asked.text, role };
+          break;
+        }
       }
     } finally {
       await sandbox.close();
+    }
+
+    if (question) {
+      log(`${ticket.path} asked Question ${question.number}; nothing pushed, branch ${ticket.branch} kept.`);
+      outcome = "asked";
+      return { outcome, question };
     }
 
     if (!anyCommits) {
@@ -251,7 +277,11 @@ async function runTicket(
     }
 
     const status = statusOnBranch(cwd, ticket.branch, ticket);
-    const done = status === "done";
+    if (status !== "done") {
+      log(`${ticket.path} ended with status ${status ?? "unknown"}, not done; no pull request opened, branch ${ticket.branch} kept.`);
+      outcome = "blocked";
+      return { outcome };
+    }
     pullRequest = await (options.publisher ?? ghPublisher).openPullRequest({
       cwd,
       branch: ticket.branch,
@@ -260,14 +290,11 @@ async function runTicket(
       body: [
         `Implements \`${ticket.path}\`.`,
         "",
-        done
-          ? "The agent marked the ticket done. Review the code and the ticket's ticked acceptance criteria."
-          : `**The agent could not finish this ticket.** Its status is \`${status ?? "unknown"}\`; see \`## Comments\` in the ticket file.`,
+        "The agent marked the ticket done. Review the code and the ticket's ticked acceptance criteria.",
       ].join("\n"),
-      draft: !done,
     });
-    log(`${done ? "Pull request" : "Draft pull request"} opened: ${pullRequest}`);
-    outcome = done ? "done" : "blocked";
+    log(`Pull request opened: ${pullRequest}`);
+    outcome = "done";
     return { outcome, pullRequest };
   } finally {
     if (!anyCommits) {
@@ -289,6 +316,7 @@ async function runTicket(
         startedAt: now,
         endedAt: now,
         outcome: "failed",
+        start: "new",
         tokens: { ...UNKNOWN_TOKENS },
         commits: [],
         retro: {
@@ -311,6 +339,7 @@ async function runTicket(
       endedAt: new Date().toISOString(),
       outcome,
       pullRequest: pullRequest ?? null,
+      ...(question ? { question } : {}),
     });
   }
 }

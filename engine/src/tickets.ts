@@ -89,6 +89,32 @@ export function statusOnBranch(projectDir: string, branch: string, ticket: Ticke
   }
 }
 
+export interface OpenQuestion {
+  number: number;
+  /** The entry's text, without its heading. */
+  text: string;
+}
+
+/** The ticket's open Question: its status is `needs-info` and its last `### Question <n>` entry has no `**Answer**`. */
+export function parseOpenQuestion(ticketText: string): OpenQuestion | undefined {
+  if (parseStatus(ticketText) !== "needs-info") return undefined;
+  const entries = [...ticketText.matchAll(/^### Question (\d+)[^\n]*\n([\s\S]*?)(?=^#{1,3} |(?![\s\S]))/gm)];
+  const last = entries.at(-1);
+  if (!last) return undefined;
+  const text = last[2].trim();
+  if (/^\*\*Answer\*\*/m.test(text)) return undefined;
+  return { number: Number(last[1]), text };
+}
+
+/** A ticket's open Question as committed on a branch. */
+export function openQuestionOnBranch(projectDir: string, branch: string, ticket: Ticket): OpenQuestion | undefined {
+  try {
+    return parseOpenQuestion(git(projectDir, "show", `${branch}:${ticket.path}`));
+  } catch {
+    return undefined;
+  }
+}
+
 function branchExists(projectDir: string, branch: string): boolean {
   if (gitOk(projectDir, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)) return true;
   try {
@@ -121,9 +147,10 @@ export function findReadyTickets(projectDir: string, config: Config): Readiness 
       continue;
     }
     if (branchExists(projectDir, ticket.branch)) {
+      const waiting = statusOnBranch(projectDir, ticket.branch, ticket) === "needs-info";
       result.skipped.push({
         ticket,
-        reason: `branch ${ticket.branch} already exists, awaiting review`,
+        reason: waiting ? "waiting for an answer" : `branch ${ticket.branch} already exists, awaiting review`,
       });
       continue;
     }
