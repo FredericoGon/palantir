@@ -5,10 +5,10 @@ import { basename } from "node:path";
 import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
 import { ghPublisher, type Publisher } from "./publisher.ts";
-import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type Tokens, type RunRecord, type RunOutcome, type TicketRecord } from "./records.ts";
+import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type Tokens, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
-import { buildPrompt, type AgentSettings } from "./roles.ts";
+import { buildAnswerPrompt, buildPrompt, type AgentSettings } from "./roles.ts";
 import { StatusWriter } from "./status.ts";
 import { findReadyTickets, openQuestionOnBranch, statusOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
@@ -157,9 +157,10 @@ async function runTicket(
   const { baseBranch, pipeline } = config;
   const agentFor = (role: string) => (options.agent ?? buildAgent)(role, config.agents[role]);
   const project = basename(cwd);
+  const resume = ticket.resume;
   let runCount = 0;
   let lastCommits = 0;
-  let anyCommits = false;
+  let anyCommits = resume !== undefined;
   const projectLessons: { finding: Finding; source: FindingSource }[] = [];
   const warn = options.warn ?? console.warn;
   const record = (r: Omit<RunRecord, "schemaVersion" | "kind" | "session" | "project" | "ticket" | "ticketPath" | "branch">) =>
@@ -173,6 +174,7 @@ async function runTicket(
       branch: ticket.branch,
       ...r,
     });
+  const roles = resume && pipeline.includes(resume.role) ? pipeline.slice(pipeline.indexOf(resume.role)) : pipeline;
   let outcome: Outcome = "failed";
   let pullRequest: string | undefined;
   let question: TicketRecord["question"];
@@ -188,7 +190,7 @@ async function runTicket(
       copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
     });
     try {
-      for (const role of pipeline) {
+      for (const role of roles) {
         if (runCount > 0 && lastCommits === 0) break;
         runCount++;
         const baseAgent = agentFor(role);
@@ -201,12 +203,43 @@ async function runTicket(
         let runOutcome: RunOutcome = "failed";
         let sessionId: string | undefined;
         let asked: OpenQuestion | undefined;
+        let start: RunStart = "new";
+        let startReason: string | undefined;
         try {
-          const result = await sandbox.run({
-            agent,
-            prompt: buildPrompt(role, { projectDir: cwd, ticket, baseBranch }),
-            name: `${role}-${ticket.feature}-${ticket.number}`,
-          });
+          const name = `${role}-${ticket.feature}-${ticket.number}`;
+          const resuming = resume !== undefined && runCount === 1;
+          let result;
+          if (resuming) {
+            const answerPrompt = buildAnswerPrompt(ticket, resume.question);
+            let unresumable: string | undefined;
+            if (!agent.sessionStorage) unresumable = `${agent.name} cannot resume a session`;
+            else if (!resume.agentSession) unresumable = "no agent session was captured for the run that asked";
+            if (!unresumable) {
+              try {
+                result = await sandbox.run({ agent, prompt: answerPrompt, name, resumeSession: resume.agentSession });
+                start = "resumed";
+              } catch (error) {
+                if (!/resumeSession/.test((error as Error).message)) throw error;
+                unresumable = (error as Error).message;
+              }
+            }
+            if (!result) {
+              start = "fresh";
+              startReason = unresumable;
+              const ticketText = git(cwd, "show", `${ticket.branch}:${ticket.path}`);
+              result = await sandbox.run({
+                agent,
+                prompt: `${buildPrompt(role, { projectDir: cwd, ticket, baseBranch, ticketText })}\n\n${answerPrompt}`,
+                name,
+              });
+            }
+          } else {
+            result = await sandbox.run({
+              agent,
+              prompt: buildPrompt(role, { projectDir: cwd, ticket, baseBranch }),
+              name,
+            });
+          }
           sessionId = result.iterations.at(-1)?.sessionId;
           commits = result.commits.map((c) => c.sha);
           runTokens = tokens() ?? sumUsage(result.iterations);
@@ -244,7 +277,8 @@ async function runTicket(
             endedAt: new Date().toISOString(),
             outcome: runOutcome,
             ...(asked ? { question: asked.number } : {}),
-            start: "new",
+            start,
+            ...(startReason ? { startReason } : {}),
             ...(sessionId || stream.sessionId() ? { agentSession: sessionId || stream.sessionId() } : {}),
             tokens: runTokens,
             commits,

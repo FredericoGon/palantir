@@ -20,8 +20,8 @@ export type TicketOutcome = "done" | "blocked" | "no-commits" | "failed" | "aske
 /** How one run ended: it committed, it ended without committing, it failed, or it asked a Question. Never a ticket outcome. */
 export type RunOutcome = "committed" | "no-commits" | "failed" | "asked";
 
-/** How a run started: `new` on a fresh branch. */
-export type RunStart = "new";
+/** How a run started: `new` on a fresh branch, `resumed` in the asking run's agent session, `fresh` as that role again without it. */
+export type RunStart = "new" | "resumed" | "fresh";
 
 export type RetroOutcome = "done" | "skipped" | "failed";
 export type FindingKind = "project-lesson" | "role-lesson" | "setup-issue";
@@ -53,6 +53,8 @@ export interface RunRecord {
   /** The number of the Question the run asked, when its outcome is `asked`. */
   question?: number;
   start: RunStart;
+  /** Why the run started `fresh` instead of resuming. */
+  startReason?: string;
   /** The agent session the run used, when the provider reported one. */
   agentSession?: string;
   tokens: Tokens;
@@ -183,4 +185,30 @@ export function openQuestionRecords(projectDir: string): Map<string, { number: n
     }
   }
   return open;
+}
+
+/** The role and agent session of a ticket's latest run record that asked a Question. */
+export function lastAskedRun(
+  projectDir: string,
+  ticketId: string,
+): { role: string; question?: number; agentSession?: string } | undefined {
+  let text: string;
+  try {
+    text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
+  } catch {
+    return undefined;
+  }
+  let found: { role: string; question?: number; agentSession?: string } | undefined;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const r = JSON.parse(line);
+      if (r?.kind === "run" && r.ticket === ticketId && r.outcome === "asked" && typeof r.role === "string") {
+        found = { role: r.role, question: r.question, agentSession: r.agentSession };
+      }
+    } catch {
+      // A torn or foreign line says nothing about a run.
+    }
+  }
+  return found;
 }

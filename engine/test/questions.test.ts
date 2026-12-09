@@ -53,7 +53,9 @@ const askShell = (number = 1) =>
   `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET} && printf '\\n## Questions\\n\\n### Question ${number}\\n\\n%s\\n' '${QUESTION_TEXT}' >> ${TICKET} && git add -A && git commit -qm "Ask question ${number}"`;
 const doneShell = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm work`;
 
-function fakeAgent(shell: string): AgentProvider {
+const seenRuns: { role: string; prompt: string; resumeSession?: string }[] = [];
+
+function fakeAgent(shell: string, role = ""): AgentProvider {
   const stream = join(scratch, "stream");
   writeFileSync(stream, LINES.map((l) => `${l}\n`).join(""));
   return {
@@ -69,11 +71,14 @@ function fakeAgent(shell: string): AgentProvider {
       hostSessionFilePath: () => undefined,
       findByIdOnHost: async () => ({ path: "/fake", searchedRoot: "/fake" }),
     },
-    buildPrintCommand: () => ({ command: `sh -c '${`${shell}; cat '${stream}'`.replaceAll("'", "'\\''")}'` }),
+    buildPrintCommand: (options) => {
+      seenRuns.push({ role, prompt: options.prompt, resumeSession: options.resumeSession });
+      return { command: `sh -c '${`${shell}; cat '${stream}'`.replaceAll("'", "'\\''")}'` };
+    },
   };
 }
 
-async function runWith(implementer: string) {
+async function runWith(implementer: string, reviewer = "true", agentOverride?: (agent: AgentProvider) => AgentProvider) {
   const requests: PullRequestRequest[] = [];
   const publisher: Publisher = {
     async openPullRequest(request) {
@@ -88,7 +93,8 @@ async function runWith(implementer: string) {
     log: (l) => logs.push(l),
     warn: (l) => logs.push(l),
     agent: (role) => {
-      return fakeAgent(role === "implementer" ? implementer : "true");
+      const agent = fakeAgent(role === "implementer" ? implementer : reviewer, role);
+      return agentOverride ? agentOverride(agent) : agent;
     },
     sandbox: noSandbox(),
     publisher,
@@ -105,6 +111,7 @@ const records = () =>
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "isengard-q-"));
   scratch = mkdtempSync(join(tmpdir(), "isengard-q-scratch-"));
+  seenRuns.length = 0;
   home = mkdtempSync(join(tmpdir(), "isengard-q-home-"));
   process.env.ISENGARD_HOME = home;
   git(dir, "init", "-b", "main");
@@ -213,5 +220,75 @@ describe("the run records", () => {
       expect.objectContaining({ schemaVersion: 4, outcome: "no-commits", start: "new" }),
     ]);
     expect(records().at(-1)).toMatchObject({ schemaVersion: 4, kind: "ticket", outcome: "done" });
+  });
+});
+
+const ANSWER = `printf '\\n**Answer** (2026-12-09):\\nMemory.\\n' >> ${TICKET}; sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** ready-for-agent/' ${TICKET}; git add -A; git commit -qm "Answer question 1"`;
+
+/** Commits an answer on the ticket branch directly, without touching the checkout. */
+function answerOnBranch() {
+  const wt = mkdtempSync(join(tmpdir(), "isengard-q-wt-"));
+  git(dir, "worktree", "add", wt, BRANCH);
+  try {
+    execFileSync("sh", ["-c", ANSWER], { cwd: wt });
+  } finally {
+    git(dir, "worktree", "remove", "--force", wt);
+  }
+}
+
+const commitFile = "echo x > work.txt && git add -A && git commit -qm work";
+
+describe("an answered ticket", () => {
+  it("continues the asking run's session from the role that asked and opens the pull request at the end", async () => {
+    const first = await runWith(commitFile, askShell());
+    expect(first.result.results.map((r) => r.outcome)).toEqual(["asked"]);
+    expect(records().filter((r) => r.kind === "run").map((r) => r.role)).toEqual(["implementer", "reviewer"]);
+    answerOnBranch();
+    seenRuns.length = 0;
+
+    const second = await runWith("exit 1", `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm finish`);
+    expect(second.result.results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(second.requests).toHaveLength(1);
+    expect(seenRuns.map((r) => r.role)).not.toContain("implementer");
+    expect(seenRuns[0]).toMatchObject({ role: "reviewer", resumeSession: SESSION });
+    expect(seenRuns[0].prompt).toContain(`Question 1`);
+    const runs = records().filter((r) => r.kind === "run");
+    expect(runs.at(-1)).toMatchObject({ role: "reviewer", start: "resumed", agentSession: SESSION, outcome: "committed" });
+    expect(runs.filter((r) => r.role === "implementer")).toHaveLength(1);
+    expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "done" });
+  });
+
+  it("starts the same role fresh, with the reason, when the session cannot be resumed", async () => {
+    await runWith(askShell());
+    answerOnBranch();
+    seenRuns.length = 0;
+    const finish = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm finish`;
+    const { result } = await runWith(finish, "true", (agent) => ({ ...agent, sessionStorage: undefined }));
+    expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(seenRuns[0].resumeSession).toBeUndefined();
+    expect(seenRuns[0].prompt).toContain("Memory.");
+    expect(seenRuns[0].prompt).toContain("continue the ticket");
+    const resumedRun = records().filter((r) => r.kind === "run").find((r) => r.start === "fresh");
+    expect(resumedRun).toMatchObject({ role: "implementer", start: "fresh", startReason: "claude-code cannot resume a session" });
+  });
+
+  it("starts fresh when the asking run captured no session id", async () => {
+    await runWith(askShell());
+    answerOnBranch();
+    const text = readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8").replace(`,"agentSession":"${SESSION}"`, "");
+    writeFileSync(join(dir, ".isengard/runs.jsonl"), text);
+    const { result } = await runWith(doneShell);
+    expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(records().find((r) => r.start === "fresh")).toMatchObject({ startReason: expect.stringContaining("no agent session") });
+  });
+
+  it("can ask again, and then waits for a new answer", async () => {
+    await runWith(askShell());
+    answerOnBranch();
+    const again = await runWith(askShell(2).replace("needs-info", "needs-info"));
+    expect(again.result.results.map((r) => r.outcome)).toEqual(["asked"]);
+    expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "asked", question: { number: 2 } });
+    const third = await runWith("exit 1");
+    expect(third.result.skipped.map((s) => s.reason)).toEqual(["waiting for an answer"]);
   });
 });
