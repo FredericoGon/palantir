@@ -49,9 +49,17 @@ After each run Isengard reads the ticket's status on the branch. `needs-info` wi
     echo "<text>" | isengard answer <ticket>
     isengard answer <ticket> "<text>" --no-resume
 
-`<ticket>` is the id the records use, `<feature>/<NN>`. The command adds `**Answer** (<date>):` and the text under the open Question in the ticket file, sets the status to `ready-for-agent` and commits `Answer question <n> on <ticket>` on the ticket branch. It works in a temporary git worktree outside the project folder and removes it afterwards, so your checkout (its branch, working tree and index) is never touched. It then appends an `answer` record. A Question is open until an `answer` record names its ticket and number.
+`<ticket>` is the id the records use, `<feature>/<NN>`. The command first adds `**Answer** (<date>):` and the text under the open Question in the ticket file, sets the status to `ready-for-agent` and commits `Answer question <n> on <ticket>` on the ticket branch. It works in a temporary git worktree outside the project folder and removes it afterwards, so your checkout (its branch, working tree and index) is never touched. It then appends an `answer` record. A Question is open until an `answer` record names its ticket and number.
 
-It fails, writing nothing, when the ticket has no branch here, when it has no open Question, or when its branch is checked out in another worktree. Resuming the ticket is not built yet: for now every answer is only recorded (`--no-resume` is accepted, and `resumed` is `false`).
+It fails, writing nothing, when the ticket has no branch here, when it has no open Question, or when its branch is checked out in another worktree.
+
+By default the command then resumes the ticket straight away. It starts a session for that one ticket, which resumes it from the role that asked, as `isengard run` would. The answer is still only recorded, with a line saying why, when:
+
+- a session is already running in the project (per `.isengard/status.json`): the next `isengard run` will pick the ticket up, so two sessions never work in one checkout;
+- the session's preconditions fail (the base branch is not checked out, or tracked files have changes): the line says what to fix, and `isengard run` picks the ticket up afterwards;
+- you pass `--no-resume`.
+
+The `answer` record's `resumed` says whether a resume was started.
 
 ## Retro
 
