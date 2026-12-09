@@ -128,10 +128,14 @@ afterEach(() => {
 });
 
 describe("a Question", () => {
-  it("is explained to every role, and the old ready-for-human instruction is gone", () => {
+  it("is explained to every role, and ready-for-human is only for a check a human must do", () => {
     for (const text of Object.values(ROLES)) {
       expect(text).toContain(QUESTION);
-      expect(text).not.toContain("ready-for-human");
+      // the old instruction for a blocked agent is gone; ready-for-human now only means a human check is left
+      expect(text).not.toContain("explaining what blocks you");
+      for (const line of text.split("\n").filter((l) => l.includes("ready-for-human"))) {
+        expect(line).toMatch(/check (only )?a human (can|must) do/);
+      }
     }
     expect(QUESTION).toContain("needs-info");
     expect(QUESTION).toContain("### Question <n>");
