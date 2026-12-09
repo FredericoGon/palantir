@@ -75,6 +75,10 @@ Isengard's account of how a ticket's pipeline ended in a session: its outcome an
 **Session**:
 One `isengard run`: the ready tickets it found, the ones it skipped and why, and the tickets it works through in turn.
 
+**Watch**:
+A long-running `isengard watch` in one project that fetches the remote every few minutes and runs each ticket that has become ready, one at a time, as ordinary sessions. It works from its own checkout of the remote base branch, never the developer's. It never retries on its own a ticket whose last attempt failed, committed nothing or stopped, until the ticket changes on the remote or a human runs `isengard retry`, and it starts at most a set number of tickets a day.
+_Avoid_: daemon, auto-run
+
 **Live status**:
 Isengard's account of a session while it runs: which ticket and role are at work, what's queued and what was skipped. It's kept up to date during the session and replaced each time, unlike records, which are only ever appended.
 _Avoid_: heartbeat, state file
