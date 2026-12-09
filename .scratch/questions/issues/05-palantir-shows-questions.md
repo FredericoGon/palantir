@@ -4,7 +4,7 @@
 
 **Blocked by:** 01, 02
 
-**Status:** done
+**Status:** ready-for-human
 
 **Fixtures:** copied by a human from a real run of the engine built from `main` (after tickets 01 and 02) into `test/fixtures/questions/`, with the home folder replaced by `/home/dev`, before this ticket runs. Use them; don't hand-make records.
 
@@ -23,3 +23,4 @@
 - Run fixtures `start: fresh` reason is read from `startReason` (the engine's field name); the fixtures hold no `fresh` run, so that path is only checked against the engine's type.
 - Isengard's "map" count is shown in the header line (`N questions open`).
 - Not done: "checked by eye". I can't open a browser here. A human should run `PORT=4399 PROJECTS_DIR=test/fixtures/questions/projects node server.mjs` and also `?demo=1` in layouts A and C. The page script passes `node --check`, and `/state` is tested against the real records.
+- Reviewer: status changed from `done` to `ready-for-human`, because the last criterion (checked by eye) is still open. Mark it done after the visual check.
