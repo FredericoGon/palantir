@@ -80,8 +80,11 @@ Isengard's account of a session while it runs: which ticket and role are at work
 _Avoid_: heartbeat, state file
 
 **Question**:
-A point where an agent has stopped its run because it needs a human decision, written into the ticket; the run continues once a human answers.
+What an agent writes into its ticket when it stops because only a human can unblock it: a decision, a contradiction, or something to fix such as a missing credential. Any role can ask. Asking ends the run and leaves the ticket waiting for an answer, with no pull request opened.
 _Avoid_: escalation, blocker
+
+**Answer**:
+A human's reply to a Question, given through Isengard and written under the Question in the ticket. Once there is an answer, Isengard continues the ticket's pipeline from the role that asked, in a new run that resumes the asking run's agent session where it can.
 
 ## Interface
 
