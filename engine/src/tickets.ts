@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { branchFor, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
+import { lastTicketOutcomes } from "./records.ts";
 
 export interface Ticket {
   feature: string;
@@ -115,6 +116,18 @@ export function openQuestionOnBranch(projectDir: string, branch: string, ticket:
   }
 }
 
+/**
+ * Why a ticket whose branch exists is not run: it waits for an answer, its pipeline last stopped without finishing
+ * or asking (so its branch was kept with no pull request for a human to look at), or it is awaiting review.
+ */
+function existingBranchReason(status: string | undefined, lastOutcome: string | undefined, branch: string): string {
+  if (status === "needs-info") return "waiting for an answer";
+  if (lastOutcome === "blocked") {
+    return `stopped without finishing or asking (status ${status ?? "unknown"}), no pull request; see branch ${branch}`;
+  }
+  return `branch ${branch} already exists, awaiting review`;
+}
+
 function branchExists(projectDir: string, branch: string): boolean {
   if (gitOk(projectDir, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)) return true;
   try {
@@ -127,6 +140,7 @@ function branchExists(projectDir: string, branch: string): boolean {
 export function findReadyTickets(projectDir: string, config: Config): Readiness {
   const all = listTickets(projectDir, config);
   const result: Readiness = { ready: [], skipped: [], blocked: [], warnings: [] };
+  const outcomes = lastTicketOutcomes(projectDir);
   for (const ticket of all) {
     if (ticket.status !== "ready-for-agent") continue;
     let blocked = false;
@@ -147,10 +161,13 @@ export function findReadyTickets(projectDir: string, config: Config): Readiness 
       continue;
     }
     if (branchExists(projectDir, ticket.branch)) {
-      const waiting = statusOnBranch(projectDir, ticket.branch, ticket) === "needs-info";
       result.skipped.push({
         ticket,
-        reason: waiting ? "waiting for an answer" : `branch ${ticket.branch} already exists, awaiting review`,
+        reason: existingBranchReason(
+          statusOnBranch(projectDir, ticket.branch, ticket),
+          outcomes.get(ticket.id),
+          ticket.branch,
+        ),
       });
       continue;
     }

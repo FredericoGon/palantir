@@ -182,6 +182,28 @@ describe("a Question", () => {
   });
 });
 
+describe("a pipeline that stops without finishing or asking", () => {
+  it("is blocked with no pull request and its branch kept, and the next run says why it skips it", async () => {
+    const stopped = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** ready-for-human/' ${TICKET} && git add -A && git commit -qm stopped`;
+    const { requests, result } = await runWith(stopped);
+    expect(result.results.map((r) => r.outcome)).toEqual(["blocked"]);
+    expect(requests).toEqual([]);
+    expect(git(dir, "branch", "--list", BRANCH)).toContain(BRANCH);
+
+    const again = await runWith("exit 1");
+    expect(again.result.results).toEqual([]);
+    expect(again.result.skipped.map((s) => s.reason)).toEqual([
+      `stopped without finishing or asking (status ready-for-human), no pull request; see branch ${BRANCH}`,
+    ]);
+  });
+
+  it("is still skipped as awaiting review once its ticket is done on the branch", async () => {
+    await runWith(doneShell);
+    const again = await runWith("exit 1");
+    expect(again.result.skipped.map((s) => s.reason)).toEqual([`branch ${BRANCH} already exists, awaiting review`]);
+  });
+});
+
 describe("the run records", () => {
   it("are version 4 with start new, also for a run that finished", async () => {
     const { result } = await runWith(doneShell);

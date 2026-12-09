@@ -120,3 +120,24 @@ export function ensureRecordsDir(projectDir: string): string {
 export function appendRecord(projectDir: string, record: RunRecord | TicketRecord): void {
   appendFileSync(join(ensureRecordsDir(projectDir), RECORDS_FILE), `${JSON.stringify(record)}\n`);
 }
+
+/** Each ticket's outcome in its latest ticket record, by ticket id. Lines that can't be read are ignored. */
+export function lastTicketOutcomes(projectDir: string): Map<string, string> {
+  const outcomes = new Map<string, string>();
+  let text: string;
+  try {
+    text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
+  } catch {
+    return outcomes;
+  }
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const record = JSON.parse(line);
+      if (record?.kind === "ticket" && typeof record.ticket === "string") outcomes.set(record.ticket, record.outcome);
+    } catch {
+      // A torn or foreign line says nothing about a ticket.
+    }
+  }
+  return outcomes;
+}
