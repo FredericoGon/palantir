@@ -116,8 +116,22 @@ export function ensureRecordsDir(projectDir: string): string {
   return dir;
 }
 
+/** One per answer given to a Question. It closes that Question: a Question is open until an answer record names it. */
+export interface AnswerRecord {
+  schemaVersion: typeof RECORD_SCHEMA_VERSION;
+  kind: "answer";
+  project: string;
+  ticket: string;
+  /** The number of the Question answered. */
+  question: number;
+  text: string;
+  answeredAt: string;
+  /** Whether answering started a resume. */
+  resumed: boolean;
+}
+
 /** Appends one record to the project's run log, creating the folder and its own ignore file first. */
-export function appendRecord(projectDir: string, record: RunRecord | TicketRecord): void {
+export function appendRecord(projectDir: string, record: RunRecord | TicketRecord | AnswerRecord): void {
   appendFileSync(join(ensureRecordsDir(projectDir), RECORDS_FILE), `${JSON.stringify(record)}\n`);
 }
 
@@ -140,4 +154,33 @@ export function lastTicketOutcomes(projectDir: string): Map<string, string> {
     }
   }
   return outcomes;
+}
+
+/**
+ * The Question each ticket has open, by ticket id: an `asked` ticket record with no later `answer` record for the
+ * same ticket and number. Lines that can't be read are ignored.
+ */
+export function openQuestionRecords(projectDir: string): Map<string, { number: number; text: string; role: string }> {
+  const open = new Map<string, { number: number; text: string; role: string }>();
+  let text: string;
+  try {
+    text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
+  } catch {
+    return open;
+  }
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const record = JSON.parse(line);
+      if (typeof record?.ticket !== "string") continue;
+      if (record.kind === "ticket" && record.outcome === "asked" && record.question) {
+        open.set(record.ticket, record.question);
+      } else if (record.kind === "answer" && open.get(record.ticket)?.number === record.question) {
+        open.delete(record.ticket);
+      }
+    } catch {
+      // A torn or foreign line says nothing about a Question.
+    }
+  }
+  return open;
 }

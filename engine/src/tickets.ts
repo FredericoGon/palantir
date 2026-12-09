@@ -107,6 +107,21 @@ export function parseOpenQuestion(ticketText: string): OpenQuestion | undefined 
   return { number: Number(last[1]), text };
 }
 
+/** The ticket file with the answer written under Question `number`'s entry and its status line set to `ready-for-agent`. */
+export function withAnswer(ticketText: string, number: number, answer: string, date: string): string {
+  const entry = [...ticketText.matchAll(/^### Question (\d+)[^\n]*\n([\s\S]*?)(?=^#{1,3} |(?![\s\S]))/gm)].find(
+    (m) => Number(m[1]) === number,
+  );
+  if (!entry) throw new Error(`Question ${number} not found in the ticket file`);
+  const end = entry.index + entry[0].trimEnd().length;
+  const rest = ticketText.slice(end);
+  const answered = `${ticketText.slice(0, end)}\n\n**Answer** (${date}):\n\n${answer.trim()}${rest.trim() === "" ? "\n" : rest}`;
+  return answered.replace(
+    /^(\*{0,2}Status(?::\*{0,2}|\*{1,2}:)[ \t]*)(.*)$/im,
+    (_all, prefix: string) => `${prefix}ready-for-agent`,
+  );
+}
+
 /** A ticket's open Question as committed on a branch. */
 export function openQuestionOnBranch(projectDir: string, branch: string, ticket: Ticket): OpenQuestion | undefined {
   try {
