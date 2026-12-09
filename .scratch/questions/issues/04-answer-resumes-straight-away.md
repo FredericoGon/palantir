@@ -4,12 +4,19 @@
 
 **Blocked by:** 02, 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Without `--no-resume`, answering starts a session for that ticket only, which resumes it from the role that asked
-- [ ] With a session running in the project, the answer is recorded, nothing starts, and the command says the next `isengard run` will pick it up
-- [ ] When the preconditions fail, the answer is recorded and the command says what to fix
-- [ ] `--no-resume` records the answer and starts nothing
-- [ ] The `answer` record says whether a resume started
-- [ ] The engine README describes resuming and `--no-resume`
-- [ ] Tested through `answer()` with a fake agent that supports resume and a fake publisher
+- [x] Without `--no-resume`, answering starts a session for that ticket only, which resumes it from the role that asked
+- [x] With a session running in the project, the answer is recorded, nothing starts, and the command says the next `isengard run` will pick it up
+- [x] When the preconditions fail, the answer is recorded and the command says what to fix
+- [x] `--no-resume` records the answer and starts nothing
+- [x] The `answer` record says whether a resume started
+- [x] The engine README describes resuming and `--no-resume`
+- [x] Tested through `answer()` with a fake agent that supports resume and a fake publisher
+
+## Comments
+
+- The `answer` record is written after deciding whether a resume starts, so its `resumed` is accurate. A session counts as running when `.isengard/status.json` says `running` and its pid is alive.
+- `run()` gained an `only` option (a ticket id) that the resume uses to take just that ticket.
+- Output before the session starts is one line: `Answered question <n> on <ticket>, committed on <branch>.`, then either `Resuming <ticket>.` or the reason nothing started.
+- No real Claude Code run was available; the tests use the fake resume-capable agent. A human should check a real answer-and-resume in the end-to-end run.

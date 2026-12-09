@@ -20,6 +20,8 @@ export interface RunOptions {
   dryRun: boolean;
   /** Limits how many tickets this session takes; overrides the config's `maxTickets`. */
   maxTickets?: number;
+  /** Takes only this ticket (by id) from the ready tickets; used when answering resumes one ticket. */
+  only?: string;
   /** How often the live status is refreshed when nothing changes; for tests. */
   statusRefreshMs?: number;
   log?: (line: string) => void;
@@ -38,7 +40,7 @@ export interface RunResult {
   setupIssues: { summary: string; file: string }[];
 }
 
-function preflight(cwd: string, baseBranch: string): void {
+export function preflight(cwd: string, baseBranch: string): void {
   const current = git(cwd, "branch", "--show-current");
   if (current !== baseBranch) {
     throw new Error(`Check out ${baseBranch} first (on ${current || "a detached HEAD"}). Ticket branches are cut from it.`);
@@ -55,7 +57,9 @@ export async function run(options: RunOptions): Promise<RunResult> {
   const warn = options.warn ?? console.warn;
   const config = loadConfig(options.cwd);
   if (!options.dryRun) preflight(options.cwd, config.baseBranch);
-  const { ready, skipped, blocked, warnings } = findReadyTickets(options.cwd, config);
+  const found = findReadyTickets(options.cwd, config);
+  const { skipped, blocked, warnings } = found;
+  const ready = options.only === undefined ? found.ready : found.ready.filter((t) => t.id === options.only);
 
   for (const message of warnings) warn(`Warning: ${message}`);
   for (const { ticket, reason } of skipped) log(`Skipping ${ticket.path}: ${reason}`);

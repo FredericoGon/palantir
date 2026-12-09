@@ -34,7 +34,7 @@ async function answerCommand(rest: string[]): Promise<void> {
   else if (text !== undefined) body = text;
   else if (process.stdin.isTTY) fail(usage, 2);
   else body = await readStdin();
-  answer({ cwd: process.cwd(), ticket, text: body, noResume: rest.includes("--no-resume") });
+  await answer({ cwd: process.cwd(), ticket, text: body, noResume: rest.includes("--no-resume") });
 }
 
 if (args[0] === "answer") {

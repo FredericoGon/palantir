@@ -1,6 +1,6 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ensureRecordsDir, type TicketOutcome } from "./records.ts";
+import { ensureRecordsDir, RECORDS_DIR, type TicketOutcome } from "./records.ts";
 import type { Ticket } from "./tickets.ts";
 
 export const STATUS_SCHEMA_VERSION = 1;
@@ -114,5 +114,17 @@ export class StatusWriter {
     const temp = `${file}.${process.pid}.tmp`;
     writeFileSync(temp, `${JSON.stringify(this.status, null, 2)}\n`);
     renameSync(temp, file);
+  }
+}
+
+/** The live status of a session that is still running in the project, or `null` when none is. */
+export function runningSession(projectDir: string): LiveStatus | null {
+  try {
+    const status: LiveStatus = JSON.parse(readFileSync(join(projectDir, RECORDS_DIR, STATUS_FILE), "utf8"));
+    if (status.state !== "running") return null;
+    process.kill(status.pid, 0);
+    return status;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM" ? ({ state: "running" } as LiveStatus) : null;
   }
 }

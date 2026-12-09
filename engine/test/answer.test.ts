@@ -95,7 +95,7 @@ describe("isengard answer", () => {
     const before = { status: git(dir, "status", "--porcelain"), head: git(dir, "rev-parse", "HEAD"), diff: git(dir, "diff", "--cached") };
     const worktrees = git(dir, "worktree", "list");
 
-    const result = answer({ cwd: dir, ticket: "f/1", text: "Use memory.", log: () => {} });
+    const result = await answer({ cwd: dir, ticket: "f/1", text: "Use memory.", log: () => {} });
 
     expect(result).toMatchObject({ ticket: "f/01", question: 1, branch: BRANCH, resumed: false });
     expect(git(dir, "branch", "--show-current")).toBe("other");
@@ -117,17 +117,17 @@ describe("isengard answer", () => {
       text: "Use memory.",
       resumed: false,
     });
-    expect(() => answer({ cwd: dir, ticket: "f/01", text: "again", log: () => {} })).toThrow(/no open Question/);
+    await expect(answer({ cwd: dir, ticket: "f/01", text: "again", log: () => {} })).rejects.toThrow(/no open Question/);
   });
 
   it("refuses a ticket with no branch or no open Question, writing nothing", async () => {
-    expect(() => answer({ cwd: dir, ticket: "f/01", text: "x", log: () => {} })).toThrow(/no branch/);
-    expect(() => answer({ cwd: dir, ticket: "f/09", text: "x", log: () => {} })).toThrow(/No ticket/);
+    await expect(answer({ cwd: dir, ticket: "f/01", text: "x", log: () => {} })).rejects.toThrow(/no branch/);
+    await expect(answer({ cwd: dir, ticket: "f/09", text: "x", log: () => {} })).rejects.toThrow(/No ticket/);
     await runAsking();
     const count = records().length;
     const tip = git(dir, "rev-parse", BRANCH);
     git(dir, "branch", "-f", "sandcastle/f/02-b", "main");
-    expect(() => answer({ cwd: dir, ticket: "f/01", text: "  ", log: () => {} })).toThrow(/empty/);
+    await expect(answer({ cwd: dir, ticket: "f/01", text: "  ", log: () => {} })).rejects.toThrow(/empty/);
     expect(records()).toHaveLength(count);
     expect(git(dir, "rev-parse", BRANCH)).toBe(tip);
   });
@@ -135,9 +135,75 @@ describe("isengard answer", () => {
   it("removes the temporary worktree when it fails", async () => {
     await runAsking();
     git(dir, "checkout", "-q", BRANCH);
-    expect(() => answer({ cwd: dir, ticket: "f/01", text: "x", log: () => {} })).toThrow(/worktree/);
+    await expect(answer({ cwd: dir, ticket: "f/01", text: "x", log: () => {} })).rejects.toThrow(/worktree/);
     expect(git(dir, "worktree", "list").split("\n")).toHaveLength(1);
     expect(records().filter((r) => r.kind === "answer")).toEqual([]);
+  });
+
+  describe("resuming", () => {
+    const finish = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm finish`;
+    const resumeOptions = () => ({
+      cwd: dir,
+      log: (line: string) => lines.push(line),
+      warn: () => {},
+      agent: (role: string) => fakeAgent(role === "implementer" ? finish : "true"),
+      sandbox: noSandbox(),
+      publisher: { openPullRequest: async () => "https://example.test/pull/9" },
+    });
+    let lines: string[];
+    beforeEach(() => {
+      lines = [];
+    });
+
+    it("resumes only that ticket from the role that asked, and the record says so", async () => {
+      writeFileSync(join(dir, ".scratch/f/issues/02-b.md"), "# Other\n\n**Blocked by:** None\n\n**Status:** ready-for-agent\n");
+      git(dir, "add", "-A");
+      git(dir, "commit", "-m", "second ticket");
+      await run({
+        cwd: dir, dryRun: false, log: () => {}, warn: () => {}, maxTickets: 1,
+        agent: (role) => fakeAgent(role === "implementer" ? ask : "true"),
+        sandbox: noSandbox(),
+        publisher: { openPullRequest: async () => "https://example.test/pull/1" },
+      });
+      const result = await answer({ ...resumeOptions(), ticket: "f/01", text: "Use memory." });
+      expect(result.resumed).toBe(true);
+      expect(records().filter((r) => r.kind === "answer").at(-1)).toMatchObject({ resumed: true });
+      const runs = records().filter((r) => r.kind === "run");
+      expect(runs.at(-2)).toMatchObject({ ticket: "f/01", role: "implementer", start: "resumed", agentSession: SESSION });
+      expect(runs.some((r) => r.ticket === "f/02")).toBe(false);
+      expect(records().filter((r) => r.kind === "ticket").at(-1)).toMatchObject({ ticket: "f/01", outcome: "done", pullRequest: "https://example.test/pull/9" });
+    });
+
+    it("records only, starting nothing, with --no-resume", async () => {
+      await runAsking();
+      const count = records().filter((r) => r.kind === "run").length;
+      const result = await answer({ ...resumeOptions(), ticket: "f/01", text: "x", noResume: true });
+      expect(result.resumed).toBe(false);
+      expect(records().filter((r) => r.kind === "run")).toHaveLength(count);
+      expect(records().at(-1)).toMatchObject({ kind: "answer", resumed: false });
+    });
+
+    it("records only and says the next run will pick it up when a session is running", async () => {
+      await runAsking();
+      writeFileSync(
+        join(dir, ".isengard/status.json"),
+        JSON.stringify({ schemaVersion: 1, state: "running", pid: process.pid }),
+      );
+      const result = await answer({ ...resumeOptions(), ticket: "f/01", text: "x" });
+      expect(result.resumed).toBe(false);
+      expect(lines.join("\n")).toMatch(/session is running.*next `isengard run` will pick the ticket up/);
+      expect(records().at(-1)).toMatchObject({ kind: "answer", resumed: false });
+    });
+
+    it("keeps the answer and says what to fix when the preconditions fail", async () => {
+      await runAsking();
+      git(dir, "checkout", "-q", "-b", "other");
+      const result = await answer({ ...resumeOptions(), ticket: "f/01", text: "x" });
+      expect(result.resumed).toBe(false);
+      expect(lines.join("\n")).toMatch(/recorded but nothing was started: Check out main first/);
+      expect(git(dir, "log", "-1", "--format=%s", BRANCH)).toBe("Answer question 1 on f/01");
+      expect(records().at(-1)).toMatchObject({ kind: "answer", resumed: false });
+    });
   });
 
   it("takes the text from standard input, or --file, through the command", async () => {
