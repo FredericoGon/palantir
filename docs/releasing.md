@@ -9,15 +9,15 @@ Isengard is published to npm as `@fredericogon/isengard` from the `engine/` fold
 3. In `engine/`, set the version and commit it, then tag:
 
        npm version <patch|minor|major> --no-git-tag-version
-       cd .. && git commit -am "Release Isengard <version>" && git tag isengard-v<version>
+       cd .. && git commit -am "Release Isengard <version>" && git tag -a -m "Isengard <version>" isengard-v<version>
 
 4. Publish from `engine/`. `prepublishOnly` runs the typecheck and tests, and `prepack` builds `dist/` first:
 
        npm publish
 
-   npm prints an `Authenticate your account at:` link and waits. Open it in a browser where you're signed in to npm (a phone works too) and complete the two-factor step there; the terminal then finishes the publish. A new version can take a few minutes to show up on the registry.
+   Run it in an interactive terminal: without one, npm can't wait for two-factor approval and fails at once with `EOTP`. Don't pipe its output either. npm prints an `Authenticate your account at:` link and waits. Open it in a browser where you're signed in to npm (a phone works too) and complete the two-factor step there; the terminal then finishes the publish. A new version can take a few minutes to show up on the registry.
 
-5. Push the commit and the tag: `git push origin main --follow-tags`.
+5. Push the commit and the tag: `git push origin main --follow-tags`. This pushes annotated tags only, which is why step 3 uses `git tag -a`.
 6. Check it installs in a scratch folder: `npm install --save-exact @fredericogon/isengard@<version>`, then `npx --no isengard run --dry-run` inside a git repo.
 
 ## Rules
