@@ -1,6 +1,6 @@
 # Isengard
 
-Isengard runs Sandcastle agents on a project's ready tickets: `isengard run` takes each ticket in `.scratch/`, runs the pipeline (implementer, then reviewer) in its own sandbox and branch, and opens a pull request for it (a draft one if the agent got blocked). It needs only Node 20 or newer, so the project can be in any language.
+Isengard runs Sandcastle agents on a project's ready tickets: `isengard run` takes each ticket in `.scratch/`, runs the pipeline (implementer, then reviewer) in its own sandbox and branch, and opens a pull request for it. An agent that needs a human asks a Question instead. It needs only Node 20 or newer, so the project can be in any language.
 
 ## Install
 
@@ -36,6 +36,12 @@ The agent's credentials stay out of the config. Sandcastle only passes into the 
 
 Fill in the value (generate one with `claude setup-token`), or leave it empty to take it from the same variable in your environment. Gitignore `.sandcastle/.env` and commit a `.sandcastle/.env.example` without the value.
 
+## Questions
+
+Every role is told the same thing when it cannot go on without a human. If the spec, `CONTEXT.md` and the ADRs do not settle a point and a wrong guess would be costly, or only a human can fix the problem, it sets the ticket's status to `needs-info`, adds a `### Question <n>` entry (**What**, **Why** and **Options**, with its recommendation marked) under `## Questions` at the bottom of the ticket, commits and stops. Anything else it decides itself and notes under `## Comments`.
+
+After each run Isengard reads the ticket's status on the branch. `needs-info` with an unanswered Question ends the run `asked`: the retro is skipped (its reason is recorded, and the retro runs when the work really ends), the later roles do not run, nothing is pushed, no pull request opens, and the branch is kept even if the Question is its only commit. The ticket record gets the `asked` outcome and the Question. The session summary lists "Questions asked" with the first line of each. `isengard run` skips a ticket whose branch is `needs-info`, saying "waiting for an answer".
+
 ## Retro
 
 When a run's work ends, before the next role starts or the sandbox closes, Isengard resumes that run's agent session with one shared retro prompt. The role looks back at its own run: every command that failed and why, and where it wasted effort. It reports `findings` (each a `project-lesson`, `role-lesson` or `setup-issue`, with a summary and detail) and `failedCommands` inside a `<retro>` tag. Isengard checks the JSON against a schema and asks once more if it is invalid. The retro happens whether the run committed, committed nothing or threw. A project lesson is written to the project's guidance on the ticket branch, in a commit of its own.
@@ -56,12 +62,12 @@ Each finding is one markdown file named `<date>-<role>-<slug>.md`. Its front mat
 
 Isengard writes two files to `.isengard/`, for you and for tools such as Palantír. Both carry a `schemaVersion`.
 
-`runs.jsonl` is append-only, one JSON object per line (schema version 3):
+`runs.jsonl` is append-only, one JSON object per line (schema version 4):
 
-- A `"kind": "run"` line is written as soon as each run ends. It holds the session id, ticket, role, provider, model, start and end time, outcome (`committed`, `no-commits` or `failed`), tokens (`input`, `output`, `cacheRead`, `cacheWrite`), branch and commits. Tokens are the whole run's totals, and `null` when the provider reports none. A `retro` object holds the retro's `outcome` (`done`, `skipped` or `failed`), a `reason` when it was skipped or failed, its own `tokens` (counted the same way), its `commits` (apart from the run's) and its `findings`, each with a `kind` and a `summary`.
-- A `"kind": "ticket"` line is written once a ticket's pipeline ends, with the session id, ticket, outcome (`done`, `blocked`, `no-commits` or `failed`) and pull request link (`null` when none was opened).
+- A `"kind": "run"` line is written as soon as each run ends. It holds the session id, ticket, role, provider, model, start and end time, outcome (`committed`, `no-commits`, `failed` or `asked`), `start` (always `new` for now), `question` (the Question's number, when the run asked) and `agentSession` (when the provider reported one), tokens (`input`, `output`, `cacheRead`, `cacheWrite`), branch and commits. Tokens are the whole run's totals, and `null` when the provider reports none. A `retro` object holds the retro's `outcome` (`done`, `skipped` or `failed`), a `reason` when it was skipped or failed, its own `tokens` (counted the same way), its `commits` (apart from the run's) and its `findings`, each with a `kind` and a `summary`.
+- A `"kind": "ticket"` line is written once a ticket's pipeline ends, with the session id, ticket, outcome (`done`, `blocked`, `no-commits`, `failed` or `asked`) and pull request link (`null` when none was opened). An `asked` ticket line also has `question`: its `number`, `text` and the `role` that asked. `blocked` means the pipeline ended with the ticket not done and no Question; nothing is pushed and the branch is kept, and `isengard run` then skips the ticket as "stopped without finishing or asking" until a human deals with the branch.
 
-Ticket lines are the same in version 3 apart from the version. Lines of version 1 and 2 have no `retro`, and stay valid to read.
+Lines of version 3 have no `asked` outcome, `start` or `question`. Lines of version 1 and 2 have no `retro`, and stay valid to read.
 
 Lines written by 0.1.0 have no `kind`. Each one describes a run and carries its ticket's outcome. Their token counts are too low, so treat them as unknown.
 

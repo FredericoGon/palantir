@@ -4,13 +4,19 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Every role gets the shared Question text, and the old `ready-for-human` instruction is gone
-- [ ] A run that leaves the ticket `needs-info` with an unanswered Question ends `asked`, with the retro skipped and its reason recorded
-- [ ] After an `asked` run, no later role runs, nothing is pushed, no pull request opens, and the branch is kept
-- [ ] Run and ticket records are version 4, and carry `asked`, the Question's number, its text, the asking role and `start: new`; versions 1 to 3 stay valid to read
-- [ ] The session summary lists "Questions asked" with each ticket and the first line of its Question
-- [ ] `isengard run` skips a ticket whose branch is `needs-info`, saying "waiting for an answer"
-- [ ] The engine README describes Questions, the `asked` outcome and the version 4 records
-- [ ] Tested through the top-level `run()`, with a fake agent whose stream lines are copied from real Claude Code output
+- [x] Every role gets the shared Question text, and the old `ready-for-human` instruction is gone
+- [x] A run that leaves the ticket `needs-info` with an unanswered Question ends `asked`, with the retro skipped and its reason recorded
+- [x] After an `asked` run, no later role runs, nothing is pushed, no pull request opens, and the branch is kept
+- [x] Run and ticket records are version 4, and carry `asked`, the Question's number, its text, the asking role and `start: new`; versions 1 to 3 stay valid to read
+- [x] The session summary lists "Questions asked" with each ticket and the first line of its Question
+- [x] `isengard run` skips a ticket whose branch is `needs-info`, saying "waiting for an answer"
+- [x] The engine README describes Questions, the `asked` outcome and the version 4 records
+- [x] Tested through the top-level `run()`, with a fake agent whose stream lines are copied from real Claude Code output
+
+## Comments
+
+- The fake agent's stream lines in `engine/test/questions.test.ts` follow the shape of real Claude Code `stream-json` output (the same helpers as `retro.test.ts`); no real Claude Code run was available here, so a human should check one real run against a ticket that asks a Question.
+- A pipeline that ends with the ticket neither `done` nor asked (for example an agent that still writes `ready-for-human`) now ends `blocked`: nothing is pushed, no pull request opens, and the branch is kept. The spec only says the draft path is removed; this is the least surprising behaviour.
+- Run records also gain an optional `agentSession` (the agent session id), which a later ticket needs to resume the asking run.

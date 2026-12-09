@@ -8,7 +8,6 @@ export interface PullRequestRequest {
   base: string;
   title: string;
   body: string;
-  draft: boolean;
 }
 
 export interface Publisher {
@@ -18,10 +17,9 @@ export interface Publisher {
 
 /** Pushes with git and opens the pull request with the `gh` CLI. */
 export const ghPublisher: Publisher = {
-  async openPullRequest({ cwd, branch, base, title, body, draft }) {
+  async openPullRequest({ cwd, branch, base, title, body }) {
     git(cwd, "push", "-u", "origin", branch);
     const args = ["pr", "create", "--base", base, "--head", branch, "--title", title, "--body", body];
-    if (draft) args.push("--draft");
     return execFileSync("gh", args, { cwd, encoding: "utf8" }).trim();
   },
 };

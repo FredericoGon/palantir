@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const RECORD_SCHEMA_VERSION = 3;
+export const RECORD_SCHEMA_VERSION = 4;
 export const RECORDS_DIR = ".isengard";
 export const RECORDS_FILE = "runs.jsonl";
 
@@ -15,10 +15,13 @@ export interface Tokens {
 export const UNKNOWN_TOKENS: Tokens = { input: null, output: null, cacheRead: null, cacheWrite: null };
 
 /** How a ticket's pipeline ended: the ticket's own outcome. */
-export type TicketOutcome = "done" | "blocked" | "no-commits" | "failed";
+export type TicketOutcome = "done" | "blocked" | "no-commits" | "failed" | "asked";
 
-/** How one run ended: it committed, it ended without committing, or it failed. Never a ticket outcome. */
-export type RunOutcome = "committed" | "no-commits" | "failed";
+/** How one run ended: it committed, it ended without committing, it failed, or it asked a Question. Never a ticket outcome. */
+export type RunOutcome = "committed" | "no-commits" | "failed" | "asked";
+
+/** How a run started: `new` on a fresh branch. */
+export type RunStart = "new";
 
 export type RetroOutcome = "done" | "skipped" | "failed";
 export type FindingKind = "project-lesson" | "role-lesson" | "setup-issue";
@@ -47,6 +50,11 @@ export interface RunRecord {
   startedAt: string;
   endedAt: string;
   outcome: RunOutcome;
+  /** The number of the Question the run asked, when its outcome is `asked`. */
+  question?: number;
+  start: RunStart;
+  /** The agent session the run used, when the provider reported one. */
+  agentSession?: string;
   tokens: Tokens;
   branch: string;
   commits: string[];
@@ -65,6 +73,8 @@ export interface TicketRecord {
   endedAt: string;
   outcome: TicketOutcome;
   pullRequest: string | null;
+  /** The Question the pipeline stopped on, when the outcome is `asked`. */
+  question?: { number: number; text: string; role: string };
 }
 
 /** Sandcastle's per-iteration usage figures, added up; unknown when no iteration reported any. */
@@ -109,4 +119,25 @@ export function ensureRecordsDir(projectDir: string): string {
 /** Appends one record to the project's run log, creating the folder and its own ignore file first. */
 export function appendRecord(projectDir: string, record: RunRecord | TicketRecord): void {
   appendFileSync(join(ensureRecordsDir(projectDir), RECORDS_FILE), `${JSON.stringify(record)}\n`);
+}
+
+/** Each ticket's outcome in its latest ticket record, by ticket id. Lines that can't be read are ignored. */
+export function lastTicketOutcomes(projectDir: string): Map<string, string> {
+  const outcomes = new Map<string, string>();
+  let text: string;
+  try {
+    text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
+  } catch {
+    return outcomes;
+  }
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const record = JSON.parse(line);
+      if (record?.kind === "ticket" && typeof record.ticket === "string") outcomes.set(record.ticket, record.outcome);
+    } catch {
+      // A torn or foreign line says nothing about a ticket.
+    }
+  }
+  return outcomes;
 }

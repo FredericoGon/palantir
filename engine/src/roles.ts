@@ -8,6 +8,20 @@ export interface RunDetails {
   baseBranch: string;
 }
 
+/** The text every role gets for the times it cannot go on without a human (ADR 0007). */
+export const QUESTION = `## If you need a human
+
+Ask a Question only when the spec, \`CONTEXT.md\` and the ADRs do not settle the point and a wrong guess would be costly to undo, or when only a human can fix it (a contradiction, a missing credential, a test you cannot fix, an external service that is down). Otherwise decide, and note the decision under a \`## Comments\` heading at the bottom of the ticket so the reviewer sees it.
+
+To ask:
+
+1. Do not mark the ticket done. Change its status line to \`needs-info\`.
+2. Under a \`## Questions\` heading at the bottom of the ticket, add an entry headed \`### Question <n>\` (the next number, starting at 1) with three parts:
+   - **What**: what you need from the human.
+   - **Why**: why you stopped, including what you found and tried.
+   - **Options**: the options you see, each with a one-line trade-off, with your recommendation marked. When you ask several things at once, make them one Question and number its parts.
+3. Commit that, and stop. Isengard does not open a pull request while a Question is open, and resumes the work once a human has answered.`;
+
 const IMPLEMENTER = `# Role: implementer
 
 You implement one ticket in the project you are working in. Another role may review your work afterwards, and a human reviews the pull request that results.
@@ -33,9 +47,7 @@ You implement one ticket in the project you are working in. Another role may rev
 2. Commit the code and the ticket update together in one commit. The message starts with the ticket's title, lists the key decisions, lists the files changed and notes anything the reviewer should check. Follow any commit message convention the project's guidance describes.
 3. Do not push, open a pull request or switch branches. Isengard does that after you finish.
 
-## If you cannot finish
-
-If you are blocked (missing context, a test you cannot fix, an external dependency such as a credential or a service), do not mark the ticket done. Change its status line to \`ready-for-human\`, add a \`## Comments\` section at the bottom of the ticket explaining what blocks you, and commit that.
+${QUESTION}
 
 When you have committed, output <promise>COMPLETE</promise>.
 `;
@@ -68,6 +80,8 @@ Fix what you find: small, targeted refinements only. Do not widen the scope, rew
 1. Run the project's checks and tests and fix any failures before you commit.
 2. If you changed anything, commit it in one commit whose message says what you refined and why, following any commit message convention the project's guidance describes. If the work needs no changes, commit nothing.
 3. Do not push, open a pull request or switch branches. Isengard does that after you finish.
+
+${QUESTION}
 
 When you are finished, output <promise>COMPLETE</promise>.
 `;

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { branchFor, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
+import { lastTicketOutcomes } from "./records.ts";
 
 export interface Ticket {
   feature: string;
@@ -89,6 +90,44 @@ export function statusOnBranch(projectDir: string, branch: string, ticket: Ticke
   }
 }
 
+export interface OpenQuestion {
+  number: number;
+  /** The entry's text, without its heading. */
+  text: string;
+}
+
+/** The ticket's open Question: its status is `needs-info` and its last `### Question <n>` entry has no `**Answer**`. */
+export function parseOpenQuestion(ticketText: string): OpenQuestion | undefined {
+  if (parseStatus(ticketText) !== "needs-info") return undefined;
+  const entries = [...ticketText.matchAll(/^### Question (\d+)[^\n]*\n([\s\S]*?)(?=^#{1,3} |(?![\s\S]))/gm)];
+  const last = entries.at(-1);
+  if (!last) return undefined;
+  const text = last[2].trim();
+  if (/^\*\*Answer\*\*/m.test(text)) return undefined;
+  return { number: Number(last[1]), text };
+}
+
+/** A ticket's open Question as committed on a branch. */
+export function openQuestionOnBranch(projectDir: string, branch: string, ticket: Ticket): OpenQuestion | undefined {
+  try {
+    return parseOpenQuestion(git(projectDir, "show", `${branch}:${ticket.path}`));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Why a ticket whose branch exists is not run: it waits for an answer, its pipeline last stopped without finishing
+ * or asking (so its branch was kept with no pull request for a human to look at), or it is awaiting review.
+ */
+function existingBranchReason(status: string | undefined, lastOutcome: string | undefined, branch: string): string {
+  if (status === "needs-info") return "waiting for an answer";
+  if (lastOutcome === "blocked") {
+    return `stopped without finishing or asking (status ${status ?? "unknown"}), no pull request; see branch ${branch}`;
+  }
+  return `branch ${branch} already exists, awaiting review`;
+}
+
 function branchExists(projectDir: string, branch: string): boolean {
   if (gitOk(projectDir, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)) return true;
   try {
@@ -101,6 +140,7 @@ function branchExists(projectDir: string, branch: string): boolean {
 export function findReadyTickets(projectDir: string, config: Config): Readiness {
   const all = listTickets(projectDir, config);
   const result: Readiness = { ready: [], skipped: [], blocked: [], warnings: [] };
+  const outcomes = lastTicketOutcomes(projectDir);
   for (const ticket of all) {
     if (ticket.status !== "ready-for-agent") continue;
     let blocked = false;
@@ -123,7 +163,11 @@ export function findReadyTickets(projectDir: string, config: Config): Readiness 
     if (branchExists(projectDir, ticket.branch)) {
       result.skipped.push({
         ticket,
-        reason: `branch ${ticket.branch} already exists, awaiting review`,
+        reason: existingBranchReason(
+          statusOnBranch(projectDir, ticket.branch, ticket),
+          outcomes.get(ticket.id),
+          ticket.branch,
+        ),
       });
       continue;
     }
