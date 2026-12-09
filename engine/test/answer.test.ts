@@ -154,4 +154,14 @@ describe("isengard answer", () => {
     expect(again.status).toBe(1);
     expect(again.stderr).toContain("no open Question");
   });
+
+  it("takes the text from --file", async () => {
+    await runAsking();
+    const cli = join(import.meta.dirname, "../src/cli.ts");
+    const file = join(scratch, "answer.md");
+    writeFileSync(file, "From a file.\n");
+    const result = spawnSync(process.execPath, [cli, "answer", "f/01", "--file", file, "--no-resume"], { cwd: dir, encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(git(dir, "show", `${BRANCH}:${TICKET}`)).toContain("From a file.");
+  });
 });
