@@ -4,15 +4,22 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Fixtures:** copied by a human from a real run of the engine built from `main` (after tickets 01 and 02) into `test/fixtures/questions/`, with the home folder replaced by `/home/dev`, before this ticket runs. Use them; don't hand-make records.
 
-- [ ] `/state` returns each project's open Questions, and answered ones drop out
-- [ ] Council marks tickets with an open Question, Realms list them, and Isengard's map shows the count
-- [ ] Opening a Question shows its text, options, recommendation, ticket file and branch
-- [ ] Runs show `asked` and how they started
-- [ ] Version 1 to 3 records show exactly as before
-- [ ] Demo mode fakes open, resuming and answered-only Questions
-- [ ] Tested through `/state` with the copied real records
+- [x] `/state` returns each project's open Questions, and answered ones drop out
+- [x] Council marks tickets with an open Question, Realms list them, and Isengard's map shows the count
+- [x] Opening a Question shows its text, options, recommendation, ticket file and branch
+- [x] Runs show `asked` and how they started
+- [x] Version 1 to 3 records show exactly as before
+- [x] Demo mode fakes open, resuming and answered-only Questions
+- [x] Tested through `/state` with the copied real records
 - [ ] Checked by eye against a real project's records (Palantír with `PORT=4399`)
+
+## Comments
+
+- Ticket title: records don't carry one, so `/state` reads the first `# ` heading of the ticket file in the project folder and falls back to the ticket id. On a branch not checked out, the title is the id.
+- Run fixtures `start: fresh` reason is read from `startReason` (the engine's field name); the fixtures hold no `fresh` run, so that path is only checked against the engine's type.
+- Isengard's "map" count is shown in the header line (`N questions open`).
+- Not done: "checked by eye". I can't open a browser here. A human should run `PORT=4399 PROJECTS_DIR=test/fixtures/questions/projects node server.mjs` and also `?demo=1` in layouts A and C. The page script passes `node --check`, and `/state` is tested against the real records.

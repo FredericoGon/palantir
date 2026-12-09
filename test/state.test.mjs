@@ -308,3 +308,45 @@ test("version 1 and 2 records have no retro", async () => {
   const old = (await beta()).tickets.find((x) => x.id === "feat/02");
   assert.ok(old.runs.every((r) => r.retro === null));
 });
+
+// ---------- Questions: version 4 records and logs copied from a real engine run ----------
+test("open Questions from real version 4 records; answered ones drop out", async () => {
+  const fixtures = fileURLToPath(new URL("./fixtures/questions/projects", import.meta.url));
+  const tmp3 = await mkdtemp(join(tmpdir(), "palantir-questions-"));
+  const p3 = await spare();
+  const srv = spawn(process.execPath, [SERVER], { env: { ...process.env, PORT: String(p3), PROJECTS_DIR: fixtures, PALANTIR_CONFIG: join(tmp3, "none.json"), ISENGARD_HOME: join(tmp3, "no-home") }, stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    await new Promise((resolve, reject) => { srv.once("error", reject); srv.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); }); });
+    const s = await (await fetch(`http://127.0.0.1:${p3}/state`)).json();
+    const p = s.projects.find((x) => x.name === "questions-trial");
+    // services/01 and /03 were answered; only /02 is open
+    assert.equal(p.questions.length, 1);
+    const q = p.questions[0];
+    assert.equal(q.ticket, "services/02");
+    assert.equal(q.role, "implementer");
+    assert.equal(q.number, 1);
+    assert.equal(q.branch, "sandcastle/services/02-sms");
+    assert.equal(q.ticketPath, ".scratch/services/issues/02-sms.md");
+    assert.equal(q.askedAt, "2026-12-09T21:33:26.640Z");
+    assert.match(q.text, /ACME_SMS_KEY/);
+    assert.match(q.text, /\*\*Options\*\*/);
+    assert.equal(q.title, "services/02");
+    // tickets mark the open one, and runs say how they started
+    const byId = Object.fromEntries(p.tickets.map((t) => [t.id, t]));
+    assert.equal(byId["services/02"].question.number, 1);
+    assert.equal(byId["services/01"].question, null);
+    assert.equal(byId["services/03"].question, null);
+    assert.equal(byId["services/03"].outcome, "asked");
+    assert.deepEqual(byId["services/01"].runs.map((r) => [r.outcome, r.start]), [["asked", "new"], ["committed", "resumed"]]);
+    assert.equal(byId["services/01"].runs[0].question, 1);
+    // the asking run's log reads as a run of its own, with the record's outcome
+    assert.ok(p.runs.some((r) => r.outcome === "asked" && r.start === "new"));
+  } finally { srv.kill(); await rm(tmp3, { recursive: true, force: true }); }
+});
+
+test("version 3 and older tickets have no Question", async () => {
+  const s = await state();
+  assert.ok((await beta()).tickets.every((t) => t.question === null));
+  assert.deepEqual((await beta()).questions, []);
+  assert.ok((await beta()).tickets.flatMap((t) => t.runs).every((r) => r.start === null));
+});
