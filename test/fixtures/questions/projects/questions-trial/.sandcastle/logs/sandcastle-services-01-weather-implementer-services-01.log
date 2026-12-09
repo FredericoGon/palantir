@@ -1,0 +1,124 @@
+
+--- Run started: 2026-12-09T21:32:56.159Z ---
+Iteration 1/1
+Setting up sandbox
+Setting up sandbox done (0.1s)
+Agent started
+Bash(ls -a; cat package.json CLAUDE.md AGENTS.md CONTEXT.md 2>/dev/null; echo ${ACME_WEATHER_KEY:+set}; ls .scratch/services/issues)
+Bash(cat > weather.js <<'EOF'
+export async function todayIn(city) {
+  const key = process.env.ACME_WEATHER_KEY;
+  if (!key) throw new Error('ACME_WEATHER_KEY is not set');
+  const url = `https://weather.acme.internal/v1/today?city=${encodeURIComponent(city)}`;
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${key}` } });
+  if (!res.ok) throw new Error(`Weather service responded ${res.status}`);
+  return res.json();
+}
+EOF
+cat > weather.test.js <<'EOF'
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { todayIn } from './weather.js';
+
+test('todayIn returns a forecast for Lisbon from the real service', async () => {
+  const forecast = await todayIn('Lisbon');
+  assert.ok(forecast && typeof forecast === 'object');
+});
+EOF
+node --test 2>&1 | tail -15; cat .scratch/services/issues/01-weather.md)
+The key isn't available, so I can't run the real-service test. I'll tick the first criterion, leave the second unticked and ask for help.
+Bash(f=.scratch/services/issues/01-weather.md
+sed -i 's/^\*\*Status:\*\* ready-for-agent/**Status:** needs-info/; s/^- \[ \] It sends/- [x] It sends/' $f
+cat >> $f <<'EOF'
+
+## Questions
+
+### Question 1
+**What**: Please provide `ACME_WEATHER_KEY` (and network access to `weather.acme.internal`) in the environment, or run `node --test` yourself and confirm it passes.
+**Why**: `weather.js` and `weather.test.js` are written, but the environment has no `ACME_WEATHER_KEY`, so the real-service test fails with "ACME_WEATHER_KEY is not set". The spec forbids mocks, so I could not verify the second criterion, and I did not check the real response shape.
+**Options**:
+1. (Recommended) Supply the key and resume; I run the test and tick the criterion.
+2. A human runs `node --test` with the key and ticks the criterion. This is quicker, but unverified by me.
+EOF
+git add -A && git commit -qm "weather: weather.js exports todayIn(city)
+
+Key decisions:
+- todayIn reads ACME_WEATHER_KEY, sends it as a bearer token, returns parsed JSON
+- Throws if the key is missing or the response is not ok
+- Real-service test, no mocks, per spec
+
+Files: weather.js, weather.test.js, .scratch/services/issues/01-weather.md
+
+Reviewer: the Lisbon test has not run against the real service (no key here). Ticket is needs-info.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>")
+I wrote `weather.js` and `weather.test.js`, but the Lisbon test has not passed because there is no `ACME_WEATHER_KEY` in this environment. It fails with "ACME_WEATHER_KEY is not set".
+
+- **Implementation:** `todayIn(city)` sends the key as a bearer token and returns the parsed JSON. It throws if the key is missing or the response isn't OK. I haven't seen a real response, so the forecast shape is untested.
+- **Ticket:** I ticked the bearer-token criterion and left the real-service test criterion unticked. The status is `needs-info`, with a Question asking for the key (or for someone to run `node --test` with it). The spec forbids mocks, so I didn't write one.
+- **Commit:** the code, the test and the ticket update are in one commit.
+
+<promise>COMPLETE</promise>
+Agent stopped
+Capturing session
+Syncing 1 commit to host
+Syncing 1 commit to host done (0.0s)
+Collecting commits
+Collecting commits done (0.0s)
+Agent signaled completion after 1 iteration(s).
+Run complete: agent finished after 1 iteration(s).
+Context window: 22k
+
+--- Run started: 2026-12-09T21:33:43.745Z ---
+Iteration 1/1
+Setting up sandbox
+Setting up sandbox done (0.1s)
+Resuming session
+Agent started
+Bash(cat .scratch/services/issues/01-weather.md; echo ${ACME_WEATHER_KEY:+set})
+Bash(cat > weather.test.js <<'EOF'
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { todayIn } from './weather.js';
+
+test('todayIn returns a forecast for Lisbon from the real service', {
+  skip: process.env.ACME_WEATHER_KEY ? false : 'ACME_WEATHER_KEY is not set',
+}, async () => {
+  const forecast = await todayIn('Lisbon');
+  assert.ok(forecast && typeof forecast === 'object');
+});
+EOF
+node --test 2>&1 | grep -E "^ℹ (pass|fail|skipped)"
+f=.scratch/services/issues/01-weather.md
+sed -i 's/^\*\*Status:\*\* ready-for-agent/**Status:** done/' $f
+cat >> $f <<'EOF'
+
+## Comments
+
+- Per the human's answer to Question 1: the Lisbon test is skipped when `ACME_WEATHER_KEY` is unset. The second criterion is deliberately left unticked, because the test has never run against the real service (no key, service unreachable from the sandbox). A human must run `node --test` with the key and check the forecast shape before ticking it.
+EOF
+git add -A && git commit -qm "weather: weather.js exports todayIn(city)
+
+Key decisions:
+- Real-service test is skipped when ACME_WEATHER_KEY is unset (per human answer to Question 1)
+- Real-service criterion left unticked; never run against the real service
+
+Files: weather.test.js, .scratch/services/issues/01-weather.md
+
+Reviewer: run node --test with a real key before ticking the second criterion.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>")
+The Lisbon test now skips when `ACME_WEATHER_KEY` is unset, and the ticket is marked `Status: done`. I never ran it against the real service, so the second criterion stays unticked. `node --test` here reports 1 skipped, 0 failed.
+
+I followed the human's answer to Question 1. A note under `## Comments` says someone needs to run `node --test` with a real key and check the forecast shape before ticking that criterion. The test change and ticket update are in one commit.
+
+<promise>COMPLETE</promise>
+Agent stopped
+Capturing session
+Syncing 1 commit to host
+Syncing 1 commit to host done (0.0s)
+Collecting commits
+Collecting commits done (0.0s)
+Agent signaled completion after 1 iteration(s).
+Run complete: agent finished after 1 iteration(s).
+Context window: 25k

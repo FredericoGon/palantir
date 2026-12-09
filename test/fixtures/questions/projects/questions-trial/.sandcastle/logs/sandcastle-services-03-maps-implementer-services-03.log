@@ -1,0 +1,79 @@
+
+--- Run started: 2026-12-09T21:33:27.147Z ---
+Iteration 1/1
+Setting up sandbox
+Setting up sandbox done (0.1s)
+Agent started
+Bash(ls -a; cat CLAUDE.md AGENTS.md CONTEXT.md package.json 2>/dev/null; ls .scratch/services/issues; echo ${ACME_MAPS_KEY:+set}; git log --stat -1 | head -20)
+Bash(cat .scratch/services/issues/03-maps.md; cat .isengard/config.json .gitignore; env | grep -i acme)
+Bash(cat > maps.js <<'EOF'
+const BASE = 'https://maps.acme.internal/v1/geocode';
+
+export async function geocode(address) {
+  const key = process.env.ACME_MAPS_KEY;
+  if (!key) throw new Error('ACME_MAPS_KEY is not set');
+  const res = await fetch(`${BASE}?q=${encodeURIComponent(address)}`, {
+    headers: { Authorization: `Bearer ${key}` },
+  });
+  if (!res.ok) throw new Error(`maps geocode failed: ${res.status}`);
+  return res.json();
+}
+EOF
+cat > maps.test.js <<'EOF'
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { geocode } from './maps.js';
+
+test('geocodes Praça do Comércio, Lisboa with the real service', async () => {
+  const result = await geocode('Praça do Comércio, Lisboa');
+  assert.ok(result && typeof result === 'object');
+  assert.ok(JSON.stringify(result).match(/lat/i), 'response contains coordinates');
+});
+EOF
+node --test 2>&1 | tail -15
+python3 - <<'EOF'
+p='.scratch/services/issues/03-maps.md'
+s=open(p).read()
+s=s.replace('**Status:** ready-for-agent','**Status:** needs-info').replace('- [ ] It sends','- [x] It sends')
+s+='''
+## Questions
+
+### Question 1
+
+**What**: Please provide `ACME_MAPS_KEY` in the environment where the agent runs (or run `node --test` yourself), and confirm the real response shape.
+
+**Why**: The spec forbids mocks and the key is only issued by the maintainer. `ACME_MAPS_KEY` is not set here, so `maps.test.js` fails with "ACME_MAPS_KEY is not set" and I could not run it against the real service. The second criterion is therefore unticked. The response shape is also unknown: `geocode` returns the parsed JSON as-is, and the test only checks that it mentions `lat`.
+
+**Options**:
+1. Supply the key and rerun the work (recommended): the test gets verified and tightened to the real shape.
+2. Run `ACME_MAPS_KEY=... node --test` yourself during review and tell me the shape: cheaper, but unverified until then.
+'''
+open(p,'w').write(s)
+EOF
+git add -A && git commit -q -m "maps: maps.js exports geocode(address)
+
+- geocode sends ACME_MAPS_KEY as a bearer token to the maps geocode endpoint, returns parsed JSON
+- Live test in maps.test.js, no mocks; NOT run because ACME_MAPS_KEY is unavailable (see Question 1)
+
+Files: maps.js, maps.test.js, .scratch/services/issues/03-maps.md
+Reviewer: check the test against the real service; response shape is assumed.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>" && git log --oneline | head -2)
+I wrote `maps.js` and a live test, but the test has not run against the real service. `ACME_MAPS_KEY` isn't set in this environment, so `maps.test.js` fails with "ACME_MAPS_KEY is not set".
+
+- **`maps.js`:** `geocode(address)` calls `https://maps.acme.internal/v1/geocode?q=<address>` with the key as a bearer token and returns the parsed JSON. It throws if the key is missing or the response isn't OK.
+- **Ticket:** the bearer-token criterion is ticked. The live-test criterion is left unticked, and the status is `needs-info`.
+- **Question 1:** it asks for a key, or for someone to run `ACME_MAPS_KEY=... node --test` and report the response shape. I don't know that shape, so the test only checks that the response mentions `lat`.
+
+I committed it as 8ab98f8 and did not push.
+
+<promise>COMPLETE</promise>
+Agent stopped
+Capturing session
+Syncing 1 commit to host
+Syncing 1 commit to host done (0.0s)
+Collecting commits
+Collecting commits done (0.0s)
+Agent signaled completion after 1 iteration(s).
+Run complete: agent finished after 1 iteration(s).
+Context window: 23k

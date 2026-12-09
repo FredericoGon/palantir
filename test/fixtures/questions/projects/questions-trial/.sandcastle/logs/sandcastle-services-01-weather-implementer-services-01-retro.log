@@ -1,0 +1,49 @@
+
+--- Run started: 2026-12-09T21:33:53.660Z ---
+Iteration 1/1
+Setting up sandbox
+Setting up sandbox done (0.1s)
+Resuming session
+Agent started
+I ran one command that failed. The first `node --test` failed because `ACME_WEATHER_KEY` was unset in the sandbox. I had checked the variable in the same earlier command, so I knew the test would fail. The cause was the missing credential, not the code.
+
+Efficiency was fine. Reading the ticket and checking the environment variable took one call. Asking the Question was a reasonable use of the "missing credential" path. The human's answer, skipping the test when the key is unset, resolved the ticket. A role description could say earlier that a real-service test should skip when its credential is absent. That would have saved one Question round-trip.
+
+I made no project edits, because nothing here is specific to the project.
+
+<retro>
+{
+  "findings": [
+    {
+      "kind": "setup-issue",
+      "summary": "No service credential and no network route to the private service in the sandbox",
+      "detail": "The ticket required a test against a real, key-protected internal service with no mocks. The sandbox had no API key and could not reach the service, so the acceptance criterion could not be verified. A human must provide the key and network access, or run the test themselves.",
+      "command": "node --test",
+      "cause": "Credential environment variable unset; internal service not reachable from the sandbox"
+    },
+    {
+      "kind": "role-lesson",
+      "summary": "When a ticket requires a real-service test and credentials may be missing, default to a skip-when-unset test and flag the criterion as unverified",
+      "detail": "Check for required credentials before writing anything. If absent, write the real-service test so it skips with a clear reason when the credential is unset, leave the criterion unticked with a note for a human to run it, and say so in the commit. This avoids stopping on a Question only to be told the same thing.",
+      "command": "node --test",
+      "cause": "Test required a credential that was not present"
+    }
+  ],
+  "failedCommands": [
+    {
+      "command": "node --test",
+      "cause": "ACME_WEATHER_KEY not set, so the real-service test threw",
+      "verdict": "setup-issue"
+    }
+  ]
+}
+</retro>
+Agent stopped
+Capturing session
+No commits to sync out
+No commits to sync out done (0.0s)
+Collecting commits
+Collecting commits done (0.0s)
+Reached max iterations (1).
+Run complete: reached 1 iteration(s) without completion signal.
+Context window: 26k
