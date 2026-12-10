@@ -4,9 +4,9 @@
 
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Optional local settings, gitignored: see palantir.config.example.json.
@@ -408,9 +408,96 @@ async function answerQuestion(req, res) {
   if (wantResume) child.unref();
 }
 
+// ---------- GET /tickets and GET /file: every ticket from the project's own Isengard, merged with records ----------
+const TICKETS_NEEDS = "0.6.0";
+const versionAtLeast = (v, min) => {
+  const a = String(v ?? "").match(/^(\d+)\.(\d+)\.(\d+)/), b = min.split(".").map(Number);
+  if (!a) return false;
+  for (let i = 0; i < 3; i++) { if (Number(a[i + 1]) !== b[i]) return Number(a[i + 1]) > b[i]; }
+  return true;
+};
+async function installedVersion(project) {
+  try { return JSON.parse(await readFile(join(ROOT, project, "node_modules", "isengard", "package.json"), "utf8")).version ?? null; } catch { return null; }
+}
+const runAttached = (bin, args, cwd, timeoutMs = 30_000) => new Promise((resolveRun) => {
+  let out = "", err = "", done = false;
+  const finish = (r) => { if (!done) { done = true; clearTimeout(timer); resolveRun(r); } };
+  let child;
+  try { child = spawn(bin, args, { cwd, shell: false, stdio: ["ignore", "pipe", "pipe"] }); } catch (e) { return resolveRun({ code: null, out, err: e.message }); }
+  const timer = setTimeout(() => { child.kill(); finish({ code: null, out, err: "timed out" }); }, timeoutMs);
+  child.stdout.on("data", (d) => { out += d; });
+  child.stderr.on("data", (d) => { err += d; });
+  child.on("error", (e) => finish({ code: null, out, err: e.message }));
+  child.on("close", (code) => finish({ code, out, err }));
+});
+const knownProject = async (name) => typeof name === "string" && name !== "" && (await safeReaddir(ROOT)).includes(name);
+
+async function ticketList(url, res) {
+  const name = url.searchParams.get("project");
+  if (!(await knownProject(name))) return reply(res, 404, { error: `unknown project ${name}` });
+  const found = (await scan()).projects.find((p) => p.name === name);
+  const records = new Map((found?.tickets ?? []).map((t) => [t.id, t]));
+  const version = await installedVersion(name);
+  const fromRecords = (note) => {
+    const features = new Map();
+    for (const t of records.values()) {
+      const slug = t.id.split("/")[0];
+      if (!features.has(slug)) features.set(slug, { slug, specPath: null, tickets: [] });
+      features.get(slug).tickets.push(mergeTicket(null, t));
+    }
+    return reply(res, 200, { project: name, source: "records", isengardVersion: version, needs: TICKETS_NEEDS, note, base: null, features: [...features.values()] });
+  };
+  if (!versionAtLeast(version, TICKETS_NEEDS)) {
+    return fromRecords(version ? `Isengard ${version} is installed here; listing every ticket needs ${TICKETS_NEEDS}. Showing the tickets that have run.` : `No Isengard is installed here; listing every ticket needs ${TICKETS_NEEDS}. Showing the tickets that have run.`);
+  }
+  const bin = join(ROOT, name, "node_modules", ".bin", "isengard");
+  const r = await runAttached(bin, ["tickets", "--json"], join(ROOT, name));
+  let list;
+  try { list = JSON.parse(r.out); if (!Array.isArray(list?.features)) throw new Error("no features"); } catch {
+    return fromRecords(`isengard tickets failed: ${(r.err || r.out).trim().slice(0, 300) || `exit ${r.code}`}. Showing the tickets that have run.`);
+  }
+  const seen = new Set();
+  const features = list.features.map((f) => ({
+    slug: f.slug, specPath: f.specPath ?? null,
+    tickets: (f.tickets ?? []).map((t) => { seen.add(t.id); return mergeTicket(t, records.get(t.id) ?? null); }),
+  }));
+  for (const t of records.values()) {
+    if (seen.has(t.id)) continue;
+    const slug = t.id.split("/")[0];
+    let f = features.find((x) => x.slug === slug);
+    if (!f) features.push((f = { slug, specPath: null, tickets: [] }));
+    f.tickets.push(mergeTicket(null, t));
+  }
+  reply(res, 200, { project: name, source: "isengard", isengardVersion: version, needs: TICKETS_NEEDS, note: null, base: list.base ?? null, ticketsSource: list.source ?? null, features });
+}
+const mergeTicket = (t, rec) => ({
+  id: t?.id ?? rec.id, path: t?.path ?? rec?.ticketPath ?? null, title: t?.title ?? null, status: t?.status ?? null,
+  blockedBy: t?.blockedBy ?? [], ready: t?.ready ?? null, state: t?.state ?? null, reason: t?.reason ?? null, record: rec,
+});
+
+async function serveFile(url, res) {
+  const name = url.searchParams.get("project"), rel = url.searchParams.get("path");
+  if (!(await knownProject(name))) return reply(res, 404, { error: `unknown project ${name}` });
+  if (typeof rel !== "string" || rel === "") return reply(res, 400, { error: "path is required" });
+  if (rel.includes("\0") || isAbsolute(rel) || rel.split(/[\\/]/).includes("..")) return reply(res, 400, { error: "the path must be relative, with no .." });
+  if (!rel.endsWith(".md")) return reply(res, 400, { error: "only .md files are served" });
+  const scratch = join(ROOT, name, ".scratch");
+  const full = resolve(ROOT, name, rel);
+  if (!full.startsWith(scratch + sep)) return reply(res, 400, { error: "the path must be under .scratch/" });
+  try {
+    const real = await realpath(full);
+    if (!real.startsWith((await realpath(scratch)) + sep)) return reply(res, 400, { error: "the path must be under .scratch/" });
+    const text = await readFile(real, "utf8");
+    res.writeHead(200, { "content-type": "text/markdown; charset=utf-8", "cache-control": "no-store" });
+    res.end(text);
+  } catch { reply(res, 404, { error: `no file ${rel}` }); }
+}
+
 const html = new URL("./index.html", import.meta.url);
 createServer(async (req, res) => {
   if (req.method === "POST" && req.url === "/answer") { await answerQuestion(req, res); return; }
+  if (req.method === "GET" && req.url.startsWith("/tickets?")) { await ticketList(new URL(req.url, "http://localhost"), res); return; }
+  if (req.method === "GET" && req.url.startsWith("/file?")) { await serveFile(new URL(req.url, "http://localhost"), res); return; }
   if (req.url.startsWith("/state")) {
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
     res.end(JSON.stringify(await scan()));
