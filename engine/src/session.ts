@@ -130,6 +130,25 @@ export async function run(options: RunOptions): Promise<RunResult> {
     return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
   }
 
+  // A session started by `isengard run` owns Ctrl-C as a watch does: the first SIGINT stops after the current
+  // ticket, the second ends the ticket at work as a failed one.
+  let onSigint: (() => void) | undefined;
+  if (options.signal === undefined && options.shouldStop === undefined) {
+    const abort = new AbortController();
+    let stopping = false;
+    onSigint = () => {
+      if (!stopping) {
+        stopping = true;
+        log("Stopping after the current ticket. Press Ctrl-C again to stop at once.");
+      } else if (!abort.signal.aborted) {
+        log("Stopping at once.");
+        abort.abort(new Error("The session was stopped at once."));
+      }
+    };
+    process.on("SIGINT", onSigint);
+    options = { ...options, signal: abort.signal, shouldStop: () => stopping };
+  }
+
   const session = randomUUID();
   const results: RunResult["results"] = [];
   const setupIssues: RunResult["setupIssues"] = [];
@@ -159,6 +178,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
       status.finishTicket(ticket, result.outcome, result.pullRequest ?? null);
     }
   } finally {
+    if (onSigint) process.off("SIGINT", onSigint);
     status.end();
   }
   const allSkipped = [...skipped, ...skippedForLimit];
