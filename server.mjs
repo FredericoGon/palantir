@@ -182,6 +182,7 @@ function buildTickets(records) {
     t.runs.push({
       role: r.role ?? "agent", model: r.model ?? null, outcome: r.outcome ?? null, session: r.session ?? null,
       start: v1 ? null : r.start ?? null, startReason: r.startReason ?? null, question: r.question ?? null,
+      roleHash: v1 ? null : r.roleHash ?? null,
       schemaVersion: r.schemaVersion ?? 1, startedAt: r.startedAt ?? null, endedAt: r.endedAt ?? null,
       durationMs: Number.isFinite(started) && Number.isFinite(ended) ? ended - started : null,
       tokens: tokenFigures(v1 ? null : r.tokens),
@@ -222,6 +223,7 @@ function applyRecord(run, records) {
   run.status = runOutcomeStatus[rec.outcome] ?? run.status;
   run.durationMs = Date.parse(rec.endedAt) - Date.parse(rec.startedAt);
   run.model = rec.model ?? null;
+  run.roleHash = rec.kind === "run" ? rec.roleHash ?? null : null;
   run.tokens = tokenFigures(rec.kind === "run" ? rec.tokens : null);
   run.retro = rec.kind === "run" ? retroOf(rec) : null;
 }

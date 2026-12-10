@@ -4,13 +4,20 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Fixtures:** in `test/fixtures/role-hash/` (see its README): real version 6 records and logs from one session of the engine built from `main` after tickets 01 to 03. Use them; don't hand-make records. They hold no changing hash between runs, so demo mode covers that case.
 
-- [ ] `/state` returns each run's `roleHash` from version 6 records
-- [ ] Council and Realms show the hash
-- [ ] Version 5 and older records show as before
-- [ ] Demo mode fakes hashes, one changing between runs
-- [ ] Tested through `/state` with the copied real records
+- [x] `/state` returns each run's `roleHash` from version 6 records
+- [x] Council and Realms show the hash
+- [x] Version 5 and older records show as before
+- [x] Demo mode fakes hashes, one changing between runs
+- [x] Tested through `/state` with the copied real records
 - [ ] Checked by eye (Palantír with `PORT=4399`)
+
+## Comments
+
+- `/state` returns `roleHash` on each ticket run (version 6 records) and on each log-read run; it is `null` for older records.
+- Council shows the hash, muted, at the end of each run's summary line. Realms shows `role <hash>` in the tooltip of each run on the bench (I also added it to the Chronicle bar tooltip).
+- Demo mode: runs carry fake hashes; in the second demo ticket (`02`) the implementer's hash changes between its first and second run.
+- Human check: run Palantír with `PORT=4399` (add `&demo=1` to see the fake runs), then look at the hash in Council's run summary lines and in Realms' bench tooltips (hover a sprite under "AT THE INN"). I could not look at the page by eye here.

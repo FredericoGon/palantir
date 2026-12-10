@@ -357,3 +357,24 @@ test("version 3 and older tickets have no Question", async () => {
   assert.deepEqual((await beta()).questions, []);
   assert.ok((await beta()).tickets.flatMap((t) => t.runs).every((r) => r.start === null));
 });
+
+// ---------- role hash: version 6 records and logs copied from a real engine run ----------
+test("each run's roleHash from real version 6 records; older records have none", async () => {
+  const fixtures = fileURLToPath(new URL("./fixtures/role-hash/projects", import.meta.url));
+  const tmp4 = await mkdtemp(join(tmpdir(), "palantir-rolehash-"));
+  const p4 = await spare();
+  const srv = spawn(process.execPath, [SERVER], { env: { ...process.env, PORT: String(p4), PROJECTS_DIR: fixtures, PALANTIR_CONFIG: join(tmp4, "none.json"), ISENGARD_HOME: join(tmp4, "no-home") }, stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    await new Promise((resolve, reject) => { srv.once("error", reject); srv.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); }); });
+    const s = await (await fetch(`http://127.0.0.1:${p4}/state`)).json();
+    const p = s.projects.find((x) => x.name === "hash-trial");
+    assert.deepEqual(p.tickets[0].runs.map((r) => [r.role, r.schemaVersion, r.roleHash]), [["implementer", 6, "5812b4d53758"], ["reviewer", 6, "e35b317bf4ac"]]);
+    // the runs read from logs carry it too
+    assert.deepEqual(p.runs.map((r) => [r.role, r.roleHash]).sort(), [["implementer", "5812b4d53758"], ["reviewer", "e35b317bf4ac"]]);
+  } finally { srv.kill(); await rm(tmp4, { recursive: true, force: true }); }
+});
+
+test("records before version 6 have no roleHash", async () => {
+  const all = [...(await beta()).tickets, await ticketOf("feat/01")];
+  assert.ok(all.flatMap((t) => t.runs).every((r) => r.roleHash === null));
+});
