@@ -18,7 +18,7 @@ export const UNKNOWN_TOKENS: Tokens = { input: null, output: null, cacheRead: nu
 /** `ready-for-human`: the work is finished but a human check remains, so a draft pull request was opened. */
 export type TicketOutcome = "done" | "ready-for-human" | "blocked" | "no-commits" | "failed" | "asked";
 
-export type StartedBy = "run" | "answer" | "watch";
+export type StartedBy = "run" | "answer" | "watch" | "plan";
 
 /** How one run ended: it committed, it ended without committing, it failed, or it asked a Question. Never a ticket outcome. */
 export type RunOutcome = "committed" | "no-commits" | "failed" | "asked";

@@ -17,6 +17,8 @@ export interface Ticket {
   status: string;
   blockedBy: string[];
   branch: string;
+  /** Set on the stand-in ticket of a planning session: its path is the spec's and its id is `<feature>/plan`. */
+  plan?: true;
   /** Set on a ready ticket whose Question was answered: where its pipeline picks up again. */
   resume?: { role: string; question: number; agentSession?: string; answer: string };
 }
@@ -162,7 +164,7 @@ function existingBranchReason(
   return { reason: `branch ${branch} already exists, awaiting review`, kind: "awaiting-review" };
 }
 
-function branchExists(projectDir: string, branch: string): boolean {
+export function branchExists(projectDir: string, branch: string): boolean {
   if (gitOk(projectDir, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)) return true;
   try {
     return git(projectDir, "ls-remote", "--heads", "origin", branch) !== "";
@@ -245,4 +247,58 @@ export function findReadyTickets(projectDir: string, config: Config, source: Rea
     result.ready.push(ticket);
   }
   return result;
+}
+
+/** The stand-in ticket of a planning session: the spec is its file and `<feature>/plan` its id. */
+export function planTicket(config: Config, feature: string): Ticket {
+  return {
+    feature,
+    number: "plan",
+    id: `${feature}/plan`,
+    name: "plan",
+    path: `${SCRATCH_DIR}/${feature}/spec.md`,
+    title: `${feature}: tickets`,
+    status: "",
+    blockedBy: [],
+    branch: branchFor(config, feature, "plan"),
+    plan: true,
+  };
+}
+
+/** The ticket files committed on a branch for a feature, with their titles and blockers, in number order. */
+export function ticketsOnBranch(projectDir: string, branch: string, feature: string): { path: string; title: string; number: string; blockedBy: string[] }[] {
+  const dir = `${SCRATCH_DIR}/${feature}/issues`;
+  let listing: string;
+  try {
+    listing = git(projectDir, "ls-tree", "--name-only", `${branch}:${dir}`);
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const file of listing.split("\n").sort()) {
+    const match = file.match(/^(\d+)-.+\.md$/);
+    if (!match) continue;
+    const text = git(projectDir, "show", `${branch}:${dir}/${file}`);
+    found.push({
+      path: `${dir}/${file}`,
+      number: match[1].padStart(2, "0"),
+      title: text.match(/^#\s+(.+)$/m)?.[1].trim() ?? file.replace(/\.md$/, ""),
+      blockedBy: parseBlockedBy(readField(text, "Blocked by")),
+    });
+  }
+  return found;
+}
+
+/** The body of a plan's pull request: its tickets with their blockers. */
+export function planPullRequestBody(feature: string, found: ReturnType<typeof ticketsOnBranch>): string {
+  const lines = found.map(
+    (t) => `- \`${t.path}\`: ${t.title} (blocked by: ${t.blockedBy.length ? t.blockedBy.join(", ") : "none"})`,
+  );
+  return [
+    `Tickets for \`.scratch/${feature}/spec.md\`, written by the planner and checked by the reviewer.`,
+    "",
+    ...(lines.length ? lines : ["(no ticket files found on the branch)"]),
+    "",
+    "Review the split and merge it to make the tickets ready. Nothing runs on them until you start a run or a watch.",
+  ].join("\n");
 }

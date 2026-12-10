@@ -91,7 +91,7 @@ function mergeAgent(roles: Record<string, Role>, role: string, value: unknown): 
   return merged;
 }
 
-export function loadConfig(projectDir: string, rolesDir?: string): Config {
+export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: string[]): Config {
   const roles = loadRoles(rolesDir);
   const file = join(projectDir, CONFIG_PATH);
   const config: Config = { ...DEFAULTS, pipeline: [...DEFAULTS.pipeline], agents: {}, setup: [], copyToWorktree: [], watch: { ...DEFAULTS.watch } };
@@ -152,6 +152,7 @@ export function loadConfig(projectDir: string, rolesDir?: string): Config {
         fail(`unknown key "${key}"`);
     }
   }
+  if (pipeline) config.pipeline = pipeline;
   for (const role of config.pipeline) {
     if (!(role in roles)) fail(`pipeline names unknown role "${role}". Available roles: ${roleList(roles)}`);
   }

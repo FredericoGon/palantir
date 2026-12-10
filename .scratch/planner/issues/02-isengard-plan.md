@@ -4,12 +4,22 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A plan session with a fake planner that writes tickets ends in a pull request `<feature>: tickets` from `sandcastle/<feature>/plan`
-- [ ] Run records for the planner and the reviewer use `<feature>/plan`, with their role hashes
-- [ ] Each refusal in user story 6 gives its reason and starts nothing
-- [ ] `isengard run` and the watch leave a `ready-for-planner` spec alone
-- [ ] `isengard stop` ends a plan session, and `isengard retry <feature>/plan` clears it
-- [ ] The CLI usage and the engine README describe `isengard plan`, the spec statuses and the plan branch
-- [ ] Covered by tests through `run`-style session entry points with fake agents and a local bare remote
+- [x] A plan session with a fake planner that writes tickets ends in a pull request `<feature>: tickets` from `sandcastle/<feature>/plan`
+- [x] Run records for the planner and the reviewer use `<feature>/plan`, with their role hashes
+- [x] Each refusal in user story 6 gives its reason and starts nothing
+- [x] `isengard run` and the watch leave a `ready-for-planner` spec alone
+- [x] `isengard stop` ends a plan session, and `isengard retry <feature>/plan` clears it
+- [x] The CLI usage and the engine README describe `isengard plan`, the spec statuses and the plan branch
+- [x] Covered by tests through `run`-style session entry points with fake agents and a local bare remote
+
+## Comments
+
+- The plan reuses `runTicket` with a stand-in ticket (`planTicket` in `tickets.ts`: id `<feature>/plan`, path the spec's, `plan: true`), so records, retros, live status and Questions come from the same code. `buildPrompt` gives a plan its own context block. `loadConfig` takes an optional pipeline so the planner's settings (Opus, medium, project `agents` override) are merged.
+- A plan is opened as a pull request whenever it ends with commits and no open Question, as the spec says; the spec's `planned` status is not checked here (the reviewer checks the plan).
+- A plan is one unit of work, so the first SIGINT (and plain `isengard stop`) ends it at once instead of "after the current ticket". Added `ownInterrupts` in `session.ts`, now shared with `run`.
+- The ticket record's `startedBy` has a new value, `plan`; the README says so. Record schema stays 6.
+- `isengard retry <feature>/plan` only records a retry, as for a ticket. A stopped plan that had committed keeps its branch, and `isengard plan` then refuses until the branch is deleted; the refusal says so.
+- Answering a spec's Question (`isengard answer <feature>`) is ticket 03; the answer prompt for a plan is not written here.
+- No real Sandcastle/Claude planner output was available here; tests use fake agents with a local bare remote. A human should check one real `isengard plan` run (the release ticket covers this).

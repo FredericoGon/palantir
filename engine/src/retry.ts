@@ -23,8 +23,11 @@ export function retry(options: RetryOptions): { ticket: string } {
   const id = normalizeId(options.ticket);
   const config = loadConfig(cwd);
   const base = join(cwd, BASE_WORKTREE);
-  const known = [cwd, ...(existsSync(base) ? [base] : [])].some((dir) => listTickets(dir, config).some((t) => t.id === id));
-  if (!known) throw new Error(`No ticket ${id}. Use <feature>/<NN>, as in the records.`);
+  const feature = id.match(/^(.+)\/plan$/)?.[1];
+  const known =
+    (feature !== undefined && existsSync(join(cwd, ".scratch", feature, "spec.md"))) ||
+    [cwd, ...(existsSync(base) ? [base] : [])].some((dir) => listTickets(dir, config).some((t) => t.id === id));
+  if (!known) throw new Error(`No ticket ${id}. Use <feature>/<NN> or <feature>/plan, as in the records.`);
   appendRecord(cwd, {
     schemaVersion: RECORD_SCHEMA_VERSION,
     kind: "retry",

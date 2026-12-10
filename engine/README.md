@@ -90,10 +90,10 @@ Each finding is one markdown file named `<date>-<role>-<slug>.md`. Its front mat
 
 Isengard writes two files to `.isengard/`, for you and for tools such as Palantír. Both carry a `schemaVersion`.
 
-`runs.jsonl` is append-only, one JSON object per line (schema version 6):
+`runs.jsonl` is append-only, one JSON object per line (schema version 6). A plan session's lines use the ticket id `<feature>/plan`:
 
 - A `"kind": "run"` line is written as soon as each run ends. It holds the session id, ticket, role, `roleHash`, provider, model, start and end time, outcome (`committed`, `no-commits`, `failed` or `asked`), `start` (always `new` for now), `question` (the Question's number, when the run asked) and `agentSession` (when the provider reported one), tokens (`input`, `output`, `cacheRead`, `cacheWrite`), branch and commits. Tokens are the whole run's totals, and `null` when the provider reports none. A `retro` object holds the retro's `outcome` (`done`, `skipped` or `failed`), a `reason` when it was skipped or failed, its own `tokens` (counted the same way), its `commits` (apart from the run's) and its `findings`, each with a `kind` and a `summary`.
-- A `"kind": "ticket"` line is written once a ticket's pipeline ends, with the session id, ticket, outcome (`done`, `ready-for-human`, `blocked`, `no-commits`, `failed` or `asked`) and pull request link (`null` when none was opened). A ticket line also has `startedAt`, `ticketBlob` (the ticket file's blob id on the base ref when the pipeline started, `null` if unreadable) and `startedBy` (`run`, `answer` or `watch`). An `asked` ticket line also has `question`: its `number`, `text` and the `role` that asked. `ready-for-human` means the agent finished the work but left a check only a human can do, so a draft pull request was opened. `blocked` means the pipeline ended with the ticket in any other state that isn't done and with no Question; nothing is pushed and the branch is kept, the session summary lists it under "Stopped without finishing or asking", and `isengard run` then skips the ticket with that reason until a human deals with the branch.
+- A `"kind": "ticket"` line is written once a ticket's pipeline ends, with the session id, ticket, outcome (`done`, `ready-for-human`, `blocked`, `no-commits`, `failed` or `asked`) and pull request link (`null` when none was opened). A ticket line also has `startedAt`, `ticketBlob` (the ticket file's blob id on the base ref when the pipeline started, `null` if unreadable) and `startedBy` (`run`, `answer`, `watch` or `plan`). An `asked` ticket line also has `question`: its `number`, `text` and the `role` that asked. `ready-for-human` means the agent finished the work but left a check only a human can do, so a draft pull request was opened. `blocked` means the pipeline ended with the ticket in any other state that isn't done and with no Question; nothing is pushed and the branch is kept, the session summary lists it under "Stopped without finishing or asking", and `isengard run` then skips the ticket with that reason until a human deals with the branch.
 
 - A `"kind": "answer"` line is written by `isengard answer`, with the `project`, `ticket`, `question` (the number answered), `text`, `answeredAt` and `resumed` (whether a resume started).
 
@@ -143,14 +143,27 @@ The first Ctrl-C stops the watch after the current ticket (at once when it is id
     isengard run                   # work through the ready tickets
     isengard run --max-tickets 2   # stop after two tickets
     isengard run <feature>/<NN>    # run just that ticket, when it is ready (see below)
+    isengard plan <feature>        # split a spec into tickets in a pull request (see "Planning")
     isengard answer <ticket> "<text>"   # answer a Question (see above)
-    isengard retry <ticket>        # let the watch try a skipped ticket again (see "Watch")
+    isengard retry <ticket>        # let the watch try a skipped ticket again (see "Watch"); <feature>/plan for a plan
     isengard tickets [--json]      # list every ticket with its readiness and why (see "Tickets")
     isengard stop [--now]          # stop the session or watch alive in the project (see "Stopping")
 
 ### Running one ticket
 
 `isengard run <feature>/<NN>` (the ticket as in records, e.g. `isengard run palantir-actions/02`) works out readiness as `isengard run` does and runs only that ticket, through its whole pipeline, with records and live status as for any session. Other ready tickets are left alone. When the ticket isn't ready it starts nothing, exits non-zero and prints why, in the words `isengard tickets` gives (blocked, waiting for an answer, answered and waiting, awaiting review, done, not for an agent, skipped). An unknown ticket is refused. It refuses while a watch is alive, as `isengard run` does. `--dry-run` with a ticket lists what it would run. `--max-tickets` with a ticket is refused as meaningless.
+
+### Planning
+
+A spec's `Status:` line takes `ready-for-planner` (written, waiting to be split), `needs-info` (the planner asked a Question on it) and `planned` (split, and the tickets are in), alongside the existing values. Only a human starts the planner, by name:
+
+    isengard plan <feature>
+
+It runs one session with the pipeline `planner`, `reviewer` on the plan branch `sandcastle/<feature>/plan` (the config's `branchPattern` with the name `plan`), in a Sandcastle worktree as a ticket's is, with live status, run records, retros and a ticket record under the ticket id `<feature>/plan` (the record's `ticketPath` is the spec). The planner writes `issues/<NN>-<slug>.md` and sets the spec to `planned` in one commit; the reviewer checks the split. When the pipeline ends with commits and no open Question, Isengard opens a pull request titled `<feature>: tickets` (not a draft) whose body lists the tickets with their blockers. The tickets reach the base branch only when you merge it, and nothing runs on them until you start a run or a watch. The planner's defaults are Opus with medium effort; the config's `agents.planner` overrides them. The spec checklist the planner checks a spec against is `roles/shared/spec-checklist.md`.
+
+It refuses, printing the reason and starting nothing, when the spec's status isn't `ready-for-planner`, the feature already has an `issues/` folder, the plan branch exists (locally or on `origin`; delete it to plan again), or a session or watch is running in the project. `isengard run` and `isengard watch` never pick up specs.
+
+`isengard stop` ends a plan session at once: a plan is one unit of work, so one SIGINT (and the first Ctrl-C) ends it as a failed session does, with its branch removed when it committed nothing. `isengard retry <feature>/plan` records a retry as it does for a ticket. If the planner asks a Question on the spec, the session ends as a ticket's does when its agent asks (outcome `asked`, no pull request, branch kept).
 
 ### Stopping
 
