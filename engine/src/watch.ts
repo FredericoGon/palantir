@@ -195,7 +195,8 @@ export async function watch(options: WatchOptions): Promise<WatchResult> {
   async function check(): Promise<void> {
     log(`\nChecking ${baseRef}.`);
     section.startedToday = watchStartsOnDay(cwd, now());
-    section.skipped = [];
+    // `skipped` keeps the last check's list until a session replaces it, so a failed fetch or an unusable base
+    // worktree still shows why tickets were waiting.
     const failure = fetchBase(cwd, config.baseBranch);
     if (failure) {
       section.fetchFailure = { reason: failure, since: section.fetchFailure?.since ?? new Date().toISOString() };

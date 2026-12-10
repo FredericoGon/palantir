@@ -235,7 +235,8 @@ const pidAlive = (pid) => {
 async function readSession(projectPath, logDir) {
   let status;
   try { status = JSON.parse(await readFile(join(projectPath, ".isengard", "status.json"), "utf8")); } catch { return null; }
-  if (!status || typeof status !== "object" || typeof status.session !== "string") return null;
+  // A watch that has run no session yet writes a placeholder with an empty session id: that is no session.
+  if (!status || typeof status !== "object" || typeof status.session !== "string" || status.session === "") return null;
   const age = Date.now() - Date.parse(status.updatedAt);
   const lost = status.state === "running" && !(age <= LIVE_WINDOW_MS && pidAlive(status.pid));
   const state = lost ? "lost" : status.state === "running" ? "running" : "ended";

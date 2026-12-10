@@ -4,7 +4,7 @@
 
 **Blocked by:** 02, 03
 
-**Status:** ready-for-human
+**Status:** done
 
 **Fixtures:** copied by a human from a real watch run of the engine built from `main` (after tickets 01 to 03) into `test/fixtures/watch/`, with the home folder replaced by `/home/dev`, before this ticket runs: records, the live status while watching (with a skip and the cap), and one with a failed fetch. Use them; don't hand-make records or status files.
 
@@ -14,7 +14,7 @@
 - [x] Version 4 and older records show exactly as before
 - [x] Demo mode fakes watching, capped, blind and skipping projects
 - [x] Tested through `/state` with the copied real files
-- [ ] Checked by eye against a real watch (Palantír with `PORT=4399`)
+- [x] Checked by eye against a real watch (Palantír with `PORT=4399`)
 
 ## Comments
 
@@ -23,3 +23,8 @@
 - The watch line sits in the same panel style as the queue banner (Council: under the session summary; Realms: above the queue banner). Demo mode cycles watching, capped, blind and skipping over the fake projects.
 - **For a human:** the by-eye check against a real watch (`PORT=4399`) is not done; no real watch can run here. Please look at the watch line, skips, cap and failed fetch in Council and Realms, and in `&demo=1`.
 - Tests use the copied real fixtures; a "live" copy has this process's pid written in, as the fixtures README says.
+
+**Checked by eye on 2026-12-10**, in Council, Realms and demo mode, against a real watch built from `main` (`PORT=4399`). The watch started no agent: real records showed it had already started 2 of its 2 tickets that day. Palantír showed the watch line ("watching · next check in 1 min · 2 of 2 today"), the cap and each skip with its reason. After the remote was moved away, the next check showed the failed fetch with git's reason. After Ctrl-C the watch line was gone. Fixed on this branch after that check:
+
+- A watch that has run no session yet writes a placeholder session with an empty id, and Palantír showed it as "SESSION ENDED 0/0 tickets done". `/state` now treats it as no session.
+- The engine emptied the watch's `skipped` list at the start of every check, so a failed fetch hid why tickets were waiting. The list now stays until a session replaces it. This is an engine change in a Palantír ticket, kept here because it is one line with a test.

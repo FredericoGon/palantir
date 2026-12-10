@@ -258,6 +258,27 @@ describe("isengard watch", () => {
     expect(requests).toHaveLength(1);
   });
 
+  it("keeps the last check's skips while a fetch fails", async () => {
+    const { options } = setup();
+    await watch(options("exit 1"));
+    const seen: any[] = [];
+
+    await watch(
+      options(DONE, {
+        maxChecks: 3,
+        sleep: async () => {
+          seen.push(readStatus().watch);
+          if (seen.length === 1) git(dir, "remote", "set-url", "origin", join(remote, "missing"));
+        },
+      }),
+    );
+
+    const skip = { ticket: "f/01", reason: "needs a human after failed; change the ticket or run `isengard retry f/01`" };
+    expect(seen[0]).toMatchObject({ fetchFailure: null, skipped: [skip] });
+    expect(seen[1].fetchFailure.reason).toMatch(/\S/);
+    expect(seen[1].skipped).toEqual([skip]);
+  });
+
   it("stops after the current ticket on the first SIGINT", async () => {
     mergeOnRemote((clone) => writeFileSync(join(clone, T2), ticket("Second", "None")));
     const { requests, options } = setup(() => void process.emit("SIGINT"));
