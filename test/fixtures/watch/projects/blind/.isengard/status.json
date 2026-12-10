@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 2,
+  "session": "8bbc5d5f-ca17-4233-9d77-b4ef378f6826",
+  "startedAt": "2026-12-10T00:29:09.421Z",
+  "isengardVersion": "0.4.0",
+  "pid": 1219820,
+  "state": "ended",
+  "queue": [],
+  "skipped": [],
+  "current": null,
+  "finished": [
+    {
+      "ticket": "math/01",
+      "path": ".scratch/math/issues/01-add.md",
+      "title": "01: add(a, b)",
+      "outcome": "done",
+      "pullRequest": "https://example.test/watch-trial/pull/1"
+    },
+    {
+      "ticket": "math/02",
+      "path": ".scratch/math/issues/02-readme.md",
+      "title": "02: README",
+      "outcome": "failed",
+      "pullRequest": null
+    }
+  ],
+  "updatedAt": "2026-12-10T00:30:38.415Z",
+  "watch": {
+    "pid": 1220517,
+    "startedAt": "2026-12-10T00:29:38.031Z",
+    "lastCheckAt": "2026-12-10T00:30:38.369Z",
+    "nextCheckAt": "2026-12-10T00:31:38.415Z",
+    "intervalMinutes": 1,
+    "fetchFailure": {
+      "reason": "fatal: '/home/dev/watch-trial-files/remote.git' does not appear to be a git repository",
+      "since": "2026-12-10T00:30:38.414Z"
+    },
+    "startedToday": 2,
+    "maxTicketsPerDay": 2,
+    "skipped": []
+  }
+}

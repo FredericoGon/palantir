@@ -1,0 +1,49 @@
+
+--- Run started: 2026-12-10T00:29:22.246Z ---
+Iteration 1/1
+Setting up sandbox
+Setting up sandbox done (0.1s)
+Resuming session
+Agent started
+Three commands exited with an error, and each cost little.
+
+- **Missing files:** my first `cat` of files that don't exist yet exited non-zero. That was expected, because I was checking for guidance files and an existing `math.js`.
+- **First test run:** I wrote the test in CommonJS inside an ES-module package and ran it before `math.js` existed. It failed, which was the intended red step. CommonJS would have failed even after `math.js` existed, because I hadn't read `package.json` first.
+- **My `grep` for `# pass`:** it matched nothing, because this Node version prints `ℹ pass`. That was a harmless mistake in my check. I confirmed the result with `tail`.
+
+The project has no guidance file, and its module type is plain from `package.json`, so I'm not writing anything into it.
+
+<retro>
+{
+  "findings": [
+    {
+      "kind": "role-lesson",
+      "summary": "Read the manifest (module type, scripts) before writing any code or tests",
+      "detail": "I wrote a test in CommonJS before reading package.json, which declared an ES-module package. The test failed for the wrong reason and I had to rewrite both files. Read the build manifest first, and follow the module system and test conventions it declares.",
+      "command": "node --test",
+      "cause": "Module syntax did not match the package's declared module type."
+    }
+  ],
+  "failedCommands": [
+    {
+      "command": "cat math.js math.test.js CLAUDE.md AGENTS.md CONTEXT.md",
+      "cause": "None of the files exist yet, which is normal for a fresh project.",
+      "verdict": "expected"
+    },
+    {
+      "command": "node --test (first run, CommonJS test with no implementation)",
+      "cause": "The implementation was missing, which was the intended red step. The CommonJS syntax would also have failed in an ES-module package.",
+      "verdict": "role-lesson"
+    }
+  ]
+}
+</retro>
+Agent stopped
+Capturing session
+No commits to sync out
+No commits to sync out done (0.0s)
+Collecting commits
+Collecting commits done (0.1s)
+Reached max iterations (1).
+Run complete: reached 1 iteration(s) without completion signal.
+Context window: 22k
