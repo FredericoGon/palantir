@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Ticket } from "./tickets.ts";
@@ -118,6 +119,9 @@ export function loadRoles(rolesDir: string = ROLES_DIR): Record<string, Role> {
   if (rolesDir === ROLES_DIR) defaultRoles = roles;
   return roles;
 }
+
+/** The short hash a run record carries for a role's assembled text. */
+export const hashRoleText = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 12);
 
 export const roleList = (roles: Record<string, Role>): string => Object.keys(roles).join(", ");
 

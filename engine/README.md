@@ -86,16 +86,18 @@ Each finding is one markdown file named `<date>-<role>-<slug>.md`. Its front mat
 
 Isengard writes two files to `.isengard/`, for you and for tools such as Palantír. Both carry a `schemaVersion`.
 
-`runs.jsonl` is append-only, one JSON object per line (schema version 5):
+`runs.jsonl` is append-only, one JSON object per line (schema version 6):
 
-- A `"kind": "run"` line is written as soon as each run ends. It holds the session id, ticket, role, provider, model, start and end time, outcome (`committed`, `no-commits`, `failed` or `asked`), `start` (always `new` for now), `question` (the Question's number, when the run asked) and `agentSession` (when the provider reported one), tokens (`input`, `output`, `cacheRead`, `cacheWrite`), branch and commits. Tokens are the whole run's totals, and `null` when the provider reports none. A `retro` object holds the retro's `outcome` (`done`, `skipped` or `failed`), a `reason` when it was skipped or failed, its own `tokens` (counted the same way), its `commits` (apart from the run's) and its `findings`, each with a `kind` and a `summary`.
+- A `"kind": "run"` line is written as soon as each run ends. It holds the session id, ticket, role, `roleHash`, provider, model, start and end time, outcome (`committed`, `no-commits`, `failed` or `asked`), `start` (always `new` for now), `question` (the Question's number, when the run asked) and `agentSession` (when the provider reported one), tokens (`input`, `output`, `cacheRead`, `cacheWrite`), branch and commits. Tokens are the whole run's totals, and `null` when the provider reports none. A `retro` object holds the retro's `outcome` (`done`, `skipped` or `failed`), a `reason` when it was skipped or failed, its own `tokens` (counted the same way), its `commits` (apart from the run's) and its `findings`, each with a `kind` and a `summary`.
 - A `"kind": "ticket"` line is written once a ticket's pipeline ends, with the session id, ticket, outcome (`done`, `ready-for-human`, `blocked`, `no-commits`, `failed` or `asked`) and pull request link (`null` when none was opened). A ticket line also has `startedAt`, `ticketBlob` (the ticket file's blob id on the base ref when the pipeline started, `null` if unreadable) and `startedBy` (`run`, `answer` or `watch`). An `asked` ticket line also has `question`: its `number`, `text` and the `role` that asked. `ready-for-human` means the agent finished the work but left a check only a human can do, so a draft pull request was opened. `blocked` means the pipeline ended with the ticket in any other state that isn't done and with no Question; nothing is pushed and the branch is kept, the session summary lists it under "Stopped without finishing or asking", and `isengard run` then skips the ticket with that reason until a human deals with the branch.
 
 - A `"kind": "answer"` line is written by `isengard answer`, with the `project`, `ticket`, `question` (the number answered), `text`, `answeredAt` and `resumed` (whether a resume started).
 
 - A `"kind": "retry"` line is written by `isengard retry`, with the `project`, `ticket` and `when`.
 
-Lines of version 4 have no `startedAt`, `ticketBlob` or `startedBy`, and there are no `retry` lines. Lines of version 3 have no `asked` outcome, `start` or `question`. Lines of version 1 and 2 have no `retro`, and stay valid to read.
+`roleHash` is the first 12 hex characters of the SHA-256 of the role's assembled text (its includes replaced), taken before the run's own ticket and spec details are added. It changes when a role file or a file it includes changes, so a run can be traced to the wording it used. Retro runs have no hash of their own.
+
+Lines of version 5 have no `roleHash`. Lines of version 4 have no `startedAt`, `ticketBlob` or `startedBy`, and there are no `retry` lines. Lines of version 3 have no `asked` outcome, `start` or `question`. Lines of version 1 and 2 have no `retro`, and stay valid to read.
 
 Lines written by 0.1.0 have no `kind`. Each one describes a run and carries its ticket's outcome. Their token counts are too low, so treat them as unknown.
 

@@ -197,7 +197,7 @@ describe("the retro", () => {
     });
     const impl = runRecord("implementer");
     expect(impl).toMatchObject({
-      schemaVersion: 5,
+      schemaVersion: 6,
       outcome: "committed",
       tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 },
       retro: {
@@ -212,7 +212,7 @@ describe("the retro", () => {
     });
     expect(impl.retro).not.toHaveProperty("reason");
     expect(runRecord("reviewer").retro).toMatchObject({ outcome: "done", findings: [] });
-    expect(records().find((r) => r.kind === "ticket")).toMatchObject({ schemaVersion: 5, outcome: "done" });
+    expect(records().find((r) => r.kind === "ticket")).toMatchObject({ schemaVersion: 6, outcome: "done" });
   });
 
   it("records the retro's commits apart from the run's", async () => {

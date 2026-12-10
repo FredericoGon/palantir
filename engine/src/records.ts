@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const RECORD_SCHEMA_VERSION = 5;
+export const RECORD_SCHEMA_VERSION = 6;
 export const RECORDS_DIR = ".isengard";
 export const RECORDS_FILE = "runs.jsonl";
 
@@ -48,6 +48,8 @@ export interface RunRecord {
   ticket: string;
   ticketPath: string;
   role: string;
+  /** The first 12 hex characters of the SHA-256 of the role's assembled text, before the run's own details were added. */
+  roleHash: string;
   provider: string | null;
   model: string | null;
   startedAt: string;

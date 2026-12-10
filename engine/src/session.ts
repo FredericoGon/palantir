@@ -8,7 +8,7 @@ import { ghPublisher, type Publisher } from "./publisher.ts";
 import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, latestAttempts, type StartedBy, type Tokens, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
-import { buildAnswerPrompt, buildPrompt, type AgentSettings } from "./roles.ts";
+import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings } from "./roles.ts";
 import { runningSession, StatusWriter, type WatchSection } from "./status.ts";
 import { tickets } from "./overview.ts";
 import { findReadyTickets, normalizeId, openQuestionOnBranch, statusOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
@@ -47,6 +47,8 @@ export interface RunOptions {
   warn?: (line: string) => void;
   /** Overrides, for tests: the agent a role runs with, the sandbox and the publisher. */
   agent?: (role: string, settings: AgentSettings) => AgentProvider;
+  /** The folder the role files are read from; for tests. */
+  rolesDir?: string;
   sandbox?: SandboxProvider;
   publisher?: Publisher;
 }
@@ -82,7 +84,7 @@ export function preflight(cwd: string, baseBranch: string): void {
 export async function run(options: RunOptions): Promise<RunResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
-  const config = loadConfig(options.cwd);
+  const config = loadConfig(options.cwd, options.rolesDir);
   const checkout = options.checkout ?? options.cwd;
   const baseRef = options.baseRef ?? config.baseBranch;
   if (!options.watch) {
@@ -287,6 +289,8 @@ async function runTicket(
   const { pipeline } = config;
   const baseBranch = options.baseRef ?? config.baseBranch;
   const checkout = options.checkout ?? cwd;
+  const roleFiles = loadRoles(options.rolesDir);
+  const roleHash = (role: string) => hashRoleText(roleFiles[role]!.text);
   const agentFor = (role: string) => (options.agent ?? buildAgent)(role, config.agents[role]);
   const project = basename(cwd);
   const resume = ticket.resume;
@@ -371,7 +375,7 @@ async function runTicket(
               const ticketText = git(cwd, "show", `${ticket.branch}:${ticket.path}`);
               result = await sandbox.run({
                 agent,
-                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText })}\n\n${answerPrompt}`,
+                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText }, options.rolesDir)}\n\n${answerPrompt}`,
                 name,
                 signal: options.signal,
               });
@@ -379,7 +383,7 @@ async function runTicket(
           } else {
             result = await sandbox.run({
               agent,
-              prompt: buildPrompt(role, { projectDir: checkout, ticket, baseBranch }),
+              prompt: buildPrompt(role, { projectDir: checkout, ticket, baseBranch }, options.rolesDir),
               name,
               signal: options.signal,
             });
@@ -416,6 +420,7 @@ async function runTicket(
           live.setRole(role, runOutcome === "failed" ? "failed" : "done");
           record({
             role,
+            roleHash: roleHash(role),
             provider: agent.name,
             model: config.agents[role].model,
             startedAt,
@@ -494,6 +499,7 @@ async function runTicket(
       const now = new Date().toISOString();
       record({
         role: pipeline[0],
+        roleHash: roleHash(pipeline[0]),
         provider: agentFor(pipeline[0]).name,
         model: config.agents[pipeline[0]].model,
         startedAt: now,
