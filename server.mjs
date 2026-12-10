@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, isAbsolute, resolve, sep } from "node:path";
+import { dirname, join, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Optional local settings, gitignored: see palantir.config.example.json.
@@ -416,8 +416,15 @@ const versionAtLeast = (v, min) => {
   for (let i = 0; i < 3; i++) { if (Number(a[i + 1]) !== b[i]) return Number(a[i + 1]) > b[i]; }
   return true;
 };
+// The version of the Isengard that node_modules/.bin/isengard points to, whatever the package is called
+// (it's published as @fredericogon/isengard): the nearest package.json above the CLI's real path.
 async function installedVersion(project) {
-  try { return JSON.parse(await readFile(join(ROOT, project, "node_modules", "isengard", "package.json"), "utf8")).version ?? null; } catch { return null; }
+  let dir;
+  try { dir = dirname(await realpath(join(ROOT, project, "node_modules", ".bin", "isengard"))); } catch { return null; }
+  for (let i = 0; i < 3; i++, dir = dirname(dir)) {
+    try { return JSON.parse(await readFile(join(dir, "package.json"), "utf8")).version ?? null; } catch {}
+  }
+  return null;
 }
 const runAttached = (bin, args, cwd, timeoutMs = 30_000) => new Promise((resolveRun) => {
   let out = "", err = "", done = false;

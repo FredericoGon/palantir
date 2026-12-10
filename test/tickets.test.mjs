@@ -23,15 +23,19 @@ async function makeProject(name, { fixture, version, records = true }) {
   await mkdir(join(dir, ".isengard"), { recursive: true });
   if (records) await cp(join(FIXTURES, fixture, ".isengard", "runs.jsonl"), join(dir, ".isengard", "runs.jsonl")).catch(() => {});
   if (version) {
+    // Laid out as npm installs the real package: .bin/isengard links to the scoped package's dist/cli.js.
+    const pkg = join(dir, "node_modules", "@fredericogon", "isengard");
+    await mkdir(join(pkg, "dist"), { recursive: true });
     await mkdir(join(dir, "node_modules", ".bin"), { recursive: true });
-    await mkdir(join(dir, "node_modules", "isengard"), { recursive: true });
-    await writeFile(join(dir, "node_modules", "isengard", "package.json"), JSON.stringify({ name: "isengard", version }));
-    const bin = join(dir, "node_modules", ".bin", "isengard");
-    await writeFile(bin, `#!/usr/bin/env node
+    await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "@fredericogon/isengard", version }));
+    const cli = join(pkg, "dist", "cli.js");
+    await writeFile(cli, `#!/usr/bin/env node
 if (process.argv.slice(2).join(" ") !== "tickets --json") { console.error("unexpected args"); process.exit(2); }
 process.stdout.write(require("fs").readFileSync(${JSON.stringify(join(FIXTURES, fixture, "tickets.json"))}, "utf8"));
 `);
-    await chmod(bin, 0o755);
+    const bin = join(dir, "node_modules", ".bin", "isengard");
+    await symlink("../@fredericogon/isengard/dist/cli.js", bin);
+    await chmod(cli, 0o755);
   }
   return dir;
 }
