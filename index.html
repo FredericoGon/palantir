@@ -512,6 +512,16 @@ const sessionHeadline = (se) => {
   return `Ticket ${c.position} of ${se.total} · ${c.role ?? "waiting"} · ${c.title ?? c.ticket}`;
 };
 const sessionActions = (se) => (se?.current?.actions ?? []).slice(-4).map((a) => `<div class="line"><span class="ellipsis">${a.kind === "tool" ? `${esc(a.tool)}: ${esc(a.text)}` : esc(a.text)}</span></div>`).join("");
+const watchLine = (w) => {
+  if (!w?.alive) return "";
+  const mins = w.nextCheckAt ? Math.max(0, Math.ceil((Date.parse(w.nextCheckAt) - Date.now()) / 60000)) : null;
+  const cap = w.maxTicketsPerDay !== null ? ` · ${w.startedToday} of ${w.maxTicketsPerDay} today` : "";
+  const next = mins === null ? "" : ` · next check in ${mins} min`;
+  const fail = w.fetchFailure ? `<div class="t-failed"><b>FETCH FAILED</b> ${esc(w.fetchFailure.reason)}${w.fetchFailure.since ? ` <span class="muted">since ${ago(w.fetchFailure.since)}</span>` : ""}</div>` : "";
+  const capped = w.capReached ? `<div><b>DAILY CAP</b> ${w.maxTicketsPerDay} reached</div>` : "";
+  const skips = w.skipped.length ? `<div><b>SKIPPED</b> ${w.skipped.map((q) => `${esc(q.ticket)} <span class="muted">(${esc(q.reason)})</span>`).join(", ")}</div>` : "";
+  return `<div class="queue win watch"><div><b>WATCH</b> watching${next}${cap}</div>${capped}${fail}${skips}</div>`;
+};
 const queueBanner = (se) => {
   if (!se || (!se.queue.length && !se.skipped.length)) return "";
   return `<div class="queue win">${se.queue.length ? `<div><b>QUEUED</b> ${se.queue.map((q) => esc(q.ticket)).join(", ")}</div>` : ""}${se.skipped.length ? `<div><b>SKIPPED</b> ${se.skipped.map((q) => `${esc(q.ticket)} <span class="muted">(${esc(q.reason)})</span>`).join(", ")}</div>` : ""}</div>`;
@@ -534,6 +544,7 @@ const VARIANTS = {
           </div></div>`; };
       return `<section class="col win">${banner(places[p.name], p.name, `<span class="count">${chip(live.length ? "running" : "done").replace(/>[^<]*</, `>${live.length} on the road<`)}</span>`)}
         ${sessionSummary(p.session)}
+        ${watchLine(p.watch)}
         ${(p.questions ?? []).length ? `<div class="queue win"><b>QUESTIONS</b> ${p.questions.length} open</div>` : ""}
         ${live.map(card).join("") || `<div>${esc(places[p.name].quiet)}</div>`}
         ${rest.length ? `<details class="older"${live.length ? "" : " open"}><summary>${rest.length} TALES TOLD</summary>
@@ -573,7 +584,7 @@ const VARIANTS = {
         const live = p.runs.filter(isLive), rest = p.runs.filter((r) => !isLive(r)).slice(0, 12);
         el.querySelector("[data-count]").innerHTML = live.length ? `<span class="chip c-running">${live.length} on the road</span>` : `<span class="chip c-done">at rest</span>`;
         const issues = p.setupIssues ?? [];
-        el.querySelector("[data-queue]").innerHTML = queueBanner(p.session)
+        el.querySelector("[data-queue]").innerHTML = watchLine(p.watch) + queueBanner(p.session)
           + ((p.questions ?? []).length ? `<div class="queue win"><b>OPEN QUESTIONS</b> ${p.questions.map((q) => questionHtml(p, q)).join("")}</div>` : "")
           + ((p.tickets ?? []).some((t) => t.answered) ? `<div class="queue win"><b>ANSWERED</b> ${p.tickets.filter((t) => t.answered).map((t) => `<div><b>${esc(t.id)}</b> ${answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`))}</div>`).join("")}</div>` : "")
           + (issues.length ? `<div class="queue win"><b>SETUP ISSUES</b> ${issues.map((i) => `<div title="${esc(i.detail)}">${esc(i.summary)}</div>`).join("")}</div>` : "");
@@ -629,6 +640,16 @@ function demoSession(i, feat, run) {
   const current = { ...ref(2, "Second step"), role: "reviewer", startedAt: base.startedAt, position: 2, pipeline: [{ role: "implementer", state: "done" }, { role: "reviewer", state: "working" }], actions: state === "running" ? run.actions : [] };
   return { ...base, current, queue: [ref(4, "Fourth step")], skipped: [{ ...ref(3, "Third step"), reason: "blocked" }], total: 3, done: 1 };
 }
+// Every fourth fake project is watched: watching, at its cap, blind (failed fetch) and skipping tickets.
+function demoWatch(i) {
+  const kind = ["watching", "capped", "blind", "skipping"][i % 4];
+  const at = (min) => new Date(Date.now() + min * 60e3).toISOString();
+  const base = { alive: true, pid: null, startedAt: at(-90), lastCheckAt: at(-2), nextCheckAt: at(3), intervalMinutes: 5, startedToday: 2, maxTicketsPerDay: 10, capReached: false, fetchFailure: null, skipped: [] };
+  if (kind === "capped") return { ...base, startedToday: 10, capReached: true, skipped: [{ ticket: "demo/05", reason: "daily cap of 10 reached" }] };
+  if (kind === "blind") return { ...base, fetchFailure: { reason: "fatal: unable to access 'https://example.test/demo.git/': Could not resolve host", since: at(-12) } };
+  if (kind === "skipping") return { ...base, startedToday: 4, skipped: [{ ticket: "demo/03", reason: "needs a human after failed; change the ticket or run `isengard retry demo/03`" }, { ticket: "demo/04", reason: "waiting for an answer" }] };
+  return base;
+}
 function demoProjects() {
   const tk = Math.floor((Date.now() - t0) / 1500);
   const mk = (agent, branch, startMinAgo, k, status = "running") => {
@@ -651,7 +672,8 @@ function demoProjects() {
     runs.push({ ...mk(`reviewer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 200, i, "done"), ...figures("no-commits", 3), updatedAt: old });
     const setupIssues = i % 2 ? [] : [{ summary: "pandoc is not installed in the sandbox (fake)", detail: "A ticket needed pandoc, which the sandbox lacks.", role: "implementer", ticket: `${feat}/02` }];
     const tickets = demoTickets(feat);
-    return { name: `demo-${id} (fake)`, demoPlace: id, worktrees: ["a", "b"], runs, tickets, questions: tickets.filter((t) => t.question).map((t) => t.question), session: demoSession(i, feat, runs[0]), setupIssues };
+    const watch = demoWatch(i);
+    return { name: `demo-${id} (fake)`, demoPlace: id, worktrees: ["a", "b"], runs, tickets, questions: tickets.filter((t) => t.question).map((t) => t.question), session: demoSession(i, feat, runs[0]), watch, setupIssues };
   });
 }
 
