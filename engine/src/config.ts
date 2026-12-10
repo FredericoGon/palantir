@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PROVIDERS, ROLE_DEFAULTS, ROLES, type AgentSettings } from "./roles.ts";
+import { PROVIDERS, loadRoles, roleList, type AgentSettings, type Role } from "./roles.ts";
 
 export const SANDBOXES = ["bwrap", "docker", "podman", "seatbelt", "no-sandbox"] as const;
 export type SandboxName = (typeof SANDBOXES)[number];
@@ -46,8 +46,6 @@ const fail = (message: string): never => {
   throw new ConfigError(`${CONFIG_PATH}: ${message}`);
 };
 
-const roleList = () => Object.keys(ROLES).join(", ");
-
 function stringList(key: string, value: unknown): string[] {
   if (!Array.isArray(value) || value.some((v) => typeof v !== "string" || v === "")) {
     fail(`"${key}" must be a list of non-empty strings`);
@@ -59,10 +57,10 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function mergeAgent(role: string, value: unknown): AgentSettings {
+function mergeAgent(roles: Record<string, Role>, role: string, value: unknown): AgentSettings {
   const where = `agents.${role}`;
   if (!isObject(value)) return fail(`"${where}" must be an object`);
-  const merged: AgentSettings = { ...ROLE_DEFAULTS[role] };
+  const merged: AgentSettings = { ...roles[role]!.defaults };
   for (const [key, setting] of Object.entries(value)) {
     switch (key) {
       case "provider":
@@ -93,7 +91,8 @@ function mergeAgent(role: string, value: unknown): AgentSettings {
   return merged;
 }
 
-export function loadConfig(projectDir: string): Config {
+export function loadConfig(projectDir: string, rolesDir?: string): Config {
+  const roles = loadRoles(rolesDir);
   const file = join(projectDir, CONFIG_PATH);
   const config: Config = { ...DEFAULTS, pipeline: [...DEFAULTS.pipeline], agents: {}, setup: [], copyToWorktree: [], watch: { ...DEFAULTS.watch } };
   let raw: unknown = {};
@@ -154,16 +153,16 @@ export function loadConfig(projectDir: string): Config {
     }
   }
   for (const role of config.pipeline) {
-    if (!(role in ROLES)) fail(`pipeline names unknown role "${role}". Available roles: ${roleList()}`);
+    if (!(role in roles)) fail(`pipeline names unknown role "${role}". Available roles: ${roleList(roles)}`);
   }
   for (const role of Object.keys(agentChanges)) {
-    if (!(role in ROLES)) fail(`"agents" names unknown role "${role}". Available roles: ${roleList()}`);
+    if (!(role in roles)) fail(`"agents" names unknown role "${role}". Available roles: ${roleList(roles)}`);
   }
   for (const role of config.pipeline) {
-    config.agents[role] = mergeAgent(role, agentChanges[role] ?? {});
+    config.agents[role] = mergeAgent(roles, role, agentChanges[role] ?? {});
   }
   for (const role of Object.keys(agentChanges)) {
-    config.agents[role] ??= mergeAgent(role, agentChanges[role]);
+    config.agents[role] ??= mergeAgent(roles, role, agentChanges[role]);
   }
   return config;
 }

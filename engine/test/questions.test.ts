@@ -6,7 +6,7 @@ import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Publisher, PullRequestRequest } from "../src/publisher.ts";
-import { QUESTION, ROLES } from "../src/roles.ts";
+import { ROLES_DIR, loadRoles } from "../src/roles.ts";
 import { run } from "../src/session.ts";
 
 let dir: string;
@@ -129,7 +129,8 @@ afterEach(() => {
 
 describe("a Question", () => {
   it("is explained to every role, and ready-for-human is only for a check a human must do", () => {
-    for (const text of Object.values(ROLES)) {
+    const QUESTION = readFileSync(join(ROLES_DIR, "shared/question.md"), "utf8").trimEnd();
+    for (const { text } of Object.values(loadRoles())) {
       expect(text).toContain(QUESTION);
       // the old instruction for a blocked agent is gone; ready-for-human now only means a human check is left
       expect(text).not.toContain("explaining what blocks you");

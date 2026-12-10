@@ -7,7 +7,7 @@ import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildAgent } from "../src/agents.ts";
 import type { Publisher } from "../src/publisher.ts";
-import { ROLES, type AgentSettings } from "../src/roles.ts";
+import { loadRoles, type AgentSettings } from "../src/roles.ts";
 import { RECORDS_DIR, RECORDS_FILE } from "../src/records.ts";
 import { run } from "../src/session.ts";
 
@@ -151,7 +151,7 @@ describe("project config: sandbox, setup, copy and branch pattern", () => {
 
 describe("project config: mistakes are caught before anything runs", () => {
   const cases: [string, unknown, RegExp][] = [
-    ["a pipeline naming an unknown role", { pipeline: ["implementer", "wizard"] }, new RegExp(`unknown role "wizard". Available roles: ${Object.keys(ROLES).join(", ")}`)],
+    ["a pipeline naming an unknown role", { pipeline: ["implementer", "wizard"] }, new RegExp(`unknown role "wizard". Available roles: ${Object.keys(loadRoles()).join(", ")}`)],
     ["agent settings for an unknown role", { agents: { wizard: { model: "x" } } }, /unknown role "wizard"/],
     ["an unknown top-level key", { colour: "red" }, /unknown key "colour"/],
     ["an unknown agent key", { agents: { reviewer: { temperature: 1 } } }, /unknown key "agents.reviewer.temperature"/],

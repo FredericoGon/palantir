@@ -1,0 +1,69 @@
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { loadConfig } from "../src/config.ts";
+import { ROLES_DIR, buildPrompt, loadRoles } from "../src/roles.ts";
+
+let roles: string;
+let project: string;
+
+beforeEach(() => {
+  roles = mkdtempSync(join(tmpdir(), "isengard-roles-"));
+  project = mkdtempSync(join(tmpdir(), "isengard-proj-"));
+  cpSync(ROLES_DIR, roles, { recursive: true });
+});
+afterEach(() => {
+  for (const d of [roles, project]) rmSync(d, { recursive: true, force: true });
+});
+
+const edit = (file: string, change: (text: string) => string) => {
+  const path = join(roles, file);
+  writeFileSync(path, change(readFileSync(path, "utf8")));
+};
+
+describe("role files", () => {
+  it("are the available roles, with includes replaced", () => {
+    const all = loadRoles();
+    expect(Object.keys(all)).toEqual(["implementer", "reviewer"]);
+    for (const { text } of Object.values(all)) {
+      expect(text).not.toContain("{{include");
+      expect(text).toContain("### Question <n>");
+      expect(text.indexOf("## Purpose")).toBeLessThan(text.indexOf("## Inputs"));
+    }
+  });
+
+  it("build a prompt that starts with the role and ends with the ticket and spec", () => {
+    const ticket = { path: ".scratch/f/issues/01-a.md", branch: "b", feature: "f" } as never;
+    const prompt = buildPrompt("implementer", { projectDir: project, ticket, baseBranch: "main", ticketText: "T-TEXT" }, roles);
+    expect(prompt.startsWith("# Role: implementer\n")).toBe(true);
+    expect(prompt).toContain("## The ticket");
+    expect(prompt).toContain("T-TEXT");
+  });
+
+  it("give the agent settings defaults from front matter, which a project's settings win over", () => {
+    edit("reviewer.md", (t) => t.replace("model: sonnet", "model: opus\neffort: high"));
+    expect(loadConfig(project, roles).agents.reviewer).toEqual({ provider: "claude-code", model: "opus", effort: "high" });
+    mkdirSync(join(project, ".isengard"));
+    writeFileSync(join(project, ".isengard/config.json"), JSON.stringify({ agents: { reviewer: { model: "haiku" } } }));
+    expect(loadConfig(project, roles).agents.reviewer).toEqual({ provider: "claude-code", model: "haiku", effort: "high" });
+  });
+
+  const broken: [string, string, (t: string) => string, RegExp][] = [
+    ["a missing section", "implementer.md", (t) => t.replace("## Steps", "## Stuff"), /implementer\.md: missing section "## Steps"/],
+    [
+      "sections out of order",
+      "reviewer.md",
+      (t) => t.replace("## Inputs", "## Tmp").replace("## Steps", "## Inputs").replace("## Tmp", "## Steps"),
+      /reviewer\.md: sections are misplaced/,
+    ],
+    ["an unknown front matter key", "reviewer.md", (t) => t.replace("model: sonnet", "model: sonnet\ntools: x"), /reviewer\.md: unknown front matter key "tools"/],
+    ["a missing include", "implementer.md", (t) => t.replace("{{include guidance}}", "{{include nope}}"), /implementer\.md: includes "nope" but shared\/nope\.md does not exist/],
+    ["a wrong title", "implementer.md", (t) => t.replace("# Role: implementer", "# Role: other"), /implementer\.md: the first line/],
+    ["a nested include", "shared/guidance.md", (t) => `${t}\n{{include question}}\n`, /shared\/guidance\.md: includes are one level deep/],
+  ];
+  it.each(broken)("fail on %s when the configuration loads, naming the file", (_n, file, change, message) => {
+    edit(file, change);
+    expect(() => loadConfig(project, roles)).toThrow(message);
+  });
+});

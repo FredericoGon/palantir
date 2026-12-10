@@ -6,7 +6,7 @@ import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Publisher, PullRequestRequest } from "../src/publisher.ts";
-import { RETRO_PROMPT, ROLES } from "../src/roles.ts";
+import { loadRoles, retroPrompt } from "../src/roles.ts";
 import { run } from "../src/session.ts";
 
 let dir: string;
@@ -180,14 +180,14 @@ describe("the retro", () => {
       reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
     });
     expect(order).toEqual(["implementer:work", "implementer:retro", "reviewer:work", "reviewer:retro"]);
-    expect(calls.implementer[1]).toEqual({ prompt: RETRO_PROMPT, resumeSession: "s-impl" });
+    expect(calls.implementer[1]).toEqual({ prompt: retroPrompt(), resumeSession: "s-impl" });
     expect(calls.reviewer[1].resumeSession).toBe("s-rev");
   });
 
   it("shares one prompt that no role description contains", () => {
-    for (const text of Object.values(ROLES)) expect(text).not.toContain("<retro>");
-    expect(RETRO_PROMPT).toContain("<retro>");
-    expect(RETRO_PROMPT).toContain("docs/agents/lessons.md");
+    for (const text of Object.values(loadRoles())) expect(text.text).not.toContain("<retro>");
+    expect(retroPrompt()).toContain("<retro>");
+    expect(retroPrompt()).toContain("docs/agents/lessons.md");
   });
 
   it("records the retro in a version 3 run record, with its tokens kept apart from the run's", async () => {

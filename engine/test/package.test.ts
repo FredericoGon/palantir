@@ -52,7 +52,10 @@ describe("installed package", () => {
   it("ships only built files, with no project or account details", () => {
     const listing = sh(engineDir, "npm", "pack", "--dry-run", "--json", "--ignore-scripts");
     const files: string[] = JSON.parse(listing)["@fredericogon/isengard"].files.map((f: { path: string }) => f.path);
-    expect(files.every((f) => f === "package.json" || f.startsWith("dist/") || /^(readme|license)/i.test(f))).toBe(true);
+    expect(files.every((f) => f === "package.json" || f.startsWith("dist/") || f.startsWith("roles/") || /^(readme|license)/i.test(f))).toBe(true);
+    for (const f of ["implementer", "reviewer", "shared/guidance", "shared/question", "shared/retro"]) {
+      expect(files).toContain(`roles/${f}.md`);
+    }
     for (const f of files.filter((f) => f.endsWith(".js") || f === "package.json")) {
       let text = readFileSync(join(engineDir, f), "utf8");
       // The package's name, repository and links point at the maintainer's account and repo by design.

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ROLES, buildPrompt } from "../src/roles.ts";
+import { buildPrompt, loadRoles } from "../src/roles.ts";
 import type { Publisher, PullRequestRequest } from "../src/publisher.ts";
 import { sumUsage } from "../src/records.ts";
 import { run } from "../src/session.ts";
@@ -351,7 +351,7 @@ describe("isengard run", () => {
 });
 
 describe("the implementer role", () => {
-  const text = ROLES.implementer;
+  const text = loadRoles().implementer!.text;
 
   it("contains nothing project-specific", () => {
     expect(text).not.toMatch(/\bnpm\b|npx|RALPH|server\.mjs|index\.html|palantir/i);
@@ -547,7 +547,7 @@ describe("the pipeline", () => {
 });
 
 describe("the reviewer role", () => {
-  const text = ROLES.reviewer;
+  const text = loadRoles().reviewer!.text;
 
   it("contains nothing project-specific", () => {
     expect(text).not.toMatch(/\bnpm\b|npx|RALPH|server\.mjs|index\.html|palantir/i);

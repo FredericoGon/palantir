@@ -16,7 +16,7 @@ Terms are defined in `CONTEXT.md`: Role, Retro, Lesson, Lesson inbox, Lesson rev
 - Isengard's home is `$ISENGARD_HOME` if set, otherwise `~/.isengard`. Resolve it first and tell the developer which folder you are reading.
 - Inbox: `<home>/lessons/inbox/`. Handled lessons: `<home>/lessons/done/`.
 - Each lesson is a markdown file named `<date>-<role>-<slug>.md` with front matter (`kind`, `role`, `project`, `ticket`, `session`, `started`) and a body of summary, detail and command.
-- What a lesson may change lives in `engine/src/roles.ts`: the role texts (`IMPLEMENTER`, `REVIEWER`) and the shared retro text (`RETRO_PROMPT`).
+- What a lesson may change lives in the role files: `engine/roles/<role>.md` for one role, `engine/roles/shared/` for text roles share (`guidance.md`, `question.md`) and the retro text (`retro.md`). Each role file has the same sections in the same order: Purpose, Inputs, Steps, Must never, Done when, When to ask a Question.
 
 ## Steps
 
@@ -25,7 +25,7 @@ Terms are defined in `CONTEXT.md`: Role, Retro, Lesson, Lesson inbox, Lesson rev
    - `kind: project-lesson` files (from runs whose branch was removed) are not for this review. Show each to the developer, with its project, so they can apply it by hand in their own project. Leave them in the inbox. Do not edit any project.
    - `kind: role-lesson` files are what you review.
 3. **Group.** Group related role lessons (same role, same underlying cause). Present the groups briefly, naming the files in each.
-4. **Pick one group and propose one change.** Choose the group with the clearest, best-supported change, or the one the developer picks. Read the current text in `engine/src/roles.ts` and draft the smallest edit to the role's text or the shared retro text that would have prevented the problem. Reword it generically: it must make sense in any project. Show the developer the exact diff and which lessons it handles. One change per review; the rest stay for the next one.
+4. **Pick one group and propose one change.** Choose the group with the clearest, best-supported change, or the one the developer picks. Read the current role file (and the shared files it includes) and draft the smallest edit that would have prevented the problem. Name the section the change goes in (for example "implementer, Must never"); a change to shared text says which roles it reaches. Reword it generically: it must make sense in any project. Show the developer the exact diff and which lessons it handles. One change per review; the rest stay for the next one.
 5. **Scan for private details.** Before anything is committed, scan the proposed diff, the branch name, the commit message and the pull request text for:
    - project names and project folder names (compare against the `project` front matter of every lesson in the inbox and the folder names under the developer's projects directory);
    - local paths (`/home/`, `/Users/`, `~/`, drive letters, the home folder);
@@ -35,7 +35,7 @@ Terms are defined in `CONTEXT.md`: Role, Retro, Lesson, Lesson inbox, Lesson rev
 6. **Ask for approval.** Show the final wording and the scan result. Change nothing until the developer approves. If they ask for changes, edit and scan again. If they decline, stop and leave the inbox untouched.
 7. **On approval**, from this repo's main branch:
    1. Make a branch, such as `lesson-review/<short-generic-slug>`.
-   2. Edit `engine/src/roles.ts` with the approved change. Run the engine's checks and tests (see `engine/package.json`) and fix failures caused by the edit.
+   2. Edit the role file or shared file with the approved change. Run the engine's checks and tests (see `engine/package.json`) and fix failures caused by the edit.
    3. Commit with a generic message and the attribution the session requires. Do not mention lesson file names that contain project names.
    4. Push and open a pull request on this repo (`gh pr create`) describing the change generically.
    5. Move the handled lessons (only those) from `lessons/inbox/` to `lessons/done/`, creating `done/` if needed. Unhandled lessons stay in the inbox.
