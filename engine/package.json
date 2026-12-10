@@ -45,6 +45,7 @@
     "@ai-hero/sandcastle": "0.15.0"
   },
   "files": [
-    "dist"
+    "dist",
+    "roles"
   ]
 }

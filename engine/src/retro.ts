@@ -1,6 +1,6 @@
 import type { AgentProvider, Sandbox } from "@ai-hero/sandcastle";
 import { withRunTotals, withSessionId } from "./agents.ts";
-import { RETRO_PROMPT } from "./roles.ts";
+import { retroPrompt } from "./roles.ts";
 import { sumUsage, UNKNOWN_TOKENS, type FindingKind, type RetroRecord, type Tokens } from "./records.ts";
 
 const KINDS: readonly FindingKind[] = ["project-lesson", "role-lesson", "setup-issue"];
@@ -106,7 +106,7 @@ export async function runRetro(params: {
   if (!params.sessionId) return skipped("the run's agent session id was not captured, so the session cannot be resumed");
 
   let sessionId: string = params.sessionId;
-  let prompt = RETRO_PROMPT;
+  let prompt = retroPrompt();
   let tokens: Tokens | undefined;
   const commits: string[] = [];
   let problem = "";
