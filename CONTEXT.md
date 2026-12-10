@@ -14,6 +14,10 @@ _Avoid_: dashboard, viewer
 
 ## Work
 
+**Idea**:
+A line or short paragraph in a project's backlog, kept as a GitHub issue labelled `idea`, not yet grilled. Agents never run it. It becomes a feature once its spec is written.
+_Avoid_: ticket, story
+
 **Feature**:
 A folder holding one spec and the tickets split from it.
 
