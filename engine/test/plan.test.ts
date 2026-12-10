@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { answer } from "../src/answer.ts";
 import { plan } from "../src/plan.ts";
 import { retry } from "../src/retry.ts";
 import { run } from "../src/session.ts";
@@ -188,6 +189,67 @@ describe("isengard plan", () => {
     expect(result).toMatchObject({ outcome: "asked", question: { number: 1, role: "planner" } });
     expect(requests).toEqual([]);
     expect(git(dir, "show", `${BRANCH}:${SPEC}`)).toContain("needs-info");
+  });
+
+  describe("isengard answer <feature>", () => {
+    const ASKS = `printf '\\n## Questions\\n\\n### Question 1\\n\\n**What**: x\\n' >> ${SPEC} && sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${SPEC} && git add -A && git commit -qm ask`;
+    const answerIt = (extra: Partial<Parameters<typeof answer>[0]> = {}, seen: string[] = [], roles: string[] = []) => {
+      const { requests, publisher } = fakePublisher();
+      const promise = answer({
+        cwd: dir,
+        ticket: "f",
+        text: "Use X.",
+        log: () => {},
+        warn: () => {},
+        agent: (role) => {
+          roles.push(role);
+          return fakeAgent(role === "reviewer" ? "true" : PLANNER, seen);
+        },
+        sandbox: noSandbox(),
+        publisher,
+        ...extra,
+      });
+      return { requests, promise };
+    };
+
+    it("writes the answer into the spec, sets it ready-for-planner and continues from the planner to a pull request", async () => {
+      await go(ASKS).promise;
+      const seen: string[] = [];
+      const roles: string[] = [];
+      const { requests, promise } = answerIt({}, seen, roles);
+      const result = await promise;
+      expect(result).toMatchObject({ ticket: "f/plan", question: 1, branch: BRANCH, resumed: true });
+      expect(roles).toEqual(["planner", "reviewer"]);
+      expect(seen[0]).toContain("answered Question 1 in the spec");
+      expect(requests).toHaveLength(1);
+      expect(requests[0].title).toBe("f: tickets");
+      const spec = git(dir, "show", `${BRANCH}:${SPEC}`);
+      expect(spec).toContain("**Answer**");
+      expect(spec).toContain("Use X.");
+      expect(git(dir, "log", "--format=%s", BRANCH)).toContain("Answer question 1 on f/plan");
+      expect(readFileSync(join(dir, SPEC), "utf8")).toContain("ready-for-planner");
+      const lines = records();
+      expect(lines.find((r) => r.kind === "answer")).toMatchObject({ ticket: "f/plan", question: 1, resumed: true });
+      expect(lines.filter((r) => r.kind === "run").map((r) => r.role)).toEqual(["planner", "planner", "reviewer"]);
+    });
+
+    it("sets the spec to ready-for-planner and starts nothing with --no-resume", async () => {
+      await go(ASKS).promise;
+      const roles: string[] = [];
+      const { requests, promise } = answerIt({ noResume: true }, [], roles);
+      expect(await promise).toMatchObject({ resumed: false });
+      expect(roles).toEqual([]);
+      expect(requests).toEqual([]);
+      const spec = git(dir, "show", `${BRANCH}:${SPEC}`);
+      expect(spec).toMatch(/\*\*Status:\*\* ready-for-planner/);
+    });
+
+    it("refuses a feature with no open Question, and one with no spec", async () => {
+      await expect(answerIt().promise).rejects.toThrow(/has no branch/);
+      await go(PLANNER).promise;
+      await expect(answerIt().promise).rejects.toThrow(/no open Question/);
+      await expect(answerIt({ ticket: "nope" }).promise).rejects.toThrow(/no spec/);
+    });
   });
 
   describe("refuses, giving the reason and starting nothing", () => {

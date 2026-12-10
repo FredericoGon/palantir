@@ -22,7 +22,7 @@ async function readStdin(): Promise<string> {
 }
 
 async function answerCommand(rest: string[]): Promise<void> {
-  const usage = "Usage: isengard answer <ticket> [<text> | --file <path>] [--no-resume]  (text on standard input when neither is given)";
+  const usage = "Usage: isengard answer <ticket | feature> [<text> | --file <path>] [--no-resume]  (text on standard input when neither is given)";
   let filePath: string | undefined;
   const positional: string[] = [];
   for (let i = 0; i < rest.length; i++) {
@@ -110,5 +110,5 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else {
-  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature>\n       isengard tickets [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard answer <ticket> <text> [--file <path>] [--no-resume]", 2);
+  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature>\n       isengard tickets [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume]", 2);
 }

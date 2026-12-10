@@ -58,7 +58,7 @@ After each run Isengard reads the ticket's status on the branch. `needs-info` wi
     echo "<text>" | isengard answer <ticket>
     isengard answer <ticket> "<text>" --no-resume
 
-`<ticket>` is the id the records use, `<feature>/<NN>`. The command first adds `**Answer** (<date>):` and the text under the open Question in the ticket file, sets the status to `ready-for-agent` and commits `Answer question <n> on <ticket>` on the ticket branch. It works in a temporary git worktree outside the project folder and removes it afterwards, so your checkout (its branch, working tree and index) is never touched. It then appends an `answer` record. A Question is open until an `answer` record names its ticket and number.
+`<ticket>` is the id the records use, `<feature>/<NN>` (a feature name answers a spec's Question; see "Questions on a spec"). The command first adds `**Answer** (<date>):` and the text under the open Question in the ticket file, sets the status to `ready-for-agent` and commits `Answer question <n> on <ticket>` on the ticket branch. It works in a temporary git worktree outside the project folder and removes it afterwards, so your checkout (its branch, working tree and index) is never touched. It then appends an `answer` record. A Question is open until an `answer` record names its ticket and number.
 
 It fails, writing nothing, when the ticket has no branch here, when it has no open Question, or when its branch is checked out in another worktree.
 
@@ -163,7 +163,17 @@ It runs one session with the pipeline `planner`, `reviewer` on the plan branch `
 
 It refuses, printing the reason and starting nothing, when the spec's status isn't `ready-for-planner`, the feature already has an `issues/` folder, the plan branch exists (locally or on `origin`; delete it to plan again), or a session or watch is running in the project. `isengard run` and `isengard watch` never pick up specs.
 
-`isengard stop` ends a plan session at once: a plan is one unit of work, so one SIGINT (and the first Ctrl-C) ends it as a failed session does, with its branch removed when it committed nothing. `isengard retry <feature>/plan` records a retry as it does for a ticket. If the planner asks a Question on the spec, the session ends as a ticket's does when its agent asks (outcome `asked`, no pull request, branch kept).
+`isengard stop` ends a plan session at once: a plan is one unit of work, so one SIGINT (and the first Ctrl-C) ends it as a failed session does, with its branch removed when it committed nothing. `isengard retry <feature>/plan` records a retry as it does for a ticket. If the planner (or the reviewer) asks a Question on the spec, the session ends as a ticket's does when its agent asks (outcome `asked`, no pull request, branch kept).
+
+### Questions on a spec
+
+The role asks as it does on a ticket: it sets the spec's status to `needs-info` and adds `### Question <n>` under `## Questions` at the end of `spec.md`, committed on the plan branch. The spec stays `needs-info` there and no pull request opens. Answer it with the feature name instead of a ticket id:
+
+    isengard answer <feature> "<text>"
+    isengard answer <feature> --file answer.md
+    echo "<text>" | isengard answer <feature> --no-resume
+
+It writes the answer under the open Question in the spec on the plan branch, sets the spec's status to `ready-for-planner`, commits `Answer question <n> on <feature>/plan` and appends an `answer` record for `<feature>/plan`, working in a temporary worktree as it does for a ticket. Then it continues the plan from the role that asked, resuming that run's agent session where the provider can (otherwise the role starts fresh with a prompt pointing at the answer), and opens the pull request when the pipeline ends. `--no-resume`, `--file` and standard input work as for tickets. The answer stays in the spec. It refuses, writing nothing, when the feature has no plan branch or no open Question, and, unless `--no-resume` is given, while a session or watch is running in the project. A plan is resumed only by `isengard answer`: a watch never plans, and `isengard plan` refuses while the plan branch exists, so an answer recorded with `--no-resume` is not resumed later.
 
 ### Stopping
 

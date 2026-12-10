@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { basename, join } from "node:path";
@@ -9,12 +9,13 @@ import type { AgentSettings } from "./roles.ts";
 import { preflight, run } from "./session.ts";
 import { runningSession } from "./status.ts";
 import { appendRecord, openQuestionRecords, RECORD_SCHEMA_VERSION } from "./records.ts";
-import { listTickets, normalizeId, parseOpenQuestion, withAnswer } from "./tickets.ts";
+import { plan } from "./plan.ts";
+import { listTickets, normalizeId, parseOpenQuestion, planTicket, withAnswer, type Ticket } from "./tickets.ts";
 
 export interface AnswerOptions {
   /** The project's root directory. */
   cwd: string;
-  /** A ticket id as the records use it: `<feature>/<NN>`. */
+  /** A ticket id as the records use it, `<feature>/<NN>`, or a feature name for the Question on its spec. */
   ticket: string;
   text: string;
   /** Record the answer only; start nothing. */
@@ -50,13 +51,28 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
   if (text === "") throw new Error("The answer is empty. Give the answer as text, with --file, or on standard input.");
 
   const config = loadConfig(cwd);
-  const ticket = listTickets(cwd, config).find((t) => t.id === id);
-  if (!ticket) throw new Error(`No ticket ${id}. Use <feature>/<NN>, as in the records.`);
-  if (!gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${ticket.branch}`)) {
-    throw new Error(`Ticket ${id} has no branch ${ticket.branch} here, so nothing is waiting for an answer.`);
+  const onSpec = !id.includes("/");
+  let ticket: Ticket;
+  if (onSpec) {
+    if (!/^[^\\]+$/.test(id) || id === "." || id === "..") throw new Error(`"${id}" is not a feature name or a ticket id.`);
+    if (!existsSync(join(cwd, ".scratch", id, "spec.md"))) throw new Error(`No ticket ${id} and no spec for a feature of that name.`);
+    ticket = planTicket(config, id);
+  } else {
+    const found = listTickets(cwd, config).find((t) => t.id === id);
+    if (!found) throw new Error(`No ticket ${id}. Use <feature>/<NN>, as in the records.`);
+    ticket = found;
   }
-  const asked = openQuestionRecords(cwd).get(id);
-  if (!asked) throw new Error(`Ticket ${id} has no open Question.`);
+  const subject = onSpec ? `The spec of ${id}` : `Ticket ${id}`;
+  const questionId = ticket.id;
+  if (!gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${ticket.branch}`)) {
+    throw new Error(`${subject} has no branch ${ticket.branch} here, so nothing is waiting for an answer.`);
+  }
+  const asked = openQuestionRecords(cwd).get(questionId);
+  if (!asked) throw new Error(`${subject} has no open Question.`);
+  const alive = runningSession(cwd);
+  if (onSpec && alive && !options.noResume) {
+    throw new Error(`A session is running in this project (pid ${(alive.watch ?? alive).pid}), and a plan resumes only on its own. Wait for it, then answer again.`);
+  }
 
   let commit: string;
   let number: number;
@@ -75,31 +91,31 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
     const current = readFileSync(file, "utf8");
     const open = parseOpenQuestion(current);
     if (!open || open.number !== asked.number) {
-      throw new Error(`Ticket ${id} has no open Question on branch ${ticket.branch}; the records and the branch disagree.`);
+      throw new Error(`${subject} has no open Question on branch ${ticket.branch}; the records and the branch disagree.`);
     }
     const now = new Date();
-    writeFileSync(file, withAnswer(current, open.number, text, now.toISOString().slice(0, 10)));
+    writeFileSync(file, withAnswer(current, open.number, text, now.toISOString().slice(0, 10), onSpec ? "ready-for-planner" : undefined));
     git(worktree, "add", "--", ticket.path);
-    git(worktree, "commit", "--quiet", "-m", `Answer question ${open.number} on ${id}`);
+    git(worktree, "commit", "--quiet", "-m", `Answer question ${open.number} on ${questionId}`);
     commit = git(worktree, "rev-parse", "HEAD");
     number = open.number;
     if (options.noResume) hold = undefined;
-    else if (runningSession(cwd)?.watch) {
+    else if (!onSpec && runningSession(cwd)?.watch) {
       hold = `A watch is running in this project; it will resume ${id} at its next check.`;
-    } else if (runningSession(cwd)) hold = "A session is running in this project, so nothing was started. The next `isengard run` will pick the ticket up.";
+    } else if (!onSpec && runningSession(cwd)) hold = "A session is running in this project, so nothing was started. The next `isengard run` will pick the ticket up.";
     else {
       try {
         preflight(cwd, config.baseBranch);
         resume = true;
       } catch (error) {
-        hold = `The answer is recorded but nothing was started: ${(error as Error).message} Then run \`isengard run\` to pick the ticket up.`;
+        hold = `The answer is recorded but nothing was started: ${(error as Error).message}${onSpec ? "" : " Then run `isengard run` to pick the ticket up."}`;
       }
     }
     appendRecord(cwd, {
       schemaVersion: RECORD_SCHEMA_VERSION,
       kind: "answer",
       project: basename(cwd),
-      ticket: id,
+      ticket: questionId,
       question: open.number,
       text,
       answeredAt: now.toISOString(),
@@ -112,7 +128,19 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
     if (!gitOk(cwd, "worktree", "remove", "--force", worktree)) rmSync(worktree, { recursive: true, force: true });
     gitOk(cwd, "worktree", "prune");
   }
-  if (resume) {
+  if (resume && onSpec) {
+    await plan({
+      cwd,
+      feature: id,
+      resume: true,
+      startedBy: "answer",
+      log,
+      warn: options.warn,
+      agent: options.agent,
+      sandbox: options.sandbox,
+      publisher: options.publisher,
+    });
+  } else if (resume) {
     await run({
       cwd,
       dryRun: false,
@@ -125,5 +153,5 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
       publisher: options.publisher,
     });
   }
-  return { ticket: id, question: number, branch: ticket.branch, commit, resumed: resume };
+  return { ticket: questionId, question: number, branch: ticket.branch, commit, resumed: resume };
 }

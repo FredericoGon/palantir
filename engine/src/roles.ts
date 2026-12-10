@@ -14,6 +14,9 @@ export interface RunDetails {
 
 /** The prompt for a run that picks up after a Question was answered. */
 export function buildAnswerPrompt(ticket: Ticket, question: number): string {
+  if (ticket.plan) {
+    return `A human answered Question ${question} in the spec \`${ticket.path}\`, on branch \`${ticket.branch}\`. Read the answer under that Question, then continue the plan from where you stopped: write the tickets and set the spec's status to \`planned\`. If you still cannot go on, ask a new Question.`;
+  }
   return `A human answered Question ${question} in \`${ticket.path}\`, on branch \`${ticket.branch}\`. Read the answer under that Question in the ticket, then continue the ticket from where you stopped. Note your decisions under \`## Comments\`, and mark the ticket done when you are finished. If you still cannot go on, ask a new Question.`;
 }
 
