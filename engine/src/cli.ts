@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { answer } from "./answer.ts";
 import { run } from "./session.ts";
+import { watch } from "./watch.ts";
 
 const args = process.argv.slice(2);
 
@@ -54,6 +55,22 @@ if (args[0] === "answer") {
   } catch (error) {
     fail((error as Error).message, 1);
   }
+} else if (args[0] === "watch") {
+  const usage = "Usage: isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]";
+  const flags: Record<string, number> = {};
+  const rest = args.slice(1);
+  for (let i = 0; i < rest.length; i += 2) {
+    const name = rest[i];
+    const value = Number(rest[i + 1]);
+    if (name !== "--interval" && name !== "--max-tickets-per-day") fail(usage, 2);
+    if (!Number.isInteger(value) || value < 1) fail(`${name} needs a positive whole number`, 2);
+    flags[name] = value;
+  }
+  try {
+    await watch({ cwd: process.cwd(), intervalMinutes: flags["--interval"], maxTicketsPerDay: flags["--max-tickets-per-day"] });
+  } catch (error) {
+    fail((error as Error).message, 1);
+  }
 } else {
-  fail("Usage: isengard run [--dry-run] [--max-tickets N]\n       isengard answer <ticket> <text> [--file <path>] [--no-resume]", 2);
+  fail("Usage: isengard run [--dry-run] [--max-tickets N]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard answer <ticket> <text> [--file <path>] [--no-resume]", 2);
 }

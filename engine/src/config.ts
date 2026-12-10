@@ -22,6 +22,8 @@ export interface Config {
   copyToWorktree: string[];
   /** Whether each run ends with a retro. */
   retro: boolean;
+  /** The settings of `isengard watch`; the flags override them. */
+  watch: { intervalMinutes: number; maxTicketsPerDay: number };
 }
 
 export const CONFIG_PATH = ".isengard/config.json";
@@ -35,6 +37,7 @@ const DEFAULTS: Config = {
   setup: [],
   copyToWorktree: [],
   retro: true,
+  watch: { intervalMinutes: 5, maxTicketsPerDay: 10 },
 };
 
 export class ConfigError extends Error {}
@@ -92,7 +95,7 @@ function mergeAgent(role: string, value: unknown): AgentSettings {
 
 export function loadConfig(projectDir: string): Config {
   const file = join(projectDir, CONFIG_PATH);
-  const config: Config = { ...DEFAULTS, pipeline: [...DEFAULTS.pipeline], agents: {}, setup: [], copyToWorktree: [] };
+  const config: Config = { ...DEFAULTS, pipeline: [...DEFAULTS.pipeline], agents: {}, setup: [], copyToWorktree: [], watch: { ...DEFAULTS.watch } };
   let raw: unknown = {};
   if (existsSync(file)) {
     try {
@@ -132,6 +135,14 @@ export function loadConfig(projectDir: string): Config {
       case "retro":
         if (typeof value !== "boolean") fail(`"retro" must be a boolean`);
         config.retro = value as boolean;
+        break;
+      case "watch":
+        if (!isObject(value)) fail(`"watch" must be an object`);
+        for (const [name, setting] of Object.entries(value as Record<string, unknown>)) {
+          if (name !== "intervalMinutes" && name !== "maxTicketsPerDay") return fail(`unknown key "watch.${name}"`);
+          if (!Number.isInteger(setting) || (setting as number) < 1) fail(`"watch.${name}" must be a positive integer`);
+          config.watch[name] = setting as number;
+        }
         break;
       case "baseBranch":
       case "branchPattern":

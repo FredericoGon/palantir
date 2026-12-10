@@ -9,7 +9,7 @@ import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type Tok
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
 import { buildAnswerPrompt, buildPrompt, type AgentSettings } from "./roles.ts";
-import { StatusWriter } from "./status.ts";
+import { StatusWriter, type WatchSection } from "./status.ts";
 import { findReadyTickets, openQuestionOnBranch, statusOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
 export type Outcome = "done" | "ready-for-human" | "blocked" | "no-commits" | "failed" | "asked";
@@ -22,6 +22,16 @@ export interface RunOptions {
   maxTickets?: number;
   /** Takes only this ticket (by id) from the ready tickets; used when answering resumes one ticket. */
   only?: string;
+  /** Where tickets, specs and prompts are read and ticket branches are cut from; the project folder when absent. */
+  checkout?: string;
+  /** The ref ticket branches are cut from and blockers must be done on; the base branch when absent. */
+  baseRef?: string;
+  /** Set by a watch: the live status keeps this `watch` section, and a session with nothing to run writes nothing. */
+  watch?: WatchSection;
+  /** Checked between tickets: the session takes no further ticket once it returns true. */
+  shouldStop?: () => boolean;
+  /** Aborted to end the ticket at work as a failed one. */
+  signal?: AbortSignal;
   /** How often the live status is refreshed when nothing changes; for tests. */
   statusRefreshMs?: number;
   log?: (line: string) => void;
@@ -64,8 +74,10 @@ export async function run(options: RunOptions): Promise<RunResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
   const config = loadConfig(options.cwd);
-  if (!options.dryRun) preflight(options.cwd, config.baseBranch);
-  const found = findReadyTickets(options.cwd, config);
+  const checkout = options.checkout ?? options.cwd;
+  const baseRef = options.baseRef ?? config.baseBranch;
+  if (!options.dryRun && options.checkout === undefined) preflight(options.cwd, config.baseBranch);
+  const found = findReadyTickets(options.cwd, config, { checkout, baseRef });
   const { skipped, blocked, warnings } = found;
   const ready = options.only === undefined ? found.ready : found.ready.filter((t) => t.id === options.only);
 
@@ -75,7 +87,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
   if (ready.length === 0) log("No ready tickets.");
   else log(`Ready tickets:\n${ready.map((t) => `  ${t.path} -> ${t.branch}`).join("\n")}`);
 
-  if (options.dryRun) return { ready, results: [], skipped, setupIssues: [] };
+  if (options.dryRun || (options.watch && ready.length === 0)) return { ready, results: [], skipped, setupIssues: [] };
 
   const session = randomUUID();
   const results: RunResult["results"] = [];
@@ -91,9 +103,11 @@ export async function run(options: RunOptions): Promise<RunResult> {
     taken,
     [...skipped, ...blocked, ...skippedForLimit].sort((a, b) => a.ticket.path.localeCompare(b.ticket.path)),
     options.statusRefreshMs,
+    options.watch,
   );
   try {
     for (const ticket of taken) {
+      if (options.shouldStop?.()) break;
       log(`\n=== ${ticket.path} on ${ticket.branch}`);
       status.startTicket(ticket, config.pipeline);
       let result: RunResult["results"][number];
@@ -101,7 +115,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
         result = { ticket, ...(await runTicket(options, ticket, config, session, status, setupIssues)) };
       } catch (error) {
         warn(`Ticket ${ticket.path} failed: ${(error as Error).message}`);
-        removeIfEmpty(options.cwd, ticket.branch, config.baseBranch);
+        removeIfEmpty(options.cwd, ticket.branch, baseRef);
         result = { ticket, outcome: "failed", error: (error as Error).message };
       }
       results.push(result);
@@ -171,7 +185,9 @@ async function runTicket(
 ): Promise<{ outcome: Outcome; pullRequest?: string; question?: TicketRecord["question"]; status?: string }> {
   const log = options.log ?? console.log;
   const cwd = options.cwd;
-  const { baseBranch, pipeline } = config;
+  const { pipeline } = config;
+  const baseBranch = options.baseRef ?? config.baseBranch;
+  const checkout = options.checkout ?? cwd;
   const agentFor = (role: string) => (options.agent ?? buildAgent)(role, config.agents[role]);
   const project = basename(cwd);
   const resume = ticket.resume;
@@ -196,6 +212,7 @@ async function runTicket(
   let pullRequest: string | undefined;
   let question: TicketRecord["question"];
   try {
+    const sigintBefore = new Set(process.listeners("SIGINT"));
     const sandbox = await createSandbox({
       branch: ticket.branch,
       baseBranch,
@@ -206,6 +223,13 @@ async function runTicket(
         : undefined,
       copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
     });
+    // A watch owns Ctrl-C (the first stops after the ticket, the second aborts it), but Sandcastle's own handler
+    // exits the process at once; the sandbox is closed below as the abort unwinds.
+    if (options.signal) {
+      for (const listener of process.listeners("SIGINT")) {
+        if (!sigintBefore.has(listener)) process.off("SIGINT", listener);
+      }
+    }
     try {
       for (const role of roles) {
         if (runCount > 0 && lastCommits === 0) break;
@@ -233,7 +257,7 @@ async function runTicket(
             else if (!resume.agentSession) unresumable = "no agent session was captured for the run that asked";
             if (!unresumable) {
               try {
-                result = await sandbox.run({ agent, prompt: answerPrompt, name, resumeSession: resume.agentSession });
+                result = await sandbox.run({ agent, prompt: answerPrompt, name, resumeSession: resume.agentSession, signal: options.signal });
                 start = "resumed";
               } catch (error) {
                 if (!/resumeSession/.test((error as Error).message)) throw error;
@@ -246,15 +270,17 @@ async function runTicket(
               const ticketText = git(cwd, "show", `${ticket.branch}:${ticket.path}`);
               result = await sandbox.run({
                 agent,
-                prompt: `${buildPrompt(role, { projectDir: cwd, ticket, baseBranch, ticketText })}\n\n${answerPrompt}`,
+                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText })}\n\n${answerPrompt}`,
                 name,
+                signal: options.signal,
               });
             }
           } else {
             result = await sandbox.run({
               agent,
-              prompt: buildPrompt(role, { projectDir: cwd, ticket, baseBranch }),
+              prompt: buildPrompt(role, { projectDir: checkout, ticket, baseBranch }),
               name,
+              signal: options.signal,
             });
           }
           sessionId = result.iterations.at(-1)?.sessionId;
@@ -270,6 +296,7 @@ async function runTicket(
             agent: baseAgent,
             sessionId: sessionId || stream.sessionId(),
             name: `${role}-${ticket.feature}-${ticket.number}`,
+            signal: options.signal,
             skipReason: asked ? "the run asked a Question; the retro runs when the work ends" : undefined,
           });
           const source = { role, project, ticket: ticket.id, session, startedAt };
@@ -337,7 +364,7 @@ async function runTicket(
     pullRequest = await (options.publisher ?? ghPublisher).openPullRequest({
       cwd,
       branch: ticket.branch,
-      base: baseBranch,
+      base: config.baseBranch,
       title: `${ticket.feature}: ${ticket.title}`,
       body: [
         `Implements \`${ticket.path}\`.`,

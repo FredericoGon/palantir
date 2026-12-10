@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { ensureRecordsDir, RECORDS_DIR, type TicketOutcome } from "./records.ts";
 import type { Ticket } from "./tickets.ts";
 
-export const STATUS_SCHEMA_VERSION = 1;
+export const STATUS_SCHEMA_VERSION = 2;
 export const STATUS_FILE = "status.json";
 export const STATUS_REFRESH_MS = 15_000;
 
@@ -13,6 +13,17 @@ export interface TicketRef {
   ticket: string;
   path: string;
   title: string;
+}
+
+/** What a watch adds to the live status while it is alive. */
+export interface WatchSection {
+  pid: number;
+  startedAt: string;
+  lastCheckAt: string | null;
+  nextCheckAt: string | null;
+  intervalMinutes: number;
+  /** Why the latest fetch failed and since when; null when the latest fetch worked. */
+  fetchFailure: { reason: string; since: string } | null;
 }
 
 export interface LiveStatus {
@@ -27,6 +38,8 @@ export interface LiveStatus {
   current: (TicketRef & { role: string | null; startedAt: string; pipeline: { role: string; state: RoleProgress }[] }) | null;
   finished: (TicketRef & { outcome: TicketOutcome; pullRequest: string | null })[];
   updatedAt: string;
+  /** Present while a watch is alive in the project, between sessions too. */
+  watch?: WatchSection;
 }
 
 const ref = (t: Ticket): TicketRef => ({ ticket: t.id, path: t.path, title: t.title });
@@ -52,6 +65,7 @@ export class StatusWriter {
     queue: Ticket[],
     skipped: { ticket: Ticket; reason: string }[],
     refreshMs = STATUS_REFRESH_MS,
+    watch?: WatchSection,
   ) {
     this.projectDir = projectDir;
     const now = new Date().toISOString();
@@ -67,6 +81,7 @@ export class StatusWriter {
       current: null,
       finished: [],
       updatedAt: now,
+      ...(watch ? { watch } : {}),
     };
     this.write();
     this.timer = setInterval(() => this.write(), refreshMs);
@@ -109,20 +124,65 @@ export class StatusWriter {
   }
 
   private write(): void {
-    this.status.updatedAt = new Date().toISOString();
-    const file = join(ensureRecordsDir(this.projectDir), STATUS_FILE);
-    const temp = `${file}.${process.pid}.tmp`;
-    writeFileSync(temp, `${JSON.stringify(this.status, null, 2)}\n`);
-    renameSync(temp, file);
+    writeStatus(this.projectDir, this.status);
   }
 }
 
-/** The live status of a session that is still running in the project, or `null` when none is. */
+function readStatus(projectDir: string): LiveStatus | undefined {
+  try {
+    return JSON.parse(readFileSync(join(projectDir, RECORDS_DIR, STATUS_FILE), "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+function writeStatus(projectDir: string, status: LiveStatus): void {
+  status.updatedAt = new Date().toISOString();
+  const file = join(ensureRecordsDir(projectDir), STATUS_FILE);
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(status, null, 2)}\n`);
+  renameSync(temp, file);
+}
+
+/**
+ * Sets or, with `null`, removes the `watch` section of the live status between sessions, keeping what the last
+ * session left there. Without a file a status that says no session is running is written.
+ */
+export function setWatchSection(projectDir: string, watch: WatchSection | null): void {
+  let status = readStatus(projectDir);
+  if (!status) {
+    if (!watch) return;
+    status = {
+      schemaVersion: STATUS_SCHEMA_VERSION,
+      session: "",
+      startedAt: watch.startedAt,
+      isengardVersion: isengardVersion(),
+      pid: process.pid,
+      state: "ended",
+      queue: [],
+      skipped: [],
+      current: null,
+      finished: [],
+      updatedAt: watch.startedAt,
+    };
+  }
+  status.schemaVersion = STATUS_SCHEMA_VERSION;
+  if (watch) status.watch = watch;
+  else delete status.watch;
+  writeStatus(projectDir, status);
+}
+
+/**
+ * The live status of a session or a watch that is still alive in the project, or `null` when none is. A watch
+ * stays alive between its sessions, when the session part says none is running.
+ */
 export function runningSession(projectDir: string): LiveStatus | null {
   try {
-    const status: LiveStatus = JSON.parse(readFileSync(join(projectDir, RECORDS_DIR, STATUS_FILE), "utf8"));
-    if (status.state !== "running") return null;
-    process.kill(status.pid, 0);
+    const status = readStatus(projectDir);
+    if (!status) return null;
+    const pid = status.state === "running" ? status.pid : status.watch?.pid;
+    if (pid === undefined) return null;
+    process.kill(pid, 0);
     return status;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM" ? ({ state: "running" } as LiveStatus) : null;

@@ -417,7 +417,7 @@ describe("live status", () => {
     await runWith(`${copyTo("during-impl.json")}; ${setStatus("done")}`, undefined, undefined, copyTo("during-review.json"));
 
     const impl = copy("during-impl.json");
-    expect(impl).toMatchObject({ schemaVersion: 1, state: "running", pid: process.pid });
+    expect(impl).toMatchObject({ schemaVersion: 2, state: "running", pid: process.pid });
     expect(impl.session).toMatch(/\S/);
     expect(impl.isengardVersion).toMatch(/^\d+\.\d+\.\d+/);
     expect(impl.current).toMatchObject({
