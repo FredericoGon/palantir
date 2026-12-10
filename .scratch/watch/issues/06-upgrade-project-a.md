@@ -4,8 +4,12 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] Project A pins 0.5.0 exactly
-- [ ] A real run's records are version 5
-- [ ] No watch is started in the project
+- [x] Project A pins 0.5.0 exactly
+- [x] A real run's records are version 5
+- [x] No watch is started in the project
+
+## Comments
+
+**Done on 2026-12-10.** Project A pins 0.5.0, through an upgrade pull request that also added one small trial ticket (showing a value the app already fetches on a detail sheet). The lockfile changed only Isengard's version. A real `isengard run` took the trial ticket through Isengard 0.5.0 to a pull request, with the project's typecheck and tests passing. The records are version 5 (`startedBy: run`), with a retro on both roles. No watch was started in the project.
