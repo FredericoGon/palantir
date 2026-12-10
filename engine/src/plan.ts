@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { loadConfig } from "./config.ts";
 import { ownInterrupts, preflight, removeIfEmpty, runTicket, type Outcome, type RunOptions, type RunResult } from "./session.ts";
 import { runningSession, StatusWriter } from "./status.ts";
-import { branchExists, parseStatus, planTicket } from "./tickets.ts";
+import { branchExists, parseStatus, planTicket, resumeFor } from "./tickets.ts";
 import type { TicketRecord } from "./records.ts";
 
 export const PLAN_PIPELINE = ["planner", "reviewer"];
@@ -12,6 +12,8 @@ export const PLAN_PIPELINE = ["planner", "reviewer"];
 export interface PlanOptions extends Omit<RunOptions, "dryRun" | "maxTickets" | "ticket" | "only" | "cap" | "watch"> {
   /** The feature whose spec is split into tickets. */
   feature: string;
+  /** Continue a plan whose Question on the spec was answered, from the role that asked; used by `isengard answer`. */
+  resume?: boolean;
 }
 
 export interface PlanResult {
@@ -57,9 +59,17 @@ export async function plan(options: PlanOptions): Promise<PlanResult> {
   const warn = options.warn ?? console.warn;
   const { cwd, feature } = options;
   const config = loadConfig(cwd, options.rolesDir, PLAN_PIPELINE);
-  const ticket = planTicket(config, feature);
-  const refusal = planRefusal(cwd, feature, ticket.branch);
-  if (refusal) throw new Error(refusal);
+  let ticket = planTicket(config, feature);
+  if (options.resume) {
+    const alive = runningSession(cwd);
+    if (alive) throw new Error(`A session is running in this project (pid ${alive.pid}), so ${feature}'s plan was not resumed.`);
+    const resume = resumeFor(cwd, cwd, ticket);
+    if (!resume) throw new Error(`The plan branch ${ticket.branch} has no answered Question to continue from.`);
+    ticket = { ...ticket, resume };
+  } else {
+    const refusal = planRefusal(cwd, feature, ticket.branch);
+    if (refusal) throw new Error(refusal);
+  }
   if (options.checkout === undefined) preflight(cwd, config.baseBranch);
 
   const interrupts = ownInterrupts({ ...options, dryRun: false }, log, true);

@@ -113,8 +113,8 @@ export function parseOpenQuestion(ticketText: string): OpenQuestion | undefined 
   return { number: Number(last[1]), text };
 }
 
-/** The ticket file with the answer written under Question `number`'s entry and its status line set to `ready-for-agent`. */
-export function withAnswer(ticketText: string, number: number, answer: string, date: string): string {
+/** The ticket file with the answer written under Question `number`'s entry and its status line set to `readyStatus` (`ready-for-planner` for a spec). */
+export function withAnswer(ticketText: string, number: number, answer: string, date: string, readyStatus = "ready-for-agent"): string {
   const entry = [...ticketText.matchAll(/^### Question (\d+)[^\n]*\n([\s\S]*?)(?=^#{1,3} |(?![\s\S]))/gm)].find(
     (m) => Number(m[1]) === number,
   );
@@ -124,13 +124,16 @@ export function withAnswer(ticketText: string, number: number, answer: string, d
   const answered = `${ticketText.slice(0, end)}\n\n**Answer** (${date}):\n\n${answer.trim()}${rest.trim() === "" ? "\n" : rest}`;
   return answered.replace(
     /^(\*{0,2}Status(?::\*{0,2}|\*{1,2}:)[ \t]*)(.*)$/im,
-    (_all, prefix: string) => `${prefix}ready-for-agent`,
+    (_all, prefix: string) => `${prefix}${readyStatus}`,
   );
 }
 
 /** The ticket's last Question when it has an answer and the status is back to `ready-for-agent`. */
-export function parseAnsweredQuestion(ticketText: string): { number: number; answer: string } | undefined {
-  if (parseStatus(ticketText) !== "ready-for-agent") return undefined;
+export function parseAnsweredQuestion(
+  ticketText: string,
+  readyStatus = "ready-for-agent",
+): { number: number; answer: string } | undefined {
+  if (parseStatus(ticketText) !== readyStatus) return undefined;
   const entries = [...ticketText.matchAll(/^### Question (\d+)[^\n]*\n([\s\S]*?)(?=^#{1,3} |(?![\s\S]))/gm)];
   const last = entries.at(-1);
   if (!last) return undefined;
@@ -173,14 +176,14 @@ export function branchExists(projectDir: string, branch: string): boolean {
   }
 }
 
-function resumeFor(projectDir: string, checkout: string, ticket: Ticket): Ticket["resume"] {
+export function resumeFor(projectDir: string, checkout: string, ticket: Ticket): Ticket["resume"] {
   let text: string;
   try {
     text = git(checkout, "show", `${ticket.branch}:${ticket.path}`);
   } catch {
     return undefined;
   }
-  const answered = parseAnsweredQuestion(text);
+  const answered = parseAnsweredQuestion(text, ticket.plan ? "ready-for-planner" : "ready-for-agent");
   const asked = lastAskedRun(projectDir, ticket.id);
   if (!answered || !asked) return undefined;
   return { role: asked.role, question: answered.number, agentSession: asked.agentSession, answer: answered.answer };
