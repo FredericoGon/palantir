@@ -1,5 +1,5 @@
 import { createSandbox, type AgentProvider, type SandboxProvider } from "@ai-hero/sandcastle";
-import { buildAgent, buildSandbox, withRunTotals, withSessionId } from "./agents.ts";
+import { buildAgent, hasAttributionPreference, buildSandbox, withRunTotals, withSessionId } from "./agents.ts";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { loadConfig, type Config } from "./config.ts";
@@ -291,7 +291,15 @@ async function runTicket(
   const checkout = options.checkout ?? cwd;
   const roleFiles = loadRoles(options.rolesDir);
   const roleHash = (role: string) => hashRoleText(roleFiles[role]!.text);
-  const agentFor = (role: string) => (options.agent ?? buildAgent)(role, config.agents[role]);
+  const projectHasAttribution = () => {
+    try {
+      return hasAttributionPreference(git(checkout, "show", `${baseBranch}:.claude/settings.json`));
+    } catch {
+      return false;
+    }
+  };
+  const agentFor = (role: string) =>
+    options.agent ? options.agent(role, config.agents[role]) : buildAgent(role, config.agents[role], projectHasAttribution());
   const project = basename(cwd);
   const resume = ticket.resume;
   const startedAt = (options.now?.() ?? new Date()).toISOString();
