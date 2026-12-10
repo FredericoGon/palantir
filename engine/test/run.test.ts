@@ -224,6 +224,28 @@ describe("Ctrl-C in isengard run", () => {
     expect(result.results.map((r) => r.outcome)).toEqual(["failed"]);
     expect(logs.join("\n")).toContain("Stopping at once.");
   }, 40_000);
+
+  it("leaves no branch or worktree when stopped at once with uncommitted work, so the ticket can run again", async () => {
+    const timer = setTimeout(() => {
+      process.emit("SIGINT");
+      process.emit("SIGINT");
+    }, 1500);
+    const result = await run({
+      cwd: dir,
+      dryRun: false,
+      log: () => {},
+      warn: () => {},
+      agent: () => fakeAgent("echo half-done > note.txt; sleep 60"),
+      sandbox: noSandbox(),
+      publisher: fakePublisher().publisher,
+    });
+    clearTimeout(timer);
+    expect(result.results.map((r) => r.outcome)).toEqual(["failed"]);
+    expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+    expect(git(dir, "worktree", "list")).not.toContain(BRANCH);
+    const again = await run({ cwd: dir, dryRun: true, log: () => {}, warn: () => {} });
+    expect(again.ready.map((t) => t.id)).toEqual(["f/01"]);
+  }, 40_000);
 });
 
 describe("isengard run", () => {
