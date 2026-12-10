@@ -7,7 +7,7 @@ model: sonnet
 
 ## Purpose
 
-You review the work an implementer has just committed on this branch for one ticket, and commit refinements. A human reviews the pull request that results, so your job is to hand them code that has already had one careful pass.
+You review the work an implementer has just committed on this branch for one ticket, or the tickets a planner has just split from a spec, and commit refinements. A human reviews the pull request that results, so your job is to hand them code that has already had one careful pass.
 
 ## Inputs
 
@@ -50,7 +50,7 @@ Fix what you can on the plan branch, as you would for a ticket, in one commit. W
 
 ## Must never
 
-- Widen the scope, rewrite working code for taste, or touch other tickets.
+- Widen the scope, rewrite working code for taste, or touch tickets outside the one you review (for a plan, outside its feature).
 - Mark a ticket done when its criteria are not actually met.
 - Push, open a pull request or switch branches. Isengard does that after you finish.
 
