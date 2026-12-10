@@ -503,6 +503,32 @@ async function serveFile(url, res) {
   } catch { reply(res, 404, { error: `no file ${rel}` }); }
 }
 
+// ---------- GET /ideas: a project's open `idea` issues, read with gh and cached; Palantír never writes to GitHub ----------
+const IDEAS_TTL_MS = 5 * 60_000;
+const ideasCache = new Map(); // project -> { at, ideas }
+function ideasFailure(r) {
+  const text = `${r.err}\n${r.out}`.trim();
+  if (/ENOENT/.test(text)) return "gh is not installed here";
+  if (/gh auth login|not logged in|authentication|GH_TOKEN|HTTP 401/i.test(text)) return "gh is not signed in (run `gh auth login`)";
+  if (/no git remotes|none of the git remotes|not a git repository|could not determine|Could not resolve to a Repository/i.test(text)) return "this project has no GitHub remote";
+  if (r.err === "timed out") return "gh timed out";
+  return `gh failed: ${(text.split("\n")[0] || `exit ${r.code}`).slice(0, 200)}`;
+}
+async function ideaList(url, res) {
+  const name = url.searchParams.get("project");
+  if (!(await knownProject(name))) return reply(res, 404, { error: `unknown project ${name}` });
+  const cached = ideasCache.get(name);
+  if (cached && url.searchParams.get("refresh") !== "1" && Date.now() - cached.at < IDEAS_TTL_MS) return reply(res, 200, { project: name, ideas: cached.ideas, reason: null, fetchedAt: new Date(cached.at).toISOString(), cached: true });
+  const r = await runAttached("gh", ["issue", "list", "--label", "idea", "--state", "open", "--json", "number,title,body,createdAt,url"], join(ROOT, name));
+  let ideas = null;
+  if (r.code === 0) { try { const j = JSON.parse(r.out); if (Array.isArray(j)) ideas = j; } catch {} }
+  if (!ideas) return reply(res, 200, { project: name, ideas: [], reason: r.code === 0 ? "gh gave an answer Palantír could not read" : ideasFailure(r), fetchedAt: null, cached: false });
+  const at = Date.now();
+  ideas = ideas.map((i) => ({ number: i.number, title: String(i.title ?? ""), body: String(i.body ?? ""), createdAt: i.createdAt ?? null, url: i.url ?? null }));
+  ideasCache.set(name, { at, ideas });
+  reply(res, 200, { project: name, ideas, reason: null, fetchedAt: new Date(at).toISOString(), cached: false });
+}
+
 // ---------- POST /action: start, stop and retry work, each a call to the project's own Isengard ----------
 // What each action needs, as the oldest Isengard that has it.
 const ACTION_NEEDS = { run: "0.0.0", "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0" };
@@ -572,6 +598,7 @@ createServer(async (req, res) => {
   if (req.method === "POST" && req.url === "/answer") { await answerQuestion(req, res); return; }
   if (req.method === "POST" && req.url === "/action") { await runAction(req, res); return; }
   if (req.method === "GET" && req.url.startsWith("/tickets?")) { await ticketList(new URL(req.url, "http://localhost"), res); return; }
+  if (req.method === "GET" && req.url.startsWith("/ideas?")) { await ideaList(new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/file?")) { await serveFile(new URL(req.url, "http://localhost"), res); return; }
   if (req.url.startsWith("/state")) {
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });

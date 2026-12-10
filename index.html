@@ -133,6 +133,13 @@
   .feature { border: 2px solid var(--ink); margin-top: 6px; background: #f4f0ff; }
   .feature > summary { cursor: pointer; padding: 4px 6px; }
   .feature .ticket { margin: 6px; }
+  .ideas { margin-top: 10px; }
+  .ideas > details > summary { cursor: pointer; font: 9px var(--pixel); }
+  .idea { border: 2px solid var(--ink); margin-top: 6px; padding: 4px 6px; background: #fffbe8; }
+  .idea .md { font-size: 12px; }
+  .idea .row { display: flex; gap: 2px 12px; align-items: baseline; flex-wrap: wrap; }
+  .idea .row b { flex: 1 1 100%; }
+  .idea .copyfallback { width: 100%; box-sizing: border-box; font: 12px monospace; }
   .tnote { font-size: 12px; margin-top: 4px; }
   .actions { margin: 8px 0; }
   .actions button, .tactions button { font: inherit; font-size: 12px; margin: 2px 4px 2px 0; cursor: pointer; }
@@ -622,6 +629,64 @@ const ticketListHtml = (p) => {
   }).join("")}</div>`;
 };
 
+// ---- ideas, from GET /ideas: fetched only when the ideas part is opened (the server caches them for 5 minutes) ----
+const ideaLists = new Map(); // project -> { data, error, loading }
+const DEMO_IDEAS = [
+  { number: 15, title: "Palantír actions", body: "Run, stop and retry from **Palantír**.\n\n- one\n- two\n\n<b>HTML stays text</b>", createdAt: new Date(Date.now() - 3 * 86400e3).toISOString(), url: "https://github.com/example/demo/issues/15" },
+  { number: 17, title: "Run several tickets at once", body: "", createdAt: new Date(Date.now() - 20 * 3600e3).toISOString(), url: "https://github.com/example/demo/issues/17" },
+  { number: 52, title: "Open a Claude session from Palantír", body: "See `isengard run`.", createdAt: new Date(Date.now() - 40 * 60e3).toISOString(), url: "https://github.com/example/demo/issues/52" },
+];
+const demoIdeas = (p) => p.demoIdeasFail ? { ideas: [], reason: "gh is not signed in (run `gh auth login`)" } : { ideas: DEMO_IDEAS, reason: null };
+function loadIdeas(name, refresh = false, demoProject = null) {
+  const cur = ideaLists.get(name);
+  if (cur?.loading || (cur?.data && !refresh)) return;
+  if (/ \(fake\)$/.test(name)) { ideaLists.set(name, { data: demoIdeas(demoProject ?? {}) }); draw(); return; }
+  ideaLists.set(name, { ...cur, loading: true });
+  draw();
+  fetch(`/ideas?project=${encodeURIComponent(name)}${refresh ? "&refresh=1" : ""}`).then(async (r) => {
+    const body = await r.json();
+    ideaLists.set(name, r.ok ? { data: body } : { error: body.error ?? "failed" });
+  }).catch((e) => ideaLists.set(name, { error: String(e) })).then(() => draw());
+}
+const currentDemo = (name) => demoProjects().find((p) => p.name === name) ?? null;
+const ideaPrompt = (project, i) => `/grill-with-docs idea #${i.number} in ${project.replace(/ \(fake\)$/, "")}: ${i.title} (gh issue view ${i.number})`;
+const copyFallback = new Map(); // "<project>|<number>" -> the prompt, when copying was refused
+const copiedAt = new Map(); // "<project>|<number>" -> when it was copied, so "Copied" outlives a few redraws
+const ideasHtml = (p) => {
+  const k = `ideas|${p.name}`, l = ideaLists.get(p.name), isOpen = openQs.has(k);
+  let inner = "";
+  if (isOpen) {
+    const d = l?.data;
+    if (l?.loading && !d) inner = `<div class="muted tnote">Loading…</div>`;
+    else if (l?.error) inner = `<div class="muted tnote">${esc(l.error)}</div>`;
+    else if (d) inner = (d.reason ? `<div class="muted tnote">${esc(d.reason)}</div>` : d.ideas.length ? "" : `<div class="muted tnote">No open ideas.</div>`)
+      + d.ideas.map((i) => { const ik = `idea|${p.name}|${i.number}`;
+        return `<div class="idea"><div class="row"><b>#${i.number} ${esc(i.title)}</b><span class="muted">${i.createdAt ? ago(i.createdAt) : ""}</span>${i.url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">open on GitHub</a>` : ""}<button class="linkbtn" data-copy-idea="${i.number}" data-project="${esc(p.name)}">${Date.now() - (copiedAt.get(`${p.name}|${i.number}`) ?? 0) < 3000 ? "Copied" : "Copy"}</button></div>${copyFallback.has(`${p.name}|${i.number}`) ? `<div class="muted">Copying was refused here; copy it yourself:</div><input class="copyfallback" readonly value="${esc(copyFallback.get(`${p.name}|${i.number}`))}" onfocus="this.select()">` : ""}${i.body?.trim() ? `<details data-q="${esc(ik)}"${openQs.has(ik) ? " open" : ""}><summary class="muted">body</summary><div class="md">${renderMarkdown(i.body)}</div></details>` : ""}</div>`; }).join("");
+    inner += `<button class="linkbtn" data-ideas-refresh="${esc(p.name)}"${l?.loading ? " disabled" : ""}>refresh</button>`;
+  }
+  return `<div class="ideas"><details data-q="${esc(k)}"${isOpen ? " open" : ""}><summary>IDEAS${l?.data && !l.data.reason ? ` <span class="muted">${l.data.ideas.length}</span>` : ""}</summary>${inner}</details></div>`;
+};
+addEventListener("toggle", (e) => { const k = e.target.dataset?.q; if (k?.startsWith("ideas|") && e.target.open) loadIdeas(k.slice(6), false, currentDemo(k.slice(6))); }, true);
+addEventListener("click", (e) => {
+  const r = e.target.closest?.("[data-ideas-refresh]");
+  if (r) { e.preventDefault(); loadIdeas(r.dataset.ideasRefresh, true, currentDemo(r.dataset.ideasRefresh)); return; }
+  const c = e.target.closest?.("[data-copy-idea]");
+  if (c) {
+    e.preventDefault();
+    const i = ideaLists.get(c.dataset.project)?.data?.ideas.find((x) => String(x.number) === c.dataset.copyIdea);
+    if (!i) return;
+    const text = ideaPrompt(c.dataset.project, i), key = `${c.dataset.project}|${i.number}`;
+    // The older copy command first, while the click still counts as the user's; then the Clipboard API; and if both
+    // are refused, the prompt is shown as selected text to copy by hand (kept across redraws).
+    const ta = Object.assign(document.createElement("textarea"), { value: text });
+    ta.style.cssText = "position:fixed;opacity:0"; document.body.append(ta); ta.select();
+    let copied = false; try { copied = document.execCommand("copy"); } catch {} ta.remove();
+    const shown = (ok) => { if (ok) { copyFallback.delete(key); copiedAt.set(key, Date.now()); c.textContent = "Copied"; setTimeout(draw, 3000); } else { copyFallback.set(key, text); draw(); } };
+    if (copied) shown(true);
+    else (navigator.clipboard?.writeText(text) ?? Promise.reject()).then(() => shown(true), () => shown(false));
+  }
+});
+
 // ---- the reading pane: minimal Markdown, every piece of text escaped first ----
 const mdInline = (text) => esc(text)
   .replace(/`([^`\n]+)`/g, "<code>$1</code>")
@@ -713,7 +778,7 @@ const VARIANTS = {
         ${live.map(card).join("") || `<div>${esc(places[p.name].quiet)}</div>`}
         ${rest.length ? `<details class="older"${live.length ? "" : " open"}><summary>${rest.length} TALES TOLD</summary>
           ${rest.map((r) => `<div class="mini">${spr(r, "sm")}<span class="ellipsis" style="flex:1">${esc(character(r.role).name)} <span class="muted">${esc(shortBranch(r.branch))}</span></span>${chip(r.status)}<span class="muted">${ago(r.updatedAt)}</span></div>`).join("")}
-        </details>` : ""}${ticketsHtml(p)}</section>`; }).join("")}</div>` },
+        </details>` : ""}${ticketsHtml(p)}${ideasHtml(p)}</section>`; }).join("")}</div>` },
 
   B: { name: "Chronicle (24h)", render: (s) => {
       const now = Date.now(), from = now - 24 * 3600e3;
@@ -752,7 +817,7 @@ const VARIANTS = {
           + ((p.questions ?? []).length ? `<div class="queue win"><b>OPEN QUESTIONS</b> ${p.questions.map((q) => questionHtml(p, q)).join("")}</div>` : "")
           + ((p.tickets ?? []).some((t) => t.answered) ? `<div class="queue win"><b>ANSWERED</b> ${p.tickets.filter((t) => t.answered).map((t) => `<div><b>${esc(t.id)}</b> ${answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`))}</div>`).join("")}</div>` : "")
           + (issues.length ? `<div class="queue win"><b>SETUP ISSUES</b> ${issues.map((i) => `<div title="${esc(i.detail)}">${esc(i.summary)}</div>`).join("")}</div>` : "")
-          + ticketsHtml(p);
+          + ticketsHtml(p) + ideasHtml(p);
         const se = p.session, headline = se ? `<div class="line"><b>${esc(sessionHeadline(se))}</b>${sessionChip(se.state)}</div>` : "";
         el.querySelector("[data-dialog]").innerHTML = headline + (live.length
           ? (se?.current ? sessionActions(se) : "") + (se?.current ? "" : live.map((r) => `<div class="line">${spr(r, "sm")}<b>${esc(character(r.role).name.toUpperCase())}:</b><span class="ellipsis">${r.error ? esc(r.error) : lastAction(r)}</span></div>`).join("")) + `<span class="more blink">▼</span>`
@@ -855,7 +920,7 @@ function demoProjects() {
     const setupIssues = i % 2 ? [] : [{ summary: "pandoc is not installed in the sandbox (fake)", detail: "A ticket needed pandoc, which the sandbox lacks.", role: "implementer", ticket: `${feat}/02` }];
     const tickets = demoTickets(feat);
     const watch = i % 3 === 1 ? null : demoWatch(i);
-    return { name: `demo-${id} (fake)`, demoPlace: id, worktrees: ["a", "b"], runs, tickets, questions: tickets.filter((t) => t.question).map((t) => t.question), session: demoSession(i, feat, runs[0]), watch, setupIssues };
+    return { name: `demo-${id} (fake)`, demoPlace: id, demoIdeasFail: i % 4 === 2, worktrees: ["a", "b"], runs, tickets, questions: tickets.filter((t) => t.question).map((t) => t.question), session: demoSession(i, feat, runs[0]), watch, setupIssues };
   });
 }
 
