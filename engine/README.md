@@ -134,6 +134,7 @@ The first Ctrl-C stops the watch after the current ticket (at once when it is id
     isengard run --max-tickets 2   # stop after two tickets
     isengard answer <ticket> "<text>"   # answer a Question (see above)
     isengard retry <ticket>        # let the watch try a skipped ticket again (see "Watch")
+    isengard tickets [--json]      # list every ticket with its readiness and why (see "Tickets")
 
 Never type a bare `npx isengard`: if the command isn't installed in the project, npx downloads and runs an unrelated npm package that happens to be called `isengard`. Use `npx --no isengard …` (which fails instead of downloading) or a package script.
 
@@ -142,3 +143,21 @@ Run it from the base branch with no uncommitted changes to tracked files. It exi
 Source, design notes and Palantír (a pixel-art viewer for these runs): https://github.com/FredericoGon/palantir
 
 MIT licensed.
+
+## Tickets
+
+    isengard tickets            # a readable list grouped by feature
+    isengard tickets --json     # the same as one JSON object
+
+A read-only view of every feature and ticket in `.scratch/`, including tickets that have never run. It works out readiness as the next session would: from `.isengard/base/` and `origin/<baseBranch>` while a watch is alive (with the watch's skips), otherwise from the project folder and the local base branch. It fetches nothing and writes nothing.
+
+The JSON has `schemaVersion` (1), `base`, `source` (`local` or `origin`) and `features`. Each feature has `slug`, `specPath` (relative to the project, or `null`) and `tickets`. Each ticket has `id` (`<feature>/<NN>`), `path`, `title`, `status` (its `Status:` line), `blockedBy` (ids of the same feature, as written in the ticket), `ready`, `state` and `reason` (`null` when ready). `state` is one of:
+
+- `ready`: a session would run it.
+- `answered`: its Question was answered, so a session resumes it (`ready` is true, `reason` is `null`).
+- `blocked`: a blocker is not done on the base ("blocked by 04").
+- `waiting-for-answer`: its Question is open ("waiting for an answer").
+- `awaiting-review`: its ticket branch exists with a pull request to review.
+- `skipped`: left out with the reason the session logs, such as a branch kept after a pipeline stopped without finishing, or the watch's "needs a human after failed; ..." (only while a watch is alive).
+- `done`: its status is `done` on the base.
+- `not-for-agent`: any other status, such as `ready-for-human` or `needs-triage`.
