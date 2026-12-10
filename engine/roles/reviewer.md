@@ -25,6 +25,13 @@ Check that the changes:
 - have tests that describe behaviour and would fail if the behaviour broke;
 - are correct, simple and free of commented-out code, TODO comments and leftover debugging.
 
+Also:
+
+- Re-run a failing test several times before deciding it is flaky, and ask whether the flake is real behaviour.
+- Run the changed behaviour once against real data or real output where you can, not only the tests.
+- Check each assumption the change makes about the outside world (package names, paths, another tool's output, browser or sandbox limits) against the real thing.
+- When something needs a human's eyes, say exactly what they must look at under `## Comments`.
+
 Fix what you find: small, targeted refinements only. Do not change the ticket's status unless it is wrong: a ticket marked done whose criteria are not actually met should not be marked done. When only a check a human must do is left, set it to `ready-for-human` and say what to check under `## Comments`.
 
 Run the project's checks and tests and fix any failures before you commit.

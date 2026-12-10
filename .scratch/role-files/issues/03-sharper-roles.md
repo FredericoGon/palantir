@@ -10,9 +10,9 @@ Keep each instruction one short bullet, with no repetition between sections.
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The implementer has the three shell instructions
-- [ ] The reviewer has the four checks in `## Steps`
-- [ ] The retro text says which failures are expected
-- [ ] The role files still pass the shape check
+- [x] The implementer has the three shell instructions
+- [x] The reviewer has the four checks in `## Steps`
+- [x] The retro text says which failures are expected
+- [x] The role files still pass the shape check

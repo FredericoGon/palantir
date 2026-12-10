@@ -20,6 +20,9 @@ Follow the project's guidance. The ticket and the feature spec are given below. 
 - Work test-first where there is a place to test: write a failing test for the behaviour, make it pass, then tidy up.
 - Keep the change as small as the ticket allows.
 - When your change reads files or output that another tool writes, copy that tool's real output into your test fixtures instead of writing them by hand, and run the change once against real output before you finish. Hand-made fixtures drift from what the tool really writes, so tests pass while the real thing breaks. If no real output is available where you work, say so in the ticket's comments so that a human checks it.
+- List a folder before using a glob in it.
+- Give commands absolute paths or run them in a subshell; never use a bare `cd` that a later call repeats.
+- Put multi-line or quote-heavy snippets in a script file instead of a one-liner.
 - Run the project's checks and tests and fix any failures before you commit.
 
 ## Must never
