@@ -68,7 +68,7 @@ if (args[0] === "answer") {
   const rest = args.slice(1);
   if (rest.some((a) => a !== "--now")) fail("Usage: isengard stop [--now]", 2);
   try {
-    stop({ cwd: process.cwd(), now: rest.includes("--now") });
+    await stop({ cwd: process.cwd(), now: rest.includes("--now") });
   } catch (error) {
     fail((error as Error).message, 1);
   }

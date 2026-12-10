@@ -18,7 +18,7 @@ export interface StopResult {
  * Signals the watch alive in the project, or else its running session: one SIGINT to stop after the current
  * ticket, two with `now`. Returns without waiting; with nothing alive it says so.
  */
-export function stop(options: StopOptions): StopResult {
+export async function stop(options: StopOptions): Promise<StopResult> {
   const log = options.log ?? console.log;
   const alive = runningSession(options.cwd);
   const target = alive?.watch ? "watch" : alive?.state === "running" ? "session" : null;
@@ -28,7 +28,11 @@ export function stop(options: StopOptions): StopResult {
     return { pid: null, target: null };
   }
   const times = options.now ? 2 : 1;
-  for (let i = 0; i < times; i++) process.kill(pid, "SIGINT");
+  for (let i = 0; i < times; i++) {
+    // Signals sent back to back can coalesce into one, so give the target time to take each.
+    if (i > 0) await new Promise((resolve) => setTimeout(resolve, 300));
+    process.kill(pid, "SIGINT");
+  }
   log(
     options.now
       ? `Signalled the ${target} (pid ${pid}) twice: it stops at once.`

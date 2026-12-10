@@ -50,7 +50,7 @@ describe("isengard stop", () => {
     const pid = await listener();
     writeStatus({ state: "running", pid });
     const logs: string[] = [];
-    expect(stop({ cwd: dir, log: (l) => logs.push(l) })).toEqual({ pid, target: "session" });
+    expect(await stop({ cwd: dir, log: (l) => logs.push(l) })).toEqual({ pid, target: "session" });
     expect(await signals(1)).toBe(1);
     expect(logs.join("\n")).toContain(`session (pid ${pid})`);
   });
@@ -58,32 +58,32 @@ describe("isengard stop", () => {
   it("signals a live session twice with --now", async () => {
     const pid = await listener();
     writeStatus({ state: "running", pid });
-    stop({ cwd: dir, now: true, log: () => {} });
+    await stop({ cwd: dir, now: true, log: () => {} });
     expect(await signals(2)).toBe(2);
   });
 
   it("signals the watch rather than the session when a watch is alive", async () => {
     const pid = await listener();
     writeStatus({ state: "ended", pid: 2 ** 22 + 7, watch: { pid } });
-    expect(stop({ cwd: dir, log: () => {} })).toEqual({ pid, target: "watch" });
+    expect(await stop({ cwd: dir, log: () => {} })).toEqual({ pid, target: "watch" });
     expect(await signals(1)).toBe(1);
   });
 
-  it("says so and signals nothing when nothing is alive", () => {
+  it("says so and signals nothing when nothing is alive", async () => {
     const logs: string[] = [];
-    expect(stop({ cwd: dir, log: (l) => logs.push(l) }).pid).toBeNull();
+    expect((await stop({ cwd: dir, log: (l) => logs.push(l) })).pid).toBeNull();
     expect(logs).toEqual(["Nothing is running in this project."]);
   });
 
-  it("counts a gone pid as nothing alive", () => {
+  it("counts a gone pid as nothing alive", async () => {
     writeStatus({ state: "running", pid: 2 ** 22 + 7 });
     const logs: string[] = [];
-    expect(stop({ cwd: dir, log: (l) => logs.push(l) }).pid).toBeNull();
+    expect((await stop({ cwd: dir, log: (l) => logs.push(l) })).pid).toBeNull();
     expect(logs[0]).toContain("Nothing is running");
   });
 
-  it("says nothing is running when the session ended and no watch is alive", () => {
+  it("says nothing is running when the session ended and no watch is alive", async () => {
     writeStatus({ state: "ended", pid: process.pid });
-    expect(stop({ cwd: dir, log: () => {} }).pid).toBeNull();
+    expect((await stop({ cwd: dir, log: () => {} })).pid).toBeNull();
   });
 });
