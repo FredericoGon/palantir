@@ -1,0 +1,711 @@
+{
+  "schemaVersion": 1,
+  "base": "main",
+  "source": "local",
+  "features": [
+    {
+      "slug": "isengard-account",
+      "specPath": ".scratch/isengard-account/spec.md",
+      "tickets": [
+        {
+          "id": "isengard-account/01",
+          "path": ".scratch/isengard-account/issues/01-palantir-state-tests.md",
+          "title": "01: Palantír `/state` tests",
+          "status": "done",
+          "blockedBy": [],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-account/02",
+          "path": ".scratch/isengard-account/issues/02-token-totals.md",
+          "title": "02: Correct token totals in Isengard",
+          "status": "done",
+          "blockedBy": [],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-account/03",
+          "path": ".scratch/isengard-account/issues/03-records-v2.md",
+          "title": "03: Records version 2: a record as each run ends, plus a ticket record",
+          "status": "done",
+          "blockedBy": [
+            "isengard-account/02"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-account/04",
+          "path": ".scratch/isengard-account/issues/04-live-status.md",
+          "title": "04: Live status in Isengard",
+          "status": "done",
+          "blockedBy": [
+            "isengard-account/03"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-account/05",
+          "path": ".scratch/isengard-account/issues/05-palantir-reads-records.md",
+          "title": "05: Palantír reads records (Council)",
+          "status": "done",
+          "blockedBy": [
+            "isengard-account/01",
+            "isengard-account/03"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-account/06",
+          "path": ".scratch/isengard-account/issues/06-palantir-reads-live-status.md",
+          "title": "06: Palantír reads the live status (Realms and Council)",
+          "status": "done",
+          "blockedBy": [
+            "isengard-account/01",
+            "isengard-account/04"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-account/07",
+          "path": ".scratch/isengard-account/issues/07-chronicle-outcomes.md",
+          "title": "07: Chronicle shows outcomes and lost sessions",
+          "status": "done",
+          "blockedBy": [
+            "isengard-account/05",
+            "isengard-account/06"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-account/08",
+          "path": ".scratch/isengard-account/issues/08-release-0.2.0.md",
+          "title": "08: Release Isengard 0.2.0",
+          "status": "done",
+          "blockedBy": [
+            "isengard-account/02",
+            "isengard-account/03",
+            "isengard-account/04"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-account/09",
+          "path": ".scratch/isengard-account/issues/09-upgrade-project-a.md",
+          "title": "09: Upgrade Project A to 0.2.0",
+          "status": "done",
+          "blockedBy": [
+            "isengard-account/08"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-account/10",
+          "path": ".scratch/isengard-account/issues/10-upgrade-project-b.md",
+          "title": "10: Upgrade Project B to 0.2.0",
+          "status": "done",
+          "blockedBy": [
+            "isengard-account/08"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        }
+      ]
+    },
+    {
+      "slug": "isengard-v1",
+      "specPath": ".scratch/isengard-v1/spec.md",
+      "tickets": [
+        {
+          "id": "isengard-v1/01",
+          "path": ".scratch/isengard-v1/issues/01-temporary-orchestrator.md",
+          "title": "01: Temporary orchestrator in palantir",
+          "status": "done",
+          "blockedBy": [],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-v1/02",
+          "path": ".scratch/isengard-v1/issues/02-dry-run-lists-ready-tickets.md",
+          "title": "02: Dry run lists ready tickets",
+          "status": "done",
+          "blockedBy": [
+            "isengard-v1/01"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-v1/03",
+          "path": ".scratch/isengard-v1/issues/03-run-one-ticket-to-a-pr.md",
+          "title": "03: Run one ticket to a pull request",
+          "status": "done",
+          "blockedBy": [
+            "isengard-v1/02"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-v1/04",
+          "path": ".scratch/isengard-v1/issues/04-blocked-empty-and-failed-tickets.md",
+          "title": "04: Blocked, empty and failed tickets",
+          "status": "done",
+          "blockedBy": [
+            "isengard-v1/03"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-v1/05",
+          "path": ".scratch/isengard-v1/issues/05-run-records.md",
+          "title": "05: Run records",
+          "status": "done",
+          "blockedBy": [
+            "isengard-v1/03"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-v1/06",
+          "path": ".scratch/isengard-v1/issues/06-implementer-then-reviewer-pipeline.md",
+          "title": "06: Implementer-then-reviewer pipeline",
+          "status": "done",
+          "blockedBy": [
+            "isengard-v1/03",
+            "isengard-v1/05"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-v1/07",
+          "path": ".scratch/isengard-v1/issues/07-full-project-config.md",
+          "title": "07: Full project config",
+          "status": "done",
+          "blockedBy": [
+            "isengard-v1/06"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-v1/08",
+          "path": ".scratch/isengard-v1/issues/08-installable-package.md",
+          "title": "08: Installable package",
+          "status": "done",
+          "blockedBy": [
+            "isengard-v1/07"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-v1/09",
+          "path": ".scratch/isengard-v1/issues/09-palantir-runs-on-isengard.md",
+          "title": "09: Palantir runs on Isengard",
+          "status": "done",
+          "blockedBy": [
+            "isengard-v1/04",
+            "isengard-v1/05",
+            "isengard-v1/07",
+            "isengard-v1/08"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-v1/10",
+          "path": ".scratch/isengard-v1/issues/10-publish-to-npm.md",
+          "title": "10: Publish to npm",
+          "status": "done",
+          "blockedBy": [
+            "isengard-v1/08"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-v1/11",
+          "path": ".scratch/isengard-v1/issues/11-migrate-project-a.md",
+          "title": "11: Migrate Project A",
+          "status": "done",
+          "blockedBy": [
+            "isengard-v1/09",
+            "isengard-v1/10"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "isengard-v1/12",
+          "path": ".scratch/isengard-v1/issues/12-migrate-project-b.md",
+          "title": "12: Migrate Project B",
+          "status": "done",
+          "blockedBy": [
+            "isengard-v1/09",
+            "isengard-v1/10"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        }
+      ]
+    },
+    {
+      "slug": "palantir-actions",
+      "specPath": ".scratch/palantir-actions/spec.md",
+      "tickets": [
+        {
+          "id": "palantir-actions/01",
+          "path": ".scratch/palantir-actions/issues/01-isengard-tickets.md",
+          "title": "01: `isengard tickets` lists every ticket with its readiness and why",
+          "status": "done",
+          "blockedBy": [],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "palantir-actions/02",
+          "path": ".scratch/palantir-actions/issues/02-run-one-ticket.md",
+          "title": "02: `isengard run <ticket>` runs just that ticket",
+          "status": "ready-for-agent",
+          "blockedBy": [
+            "palantir-actions/01"
+          ],
+          "ready": true,
+          "state": "ready",
+          "reason": null
+        },
+        {
+          "id": "palantir-actions/03",
+          "path": ".scratch/palantir-actions/issues/03-stop.md",
+          "title": "03: `isengard stop`, and Ctrl-C in `isengard run` that stops after the current ticket",
+          "status": "done",
+          "blockedBy": [],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "palantir-actions/04",
+          "path": ".scratch/palantir-actions/issues/04-palantir-tickets-and-specs.md",
+          "title": "04: Palantír lists every ticket and opens specs and tickets",
+          "status": "ready-for-agent",
+          "blockedBy": [
+            "palantir-actions/01"
+          ],
+          "ready": true,
+          "state": "ready",
+          "reason": null
+        },
+        {
+          "id": "palantir-actions/05",
+          "path": ".scratch/palantir-actions/issues/05-palantir-actions.md",
+          "title": "05: Palantír starts, stops and retries work",
+          "status": "ready-for-agent",
+          "blockedBy": [
+            "palantir-actions/02",
+            "palantir-actions/03",
+            "palantir-actions/04"
+          ],
+          "ready": false,
+          "state": "blocked",
+          "reason": "blocked by 02, blocked by 04"
+        },
+        {
+          "id": "palantir-actions/06",
+          "path": ".scratch/palantir-actions/issues/06-palantir-ideas.md",
+          "title": "06: Palantír shows a project's ideas, with a Copy button",
+          "status": "ready-for-agent",
+          "blockedBy": [
+            "palantir-actions/04"
+          ],
+          "ready": false,
+          "state": "blocked",
+          "reason": "blocked by 04"
+        },
+        {
+          "id": "palantir-actions/07",
+          "path": ".scratch/palantir-actions/issues/07-release-0.6.0.md",
+          "title": "07: Release Isengard 0.6.0",
+          "status": "ready-for-human",
+          "blockedBy": [
+            "palantir-actions/05",
+            "palantir-actions/06"
+          ],
+          "ready": false,
+          "state": "not-for-agent",
+          "reason": "status is ready-for-human, not ready-for-agent"
+        },
+        {
+          "id": "palantir-actions/08",
+          "path": ".scratch/palantir-actions/issues/08-upgrade-project-a.md",
+          "title": "08: Upgrade Project A to 0.6.0",
+          "status": "ready-for-human",
+          "blockedBy": [
+            "palantir-actions/07"
+          ],
+          "ready": false,
+          "state": "not-for-agent",
+          "reason": "status is ready-for-human, not ready-for-agent"
+        },
+        {
+          "id": "palantir-actions/09",
+          "path": ".scratch/palantir-actions/issues/09-upgrade-project-b.md",
+          "title": "09: Upgrade Project B to 0.6.0",
+          "status": "ready-for-human",
+          "blockedBy": [
+            "palantir-actions/07"
+          ],
+          "ready": false,
+          "state": "not-for-agent",
+          "reason": "status is ready-for-human, not ready-for-agent"
+        }
+      ]
+    },
+    {
+      "slug": "questions",
+      "specPath": ".scratch/questions/spec.md",
+      "tickets": [
+        {
+          "id": "questions/01",
+          "path": ".scratch/questions/issues/01-agents-ask-questions.md",
+          "title": "01: An agent that needs a human asks a Question, recorded in version 4 records",
+          "status": "done",
+          "blockedBy": [],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "questions/02",
+          "path": ".scratch/questions/issues/02-isengard-answer.md",
+          "title": "02: `isengard answer` records an answer on the ticket branch",
+          "status": "done",
+          "blockedBy": [
+            "questions/01"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "questions/03",
+          "path": ".scratch/questions/issues/03-run-resumes-answered-tickets.md",
+          "title": "03: `isengard run` resumes an answered ticket from the role that asked",
+          "status": "done",
+          "blockedBy": [
+            "questions/01"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "questions/04",
+          "path": ".scratch/questions/issues/04-answer-resumes-straight-away.md",
+          "title": "04: Answering resumes the ticket straight away",
+          "status": "done",
+          "blockedBy": [
+            "questions/02",
+            "questions/03"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "questions/05",
+          "path": ".scratch/questions/issues/05-palantir-shows-questions.md",
+          "title": "05: Palantír shows open Questions",
+          "status": "done",
+          "blockedBy": [
+            "questions/01",
+            "questions/02"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "questions/06",
+          "path": ".scratch/questions/issues/06-palantir-answer-box.md",
+          "title": "06: Answer a Question from Palantír",
+          "status": "done",
+          "blockedBy": [
+            "questions/04",
+            "questions/05"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "questions/07",
+          "path": ".scratch/questions/issues/07-release-0.4.0.md",
+          "title": "07: Release Isengard 0.4.0",
+          "status": "done",
+          "blockedBy": [
+            "questions/04",
+            "questions/06"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "questions/08",
+          "path": ".scratch/questions/issues/08-upgrade-project-a.md",
+          "title": "08: Upgrade Project A to 0.4.0",
+          "status": "done",
+          "blockedBy": [
+            "questions/07"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "questions/09",
+          "path": ".scratch/questions/issues/09-upgrade-project-b.md",
+          "title": "09: Upgrade Project B to 0.4.0",
+          "status": "done",
+          "blockedBy": [
+            "questions/07"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        }
+      ]
+    },
+    {
+      "slug": "retros",
+      "specPath": ".scratch/retros/spec.md",
+      "tickets": [
+        {
+          "id": "retros/01",
+          "path": ".scratch/retros/issues/01-retro-step.md",
+          "title": "01: Every run ends with a retro, recorded in version 3 records",
+          "status": "done",
+          "blockedBy": [],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "retros/02",
+          "path": ".scratch/retros/issues/02-findings-routing.md",
+          "title": "02: Findings go where they belong",
+          "status": "done",
+          "blockedBy": [
+            "retros/01"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "retros/03",
+          "path": ".scratch/retros/issues/03-council-shows-retros.md",
+          "title": "03: Palantír shows each run's retro (Council)",
+          "status": "done",
+          "blockedBy": [
+            "retros/01",
+            "retros/02"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "retros/04",
+          "path": ".scratch/retros/issues/04-setup-issues-and-inbox.md",
+          "title": "04: Palantír shows setup issues and the lesson inbox",
+          "status": "done",
+          "blockedBy": [
+            "retros/01",
+            "retros/02"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "retros/05",
+          "path": ".scratch/retros/issues/05-lesson-review-skill.md",
+          "title": "05: The lesson review skill",
+          "status": "done",
+          "blockedBy": [
+            "retros/02"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "retros/06",
+          "path": ".scratch/retros/issues/06-release-0.3.0.md",
+          "title": "06: Release Isengard 0.3.0",
+          "status": "done",
+          "blockedBy": [
+            "retros/01",
+            "retros/02"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "retros/07",
+          "path": ".scratch/retros/issues/07-upgrade-project-a.md",
+          "title": "07: Upgrade Project A to 0.3.0",
+          "status": "done",
+          "blockedBy": [
+            "retros/06"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "retros/08",
+          "path": ".scratch/retros/issues/08-upgrade-project-b.md",
+          "title": "08: Upgrade Project B to 0.3.0",
+          "status": "done",
+          "blockedBy": [
+            "retros/06"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        }
+      ]
+    },
+    {
+      "slug": "watch",
+      "specPath": ".scratch/watch/spec.md",
+      "tickets": [
+        {
+          "id": "watch/01",
+          "path": ".scratch/watch/issues/01-watch-runs-ready-tickets.md",
+          "title": "01: `isengard watch` runs tickets as they become ready on the remote",
+          "status": "done",
+          "blockedBy": [],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "watch/02",
+          "path": ".scratch/watch/issues/02-watch-never-loops.md",
+          "title": "02: The watch never retries a failing ticket on its own, and keeps to a daily cap",
+          "status": "done",
+          "blockedBy": [
+            "watch/01"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "watch/03",
+          "path": ".scratch/watch/issues/03-run-and-answer-while-watching.md",
+          "title": "03: `isengard run` and `isengard answer` give way to a running watch",
+          "status": "done",
+          "blockedBy": [
+            "watch/01"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "watch/04",
+          "path": ".scratch/watch/issues/04-palantir-shows-the-watch.md",
+          "title": "04: Palantír shows a project's watch",
+          "status": "done",
+          "blockedBy": [
+            "watch/02",
+            "watch/03"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "watch/05",
+          "path": ".scratch/watch/issues/05-release-0.5.0.md",
+          "title": "05: Release Isengard 0.5.0",
+          "status": "done",
+          "blockedBy": [
+            "watch/02",
+            "watch/03",
+            "watch/04"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "watch/06",
+          "path": ".scratch/watch/issues/06-upgrade-project-a.md",
+          "title": "06: Upgrade Project A to 0.5.0",
+          "status": "done",
+          "blockedBy": [
+            "watch/05"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "watch/07",
+          "path": ".scratch/watch/issues/07-upgrade-project-b.md",
+          "title": "07: Upgrade Project B to 0.5.0",
+          "status": "done",
+          "blockedBy": [
+            "watch/05"
+          ],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        }
+      ]
+    }
+  ]
+}

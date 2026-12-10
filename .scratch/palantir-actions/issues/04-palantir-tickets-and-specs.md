@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-**Fixtures:** copied by a human from the engine built from `main` (after ticket 01), run as `isengard tickets --json` against a real project, into `test/fixtures/tickets/`, with the home folder replaced by `/home/dev` and no project names, before this ticket runs. Use them; don't hand-make the output.
+**Fixtures:** in `test/fixtures/tickets/` (see its README): real `isengard tickets --json` output for this repo and for a throwaway project covering the remaining states, with that project's records. Use them; don't hand-make the output.
 
 - [ ] `/tickets` returns every ticket grouped by feature, merged with record data by id
 - [ ] Council and Realms show the merged list, with each ticket's state and reason, in place of the TICKETS section

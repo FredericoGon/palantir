@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "base": "main",
+  "source": "local",
+  "features": [
+    {
+      "slug": "notes",
+      "specPath": ".scratch/notes/spec.md",
+      "tickets": [
+        {
+          "id": "notes/01",
+          "path": ".scratch/notes/issues/01-hello.md",
+          "title": "01: Add hello.txt",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": false,
+          "state": "awaiting-review",
+          "reason": "branch sandcastle/notes/01-hello already exists, awaiting review"
+        },
+        {
+          "id": "notes/02",
+          "path": ".scratch/notes/issues/02-greeting.md",
+          "title": "02: Pick a greeting language",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": false,
+          "state": "waiting-for-answer",
+          "reason": "waiting for an answer"
+        },
+        {
+          "id": "notes/03",
+          "path": ".scratch/notes/issues/03-farewell.md",
+          "title": "03: Pick a farewell language",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": true,
+          "state": "answered",
+          "reason": null
+        },
+        {
+          "id": "notes/04",
+          "path": ".scratch/notes/issues/04-motto.md",
+          "title": "04: Draft a motto",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": false,
+          "state": "skipped",
+          "reason": "stopped without finishing or asking (status in-progress), no pull request; see branch sandcastle/notes/04-motto"
+        }
+      ]
+    }
+  ]
+}
