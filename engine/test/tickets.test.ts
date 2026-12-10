@@ -110,7 +110,7 @@ describe("isengard tickets", () => {
       path: file("03", "ready"),
       title: "Ready one",
       status: "ready-for-agent",
-      blockedBy: ["01"],
+      blockedBy: ["f/01"],
       ready: true,
       state: "ready",
       reason: null,

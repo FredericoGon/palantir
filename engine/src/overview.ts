@@ -61,7 +61,7 @@ export function tickets(options: { cwd: string }): TicketsOverview {
     path: t.path,
     title: t.title,
     status: t.status,
-    blockedBy: t.blockedBy,
+    blockedBy: t.blockedBy.map((n) => `${t.feature}/${n}`),
     ready,
     state,
     reason,
@@ -104,7 +104,7 @@ export function formatTickets(overview: TicketsOverview): string {
     lines.push("", `${feature.slug}${feature.specPath ? ` (${feature.specPath})` : ""}`);
     if (feature.tickets.length === 0) lines.push("  no tickets");
     for (const t of feature.tickets) {
-      lines.push(`  ${t.id}  ${t.state}  ${t.title}${t.reason ? ` - ${t.reason}` : ""}`);
+      lines.push(`  ${t.id}  ${t.state}  ${t.title}${t.reason && t.reason !== t.state ? ` - ${t.reason}` : ""}`);
     }
   }
   if (overview.features.length === 0) lines.push("", "No features in .scratch/.");
