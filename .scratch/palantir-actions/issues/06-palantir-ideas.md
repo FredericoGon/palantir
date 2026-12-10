@@ -4,7 +4,7 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] `/ideas` returns open ideas from `gh`, cached for 5 minutes, refreshed on request
 - [x] A project without a GitHub remote, or without a working `gh`, returns a short reason the page shows
@@ -13,10 +13,15 @@
 - [x] Nothing is written to GitHub, and `/state` never calls it
 - [x] Demo mode fakes ideas and a failing project
 - [x] Tested through `/ideas` with a stub `gh` on the path
-- [ ] Checked by eye against this repo's real ideas (Palantír with `PORT=4399`)
+- [x] Checked by eye against this repo's real ideas (Palantír with `PORT=4399`)
 
 ## Comments
 
 - Needs a human: the last criterion (check by eye against this repo's real ideas, `PORT=4399`) is unticked. Here `gh` is not signed in and there is no browser, so I only ran the server against this folder (it returned "gh is not signed in (run `gh auth login`)"), and never looked at the page. Please open Palantír with `PORT=4399`, open IDEAS in Council and Realms, and check the list, expanding body, GitHub link, refresh and Copy (`/grill-with-docs idea #<n> in <project>: <title> (gh issue view <n>)`). Also check demo mode (every fourth fake project's ideas fail).
 - Fixture: the stub `gh` in `test/ideas.test.mjs` prints the real signed-out message from `gh`, but its JSON for a signed-in `gh issue list` is hand-written from the documented fields, since no real output was available. Compare against real output when you check by eye.
 - Decisions: failures return 200 with `ideas: []` and a `reason`; only successes are cached; the ideas part sits after the tickets list in both Council and Realms and loads on first open.
+
+**Checked by eye on 2026-12-10**, in Council, Realms and demo mode, with `PORT=4399` against the real projects folder. This repo listed its 13 open ideas from a signed-in `gh` (same fields as the stub), a second open came from the cache, a project with no GitHub remote showed "this project has no GitHub remote", and an idea's body expanded with HTML shown as text. The Copy prompt for #52 was `/grill-with-docs idea #52 in palantir: The Council of Elrond: a multi-voice grilling mode for Flow 1 (gh issue view 52)`. Fixed in review:
+
+- An idea's title, age, link and Copy ran together on one line with no space. The title now has its own line, with age, link and Copy spaced below it.
+- Copy failed in the in-app browser, which refuses the Clipboard API. It now tries the older copy command first (while the click still counts), then the Clipboard API, and if both are refused shows the prompt as selectable text to copy by hand. "Copied" now stays for 3 seconds instead of vanishing at the next redraw.

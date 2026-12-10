@@ -137,6 +137,9 @@
   .ideas > details > summary { cursor: pointer; font: 9px var(--pixel); }
   .idea { border: 2px solid var(--ink); margin-top: 6px; padding: 4px 6px; background: #fffbe8; }
   .idea .md { font-size: 12px; }
+  .idea .row { display: flex; gap: 2px 12px; align-items: baseline; flex-wrap: wrap; }
+  .idea .row b { flex: 1 1 100%; }
+  .idea .copyfallback { width: 100%; box-sizing: border-box; font: 12px monospace; }
   .tnote { font-size: 12px; margin-top: 4px; }
   .linkbtn { font: inherit; font-size: 12px; background: none; border: 0; color: #0645ad; text-decoration: underline; cursor: pointer; padding: 0; }
   #pane { position: fixed; inset: 5% 10%; z-index: 50; background: #fff; border: 3px solid var(--ink); display: flex; flex-direction: column; box-shadow: 8px 8px 0 rgba(0,0,0,.4); }
@@ -573,6 +576,8 @@ function loadIdeas(name, refresh = false, demoProject = null) {
 }
 const currentDemo = (name) => demoProjects().find((p) => p.name === name) ?? null;
 const ideaPrompt = (project, i) => `/grill-with-docs idea #${i.number} in ${project.replace(/ \(fake\)$/, "")}: ${i.title} (gh issue view ${i.number})`;
+const copyFallback = new Map(); // "<project>|<number>" -> the prompt, when copying was refused
+const copiedAt = new Map(); // "<project>|<number>" -> when it was copied, so "Copied" outlives a few redraws
 const ideasHtml = (p) => {
   const k = `ideas|${p.name}`, l = ideaLists.get(p.name), isOpen = openQs.has(k);
   let inner = "";
@@ -582,7 +587,7 @@ const ideasHtml = (p) => {
     else if (l?.error) inner = `<div class="muted tnote">${esc(l.error)}</div>`;
     else if (d) inner = (d.reason ? `<div class="muted tnote">${esc(d.reason)}</div>` : d.ideas.length ? "" : `<div class="muted tnote">No open ideas.</div>`)
       + d.ideas.map((i) => { const ik = `idea|${p.name}|${i.number}`;
-        return `<div class="idea"><div class="row"><b>#${i.number} ${esc(i.title)}</b><span class="muted">${i.createdAt ? ago(i.createdAt) : ""}</span>${i.url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">open on GitHub</a>` : ""}<button class="linkbtn" data-copy-idea="${i.number}" data-project="${esc(p.name)}">Copy</button></div>${i.body?.trim() ? `<details data-q="${esc(ik)}"${openQs.has(ik) ? " open" : ""}><summary class="muted">body</summary><div class="md">${renderMarkdown(i.body)}</div></details>` : ""}</div>`; }).join("");
+        return `<div class="idea"><div class="row"><b>#${i.number} ${esc(i.title)}</b><span class="muted">${i.createdAt ? ago(i.createdAt) : ""}</span>${i.url ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">open on GitHub</a>` : ""}<button class="linkbtn" data-copy-idea="${i.number}" data-project="${esc(p.name)}">${Date.now() - (copiedAt.get(`${p.name}|${i.number}`) ?? 0) < 3000 ? "Copied" : "Copy"}</button></div>${copyFallback.has(`${p.name}|${i.number}`) ? `<div class="muted">Copying was refused here; copy it yourself:</div><input class="copyfallback" readonly value="${esc(copyFallback.get(`${p.name}|${i.number}`))}" onfocus="this.select()">` : ""}${i.body?.trim() ? `<details data-q="${esc(ik)}"${openQs.has(ik) ? " open" : ""}><summary class="muted">body</summary><div class="md">${renderMarkdown(i.body)}</div></details>` : ""}</div>`; }).join("");
     inner += `<button class="linkbtn" data-ideas-refresh="${esc(p.name)}"${l?.loading ? " disabled" : ""}>refresh</button>`;
   }
   return `<div class="ideas"><details data-q="${esc(k)}"${isOpen ? " open" : ""}><summary>IDEAS${l?.data && !l.data.reason ? ` <span class="muted">${l.data.ideas.length}</span>` : ""}</summary>${inner}</details></div>`;
@@ -596,7 +601,15 @@ addEventListener("click", (e) => {
     e.preventDefault();
     const i = ideaLists.get(c.dataset.project)?.data?.ideas.find((x) => String(x.number) === c.dataset.copyIdea);
     if (!i) return;
-    navigator.clipboard.writeText(ideaPrompt(c.dataset.project, i)).then(() => { c.textContent = "Copied"; }, () => { c.textContent = "Copy failed"; });
+    const text = ideaPrompt(c.dataset.project, i), key = `${c.dataset.project}|${i.number}`;
+    // The older copy command first, while the click still counts as the user's; then the Clipboard API; and if both
+    // are refused, the prompt is shown as selected text to copy by hand (kept across redraws).
+    const ta = Object.assign(document.createElement("textarea"), { value: text });
+    ta.style.cssText = "position:fixed;opacity:0"; document.body.append(ta); ta.select();
+    let copied = false; try { copied = document.execCommand("copy"); } catch {} ta.remove();
+    const shown = (ok) => { if (ok) { copyFallback.delete(key); copiedAt.set(key, Date.now()); c.textContent = "Copied"; setTimeout(draw, 3000); } else { copyFallback.set(key, text); draw(); } };
+    if (copied) shown(true);
+    else (navigator.clipboard?.writeText(text) ?? Promise.reject()).then(() => shown(true), () => shown(false));
   }
 });
 
