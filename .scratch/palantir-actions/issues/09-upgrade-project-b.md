@@ -4,8 +4,12 @@
 
 **Blocked by:** 07
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] Project B pins 0.6.0 exactly
-- [ ] Palantír lists Project B's tickets with their states
-- [ ] A real run started from Palantír reaches a pull request or a Question
+- [x] Project B pins 0.6.0 exactly
+- [x] Palantír lists Project B's tickets with their states
+- [x] A real run started from Palantír reaches a pull request or a Question
+
+## Comments
+
+**Done on 2026-12-10.** Project B pins 0.6.0, through an upgrade pull request that also added one small trial ticket (a command-line check that rejects an empty search query, as it already rejects a count below one). The lockfile changed only Isengard's version. Palantír (from `main`, `PORT=4399`) listed the project's tickets through its own Isengard 0.6.0, with no version note, and Run on the trial ticket (after its confirmation) took it through the implementer and reviewer to a pull request. The records are version 5 (`startedBy: run`), with a retro on both roles, and the live status names Isengard 0.6.0.
