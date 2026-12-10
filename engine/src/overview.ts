@@ -145,19 +145,19 @@ export function tickets(options: { cwd: string }): TicketsOverview {
       const specFile = join(scratch, slug, "spec.md");
       const specStatus = existsSync(specFile) ? parseStatus(readFileSync(specFile, "utf8")) : null;
       return {
-      slug,
-      specPath: specStatus !== null ? `.scratch/${slug}/spec.md` : null,
-      specStatus,
-      plan: specStatus !== null ? planState(cwd, checkout, baseRef, config, slug, specStatus) : null,
-      tickets: all
-        .filter((t) => t.feature === slug)
-        .map((t) => {
-          const known = entries.get(t.id);
-          if (known) return known;
-          if (t.status === "done") return entry(t, "done", "done");
-          if (t.status === "needs-info") return entry(t, "waiting-for-answer", "waiting for an answer");
-          return entry(t, "not-for-agent", `status is ${t.status || "missing"}, not ready-for-agent`);
-        }),
+        slug,
+        specPath: specStatus !== null ? `.scratch/${slug}/spec.md` : null,
+        specStatus,
+        plan: specStatus !== null ? planState(cwd, checkout, baseRef, config, slug, specStatus) : null,
+        tickets: all
+          .filter((t) => t.feature === slug)
+          .map((t) => {
+            const known = entries.get(t.id);
+            if (known) return known;
+            if (t.status === "done") return entry(t, "done", "done");
+            if (t.status === "needs-info") return entry(t, "waiting-for-answer", "waiting for an answer");
+            return entry(t, "not-for-agent", `status is ${t.status || "missing"}, not ready-for-agent`);
+          }),
       };
     }),
   };
