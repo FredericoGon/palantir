@@ -522,7 +522,7 @@ const ticketCard = (p, t) => {
   const pr = safeUrl(t.pullRequest);
   return `<div class="ticket${t.question ? " asking" : ""}"><div class="row"><b>${esc(t.id)}</b>${t.question ? `<span class="chip c-stalled">open question</span>` : ""}${t.answered ? answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`)) : ""}<span class="muted">${t.outcome ? esc(t.outcome) : "in progress"} · ${t.attempts} attempt${t.attempts === 1 ? "" : "s"}</span></div>
     <div class="row"><span>${esc(fmtTokens(t.tokens))}${t.retroTokens?.total != null ? ` <span class="muted">+ ${esc(fmtTokens(t.retroTokens))} in retros</span>` : ""}</span>${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">pull request</a>` : `<span class="muted">no pull request</span>`}</div>
-    ${t.question ? questionHtml(p, t.question) : ""}${t.runs.map((r) => `<details class="run"><summary>${esc(r.role)} · ${esc(r.model ?? "?")} · ${esc(runWord(r.outcome))}${startWord(r) ? ` · ${esc(startWord(r))}` : ""} · ${fmtDur(r.durationMs)} · ${esc(fmtTokens(r.tokens))}</summary>
+    ${t.question ? questionHtml(p, t.question) : ""}${t.runs.map((r) => `<details class="run"><summary>${esc(r.role)} · ${esc(r.model ?? "?")} · ${esc(runWord(r.outcome))}${startWord(r) ? ` · ${esc(startWord(r))}` : ""} · ${fmtDur(r.durationMs)} · ${esc(fmtTokens(r.tokens))}${r.roleHash ? ` <span class="muted" title="role hash">· ${esc(r.roleHash)}</span>` : ""}</summary>
       <div class="muted">input ${fmtNum(r.tokens.input)} · output ${fmtNum(r.tokens.output)} · cache read ${fmtNum(r.tokens.cacheRead)} · cache write ${fmtNum(r.tokens.cacheWrite)}</div></details>${retroHtml(r.retro)}`).join("")}</div>`;
 };
 
@@ -790,7 +790,7 @@ const VARIANTS = {
           const lost = r.status === "stalled" || (p.session?.state === "lost" && r.status === "running");
           const kind = lost ? "lost" : isLive(r) ? "running o-running" : `o-${r.outcome ?? r.status}`;
           const word = lost ? "lost session" : isLive(r) ? "still running" : runWord(r.outcome ?? r.status);
-          const tip = `${r.role} · ${r.model ?? "—"} · ${word} · ${fmtDur(r.durationMs)} · ${fmtTokens(r.tokens)}`;
+          const tip = `${r.role} · ${r.model ?? "—"} · ${word} · ${fmtDur(r.durationMs)} · ${fmtTokens(r.tokens)}${r.roleHash ? ` · role ${r.roleHash}` : ""}`;
           return `<div class="lane"><div class="who">${spr(r, "sm")}<div style="min-width:0"><b>${esc(C.name.toUpperCase())}</b><div class="muted ellipsis">${esc(shortBranch(r.branch))}</div></div></div>
             <div class="track">${b === 0 ? `<span class="muted" style="margin-left:6px;line-height:12px;background:#fff;padding:0 4px">elder days · ${ago(r.updatedAt)}</span>` : `<div class="seg ${kind}" style="--c:${color};left:${a}%;width:${Math.max(0.6, b - a)}%" title="${esc(tip)}"></div>`}</div>
             <div class="ellipsis">${chip(r.status)} ${r.error ? `<span class="t-failed">${esc(r.error)}</span>` : lastAction(r)}</div></div>`;
@@ -823,7 +823,7 @@ const VARIANTS = {
           ? (se?.current ? sessionActions(se) : "") + (se?.current ? "" : live.map((r) => `<div class="line">${spr(r, "sm")}<b>${esc(character(r.role).name.toUpperCase())}:</b><span class="ellipsis">${r.error ? esc(r.error) : lastAction(r)}</span></div>`).join("")) + `<span class="more blink">▼</span>`
           : (se ? "" : `<div>${esc(places[p.name].quiet)}</div>`) + `<span class="more blink">▼</span>`);
         el.querySelector("[data-bench]").innerHTML = `<span class="lbl">AT THE INN:</span>` + (rest.map((r) =>
-          `<span title="${esc(character(r.role).name)} · ${esc(r.agent)} · ${STATUS_WORDS[r.status]} · ${ago(r.updatedAt)}${r.error ? " · " + esc(r.error) : ""}">${spr(r, "sm")}</span>`).join("") || `<span class="muted">no one</span>`);
+          `<span title="${esc(character(r.role).name)} · ${esc(r.agent)} · ${STATUS_WORDS[r.status]} · ${ago(r.updatedAt)}${r.roleHash ? " · role " + esc(r.roleHash) : ""}${r.error ? " · " + esc(r.error) : ""}">${spr(r, "sm")}</span>`).join("") || `<span class="muted">no one</span>`);
       }
     } },
 };
@@ -839,7 +839,9 @@ const t0 = Date.now();
 const DEMO_ROLES = ["planner", "worker", "reviewer", "tester", "merger", "fixer", "agent", "scout"];
 function demoTickets(feat) {
   const tk = (i, o, c, w) => ({ input: i, output: o, cacheRead: c, cacheWrite: w, total: i === null ? null : i + o + c + w });
-  const run = (role, outcome, durationMs, tokens, retro = null) => ({ role, model: "opus", outcome, durationMs, tokens, retro, schemaVersion: retro ? 3 : tokens.total === null ? 1 : 2 });
+  // Fake role hashes. Ticket 02's implementer changes hash between its two runs (the role text changed).
+  const hashes = { implementer: "5812b4d53758", reviewer: "e35b317bf4ac" };
+  const run = (role, outcome, durationMs, tokens, retro = null) => ({ role, model: "opus", outcome, durationMs, tokens, retro, roleHash: retro && tokens.total !== null ? hashes[role] ?? null : null, schemaVersion: retro && tokens.total !== null ? 6 : retro ? 3 : tokens.total === null ? 1 : 2 });
   const retro = (outcome, tokens, findings = [], reason = null) => ({ outcome, reason, tokens, commits: [], findings });
   const asked = (start, startReason = null) => ({ ...run("implementer", "asked", 200e3, tk(700, 1500, 30000, 3000), retro("skipped", tk(null, null, null, null), [], "the run asked a Question; the retro runs when the work ends")), start, startReason, question: 1 });
   const rt = tk(100, 600, 20000, 1500);
@@ -850,7 +852,7 @@ function demoTickets(feat) {
     { id: `${feat}/01`, outcome: "done", attempts: 1, pullRequest: "https://github.com/example/demo/pull/1", tokens: sum,
       runs: [run("implementer", "committed", 540e3, tk(900, 4000, 60000, 7000), retro("done", rt, [{ kind: "project-lesson", summary: "Tests run with npm test, not jest" }, { kind: "role-lesson", summary: "The role should say to read CONTEXT.md first" }, { kind: "setup-issue", summary: "pandoc is not installed in the sandbox" }])), run("reviewer", "no-commits", 180e3, tk(300, 1400, 20000, 2000), retro("done", rt))], retroTokens: tk(200, 1200, 40000, 3000) },
     { id: `${feat}/02`, outcome: "done", attempts: 3, pullRequest: "https://github.com/example/demo/pull/2", tokens: tk(2500, 9000, 150000, 16000),
-      runs: [run("implementer", "failed", 120e3, tk(500, 1000, 9000, 1000), retro("failed", tk(null, null, null, null), [], "invalid retro output")), run("implementer", "committed", 600e3, tk(2000, 8000, 141000, 15000), retro("skipped", tk(null, null, null, null), [], "provider cannot resume")), run("reviewer", "no-commits", 90e3, tk(null, null, null, null))], retroTokens: tk(null, null, null, null) },
+      runs: [{ ...run("implementer", "failed", 120e3, tk(500, 1000, 9000, 1000), retro("failed", tk(null, null, null, null), [], "invalid retro output")), roleHash: "9a41c07be2d6" }, run("implementer", "committed", 600e3, tk(2000, 8000, 141000, 15000), retro("skipped", tk(null, null, null, null), [], "provider cannot resume")), run("reviewer", "no-commits", 90e3, tk(null, null, null, null))], retroTokens: tk(null, null, null, null) },
     { id: `${feat}/03`, outcome: "failed", attempts: 1, pullRequest: null, tokens: { input: null, output: null, cacheRead: null, cacheWrite: null, total: null },
       runs: [run("implementer", "committed", 300e3, tk(null, null, null, null))] },
     { id: `${feat}/04`, outcome: "asked", attempts: 1, pullRequest: null, tokens: tk(700, 1500, 30000, 3000), question: ask(4, "implementer", qText), runs: [asked("new")] },
@@ -912,7 +914,7 @@ function demoProjects() {
       return mk(role === "agent" || role === "planner" ? role : `${role}:${ticket}`, `sandcastle/${feat}/${ticket}`, 5 + j * 12 + i, i + j * 2);
     });
     const old = new Date(Date.now() - (3 + i % 4) * 3600e3).toISOString();
-    const figures = (outcome, min) => ({ outcome, model: "opus", durationMs: min * 60e3, tokens: { input: 900, output: 4000, cacheRead: 60000, cacheWrite: 7000, total: 71900 } });
+    const figures = (outcome, min) => ({ roleHash: "e35b317bf4ac", outcome, model: "opus", durationMs: min * 60e3, tokens: { input: 900, output: 4000, cacheRead: 60000, cacheWrite: 7000, total: 71900 } });
     runs.push(i % 2
       ? { ...mk(`fixer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 300, i, "failed"), ...figures("failed", 4), updatedAt: old, error: "Agent invocation failed: exited with code 1" }
       : { ...mk("agent", `sandcastle/${feat}/00-setup`, 400, i, "done"), ...figures("committed", 9), updatedAt: old });
