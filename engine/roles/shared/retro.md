@@ -4,7 +4,7 @@ Your work on this ticket has ended. Look back at your own run in this session, t
 
 ## What to look at
 
-1. List every command you ran that exited with an error. For each one, work out why it failed and give it a verdict: `expected` (for example a test written to fail first), `project-lesson`, `role-lesson` or `setup-issue`.
+1. List every command you ran that exited with an error. For each one, work out why it failed and give it a verdict: `expected`, `project-lesson`, `role-lesson` or `setup-issue`. Only failures the work meant to cause (such as a test written to fail first) are `expected`; any failure you could have avoided is a lesson, however small.
 2. Look at how efficiently you got there. Note effort that better guidance would have saved, such as exploring the project to find something one line of guidance would have told you.
 3. Nothing worth changing is a valid answer. Do not invent findings.
 
