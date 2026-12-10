@@ -1,10 +1,11 @@
-// Palantír: viewer for Sandcastle runs across a folder of projects. The one thing it does to a project, answering a Question, is a call to the project's own Isengard (ADR 0003).
+// Palantír: viewer for Sandcastle runs across a folder of projects. The only things it does to a project, answering a Question and starting, stopping or retrying work, are calls to the project's own Isengard (ADR 0003).
 // Run: node server.mjs   (then open http://localhost:4321, ?variant=A|B|C, &demo=1 for fake live runs)
-// Zero dependencies. Writes nothing itself; only reads .sandcastle/logs and .sandcastle/worktrees.
+// Zero dependencies. Writes nothing itself apart from the console logs of the runs it starts; only reads .sandcastle/logs and .sandcastle/worktrees.
 
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { closeSync, openSync } from "node:fs";
+import { mkdir, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -350,7 +351,9 @@ async function scan() {
       t.answered = answers.get(t.id) ?? null;
     }
     const isengardInstalled = await stat(join(ROOT, name, "node_modules", ".bin", "isengard")).then(() => true, () => false);
-    projects.push({ name, isengardInstalled, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets, questions, session, watch, setupIssues });
+    const isengardVersion = isengardInstalled ? await installedVersion(name) : null;
+    const limits = await projectLimits(join(ROOT, name));
+    projects.push({ name, isengardInstalled, isengardVersion, limits, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets, questions, session, watch, setupIssues });
   }
   const { places = {}, roles = {} } = await loadConfig();
   return { root: ROOT, scannedAt: new Date().toISOString(), config: { places, roles }, lessonInbox: home.lessonInbox, projects };
@@ -526,9 +529,74 @@ async function ideaList(url, res) {
   reply(res, 200, { project: name, ideas, reason: null, fetchedAt: new Date(at).toISOString(), cached: false });
 }
 
+// ---------- POST /action: start, stop and retry work, each a call to the project's own Isengard ----------
+// What each action needs, as the oldest Isengard that has it.
+const ACTION_NEEDS = { run: "0.0.0", "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0" };
+const DETACHED = new Set(["run", "run-ticket", "watch"]);
+const EARLY_EXIT_MS = Number(process.env.PALANTIR_EARLY_EXIT_MS ?? 2000);
+const TICKET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*\/\d+$/;
+// The limits a project's configuration sets, with Isengard's defaults for the watch, for the confirmations.
+async function projectLimits(projectPath) {
+  let c = {};
+  try { c = JSON.parse(await readFile(join(projectPath, ".isengard", "config.json"), "utf8")) ?? {}; } catch {}
+  const pos = (v, d) => (Number.isInteger(v) && v >= 1 ? v : d);
+  return { maxTickets: pos(c.maxTickets, null), intervalMinutes: pos(c.watch?.intervalMinutes, 5), maxTicketsPerDay: pos(c.watch?.maxTicketsPerDay, 10) };
+}
+const actionArgs = (action, ticket) => ({
+  run: ["run"], "run-ticket": ["run", ticket], watch: ["watch"], stop: ["stop"], "stop-now": ["stop", "--now"], retry: ["retry", ticket],
+})[action];
+
+// Starts Isengard detached with its output in a log file in the project, and replies once it has started, or with
+// what it printed if it exits within a moment (a refusal).
+async function startDetached(res, project, action, bin, args) {
+  const dir = join(ROOT, project, ".isengard", "console");
+  const when = new Date().toISOString().replace(/\.\d+Z$/, "Z").replace(/[-:]/g, "");
+  const logPath = join(dir, `${when}-${action}.log`);
+  let fd;
+  try { await mkdir(dir, { recursive: true }); fd = openSync(logPath, "a"); } catch (e) { return reply(res, 500, { error: `could not write ${logPath}: ${e.message}` }); }
+  const logRel = join(".isengard", "console", `${when}-${action}.log`);
+  let child;
+  try { child = spawn(bin, args, { cwd: join(ROOT, project), shell: false, detached: true, stdio: ["ignore", fd, fd] }); } catch (e) { closeSync(fd); return reply(res, 500, { error: `could not run Isengard: ${e.message}` }); }
+  closeSync(fd);
+  let done = false;
+  const finish = async (code, body) => { if (done) return; done = true; clearTimeout(timer); reply(res, code, body); };
+  const printed = async () => { try { return (await readFile(logPath, "utf8")).trim(); } catch { return ""; } };
+  const timer = setTimeout(() => { child.unref(); finish(200, { ok: true, started: true, pid: child.pid, log: logRel, output: "" }); }, EARLY_EXIT_MS);
+  child.on("error", (e) => finish(500, { error: `could not run Isengard: ${e.message}` }));
+  child.on("close", async (code) => {
+    const output = await printed();
+    if (code === 0) finish(200, { ok: true, started: false, log: logRel, output });
+    else finish(409, { error: output || `isengard exited with ${code}`, log: logRel });
+  });
+}
+
+async function runAction(req, res) {
+  const refused = fromOwnPage(req);
+  if (refused) return reply(res, 403, { error: refused });
+  let input;
+  try { input = JSON.parse(await readBody(req)); } catch { return reply(res, 400, { error: "the request body must be JSON" }); }
+  const { project, action, ticket } = input ?? {};
+  if (typeof action !== "string" || !Object.hasOwn(ACTION_NEEDS, action)) return reply(res, 400, { error: `action must be one of ${Object.keys(ACTION_NEEDS).join(", ")}` });
+  if ((action === "run-ticket" || action === "retry") && (typeof ticket !== "string" || !TICKET_ID.test(ticket))) return reply(res, 400, { error: `${action} needs a ticket as <feature>/<NN>` });
+  if (!(await knownProject(project))) return reply(res, 404, { error: `unknown project ${project}` });
+  const bin = join(ROOT, project, "node_modules", ".bin", "isengard");
+  try { await stat(bin); } catch { return reply(res, 409, { error: `${project} has no Isengard installed (node_modules/.bin/isengard), so Palantír cannot ${action.replace("-", " ")} for it`, noIsengard: true }); }
+  const version = await installedVersion(project);
+  const needs = ACTION_NEEDS[action];
+  if (needs !== "0.0.0" && !versionAtLeast(version, needs)) {
+    return reply(res, 409, { error: `${action} needs Isengard ${needs} or newer; ${project} has ${version ?? "an unknown version"}`, needs, isengardVersion: version });
+  }
+  const args = actionArgs(action, ticket);
+  if (DETACHED.has(action)) return startDetached(res, project, action, bin, args);
+  const r = await runAttached(bin, args, join(ROOT, project));
+  if (r.code === 0) return reply(res, 200, { ok: true, output: r.out.trim() });
+  reply(res, 409, { error: (r.err || r.out).trim() || `isengard exited with ${r.code ?? "an error"}` });
+}
+
 const html = new URL("./index.html", import.meta.url);
 createServer(async (req, res) => {
   if (req.method === "POST" && req.url === "/answer") { await answerQuestion(req, res); return; }
+  if (req.method === "POST" && req.url === "/action") { await runAction(req, res); return; }
   if (req.method === "GET" && req.url.startsWith("/tickets?")) { await ticketList(new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/ideas?")) { await ideaList(new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/file?")) { await serveFile(new URL(req.url, "http://localhost"), res); return; }

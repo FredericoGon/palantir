@@ -1,0 +1,158 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, chmod, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
+let tmp, projects, port, child;
+
+const spare = () => new Promise((resolve, reject) => {
+  const s = createServer();
+  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
+  s.on("error", reject);
+});
+
+// A project with a stub isengard laid out as npm installs the package. The stub records its arguments and
+// then behaves as its first argument or the ticket says: `refuse` exits 1 with a message, `run` lingers.
+async function makeProject(name, { version, config } = {}) {
+  const dir = join(projects, name);
+  await mkdir(join(dir, ".isengard"), { recursive: true });
+  await writeFile(join(dir, ".isengard", "runs.jsonl"), JSON.stringify({ schemaVersion: 5, kind: "ticket", session: "s1", project: name, ticket: "feat/01", ticketPath: "t.md", branch: "b", endedAt: "2026-04-01T10:00:00Z", outcome: "done", pullRequest: null }) + "\n");
+  if (config) await writeFile(join(dir, ".isengard", "config.json"), JSON.stringify(config));
+  if (!version) return dir;
+  const pkg = join(dir, "node_modules", "@fredericogon", "isengard");
+  await mkdir(join(pkg, "dist"), { recursive: true });
+  await mkdir(join(dir, "node_modules", ".bin"), { recursive: true });
+  await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "@fredericogon/isengard", version }));
+  const cli = join(pkg, "dist", "cli.js");
+  await writeFile(cli, `#!/usr/bin/env node
+const args = process.argv.slice(2);
+require("fs").appendFileSync(${JSON.stringify(join(dir, "calls.jsonl"))}, JSON.stringify({ args, cwd: process.cwd() }) + "\\n");
+if (args.includes("feat/13")) { console.error("feat/13 is blocked by feat/12."); process.exit(1); }
+if (args[0] === "stop") { console.log("Signalled the session."); process.exit(0); }
+console.log("Started " + args.join(" "));
+if (args[0] === "run" || args[0] === "watch") setTimeout(() => { require("fs").writeFileSync(${JSON.stringify(join(dir, "outlived"))}, "yes"); }, 1500);
+`);
+  await symlink("../@fredericogon/isengard/dist/cli.js", join(dir, "node_modules", ".bin", "isengard"));
+  await chmod(cli, 0o755);
+  return dir;
+}
+
+const post = async (body, headers = {}) => {
+  const res = await fetch(`http://127.0.0.1:${port}/action`, { method: "POST", headers: { "content-type": "application/json", origin: `http://localhost:${port}`, ...headers }, body: JSON.stringify(body) });
+  return { status: res.status, body: await res.json() };
+};
+const calls = async (name) => (await readFile(join(projects, name, "calls.jsonl"), "utf8").catch(() => "")).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+before(async () => {
+  tmp = await mkdtemp(join(tmpdir(), "palantir-action-"));
+  projects = join(tmp, "projects");
+  await mkdir(projects);
+  await makeProject("new", { version: "0.6.0", config: { maxTickets: 3, watch: { intervalMinutes: 15 } } });
+  await makeProject("older", { version: "0.5.0" });
+  await makeProject("oldest", { version: "0.2.0" });
+  await makeProject("bare");
+  port = await spare();
+  child = spawn(process.execPath, [SERVER], {
+    env: { ...process.env, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home"), PALANTIR_EARLY_EXIT_MS: "600" },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (c) => reject(new Error(`server exited ${c}`)));
+    child.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); });
+  });
+});
+after(async () => { child?.removeAllListeners("exit"); child?.kill(); await rm(tmp, { recursive: true, force: true }); });
+
+test("each action runs the right command in the project", async () => {
+  const cases = [
+    [{ action: "stop" }, ["stop"]],
+    [{ action: "stop-now" }, ["stop", "--now"]],
+    [{ action: "retry", ticket: "feat/03" }, ["retry", "feat/03"]],
+    [{ action: "run" }, ["run"]],
+    [{ action: "run-ticket", ticket: "feat/02" }, ["run", "feat/02"]],
+    [{ action: "watch" }, ["watch"]],
+  ];
+  for (const [body, args] of cases) {
+    const before = (await calls("new")).length;
+    const r = await post({ project: "new", ...body });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const all = await calls("new");
+    assert.equal(all.length, before + 1);
+    assert.deepEqual(all.at(-1).args, args);
+    assert.ok(all.at(-1).cwd.endsWith("/projects/new"));
+  }
+});
+
+test("attached actions reply with Isengard's output", async () => {
+  const r = await post({ project: "new", action: "stop" });
+  assert.equal(r.body.output, "Signalled the session.");
+});
+
+test("detached actions log under .isengard/console and outlive the wait", async () => {
+  const r = await post({ project: "new", action: "watch" });
+  assert.equal(r.body.started, true);
+  assert.match(r.body.log, /^\.isengard\/console\/\d{8}T\d{6}Z-watch\.log$/);
+  const files = (await readdir(join(projects, "new", ".isengard", "console"))).filter((f) => f.endsWith("-watch.log"));
+  assert.ok(files.length >= 1);
+  await sleep(1300);
+  assert.match(await readFile(join(projects, "new", r.body.log), "utf8"), /^Started watch/);
+  assert.equal(await readFile(join(projects, "new", "outlived"), "utf8"), "yes");
+});
+
+test("Isengard's refusal comes back when it exits at once", async () => {
+  const r = await post({ project: "new", action: "run-ticket", ticket: "feat/13" });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error, "feat/13 is blocked by feat/12.");
+  const t = await post({ project: "new", action: "retry", ticket: "feat/13" });
+  assert.equal(t.status, 409);
+  assert.equal(t.body.error, "feat/13 is blocked by feat/12.");
+});
+
+test("actions too new for the installed version are refused with the version needed", async () => {
+  const before = (await calls("older")).length;
+  const r = await post({ project: "older", action: "stop" });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.needs, "0.6.0");
+  assert.match(r.body.error, /needs Isengard 0\.6\.0/);
+  assert.equal((await post({ project: "older", action: "run-ticket", ticket: "feat/01" })).status, 409);
+  assert.equal((await post({ project: "oldest", action: "retry", ticket: "feat/01" })).body.needs, "0.5.0");
+  assert.equal((await post({ project: "oldest", action: "watch" })).body.needs, "0.5.0");
+  assert.equal((await calls("older")).length, before);
+  assert.equal((await post({ project: "oldest", action: "run" })).status, 200, "run needs any version");
+});
+
+test("a project without Isengard is refused", async () => {
+  const r = await post({ project: "bare", action: "run" });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.noIsengard, true);
+});
+
+test("only Palantír's own page may ask", async () => {
+  const before = (await calls("new")).length;
+  assert.equal((await post({ project: "new", action: "stop" }, { origin: "http://evil.example" })).status, 403);
+  assert.equal((await post({ project: "new", action: "stop" }, { "content-type": "text/plain" })).status, 403);
+  assert.equal((await calls("new")).length, before);
+});
+
+test("bad requests are refused", async () => {
+  assert.equal((await post({ project: "new", action: "rm" })).status, 400);
+  assert.equal((await post({ project: "new", action: "retry" })).status, 400);
+  assert.equal((await post({ project: "new", action: "retry", ticket: "--now" })).status, 400);
+  assert.equal((await post({ project: "nope", action: "stop" })).status, 404);
+  assert.equal((await post({ project: "../x", action: "stop" })).status, 404);
+});
+
+test("/state carries the version and the limits for the confirmations", async () => {
+  const state = await (await fetch(`http://127.0.0.1:${port}/state`)).json();
+  const p = state.projects.find((x) => x.name === "new");
+  assert.equal(p.isengardVersion, "0.6.0");
+  assert.deepEqual(p.limits, { maxTickets: 3, intervalMinutes: 15, maxTicketsPerDay: 10 });
+  assert.deepEqual(state.projects.find((x) => x.name === "bare").limits, { maxTickets: null, intervalMinutes: 5, maxTicketsPerDay: 10 });
+});
