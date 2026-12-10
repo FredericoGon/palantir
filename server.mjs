@@ -159,7 +159,7 @@ function buildTickets(records) {
     return byTicket.get(r.ticket);
   };
   for (const r of records) {
-    if (typeof r.ticket !== "string" || r.kind === "answer") continue;
+    if (typeof r.ticket !== "string" || r.kind === "answer" || r.kind === "retry") continue;
     const t = entry(r);
     if ((r.endedAt ?? "") > t.lastEnd) t.lastEnd = r.endedAt;
     if (r.kind === "ticket") {
@@ -235,7 +235,8 @@ const pidAlive = (pid) => {
 async function readSession(projectPath, logDir) {
   let status;
   try { status = JSON.parse(await readFile(join(projectPath, ".isengard", "status.json"), "utf8")); } catch { return null; }
-  if (!status || typeof status !== "object" || typeof status.session !== "string") return null;
+  // A watch that has run no session yet writes a placeholder with an empty session id: that is no session.
+  if (!status || typeof status !== "object" || typeof status.session !== "string" || status.session === "") return null;
   const age = Date.now() - Date.parse(status.updatedAt);
   const lost = status.state === "running" && !(age <= LIVE_WINDOW_MS && pidAlive(status.pid));
   const state = lost ? "lost" : status.state === "running" ? "running" : "ended";
@@ -258,6 +259,25 @@ async function readSession(projectPath, logDir) {
     isengardVersion: status.isengardVersion ?? null, pid: status.pid ?? null,
     current: current && { ...current, position: finished.length + 1, actions },
     queue, skipped, finished, total, done: finished.length,
+  };
+}
+
+// The watch section of the live status. A watch is alive while its own process is; a status without one, or
+// with a process that is gone (a stopped or crashed watch), shows no watch.
+async function readWatch(projectPath) {
+  let status;
+  try { status = JSON.parse(await readFile(join(projectPath, ".isengard", "status.json"), "utf8")); } catch { return null; }
+  const w = status?.watch;
+  if (!w || typeof w !== "object") return null;
+  const startedToday = Number.isInteger(w.startedToday) ? w.startedToday : 0;
+  const maxTicketsPerDay = Number.isInteger(w.maxTicketsPerDay) ? w.maxTicketsPerDay : null;
+  const f = w.fetchFailure;
+  return {
+    alive: pidAlive(w.pid), pid: w.pid ?? null, startedAt: w.startedAt ?? null,
+    lastCheckAt: w.lastCheckAt ?? null, nextCheckAt: w.nextCheckAt ?? null, intervalMinutes: w.intervalMinutes ?? null,
+    startedToday, maxTicketsPerDay, capReached: maxTicketsPerDay !== null && startedToday >= maxTicketsPerDay,
+    fetchFailure: f && typeof f === "object" ? { reason: String(f.reason ?? ""), since: f.since ?? null } : null,
+    skipped: (Array.isArray(w.skipped) ? w.skipped : []).map((s) => ({ ticket: s?.ticket ?? null, reason: s?.reason ?? "" })),
   };
 }
 
@@ -301,6 +321,7 @@ async function scan() {
     const retroLogs = allLogs.filter(isRetroLog);
     const records = await readRecords(join(ROOT, name, ".isengard", "runs.jsonl"));
     const session = await readSession(join(ROOT, name), logDir);
+    const watch = await readWatch(join(ROOT, name));
     const setupIssues = home.setupIssues.filter((i) => i.project === name);
     if (!logs.length && !records.length && !session && !setupIssues.length) continue;
     const worktrees = await safeReaddir(join(sc, "worktrees"));
@@ -329,7 +350,7 @@ async function scan() {
       t.answered = answers.get(t.id) ?? null;
     }
     const isengardInstalled = await stat(join(ROOT, name, "node_modules", ".bin", "isengard")).then(() => true, () => false);
-    projects.push({ name, isengardInstalled, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets, questions, session, setupIssues });
+    projects.push({ name, isengardInstalled, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets, questions, session, watch, setupIssues });
   }
   const { places = {}, roles = {} } = await loadConfig();
   return { root: ROOT, scannedAt: new Date().toISOString(), config: { places, roles }, lessonInbox: home.lessonInbox, projects };
