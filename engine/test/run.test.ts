@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { buildPrompt, loadRoles } from "../src/roles.ts";
+import { ROLES_DIR, buildPrompt, loadRoles } from "../src/roles.ts";
 import type { Publisher, PullRequestRequest } from "../src/publisher.ts";
 import { sumUsage } from "../src/records.ts";
 import { run } from "../src/session.ts";
@@ -350,6 +350,74 @@ describe("isengard run", () => {
   });
 });
 
+describe("the role hash in run records", () => {
+  let roles: string;
+  beforeEach(() => {
+    roles = mkdtempSync(join(tmpdir(), "isengard-roles-"));
+    cpSync(ROLES_DIR, roles, { recursive: true });
+  });
+  afterEach(() => rmSync(roles, { recursive: true, force: true }));
+
+  /** Runs the ticket once with the temporary roles folder and returns the run records' hashes by role. */
+  async function hashes() {
+    git(dir, "checkout", "-q", "main");
+    if (git(dir, "branch", "--list", BRANCH)) git(dir, "branch", "-D", BRANCH);
+    if (git(dir, "ls-remote", "origin", BRANCH)) git(dir, "push", "-q", "origin", "--delete", BRANCH);
+    rmSync(join(dir, ".isengard"), { recursive: true, force: true });
+    const logs: string[] = [];
+    await run({
+      cwd: dir,
+      dryRun: false,
+      log: (l) => logs.push(l),
+      warn: (l) => logs.push(l),
+      rolesDir: roles,
+      agent: (role) => fakeAgent(role === "reviewer" ? "true" : setStatus("done")),
+      sandbox: noSandbox(),
+      publisher: fakePublisher().publisher,
+    });
+    if (!existsSync(join(dir, ".isengard/runs.jsonl"))) throw new Error(logs.join("\n"));
+    const runs = readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l))
+      .filter((r) => r.kind === "run");
+    return Object.fromEntries(runs.map((r) => [r.role, r.roleHash as string]));
+  }
+  const edit = (file: string, change: (t: string) => string) =>
+    writeFileSync(join(roles, file), change(readFileSync(join(roles, file), "utf8")));
+
+  it("is 12 hex characters, and the same when nothing changed", async () => {
+    const first = await hashes();
+    expect(first.implementer).toMatch(/^[0-9a-f]{12}$/);
+    expect(first.reviewer).toMatch(/^[0-9a-f]{12}$/);
+    expect(first.implementer).not.toBe(first.reviewer);
+    expect(await hashes()).toEqual(first);
+  });
+
+  it("changes with the role file, and only for that role", async () => {
+    const before = await hashes();
+    edit("reviewer.md", (t) => `${t}\n- One more thing.\n`);
+    const after = await hashes();
+    expect(after.reviewer).not.toBe(before.reviewer);
+    expect(after.implementer).toBe(before.implementer);
+  });
+
+  it("changes with a file the role includes, for every role that includes it", async () => {
+    const before = await hashes();
+    edit("shared/question.md", (t) => `${t}\nAsk kindly.\n`);
+    const after = await hashes();
+    expect(after.implementer).not.toBe(before.implementer);
+    expect(after.reviewer).not.toBe(before.reviewer);
+  });
+
+  it("does not change with the ticket's own details", async () => {
+    const before = await hashes();
+    writeFileSync(join(dir, ".scratch/f/spec.md"), "# A different spec\n");
+    git(dir, "commit", "-qam", "spec");
+    expect(await hashes()).toEqual(before);
+  });
+});
+
 describe("the implementer role", () => {
   const text = loadRoles().implementer!.text;
 
@@ -385,7 +453,7 @@ describe("run records", () => {
     expect(rest).toEqual([]);
     expect(reviewer).toMatchObject({ kind: "run", role: "reviewer", outcome: "no-commits", commits: [] });
     expect(ticket).toMatchObject({
-      schemaVersion: 5,
+      schemaVersion: 6,
       kind: "ticket",
       ticket: "f/01",
       ticketPath: TICKET,
@@ -394,7 +462,7 @@ describe("run records", () => {
       pullRequest: "https://example.test/pull/1",
     });
     expect(r).toMatchObject({
-      schemaVersion: 5,
+      schemaVersion: 6,
       kind: "run",
       project: expect.any(String),
       ticket: "f/01",
