@@ -4,8 +4,12 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] Project A pins 0.7.0 exactly
-- [ ] A real run's records are version 6 with a `roleHash`
-- [ ] The run reaches a pull request or a Question
+- [x] Project A pins 0.7.0 exactly
+- [x] A real run's records are version 6 with a `roleHash`
+- [x] The run reaches a pull request or a Question
+
+## Notes
+
+Project A's upgrade pull request is merged. Its trial ticket was started from Palantír's Run button: the implementer (`roleHash` `5812b4d53758`, committed) and the reviewer (`e35b317bf4ac`, no commits) wrote version 6 records, and the ticket reached its pull request.
