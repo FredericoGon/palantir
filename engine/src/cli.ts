@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { answer } from "./answer.ts";
+import { formatTickets, tickets } from "./overview.ts";
 import { retry } from "./retry.ts";
 import { run } from "./session.ts";
 import { watch } from "./watch.ts";
@@ -56,6 +57,15 @@ if (args[0] === "answer") {
   } catch (error) {
     fail((error as Error).message, 1);
   }
+} else if (args[0] === "tickets") {
+  const rest = args.slice(1);
+  if (rest.some((a) => a !== "--json")) fail("Usage: isengard tickets [--json]", 2);
+  try {
+    const overview = tickets({ cwd: process.cwd() });
+    console.log(rest.includes("--json") ? JSON.stringify(overview, null, 2) : formatTickets(overview));
+  } catch (error) {
+    fail((error as Error).message, 1);
+  }
 } else if (args[0] === "retry") {
   if (args.length !== 2) fail("Usage: isengard retry <ticket>", 2);
   try {
@@ -80,5 +90,5 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else {
-  fail("Usage: isengard run [--dry-run] [--max-tickets N]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard retry <ticket>\n       isengard answer <ticket> <text> [--file <path>] [--no-resume]", 2);
+  fail("Usage: isengard run [--dry-run] [--max-tickets N]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard tickets [--json]\n       isengard retry <ticket>\n       isengard answer <ticket> <text> [--file <path>] [--no-resume]", 2);
 }
