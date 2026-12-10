@@ -100,9 +100,6 @@ export async function run(options: RunOptions): Promise<RunResult> {
   for (const message of warnings) warn(`Warning: ${message}`);
   for (const { ticket, reason } of skipped) log(`Skipping ${ticket.path}: ${reason}`);
 
-  if (ready.length === 0) log("No ready tickets.");
-  else log(`Ready tickets:\n${ready.map((t) => `  ${t.path} -> ${t.branch}`).join("\n")}`);
-
   const limit = options.maxTickets ?? config.maxTickets ?? ready.length;
   let taken = ready.slice(0, limit);
   const skippedForLimit = ready
@@ -112,6 +109,12 @@ export async function run(options: RunOptions): Promise<RunResult> {
     skippedForLimit.push(...taken.slice(options.cap.remaining).map((ticket) => ({ ticket, reason: options.cap!.reason })));
     taken = taken.slice(0, options.cap.remaining);
   }
+  // A watch's daily cap holds tickets back: say so, and list only the tickets it can still start as ready.
+  const capped = new Set(options.cap ? skippedForLimit.filter((s) => s.reason === options.cap!.reason).map((s) => s.ticket) : []);
+  for (const ticket of capped) log(`Skipping ${ticket.path}: ${options.cap!.reason}`);
+  const shown = ready.filter((t) => !capped.has(t));
+  if (shown.length === 0) log("No ready tickets.");
+  else log(`Ready tickets:\n${shown.map((t) => `  ${t.path} -> ${t.branch}`).join("\n")}`);
   if (options.watch) {
     options.watch.skipped = [...skipped, ...skippedForLimit].map((s) => ({ ticket: s.ticket.id, reason: s.reason }));
   }

@@ -371,7 +371,7 @@ describe("isengard watch", () => {
       const byRun = { schemaVersion: 5, kind: "ticket", ticket: "g/01", startedBy: "run", startedAt: new Date(2026, 5, 10, 9).toISOString() };
       appendFileSync(join(dir, ".isengard/runs.jsonl"), `${JSON.stringify(byRun)}\n`);
       let clock = new Date(2026, 5, 10, 10);
-      const { requests, options } = setup();
+      const { requests, logs: watchLogs, options } = setup();
       const seen: any[] = [];
 
       const result = await watch(
@@ -394,6 +394,9 @@ describe("isengard watch", () => {
       expect(seen[1].startedToday).toBe(1);
       expect(seen[2].startedToday).toBe(1);
       expect(seen[2].skipped).not.toContainEqual(cap);
+      // the terminal says why too, and lists a capped ticket as ready only once it can start (the next day)
+      expect(watchLogs).toContain(`Skipping ${T2}: daily cap of 1 reached`);
+      expect(watchLogs.filter((l) => l.startsWith("Ready tickets:") && l.includes(T2))).toHaveLength(1);
     });
   });
 });
