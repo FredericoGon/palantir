@@ -132,10 +132,15 @@ The first Ctrl-C stops the watch after the current ticket (at once when it is id
     isengard run --dry-run         # list the ready tickets and their branches, change nothing
     isengard run                   # work through the ready tickets
     isengard run --max-tickets 2   # stop after two tickets
+    isengard run <feature>/<NN>    # run just that ticket, when it is ready (see below)
     isengard answer <ticket> "<text>"   # answer a Question (see above)
     isengard retry <ticket>        # let the watch try a skipped ticket again (see "Watch")
     isengard tickets [--json]      # list every ticket with its readiness and why (see "Tickets")
     isengard stop [--now]          # stop the session or watch alive in the project (see "Stopping")
+
+### Running one ticket
+
+`isengard run <feature>/<NN>` (the ticket as in records, e.g. `isengard run palantir-actions/02`) works out readiness as `isengard run` does and runs only that ticket, through its whole pipeline, with records and live status as for any session. Other ready tickets are left alone. When the ticket isn't ready it starts nothing, exits non-zero and prints why, in the words `isengard tickets` gives (blocked, waiting for an answer, answered and waiting, awaiting review, done, not for an agent, skipped). An unknown ticket is refused. It refuses while a watch is alive, as `isengard run` does. `--dry-run` with a ticket lists what it would run. `--max-tickets` with a ticket is refused as meaningless.
 
 ### Stopping
 

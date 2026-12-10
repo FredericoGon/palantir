@@ -10,7 +10,8 @@ import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
 import { buildAnswerPrompt, buildPrompt, type AgentSettings } from "./roles.ts";
 import { runningSession, StatusWriter, type WatchSection } from "./status.ts";
-import { findReadyTickets, openQuestionOnBranch, statusOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
+import { tickets } from "./overview.ts";
+import { findReadyTickets, normalizeId, openQuestionOnBranch, statusOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
 export type Outcome = "done" | "ready-for-human" | "blocked" | "no-commits" | "failed" | "asked";
 
@@ -20,6 +21,8 @@ export interface RunOptions {
   dryRun: boolean;
   /** Limits how many tickets this session takes; overrides the config's `maxTickets`. */
   maxTickets?: number;
+  /** `isengard run <ticket>`: runs just this ticket (`<feature>/<NN>`) when it is ready, and refuses with its reason when not. */
+  ticket?: string;
   /** Takes only this ticket (by id) from the ready tickets; used when answering resumes one ticket. */
   only?: string;
   /** Where tickets, specs and prompts are read and ticket branches are cut from; the project folder when absent. */
@@ -89,6 +92,14 @@ export async function run(options: RunOptions): Promise<RunResult> {
         `A watch is running in this project (pid ${alive.watch.pid}). Stop it with Ctrl-C in its terminal first.`,
       );
     }
+  }
+  if (options.ticket !== undefined) {
+    if (options.maxTickets !== undefined) throw new Error("--max-tickets means nothing with a ticket; it runs just that one.");
+    const id = normalizeId(options.ticket);
+    const entry = tickets({ cwd: options.cwd }).features.flatMap((f) => f.tickets).find((t) => t.id === id);
+    if (!entry) throw new Error(`Unknown ticket ${options.ticket}. Usage: isengard run [<feature>/<NN>]; \`isengard tickets\` lists them.`);
+    if (!entry.ready) throw new Error(`${entry.id} is not ready (${entry.state}): ${entry.reason ?? entry.state}`);
+    options = { ...options, only: entry.id };
   }
   if (!options.dryRun && options.checkout === undefined) preflight(options.cwd, config.baseBranch);
   const found = findReadyTickets(options.cwd, config, {

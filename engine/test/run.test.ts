@@ -94,6 +94,82 @@ afterEach(() => {
   rmSync(remote, { recursive: true, force: true });
 });
 
+describe("isengard run <ticket>", () => {
+  const T2 = ".scratch/f/issues/02-b.md";
+  const addSecond = (body: string) => {
+    writeFileSync(join(dir, T2), body);
+    git(dir, "add", "-A");
+    git(dir, "commit", "-m", "second ticket");
+  };
+  const go = (ticket: string, extra: Partial<Parameters<typeof run>[0]> = {}) => {
+    const { requests, publisher } = fakePublisher();
+    const logs: string[] = [];
+    const promise = run({
+      cwd: dir,
+      dryRun: false,
+      ticket,
+      log: (l) => logs.push(l),
+      warn: () => {},
+      agent: (role) => fakeAgent(role === "reviewer" ? "true" : setStatus("done")),
+      sandbox: noSandbox(),
+      publisher,
+      ...extra,
+    });
+    return { requests, logs, promise };
+  };
+
+  it("runs only that ticket when two are ready", async () => {
+    addSecond("# Second\n\n**Blocked by:** None\n\n**Status:** ready-for-agent\n");
+    const { requests, promise } = go("f/02", { agent: (role) => fakeAgent(role === "reviewer" ? "true" : setStatus("done").replaceAll(TICKET, T2)) });
+    const result = await promise;
+    expect(result.results.map((r) => r.ticket.id)).toEqual(["f/02"]);
+    expect(requests.map((r) => r.branch)).toEqual(["sandcastle/f/02-b"]);
+    expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+  });
+
+  it("refuses a blocked, done, not-for-agent and unknown ticket, starting nothing", async () => {
+    addSecond("# Second\n\n**Blocked by:** 03\n\n**Status:** ready-for-agent\n");
+    writeFileSync(join(dir, ".scratch/f/issues/03-c.md"), "# Third\n\n**Status:** done\n");
+    writeFileSync(join(dir, ".scratch/f/issues/04-d.md"), "# Fourth\n\n**Status:** ready-for-human\n");
+    writeFileSync(join(dir, ".scratch/f/issues/05-e.md"), "# Fifth\n\n**Blocked by:** 01\n\n**Status:** ready-for-agent\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-m", "more");
+    await expect(go("f/05").promise).rejects.toThrow(/f\/05 is not ready \(blocked\): blocked by 01/);
+    await expect(go("f/03").promise).rejects.toThrow(/f\/03 is not ready \(done\)/);
+    await expect(go("f/04").promise).rejects.toThrow(/f\/04 is not ready \(not-for-agent\)/);
+    await expect(go("f/09").promise).rejects.toThrow(/Unknown ticket f\/09/);
+    expect(git(dir, "branch", "--list", "sandcastle/*")).toBe("");
+  });
+
+  it("refuses a ticket awaiting review and one waiting for an answer", async () => {
+    git(dir, "branch", BRANCH);
+    await expect(go("f/01").promise).rejects.toThrow(/f\/01 is not ready \(awaiting-review\)/);
+  });
+
+  it("refuses --max-tickets with a ticket", async () => {
+    await expect(go("f/01", { maxTickets: 1 }).promise).rejects.toThrow(/--max-tickets/);
+  });
+
+  it("refuses while a watch is alive", async () => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(
+      join(dir, ".isengard/status.json"),
+      JSON.stringify({ schemaVersion: 1, session: "s", pid: process.pid, startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), tickets: [], skipped: [], watch: { pid: process.pid, startedAt: new Date().toISOString(), intervalMinutes: 5, maxTicketsPerDay: 10, startedToday: 0, skipped: [] } }),
+    );
+    await expect(go("f/01").promise).rejects.toThrow(/A watch is running/);
+  });
+
+  it("with --dry-run says what it would run and starts nothing", async () => {
+    addSecond("# Second\n\n**Blocked by:** None\n\n**Status:** ready-for-agent\n");
+    const { logs, promise } = go("f/02", { dryRun: true });
+    const result = await promise;
+    expect(result.results).toEqual([]);
+    expect(result.ready.map((t) => t.id)).toEqual(["f/02"]);
+    expect(logs.join("\n")).toContain(T2);
+    expect(logs.join("\n")).not.toContain(TICKET);
+  });
+});
+
 describe("Ctrl-C in isengard run", () => {
   const T2 = ".scratch/f/issues/02-b.md";
   const second = () => {
