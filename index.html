@@ -130,12 +130,23 @@
   #switcher button { background: #333; color: #fff; border: 0; border-radius: 99px; width: 30px; height: 30px; cursor: pointer; font-size: 15px; }
   #switcher label { display: flex; gap: 4px; align-items: center; padding: 0 6px; color: #bbb; cursor: pointer; }
   #switcher .name { min-width: 160px; text-align: center; }
+  .feature { border: 2px solid var(--ink); margin-top: 6px; background: #f4f0ff; }
+  .feature > summary { cursor: pointer; padding: 4px 6px; }
+  .feature .ticket { margin: 6px; }
+  .tnote { font-size: 12px; margin-top: 4px; }
+  .linkbtn { font: inherit; font-size: 12px; background: none; border: 0; color: #0645ad; text-decoration: underline; cursor: pointer; padding: 0; }
+  #pane { position: fixed; inset: 5% 10%; z-index: 50; background: #fff; border: 3px solid var(--ink); display: flex; flex-direction: column; box-shadow: 8px 8px 0 rgba(0,0,0,.4); }
+  #pane[hidden] { display: none; }
+  #pane header { display: flex; justify-content: space-between; gap: 8px; padding: 6px 10px; border-bottom: 2px solid var(--ink); font-size: 12px; }
+  #pane .md { overflow: auto; padding: 10px 16px; font-size: 14px; }
+  #pane .md pre { background: #eee; padding: 6px; overflow: auto; } #pane .md code { background: #eee; padding: 0 2px; }
 </style>
 </head>
 <body>
 <header class="top win"><img id="orb" alt=""><h1>PALANTIR</h1><span class="meta" id="meta">gazing into the stone…</span></header>
 <div class="legend win" id="legend"></div>
 <main id="app"></main>
+<div id="pane" hidden><header><b id="pane-title"></b><button id="pane-close">close</button></header><div class="md" id="pane-body"></div></div>
 
 <div id="switcher">
   <button id="prev" title="Previous layout (←)">←</button>
@@ -495,13 +506,92 @@ const questionHtml = (p, q) => {
     <div class="muted">ticket file ${esc(q.ticketPath ?? "?")} · branch ${esc(q.branch ?? "?")} · question ${esc(q.number)}</div>${answerBoxHtml(p, q, k)}</details>`;
 };
 const openQuestionCount = (s) => s.projects.reduce((n, p) => n + (p.questions?.length ?? 0), 0);
-const ticketsHtml = (p) => !p.tickets?.length ? "" : `<div class="tickets"><b>TICKETS</b>${p.tickets.map((t) => {
+const ticketCard = (p, t) => {
   const pr = safeUrl(t.pullRequest);
   return `<div class="ticket${t.question ? " asking" : ""}"><div class="row"><b>${esc(t.id)}</b>${t.question ? `<span class="chip c-stalled">open question</span>` : ""}${t.answered ? answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`)) : ""}<span class="muted">${t.outcome ? esc(t.outcome) : "in progress"} · ${t.attempts} attempt${t.attempts === 1 ? "" : "s"}</span></div>
     <div class="row"><span>${esc(fmtTokens(t.tokens))}${t.retroTokens?.total != null ? ` <span class="muted">+ ${esc(fmtTokens(t.retroTokens))} in retros</span>` : ""}</span>${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">pull request</a>` : `<span class="muted">no pull request</span>`}</div>
     ${t.question ? questionHtml(p, t.question) : ""}${t.runs.map((r) => `<details class="run"><summary>${esc(r.role)} · ${esc(r.model ?? "?")} · ${esc(runWord(r.outcome))}${startWord(r) ? ` · ${esc(startWord(r))}` : ""} · ${fmtDur(r.durationMs)} · ${esc(fmtTokens(r.tokens))}</summary>
       <div class="muted">input ${fmtNum(r.tokens.input)} · output ${fmtNum(r.tokens.output)} · cache read ${fmtNum(r.tokens.cacheRead)} · cache write ${fmtNum(r.tokens.cacheWrite)}</div></details>${retroHtml(r.retro)}`).join("")}</div>`;
-}).join("")}</div>`;
+};
+
+// ---- every ticket, from GET /tickets (Isengard's list merged with records), kept per project ----
+const ticketLists = new Map(); // project -> { data, error, at, loading }
+const TICKET_REFRESH_MS = 10_000;
+function refreshTicketLists(projects) {
+  for (const p of projects) {
+    if (p.demoPlace) continue;
+    const cur = ticketLists.get(p.name);
+    if (cur?.loading || (cur && Date.now() - cur.at < TICKET_REFRESH_MS)) continue;
+    ticketLists.set(p.name, { ...cur, loading: true, at: cur?.at ?? 0 });
+    fetch(`/tickets?project=${encodeURIComponent(p.name)}`).then(async (r) => {
+      const body = await r.json();
+      ticketLists.set(p.name, r.ok ? { data: body, at: Date.now() } : { error: body.error ?? "failed", at: Date.now() });
+    }).catch((e) => ticketLists.set(p.name, { error: String(e), at: Date.now() })).then(() => { if (!document.activeElement?.matches?.(".answerbox textarea")) draw(); });
+  }
+}
+const STATE_WORDS = { ready: "ready", blocked: "blocked", "waiting-for-answer": "waiting for answer", answered: "answered", "awaiting-review": "awaiting review", done: "done", "not-for-agent": "not for an agent", skipped: "skipped" };
+const STATE_CHIP = { ready: "running", answered: "running", done: "done", "awaiting-review": "done", "waiting-for-answer": "stalled", skipped: "failed", blocked: "stalled", "not-for-agent": "stalled" };
+const openFileBtn = (p, path, label) => path ? `<button class="linkbtn" data-open="${esc(path)}" data-project="${esc(p.name)}">${esc(label)}</button>` : "";
+const listedTicketHtml = (p, t) => {
+  const head = `<div class="row"><b>${esc(t.title ?? t.id)}</b>${t.state ? `<span class="chip c-${STATE_CHIP[t.state] ?? "stalled"}">${esc(STATE_WORDS[t.state] ?? t.state)}</span>` : ""}${openFileBtn(p, t.path, "open ticket")}</div>`;
+  const why = t.state && t.reason ? `<div class="muted">${esc(t.reason)}</div>` : "";
+  return t.record ? ticketCard(p, t.record).replace('<div class="row">', head + why + '<div class="row">') : `<div class="ticket">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}<div class="muted">has not run</div></div>`;
+};
+const ticketsHtml = (p) => {
+  const l = p.demoPlace ? { data: demoTicketList(p) } : ticketLists.get(p.name);
+  const d = l?.data;
+  if (!d) return p.tickets?.length ? `<div class="tickets"><b>TICKETS</b>${p.tickets.map((t) => ticketCard(p, t)).join("")}</div>` : l?.error ? `<div class="tickets"><b>TICKETS</b><div class="muted tnote">${esc(l.error)}</div></div>` : "";
+  return `<div class="tickets"><b>TICKETS</b>${d.note ? `<div class="muted tnote">${esc(d.note)}</div>` : ""}${d.features.map((f) => {
+    const k = `feat|${p.name}|${f.slug}`;
+    const n = f.tickets.length, ready = f.tickets.filter((t) => t.ready).length;
+    return `<details class="feature" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><b>${esc(f.slug)}</b> <span class="muted">${n} ticket${n === 1 ? "" : "s"}${d.source === "isengard" ? ` · ${ready} ready` : ""}</span> ${openFileBtn(p, f.specPath, "open spec")}</summary>${f.tickets.map((t) => listedTicketHtml(p, t)).join("")}</details>`;
+  }).join("")}</div>`;
+};
+
+// ---- the reading pane: minimal Markdown, every piece of text escaped first ----
+const mdInline = (text) => esc(text)
+  .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+  .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
+  .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+function renderMarkdown(src) {
+  const out = [], lines = String(src).replace(/\r\n?/g, "\n").split("\n");
+  let para = [], list = null, code = null;
+  const flush = () => { if (para.length) out.push(`<p>${mdInline(para.join(" "))}</p>`); para = []; };
+  const endList = () => { if (list) out.push(`<${list.tag}>${list.items.map((i) => `<li>${mdInline(i)}</li>`).join("")}</${list.tag}>`); list = null; };
+  for (const line of lines) {
+    if (code) { if (/^```/.test(line)) { out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`); code = null; } else code.push(line); continue; }
+    if (/^```/.test(line)) { flush(); endList(); code = []; continue; }
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    if (h) { flush(); endList(); out.push(`<h${h[1].length}>${mdInline(h[2])}</h${h[1].length}>`); continue; }
+    const li = line.match(/^\s*(?:([-*+])|(\d+)[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/);
+    if (li) { flush(); const tag = li[1] ? "ul" : "ol"; if (list?.tag !== tag) { endList(); list = { tag, items: [] }; } list.items.push(li[3]); continue; }
+    if (!line.trim()) { flush(); endList(); continue; }
+    if (list && /^\s+\S/.test(line)) { list.items[list.items.length - 1] += " " + line.trim(); continue; }
+    endList(); para.push(line.trim());
+  }
+  if (code) out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
+  flush(); endList();
+  return out.join("");
+}
+const DEMO_SPEC = "# Demo spec\n\nA **fake** spec for the demo, with `code`, a [link](https://example.com) and <b>HTML that stays text</b>.\n\n## Steps\n\n- first\n- second\n\n1. one\n2. two\n\n```\nnpm test\n```\n";
+const paneEl = document.getElementById("pane");
+async function openPane(project, path) {
+  document.getElementById("pane-title").textContent = `${project} · ${path}`;
+  const body = document.getElementById("pane-body");
+  paneEl.hidden = false;
+  if (/ \(fake\)$/.test(project)) { body.innerHTML = renderMarkdown(DEMO_SPEC); return; }
+  body.textContent = "Loading…";
+  try {
+    const r = await fetch(`/file?project=${encodeURIComponent(project)}&path=${encodeURIComponent(path)}`);
+    body.innerHTML = r.ok ? renderMarkdown(await r.text()) : `<p>${esc((await r.json()).error ?? "could not open the file")}</p>`;
+  } catch (e) { body.textContent = String(e); }
+}
+document.getElementById("pane-close").onclick = () => { paneEl.hidden = true; };
+addEventListener("keydown", (e) => { if (e.key === "Escape") paneEl.hidden = true; });
+addEventListener("click", (e) => {
+  const b = e.target.closest?.("[data-open]");
+  if (b) { e.preventDefault(); e.stopPropagation(); openPane(b.dataset.project, b.dataset.open); }
+}, true);
 const isLive = (r) => r.status === "running";
 const SESSION_WORDS = { running: "running", ended: "ended", lost: "lost" };
 const sessionChip = (st) => `<span class="chip c-${st === "running" ? "running" : st === "ended" ? "done" : "stalled"}" title="session ${st}">${SESSION_WORDS[st] ?? st}</span>`;
@@ -587,7 +677,8 @@ const VARIANTS = {
         el.querySelector("[data-queue]").innerHTML = watchLine(p.watch) + queueBanner(p.session)
           + ((p.questions ?? []).length ? `<div class="queue win"><b>OPEN QUESTIONS</b> ${p.questions.map((q) => questionHtml(p, q)).join("")}</div>` : "")
           + ((p.tickets ?? []).some((t) => t.answered) ? `<div class="queue win"><b>ANSWERED</b> ${p.tickets.filter((t) => t.answered).map((t) => `<div><b>${esc(t.id)}</b> ${answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`))}</div>`).join("")}</div>` : "")
-          + (issues.length ? `<div class="queue win"><b>SETUP ISSUES</b> ${issues.map((i) => `<div title="${esc(i.detail)}">${esc(i.summary)}</div>`).join("")}</div>` : "");
+          + (issues.length ? `<div class="queue win"><b>SETUP ISSUES</b> ${issues.map((i) => `<div title="${esc(i.detail)}">${esc(i.summary)}</div>`).join("")}</div>` : "")
+          + ticketsHtml(p);
         const se = p.session, headline = se ? `<div class="line"><b>${esc(sessionHeadline(se))}</b>${sessionChip(se.state)}</div>` : "";
         el.querySelector("[data-dialog]").innerHTML = headline + (live.length
           ? (se?.current ? sessionActions(se) : "") + (se?.current ? "" : live.map((r) => `<div class="line">${spr(r, "sm")}<b>${esc(character(r.role).name.toUpperCase())}:</b><span class="ellipsis">${r.error ? esc(r.error) : lastAction(r)}</span></div>`).join("")) + `<span class="more blink">▼</span>`
@@ -631,6 +722,23 @@ function demoTickets(feat) {
   return tickets;
 }
 // Cycles running, ended and lost sessions across the fake projects.
+// A ticket in every state, from the fake records, plus a spec.
+function demoTicketList(p) {
+  const feat = p.tickets[0]?.id.split("/")[0] ?? "demo";
+  const rec = (n) => p.tickets.find((t) => t.id === `${feat}/0${n}`) ?? null;
+  const row = (n, state, reason, status = "ready-for-agent", blockedBy = []) => ({ id: `${feat}/0${n}`, path: `.scratch/${feat}/issues/0${n}-demo.md`, title: `0${n}: Demo step ${n}`, status, blockedBy, ready: state === "ready" || state === "answered", state, reason, record: rec(n) });
+  return { source: "isengard", note: null, base: "main", features: [
+    { slug: feat, specPath: `.scratch/${feat}/spec.md`, tickets: [
+      row(1, "done", "done", "done"), row(2, "awaiting-review", "its branch is waiting for review", "in-progress"),
+      row(3, "skipped", `needs a human after failed; change the ticket or run \`isengard retry ${feat}/03\``), row(4, "waiting-for-answer", "waiting for an answer to its Question"),
+      row(5, "answered", null), row(6, "ready", null),
+    ] },
+    { slug: `${feat}-later`, specPath: `.scratch/${feat}-later/spec.md`, tickets: [
+      { id: `${feat}-later/01`, path: `.scratch/${feat}-later/issues/01.md`, title: "01: Waits for the demo", status: "ready-for-agent", blockedBy: [`${feat}/06`], ready: false, state: "blocked", reason: `blocked by ${feat}/06`, record: null },
+      { id: `${feat}-later/02`, path: `.scratch/${feat}-later/issues/02.md`, title: "02: For a human", status: "ready-for-human", blockedBy: [], ready: false, state: "not-for-agent", reason: "not for an agent (ready-for-human)", record: null },
+    ] },
+  ] };
+}
 function demoSession(i, feat, run) {
   const ref = (n, title) => ({ ticket: `${feat}/0${n}`, path: `.scratch/${feat}/issues/0${n}.md`, title });
   const state = ["running", "ended", "lost"][i % 3];
@@ -722,7 +830,7 @@ addEventListener("keydown", (e) => {
   if (e.target.closest?.("input, textarea, [contenteditable]")) return;
   if (e.key === "ArrowLeft") go(-1); if (e.key === "ArrowRight") go(1);
 });
-async function poll() { try { state = await (await fetch("/state")).json(); } catch {} if (!document.activeElement?.matches?.(".answerbox textarea")) draw(); setTimeout(poll, 1500); }
+async function poll() { try { state = await (await fetch("/state")).json(); refreshTicketLists(state.projects); } catch {} if (!document.activeElement?.matches?.(".answerbox textarea")) draw(); setTimeout(poll, 1500); }
 setUrl(); poll();
 </script>
 </body>

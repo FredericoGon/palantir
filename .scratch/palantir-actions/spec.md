@@ -91,7 +91,7 @@ The Isengard changes ship as Isengard 0.6.0, after an end-to-end check with real
   - `GET /tickets?project=<name>` returns `isengard tickets --json` merged with the record-based ticket data by ticket id.
   - `GET /file?project=<name>&path=<relative path>` returns a spec or ticket file. The path must be under the project's `.scratch/`, with no `..` and no absolute path, and end in `.md`.
   - `GET /ideas?project=<name>[&refresh=1]` returns open ideas from `gh issue list --label idea --state open --json number,title,body,createdAt,url`, run in the project's folder, cached per project for 5 minutes. Failures (no GitHub remote, `gh` missing or not signed in) return a short reason instead.
-- **Versions.** The installed version is read from `node_modules/isengard/package.json`. `run-ticket`, `stop`, `stop-now` and the tickets list need 0.6.0; `watch` and `retry` need 0.5.0; `run` needs any version. A project too old gets the action refused with the version it needs.
+- **Versions.** The installed version is read from the `package.json` of the package `node_modules/.bin/isengard` points to (published as `@fredericogon/isengard`). `run-ticket`, `stop`, `stop-now` and the tickets list need 0.6.0; `watch` and `retry` need 0.5.0; `run` needs any version. A project too old gets the action refused with the version it needs.
 - **`/state`** stays as it is: it never calls Isengard or GitHub.
 
 ### Palantír page
