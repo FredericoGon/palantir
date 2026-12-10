@@ -110,7 +110,7 @@ describe("isengard answer", () => {
     expect(file).toMatch(new RegExp(`${QUESTION_TEXT.split("\n").at(-1)}\\n\\n\\*\\*Answer\\*\\* \\(\\d{4}-\\d\\d-\\d\\d\\):\\n\\nUse memory\\.$`));
 
     expect(records().at(-1)).toMatchObject({
-      schemaVersion: 4,
+      schemaVersion: 5,
       kind: "answer",
       ticket: "f/01",
       question: 1,

@@ -153,7 +153,7 @@ describe("a Question", () => {
 
     const [runRecord, ticketRecord] = records();
     expect(runRecord).toMatchObject({
-      schemaVersion: 4,
+      schemaVersion: 5,
       kind: "run",
       role: "implementer",
       outcome: "asked",
@@ -163,7 +163,7 @@ describe("a Question", () => {
       retro: { outcome: "skipped", reason: "the run asked a Question; the retro runs when the work ends" },
     });
     expect(ticketRecord).toMatchObject({
-      schemaVersion: 4,
+      schemaVersion: 5,
       kind: "ticket",
       outcome: "asked",
       pullRequest: null,
@@ -251,10 +251,10 @@ describe("the run records", () => {
     const { result } = await runWith(doneShell);
     expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
     expect(records().filter((r) => r.kind === "run")).toEqual([
-      expect.objectContaining({ schemaVersion: 4, outcome: "committed", start: "new" }),
-      expect.objectContaining({ schemaVersion: 4, outcome: "no-commits", start: "new" }),
+      expect.objectContaining({ schemaVersion: 5, outcome: "committed", start: "new" }),
+      expect.objectContaining({ schemaVersion: 5, outcome: "no-commits", start: "new" }),
     ]);
-    expect(records().at(-1)).toMatchObject({ schemaVersion: 4, kind: "ticket", outcome: "done" });
+    expect(records().at(-1)).toMatchObject({ schemaVersion: 5, kind: "ticket", outcome: "done" });
   });
 });
 

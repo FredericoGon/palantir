@@ -24,6 +24,11 @@ export interface WatchSection {
   intervalMinutes: number;
   /** Why the latest fetch failed and since when; null when the latest fetch worked. */
   fetchFailure: { reason: string; since: string } | null;
+  /** Tickets the watch has started on the local calendar day, resumes included. */
+  startedToday: number;
+  maxTicketsPerDay: number;
+  /** Ready tickets the latest check left out, and why. */
+  skipped: { ticket: string; reason: string }[];
 }
 
 export interface LiveStatus {

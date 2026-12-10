@@ -9,7 +9,7 @@ import type { AgentSettings } from "./roles.ts";
 import { preflight, run } from "./session.ts";
 import { runningSession } from "./status.ts";
 import { appendRecord, openQuestionRecords, RECORD_SCHEMA_VERSION } from "./records.ts";
-import { listTickets, parseOpenQuestion, withAnswer } from "./tickets.ts";
+import { listTickets, normalizeId, parseOpenQuestion, withAnswer } from "./tickets.ts";
 
 export interface AnswerOptions {
   /** The project's root directory. */
@@ -35,12 +35,6 @@ export interface AnswerResult {
   commit: string;
   /** Whether a session was started to resume the ticket. */
   resumed: boolean;
-}
-
-/** `<feature>/<n>` with the number padded the way ticket ids are. */
-function normalizeId(id: string): string {
-  const match = id.trim().match(/^(.+)\/(\d+)$/);
-  return match ? `${match[1]}/${match[2].padStart(2, "0")}` : id.trim();
 }
 
 /**
@@ -121,6 +115,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
       cwd,
       dryRun: false,
       only: id,
+      startedBy: "answer",
       log,
       warn: options.warn,
       agent: options.agent,

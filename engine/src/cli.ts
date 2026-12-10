@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { answer } from "./answer.ts";
+import { retry } from "./retry.ts";
 import { run } from "./session.ts";
 import { watch } from "./watch.ts";
 
@@ -55,6 +56,13 @@ if (args[0] === "answer") {
   } catch (error) {
     fail((error as Error).message, 1);
   }
+} else if (args[0] === "retry") {
+  if (args.length !== 2) fail("Usage: isengard retry <ticket>", 2);
+  try {
+    retry({ cwd: process.cwd(), ticket: args[1] });
+  } catch (error) {
+    fail((error as Error).message, 1);
+  }
 } else if (args[0] === "watch") {
   const usage = "Usage: isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]";
   const flags: Record<string, number> = {};
@@ -72,5 +80,5 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else {
-  fail("Usage: isengard run [--dry-run] [--max-tickets N]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard answer <ticket> <text> [--file <path>] [--no-resume]", 2);
+  fail("Usage: isengard run [--dry-run] [--max-tickets N]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard retry <ticket>\n       isengard answer <ticket> <text> [--file <path>] [--no-resume]", 2);
 }
