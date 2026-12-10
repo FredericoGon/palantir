@@ -4,12 +4,18 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `isengard run <ticket>` runs only that ticket when it is ready, other ready tickets untouched
-- [ ] A blocked, waiting, answered-and-waiting, awaiting-review, done, not-for-agent or skipped ticket is refused with its reason
-- [ ] An unknown ticket, and `--max-tickets` with a ticket, are refused with usage help
-- [ ] It refuses while a session or watch is alive
-- [ ] `isengard run` without a ticket behaves exactly as before
-- [ ] The engine README describes the new form
-- [ ] Tested through `run()` with a fake agent and a fake publisher
+- [x] `isengard run <ticket>` runs only that ticket when it is ready, other ready tickets untouched
+- [x] A blocked, waiting, answered-and-waiting, awaiting-review, done, not-for-agent or skipped ticket is refused with its reason
+- [x] An unknown ticket, and `--max-tickets` with a ticket, are refused with usage help
+- [x] It refuses while a session or watch is alive
+- [x] `isengard run` without a ticket behaves exactly as before
+- [x] The engine README describes the new form
+- [x] Tested through `run()` with a fake agent and a fake publisher
+
+## Comments
+
+- Readiness comes from `tickets()` (the same code behind `isengard tickets`), so refusals use its state and reason: `<id> is not ready (<state>): <reason>`.
+- Ran the CLI by hand against this repo's real tickets (`--dry-run`, an awaiting-review ticket, a done ticket, `--max-tickets` with a ticket).
+- `--dry-run` with a ticket reuses the "Ready tickets:" listing, filtered to that ticket.
