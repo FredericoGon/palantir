@@ -4,11 +4,11 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `isengard run`, including `--dry-run`, refuses with the message above while a watch is alive
-- [ ] `isengard answer` records the answer, starts nothing and says the watch will resume the ticket
-- [ ] The watch resumes an answered ticket at its next check, from the role that asked, in the asking run's agent session where it can
-- [ ] A watch whose process is gone blocks nothing
-- [ ] The engine README says how `run` and `answer` behave while a watch runs
-- [ ] Tested through `run()`, `answer()` and `watch()` with a fake agent that supports resume
+- [x] `isengard run`, including `--dry-run`, refuses with the message above while a watch is alive
+- [x] `isengard answer` records the answer, starts nothing and says the watch will resume the ticket
+- [x] The watch resumes an answered ticket at its next check, from the role that asked, in the asking run's agent session where it can
+- [x] A watch whose process is gone blocks nothing
+- [x] The engine README says how `run` and `answer` behave while a watch runs
+- [x] Tested through `run()`, `answer()` and `watch()` with a fake agent that supports resume

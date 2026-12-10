@@ -2,9 +2,12 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentProvider } from "@ai-hero/sandcastle";
+import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { answer } from "../src/answer.ts";
+import { run } from "../src/session.ts";
+import { setWatchSection } from "../src/status.ts";
 import { ConfigError, loadConfig } from "../src/config.ts";
 import type { Publisher, PullRequestRequest } from "../src/publisher.ts";
 import { runningSession } from "../src/status.ts";
@@ -282,4 +285,82 @@ describe("isengard watch", () => {
     expect(result.sessions[0].results.map((r) => r.outcome)).toEqual(["failed"]);
     expect(readStatus().watch).toBeUndefined();
   }, 40_000);
+
+  describe("run and answer while a watch is alive", () => {
+    const SESSION = "6f1c0d0e-52d1-4a4e-9a57-3c2f4c1d9b10";
+    const LINES = [
+      JSON.stringify({ type: "system", subtype: "init", cwd: "/work", session_id: SESSION, model: "claude-sonnet-5-5", permissionMode: "default" }),
+      JSON.stringify({
+        type: "result", subtype: "success", is_error: false, session_id: SESSION,
+        usage: { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 },
+        result: "I need a decision.",
+      }),
+    ];
+    const ASK = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${T1} && printf '\\n## Questions\\n\\n### Question 1\\n\\n**What:** Which?\\n' >> ${T1} && git add -A && git commit -qm ask`;
+    const FINISH = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${T1} && git add -A && git commit -qm finish`;
+
+    function resumable(shell: string): AgentProvider {
+      const stream = join(dir, "..", `stream-${process.pid}`);
+      writeFileSync(stream, LINES.map((l) => `${l}\n`).join(""));
+      return {
+        ...claudeCode("sonnet"),
+        name: "claude-code",
+        env: {},
+        captureSessions: false,
+        sessionStorage: {
+          captureToHost: async () => {},
+          resumeIntoSandbox: async () => {},
+          readHostSession: async () => undefined,
+          existsOnHost: async () => true,
+          hostSessionFilePath: () => undefined,
+          findByIdOnHost: async () => ({ path: "/fake", searchedRoot: "/fake" }),
+        },
+        buildPrintCommand: () => ({ command: `sh -c '${`${shell}; cat '${stream}'`.replaceAll("'", "'\\''")}'` }),
+      };
+    }
+
+    const aliveWatch = (pid = process.pid) =>
+      setWatchSection(dir, {
+        pid, startedAt: new Date().toISOString(), lastCheckAt: null, nextCheckAt: null, intervalMinutes: 5, fetchFailure: null,
+      });
+
+    it("refuses `run`, dry runs included, and answer defers; the watch then resumes the ticket from the role that asked", async () => {
+      const { requests, options } = setup();
+      await watch(options(ASK, { agent: (role) => resumable(role === "implementer" ? ASK : "true") }));
+      expect(readStatus().watch).toBeUndefined();
+
+      aliveWatch();
+      for (const dryRun of [true, false]) {
+        await expect(run({ cwd: dir, dryRun, log: () => {} })).rejects.toThrow(
+          `A watch is running in this project (pid ${process.pid}). Stop it with Ctrl-C in its terminal first.`,
+        );
+      }
+      const lines: string[] = [];
+      const answered = await answer({ cwd: dir, ticket: "f/01", text: "Use memory.", log: (l) => lines.push(l) });
+      expect(answered.resumed).toBe(false);
+      expect(lines).toContain("A watch is running in this project; it will resume f/01 at its next check.");
+      const all = () => readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      expect(all().filter((r) => r.kind === "run")).toHaveLength(1);
+      expect(all().at(-1)).toMatchObject({ kind: "answer", resumed: false });
+
+      setWatchSection(dir, null);
+      const { options: again } = setup((r) => requests.push(r));
+      const second = await watch(again(FINISH, { agent: (role) => resumable(role === "implementer" ? FINISH : "true") }));
+      expect(second.sessions[0].results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/01", "done"]]);
+      const runs = all().filter((r) => r.kind === "run");
+      expect(runs.at(-2)).toMatchObject({ ticket: "f/01", role: "implementer", start: "resumed", agentSession: SESSION });
+    });
+
+    it("counts a watch whose process is gone as not running", async () => {
+      aliveWatch(2 ** 22 + 12345);
+      const { options } = setup();
+      await watch(options(ASK, { agent: (role) => resumable(role === "implementer" ? ASK : "true") }));
+      const lines: string[] = [];
+      const result = await answer({ cwd: dir, ticket: "f/01", text: "x", noResume: true, log: (l) => lines.push(l) });
+      expect(result.resumed).toBe(false);
+      expect(lines.join("\n")).not.toMatch(/watch is running/);
+      aliveWatch(2 ** 22 + 12345);
+      await expect(run({ cwd: dir, dryRun: true, log: () => {} })).resolves.toBeDefined();
+    });
+  });
 });

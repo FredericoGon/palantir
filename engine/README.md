@@ -111,6 +111,8 @@ The developer's checkout is never touched: it may be on any branch with any chan
 
 While the watch is alive the live status has a `watch` section: `pid`, `startedAt`, `lastCheckAt`, `nextCheckAt`, `intervalMinutes` and `fetchFailure` (`reason` and `since`, or `null`). It stays between sessions, when the session part says none is running, and is removed when the watch exits. A second `isengard watch`, or one started while a session is running, refuses to start. `watch.maxTicketsPerDay` (default 10, or `--max-tickets-per-day`) is read and validated, but not enforced yet.
 
+While a watch is alive, `isengard run` (a dry run too) refuses with "A watch is running in this project (pid <n>). Stop it with Ctrl-C in its terminal first." and starts nothing. `isengard answer` still records the answer on the ticket branch and in the records, starts nothing and prints "A watch is running in this project; it will resume <ticket> at its next check." The watch resumes the ticket at that check, from the role that asked and in the asking run's agent session where the agent can resume, as `isengard run` would. A watch whose process is gone counts as not running, so a crashed watch blocks neither command.
+
 The first Ctrl-C stops the watch after the current ticket (at once when it is idle). A second Ctrl-C stops it at once, and the ticket at work ends as a failed session does.
 
 ## Run

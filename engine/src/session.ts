@@ -9,7 +9,7 @@ import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type Tok
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
 import { buildAnswerPrompt, buildPrompt, type AgentSettings } from "./roles.ts";
-import { StatusWriter, type WatchSection } from "./status.ts";
+import { runningSession, StatusWriter, type WatchSection } from "./status.ts";
 import { findReadyTickets, openQuestionOnBranch, statusOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
 export type Outcome = "done" | "ready-for-human" | "blocked" | "no-commits" | "failed" | "asked";
@@ -76,6 +76,14 @@ export async function run(options: RunOptions): Promise<RunResult> {
   const config = loadConfig(options.cwd);
   const checkout = options.checkout ?? options.cwd;
   const baseRef = options.baseRef ?? config.baseBranch;
+  if (!options.watch) {
+    const alive = runningSession(options.cwd);
+    if (alive?.watch) {
+      throw new Error(
+        `A watch is running in this project (pid ${alive.watch.pid}). Stop it with Ctrl-C in its terminal first.`,
+      );
+    }
+  }
   if (!options.dryRun && options.checkout === undefined) preflight(options.cwd, config.baseBranch);
   const found = findReadyTickets(options.cwd, config, { checkout, baseRef });
   const { skipped, blocked, warnings } = found;
