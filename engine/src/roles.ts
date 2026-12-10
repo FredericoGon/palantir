@@ -145,6 +145,16 @@ export function buildPrompt(role: string, details: RunDetails, rolesDir: string 
   const spec = existsSync(join(projectDir, specPath))
     ? readFileSync(join(projectDir, specPath), "utf8")
     : "(this feature has no spec file)";
+  if (ticket.plan) {
+    return [
+      instructions,
+      "# Context",
+      `You are planning the feature \`${ticket.feature}\`, on branch \`${ticket.branch}\` (cut from \`${baseBranch}\`). The input is a plan: the tickets go in \`.scratch/${ticket.feature}/issues/\`.`,
+      "This branch becomes a pull request that a human reviews. Everything you commit here lands in that pull request.",
+      `## The feature spec (\`${specPath}\`)`,
+      details.ticketText ?? spec,
+    ].join("\n\n");
+  }
   const ticketText = details.ticketText ?? readFileSync(join(projectDir, ticket.path), "utf8");
   return [
     instructions,

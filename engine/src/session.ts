@@ -11,7 +11,7 @@ import { runRetro, type Finding } from "./retro.ts";
 import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings } from "./roles.ts";
 import { runningSession, StatusWriter, type WatchSection } from "./status.ts";
 import { tickets } from "./overview.ts";
-import { findReadyTickets, normalizeId, openQuestionOnBranch, statusOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
+import { findReadyTickets, normalizeId, openQuestionOnBranch, planPullRequestBody, statusOnBranch, ticketsOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
 export type Outcome = "done" | "ready-for-human" | "blocked" | "no-commits" | "failed" | "asked";
 
@@ -137,24 +137,8 @@ export async function run(options: RunOptions): Promise<RunResult> {
     return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
   }
 
-  // A session started by `isengard run` owns Ctrl-C as a watch does: the first SIGINT stops after the current
-  // ticket, the second ends the ticket at work as a failed one.
-  let onSigint: (() => void) | undefined;
-  if (options.signal === undefined && options.shouldStop === undefined) {
-    const abort = new AbortController();
-    let stopping = false;
-    onSigint = () => {
-      if (!stopping) {
-        stopping = true;
-        log("Stopping after the current ticket. Press Ctrl-C again to stop at once.");
-      } else if (!abort.signal.aborted) {
-        log("Stopping at once.");
-        abort.abort(new Error("The session was stopped at once."));
-      }
-    };
-    process.on("SIGINT", onSigint);
-    options = { ...options, signal: abort.signal, shouldStop: () => stopping };
-  }
+  const interrupts = ownInterrupts(options, log);
+  options = interrupts.options;
 
   const session = randomUUID();
   const results: RunResult["results"] = [];
@@ -185,12 +169,41 @@ export async function run(options: RunOptions): Promise<RunResult> {
       status.finishTicket(ticket, result.outcome, result.pullRequest ?? null);
     }
   } finally {
-    if (onSigint) process.off("SIGINT", onSigint);
+    interrupts.release();
     status.end();
   }
   const allSkipped = [...skipped, ...skippedForLimit];
   log(summary(results, allSkipped, setupIssues));
   return { ready, results, skipped: allSkipped, setupIssues };
+}
+
+/**
+ * A session started from the command line owns Ctrl-C as a watch does: the first SIGINT stops after the current
+ * ticket (`atOnce`: ends the work at once, for a session of one unit), the second ends the ticket at work as a
+ * failed one. A caller that brings its own signal or `shouldStop` keeps control.
+ */
+export function ownInterrupts(options: RunOptions, log: (line: string) => void, atOnce = false): { options: RunOptions; release: () => void } {
+  if (options.signal !== undefined || options.shouldStop !== undefined) return { options, release: () => {} };
+  const abort = new AbortController();
+  let stopping = false;
+  const stopNow = () => {
+    if (!abort.signal.aborted) {
+      log("Stopping at once.");
+      abort.abort(new Error("The session was stopped at once."));
+    }
+  };
+  const onSigint = () => {
+    if (atOnce) stopNow();
+    else if (!stopping) {
+      stopping = true;
+      log("Stopping after the current ticket. Press Ctrl-C again to stop at once.");
+    } else stopNow();
+  };
+  process.on("SIGINT", onSigint);
+  return {
+    options: { ...options, signal: abort.signal, shouldStop: () => stopping },
+    release: () => void process.off("SIGINT", onSigint),
+  };
 }
 
 /** The watch's skip: a ticket whose last attempt needs a human, until it is changed or retried. */
@@ -271,12 +284,12 @@ function dropEmptyBranch(cwd: string, branch: string): boolean {
 }
 
 /** A failed run that committed nothing must not leave a branch that looks awaiting review. */
-function removeIfEmpty(cwd: string, branch: string, baseBranch: string): void {
+export function removeIfEmpty(cwd: string, branch: string, baseBranch: string): void {
   if (!gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)) return;
   if (git(cwd, "rev-list", "--count", `${baseBranch}..${branch}`) === "0") gitOk(cwd, "branch", "-D", branch);
 }
 
-async function runTicket(
+export async function runTicket(
   options: RunOptions,
   ticket: Ticket,
   config: Config,
@@ -466,6 +479,19 @@ async function runTicket(
       log(`No commits for ${ticket.path}; branch removed so it can be tried again.`);
       outcome = "no-commits";
       return { outcome };
+    }
+
+    if (ticket.plan) {
+      pullRequest = await (options.publisher ?? ghPublisher).openPullRequest({
+        cwd,
+        branch: ticket.branch,
+        base: config.baseBranch,
+        title: ticket.title,
+        body: planPullRequestBody(ticket.feature, ticketsOnBranch(cwd, ticket.branch, ticket.feature)),
+      });
+      log(`Pull request opened: ${pullRequest}`);
+      outcome = "done";
+      return { outcome, pullRequest };
     }
 
     const status = statusOnBranch(cwd, ticket.branch, ticket);
