@@ -4,7 +4,7 @@
 
 **Blocked by:** 02, 03, 04
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] `/action` runs the right command and arguments for each action, only for requests from Palantír's own page
 - [x] Detached actions outlive Palantír and log under `.isengard/console/`
@@ -14,7 +14,7 @@
 - [x] Isengard's refusals reach the page
 - [x] Demo mode fakes the actions
 - [x] Tested through `/action` with a stub `isengard` on the path
-- [ ] Checked by eye against a real project (Palantír with `PORT=4399`), using `--dry-run`-safe or throwaway tickets
+- [x] Checked by eye against a real project (Palantír with `PORT=4399`), using `--dry-run`-safe or throwaway tickets
 
 ## Comments
 
@@ -25,3 +25,7 @@
 - Ticket ids sent to `/action` must look like `<feature>/<NN>`, so an id can never be read as a flag.
 - Demo projects now alternate between alive (session running, or watch) and idle, so both sets of buttons can be seen.
 - The stub `isengard` in `test/action.test.mjs` is hand-made (the actions only check arguments and exit codes); no real Isengard 0.6.0 output was available to run against here.
+
+**Checked by eye on 2026-12-10**, in Council with `PORT=4399`, against a throwaway project with Isengard 0.6.0 (the engine built from `main`), a local bare remote, a stub `gh` and real Claude Code (pipeline `["implementer"]`, watch every minute, cap 3). With nothing alive the page offered Run ready tickets, Start watch and Run on each ready ticket (not on the blocked one). Run on `t/01` confirmed with the ticket's name, ran detached with its output in `.isengard/console/`, and opened its pull request. Start watch confirmed with the interval and cap; while it ran the page showed Stop after this ticket, Stop now and Retry on the ticket the watch skipped as needing a human. Stop now ended `t/02` at once (`failed`); Retry recorded a retry; Stop after this ticket let the watch finish `t/03` and its pull request, then end.
+
+Found while checking, left for later: a project with no logs and no records is not shown at all, so its first run can't be started from Palantír; and a ticket whose failed attempt kept its branch is listed as awaiting review although it has no pull request.
