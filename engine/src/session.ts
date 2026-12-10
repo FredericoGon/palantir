@@ -5,7 +5,7 @@ import { basename } from "node:path";
 import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
 import { ghPublisher, type Publisher } from "./publisher.ts";
-import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type Tokens, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
+import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, latestAttempts, type StartedBy, type Tokens, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
 import { buildAnswerPrompt, buildPrompt, type AgentSettings } from "./roles.ts";
@@ -28,6 +28,12 @@ export interface RunOptions {
   baseRef?: string;
   /** Set by a watch: the live status keeps this `watch` section, and a session with nothing to run writes nothing. */
   watch?: WatchSection;
+  /** What started the session, as its ticket records say; `run` when absent. */
+  startedBy?: StartedBy;
+  /** The clock the ticket records' start time is read from; for tests. */
+  now?: () => Date;
+  /** A watch's daily cap: how many more tickets may start, and why the rest do not. */
+  cap?: { remaining: number; reason: string };
   /** Checked between tickets: the session takes no further ticket once it returns true. */
   shouldStop?: () => boolean;
   /** Aborted to end the ticket at work as a failed one. */
@@ -85,26 +91,48 @@ export async function run(options: RunOptions): Promise<RunResult> {
     }
   }
   if (!options.dryRun && options.checkout === undefined) preflight(options.cwd, config.baseBranch);
-  const found = findReadyTickets(options.cwd, config, { checkout, baseRef });
+  const attempts = options.watch ? latestAttempts(options.cwd) : undefined;
+  const found = findReadyTickets(options.cwd, config, {
+    checkout,
+    baseRef,
+    skip: (ticket) => {
+      const last = attempts?.get(ticket.id);
+      if (!last || last.retried || !["failed", "no-commits", "blocked"].includes(last.outcome)) return undefined;
+      if (ticketBlob(checkout, baseRef, ticket) !== last.ticketBlob) return undefined;
+      return `needs a human after ${last.outcome}; change the ticket or run \`isengard retry ${ticket.id}\``;
+    },
+  });
   const { skipped, blocked, warnings } = found;
   const ready = options.only === undefined ? found.ready : found.ready.filter((t) => t.id === options.only);
 
   for (const message of warnings) warn(`Warning: ${message}`);
   for (const { ticket, reason } of skipped) log(`Skipping ${ticket.path}: ${reason}`);
 
-  if (ready.length === 0) log("No ready tickets.");
-  else log(`Ready tickets:\n${ready.map((t) => `  ${t.path} -> ${t.branch}`).join("\n")}`);
-
-  if (options.dryRun || (options.watch && ready.length === 0)) return { ready, results: [], skipped, setupIssues: [] };
+  const limit = options.maxTickets ?? config.maxTickets ?? ready.length;
+  let taken = ready.slice(0, limit);
+  const skippedForLimit = ready
+    .slice(limit)
+    .map((ticket) => ({ ticket, reason: `maximum of ${limit} tickets per session reached` }));
+  if (options.cap) {
+    skippedForLimit.push(...taken.slice(options.cap.remaining).map((ticket) => ({ ticket, reason: options.cap!.reason })));
+    taken = taken.slice(0, options.cap.remaining);
+  }
+  // A watch's daily cap holds tickets back: say so, and list only the tickets it can still start as ready.
+  const capped = new Set(options.cap ? skippedForLimit.filter((s) => s.reason === options.cap!.reason).map((s) => s.ticket) : []);
+  for (const ticket of capped) log(`Skipping ${ticket.path}: ${options.cap!.reason}`);
+  const shown = ready.filter((t) => !capped.has(t));
+  if (shown.length === 0) log("No ready tickets.");
+  else log(`Ready tickets:\n${shown.map((t) => `  ${t.path} -> ${t.branch}`).join("\n")}`);
+  if (options.watch) {
+    options.watch.skipped = [...skipped, ...skippedForLimit].map((s) => ({ ticket: s.ticket.id, reason: s.reason }));
+  }
+  if (options.dryRun || (options.watch && taken.length === 0)) {
+    return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
+  }
 
   const session = randomUUID();
   const results: RunResult["results"] = [];
   const setupIssues: RunResult["setupIssues"] = [];
-  const limit = options.maxTickets ?? config.maxTickets ?? ready.length;
-  const taken = ready.slice(0, limit);
-  const skippedForLimit = ready
-    .slice(limit)
-    .map((ticket) => ({ ticket, reason: `maximum of ${limit} tickets per session reached` }));
   const status = new StatusWriter(
     options.cwd,
     session,
@@ -117,6 +145,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
     for (const ticket of taken) {
       if (options.shouldStop?.()) break;
       log(`\n=== ${ticket.path} on ${ticket.branch}`);
+      if (options.watch) options.watch.startedToday++;
       status.startTicket(ticket, config.pipeline);
       let result: RunResult["results"][number];
       try {
@@ -135,6 +164,15 @@ export async function run(options: RunOptions): Promise<RunResult> {
   const allSkipped = [...skipped, ...skippedForLimit];
   log(summary(results, allSkipped, setupIssues));
   return { ready, results, skipped: allSkipped, setupIssues };
+}
+
+/** The ticket file's blob id on `ref`, or null when it is not there. */
+function ticketBlob(checkout: string, ref: string, ticket: Ticket): string | null {
+  try {
+    return git(checkout, "rev-parse", `${ref}:${ticket.path}`);
+  } catch {
+    return null;
+  }
 }
 
 function firstLine(text: string): string {
@@ -199,6 +237,8 @@ async function runTicket(
   const agentFor = (role: string) => (options.agent ?? buildAgent)(role, config.agents[role]);
   const project = basename(cwd);
   const resume = ticket.resume;
+  const startedAt = (options.now?.() ?? new Date()).toISOString();
+  const blob = ticketBlob(checkout, baseBranch, ticket);
   let runCount = 0;
   let lastCommits = 0;
   let anyCommits = resume !== undefined;
@@ -426,6 +466,9 @@ async function runTicket(
       ticket: ticket.id,
       ticketPath: ticket.path,
       branch: ticket.branch,
+      startedAt,
+      ticketBlob: blob,
+      startedBy: options.startedBy ?? "run",
       endedAt: new Date().toISOString(),
       outcome,
       pullRequest: pullRequest ?? null,

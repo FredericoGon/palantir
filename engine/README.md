@@ -82,14 +82,16 @@ Each finding is one markdown file named `<date>-<role>-<slug>.md`. Its front mat
 
 Isengard writes two files to `.isengard/`, for you and for tools such as Palantír. Both carry a `schemaVersion`.
 
-`runs.jsonl` is append-only, one JSON object per line (schema version 4):
+`runs.jsonl` is append-only, one JSON object per line (schema version 5):
 
 - A `"kind": "run"` line is written as soon as each run ends. It holds the session id, ticket, role, provider, model, start and end time, outcome (`committed`, `no-commits`, `failed` or `asked`), `start` (always `new` for now), `question` (the Question's number, when the run asked) and `agentSession` (when the provider reported one), tokens (`input`, `output`, `cacheRead`, `cacheWrite`), branch and commits. Tokens are the whole run's totals, and `null` when the provider reports none. A `retro` object holds the retro's `outcome` (`done`, `skipped` or `failed`), a `reason` when it was skipped or failed, its own `tokens` (counted the same way), its `commits` (apart from the run's) and its `findings`, each with a `kind` and a `summary`.
-- A `"kind": "ticket"` line is written once a ticket's pipeline ends, with the session id, ticket, outcome (`done`, `ready-for-human`, `blocked`, `no-commits`, `failed` or `asked`) and pull request link (`null` when none was opened). An `asked` ticket line also has `question`: its `number`, `text` and the `role` that asked. `ready-for-human` means the agent finished the work but left a check only a human can do, so a draft pull request was opened. `blocked` means the pipeline ended with the ticket in any other state that isn't done and with no Question; nothing is pushed and the branch is kept, the session summary lists it under "Stopped without finishing or asking", and `isengard run` then skips the ticket with that reason until a human deals with the branch.
+- A `"kind": "ticket"` line is written once a ticket's pipeline ends, with the session id, ticket, outcome (`done`, `ready-for-human`, `blocked`, `no-commits`, `failed` or `asked`) and pull request link (`null` when none was opened). A ticket line also has `startedAt`, `ticketBlob` (the ticket file's blob id on the base ref when the pipeline started, `null` if unreadable) and `startedBy` (`run`, `answer` or `watch`). An `asked` ticket line also has `question`: its `number`, `text` and the `role` that asked. `ready-for-human` means the agent finished the work but left a check only a human can do, so a draft pull request was opened. `blocked` means the pipeline ended with the ticket in any other state that isn't done and with no Question; nothing is pushed and the branch is kept, the session summary lists it under "Stopped without finishing or asking", and `isengard run` then skips the ticket with that reason until a human deals with the branch.
 
 - A `"kind": "answer"` line is written by `isengard answer`, with the `project`, `ticket`, `question` (the number answered), `text`, `answeredAt` and `resumed` (whether a resume started).
 
-Lines of version 3 have no `asked` outcome, `start` or `question`. Lines of version 1 and 2 have no `retro`, and stay valid to read.
+- A `"kind": "retry"` line is written by `isengard retry`, with the `project`, `ticket` and `when`.
+
+Lines of version 4 have no `startedAt`, `ticketBlob` or `startedBy`, and there are no `retry` lines. Lines of version 3 have no `asked` outcome, `start` or `question`. Lines of version 1 and 2 have no `retro`, and stay valid to read.
 
 Lines written by 0.1.0 have no `kind`. Each one describes a run and carries its ticket's outcome. Their token counts are too low, so treat them as unknown.
 
@@ -109,7 +111,17 @@ Lines written by 0.1.0 have no `kind`. Each one describes a run and carries its 
 
 The developer's checkout is never touched: it may be on any branch with any changes. Records, logs and the live status go in the project folder, as `isengard run` writes them. A check that finds nothing ready costs only the fetch.
 
-While the watch is alive the live status has a `watch` section: `pid`, `startedAt`, `lastCheckAt`, `nextCheckAt`, `intervalMinutes` and `fetchFailure` (`reason` and `since`, or `null`). It stays between sessions, when the session part says none is running, and is removed when the watch exits. A second `isengard watch`, or one started while a session is running, refuses to start. `watch.maxTicketsPerDay` (default 10, or `--max-tickets-per-day`) is read and validated, but not enforced yet.
+While the watch is alive the live status has a `watch` section: `pid`, `startedAt`, `lastCheckAt`, `nextCheckAt`, `intervalMinutes` and `fetchFailure` (`reason` and `since`, or `null`), `startedToday`, `maxTicketsPerDay` and `skipped` (each skipped ticket and its reason). It stays between sessions, when the session part says none is running, and is removed when the watch exits. A second `isengard watch`, or one started while a session is running, refuses to start.
+
+### The watch never loops
+
+The watch never starts a ticket again on its own when that ticket's latest ticket record is `failed`, `no-commits` or `blocked`. The reason shown is "needs a human after <outcome>; change the ticket or run `isengard retry <ticket>`". The skip lifts when the ticket's file on `origin/<baseBranch>` has a different blob id than the record's `ticketBlob` (clarify the ticket and merge the change), or after:
+
+    isengard retry <ticket>        # e.g. isengard retry watch/02
+
+which appends a `retry` record and changes nothing else. It refuses a ticket it doesn't know, and works whether or not a watch is running; the next check, or the next `isengard run`, may start the ticket. A `blocked` ticket's branch is kept, so after a retry it still shows as skipped for its existing branch until a human deals with that branch. `isengard run` is not affected by these skips.
+
+The daily cap (`watch.maxTicketsPerDay`, default 10, or `--max-tickets-per-day`) counts the ticket sessions the watch started on the developer's local calendar day, resumes after an answer included; sessions started by `isengard run` or `isengard answer` don't count. Once it is reached the watch starts nothing more that day and shows "daily cap of <n> reached" for the tickets that waited; the count starts again on the next local day.
 
 While a watch is alive, `isengard run` (a dry run too) refuses with "A watch is running in this project (pid <n>). Stop it with Ctrl-C in its terminal first." and starts nothing. `isengard answer` still records the answer on the ticket branch and in the records, starts nothing and prints "A watch is running in this project; it will resume <ticket> at its next check." The watch resumes the ticket at that check, from the role that asked and in the asking run's agent session where the agent can resume, as `isengard run` would. A watch whose process is gone counts as not running, so a crashed watch blocks neither command.
 
@@ -121,6 +133,7 @@ The first Ctrl-C stops the watch after the current ticket (at once when it is id
     isengard run                   # work through the ready tickets
     isengard run --max-tickets 2   # stop after two tickets
     isengard answer <ticket> "<text>"   # answer a Question (see above)
+    isengard retry <ticket>        # let the watch try a skipped ticket again (see "Watch")
 
 Never type a bare `npx isengard`: if the command isn't installed in the project, npx downloads and runs an unrelated npm package that happens to be called `isengard`. Use `npx --no isengard …` (which fails instead of downloading) or a package script.
 

@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import { run } from "../src/session.ts";
 import { setWatchSection } from "../src/status.ts";
 import { ConfigError, loadConfig } from "../src/config.ts";
 import type { Publisher, PullRequestRequest } from "../src/publisher.ts";
+import { retry } from "../src/retry.ts";
 import { runningSession } from "../src/status.ts";
 import { watch, type WatchOptions } from "../src/watch.ts";
 
@@ -322,6 +324,7 @@ describe("isengard watch", () => {
     const aliveWatch = (pid = process.pid) =>
       setWatchSection(dir, {
         pid, startedAt: new Date().toISOString(), lastCheckAt: null, nextCheckAt: null, intervalMinutes: 5, fetchFailure: null,
+        startedToday: 0, maxTicketsPerDay: 10, skipped: [],
       });
 
     it("refuses `run`, dry runs included, and answer defers; the watch then resumes the ticket from the role that asked", async () => {
@@ -361,6 +364,121 @@ describe("isengard watch", () => {
       expect(lines.join("\n")).not.toMatch(/watch is running/);
       aliveWatch(2 ** 22 + 12345);
       await expect(run({ cwd: dir, dryRun: true, log: () => {} })).resolves.toBeDefined();
+    });
+  });
+
+  describe("never loops", () => {
+    const records = () =>
+      readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const skipped = () => readStatus().watch.skipped;
+    const FAIL = "exit 1";
+    const NOTHING = "true";
+    const STOP = "echo x > work.txt && git add -A && git commit -qm work";
+
+    it("writes version 5 ticket records with the ticket's blob and what started the session", async () => {
+      const { options } = setup();
+      await watch(options(DONE));
+      const record = records().find((r) => r.kind === "ticket");
+      expect(record).toMatchObject({
+        schemaVersion: 5,
+        startedBy: "watch",
+        ticketBlob: git(dir, "rev-parse", `origin/main:${T1}`),
+      });
+      expect(record.startedAt).toMatch(/^\d{4}-/);
+    });
+
+    for (const [name, script, outcome] of [
+      ["failed", FAIL, "failed"],
+      ["committed nothing", NOTHING, "no-commits"],
+      ["stopped", STOP, "blocked"],
+    ] as const) {
+      it(`skips a ticket whose last attempt ${name}, with the reason in the live status`, async () => {
+        const { requests, options } = setup();
+        const seen: any[] = [];
+        const result = await watch(
+          options(script, { maxChecks: 3, sleep: async () => void seen.push(skipped()) }),
+        );
+        expect(result.sessions.map((s) => s.results.map((r) => [r.ticket.id, r.outcome]))).toEqual([[["f/01", outcome]]]);
+        expect(requests).toEqual([]);
+        const reason = `needs a human after ${outcome}; change the ticket or run \`isengard retry f/01\``;
+        expect(seen[0]).toEqual([]);
+        expect(seen[1]).toEqual([{ ticket: "f/01", reason }]);
+        expect(records().filter((r) => r.kind === "ticket")).toHaveLength(1);
+      });
+    }
+
+    it("starts a skipped ticket again once its file changes on origin/<base>", async () => {
+      const { requests, options } = setup();
+      await watch(options(FAIL));
+      await watch(options(DONE));
+      expect(requests).toEqual([]);
+      mergeOnRemote((clone) => writeFileSync(join(clone, T1), `${ticket("First", "None")}\nClarified.\n`));
+      const result = await watch(options(DONE));
+      expect(result.sessions[0].results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/01", "done"]]);
+      expect(requests).toHaveLength(1);
+    });
+
+    it("starts a skipped ticket again after `isengard retry`, with or without a running watch", async () => {
+      const { requests, options } = setup();
+      await watch(options(FAIL));
+      const retried: string[] = [];
+      const result = await watch(
+        options(DONE, {
+          maxChecks: 2,
+          sleep: async () => {
+            expect(skipped().map((s: any) => s.ticket)).toEqual(["f/01"]);
+            expect(runningSession(dir)).not.toBeNull();
+            retried.push(retry({ cwd: dir, ticket: "f/1", log: (l) => logs.push(l) }).ticket);
+          },
+        }),
+      );
+      expect(retried).toEqual(["f/01"]);
+      expect(result.sessions.map((s) => s.results.map((r) => r.ticket.id))).toEqual([["f/01"]]);
+      expect(requests).toHaveLength(1);
+      expect(records().find((r) => r.kind === "retry")).toMatchObject({ schemaVersion: 5, ticket: "f/01" });
+    });
+
+    const logs: string[] = [];
+    it("`isengard retry` refuses an unknown ticket, says what happens next, and appends one record", () => {
+      expect(() => retry({ cwd: dir, ticket: "f/09" })).toThrow(/No ticket f\/09/);
+      expect(existsSync(join(dir, ".isengard/runs.jsonl"))).toBe(false);
+      retry({ cwd: dir, ticket: "f/01", log: (l) => logs.push(l) });
+      expect(logs.join("\n")).toMatch(/next watch check, or the next `isengard run`, may start it/);
+      expect(records()).toHaveLength(1);
+    });
+
+    it("keeps to a daily cap, ignores sessions started by `isengard run`, and resets on the next local day", async () => {
+      mergeOnRemote((clone) => writeFileSync(join(clone, T2), ticket("Second", "None")));
+      mkdirSync(join(dir, ".isengard"), { recursive: true });
+      const byRun = { schemaVersion: 5, kind: "ticket", ticket: "g/01", startedBy: "run", startedAt: new Date(2026, 5, 10, 9).toISOString() };
+      appendFileSync(join(dir, ".isengard/runs.jsonl"), `${JSON.stringify(byRun)}\n`);
+      let clock = new Date(2026, 5, 10, 10);
+      const { requests, logs: watchLogs, options } = setup();
+      const seen: any[] = [];
+
+      const result = await watch(
+        options(DONE, {
+          maxChecks: 4,
+          maxTicketsPerDay: 1,
+          now: () => clock,
+          sleep: async () => {
+            seen.push(readStatus().watch);
+            if (seen.length === 2) clock = new Date(2026, 5, 11, 0, 5);
+          },
+        }),
+      );
+
+      expect(requests.map((r) => r.branch)).toEqual([B1, B2]);
+      expect(result.sessions.map((s) => s.results.map((r) => r.ticket.id))).toEqual([["f/01"], [], ["f/02"]]);
+      const cap = { ticket: "f/02", reason: "daily cap of 1 reached" };
+      expect(seen[0]).toMatchObject({ startedToday: 1, maxTicketsPerDay: 1, skipped: [cap] });
+      expect(seen[1].skipped).toContainEqual(cap);
+      expect(seen[1].startedToday).toBe(1);
+      expect(seen[2].startedToday).toBe(1);
+      expect(seen[2].skipped).not.toContainEqual(cap);
+      // the terminal says why too, and lists a capped ticket as ready only once it can start (the next day)
+      expect(watchLogs).toContain(`Skipping ${T2}: daily cap of 1 reached`);
+      expect(watchLogs.filter((l) => l.startsWith("Ready tickets:") && l.includes(T2))).toHaveLength(1);
     });
   });
 });
