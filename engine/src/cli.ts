@@ -53,8 +53,11 @@ if (args[0] === "answer") {
   if (maxTickets !== undefined && (!Number.isInteger(maxTickets) || maxTickets < 1)) {
     fail("--max-tickets needs a positive whole number", 2);
   }
+  const ticket = args.slice(1).find((a, i, rest) => !a.startsWith("--") && rest[i - 1] !== "--max-tickets");
+  const usage = "Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N]  (--max-tickets does not go with a ticket)";
+  if (ticket !== undefined && (maxTickets !== undefined || !/^.+\/\d+$/.test(ticket))) fail(usage, 2);
   try {
-    await run({ cwd: process.cwd(), dryRun: args.includes("--dry-run"), maxTickets });
+    await run({ cwd: process.cwd(), dryRun: args.includes("--dry-run"), maxTickets, ticket });
   } catch (error) {
     fail((error as Error).message, 1);
   }
@@ -99,5 +102,5 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else {
-  fail("Usage: isengard run [--dry-run] [--max-tickets N]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard tickets [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard answer <ticket> <text> [--file <path>] [--no-resume]", 2);
+  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard tickets [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard answer <ticket> <text> [--file <path>] [--no-resume]", 2);
 }
