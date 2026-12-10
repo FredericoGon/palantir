@@ -84,7 +84,9 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
     commit = git(worktree, "rev-parse", "HEAD");
     number = open.number;
     if (options.noResume) hold = undefined;
-    else if (runningSession(cwd)) hold = "A session is running in this project, so nothing was started. The next `isengard run` will pick the ticket up.";
+    else if (runningSession(cwd)?.watch) {
+      hold = `A watch is running in this project; it will resume ${id} at its next check.`;
+    } else if (runningSession(cwd)) hold = "A session is running in this project, so nothing was started. The next `isengard run` will pick the ticket up.";
     else {
       try {
         preflight(cwd, config.baseBranch);

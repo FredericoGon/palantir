@@ -123,6 +123,8 @@ which appends a `retry` record and changes nothing else. It refuses a ticket it 
 
 The daily cap (`watch.maxTicketsPerDay`, default 10, or `--max-tickets-per-day`) counts the ticket sessions the watch started on the developer's local calendar day, resumes after an answer included; sessions started by `isengard run` or `isengard answer` don't count. Once it is reached the watch starts nothing more that day and shows "daily cap of <n> reached" for the tickets that waited; the count starts again on the next local day.
 
+While a watch is alive, `isengard run` (a dry run too) refuses with "A watch is running in this project (pid <n>). Stop it with Ctrl-C in its terminal first." and starts nothing. `isengard answer` still records the answer on the ticket branch and in the records, starts nothing and prints "A watch is running in this project; it will resume <ticket> at its next check." The watch resumes the ticket at that check, from the role that asked and in the asking run's agent session where the agent can resume, as `isengard run` would. A watch whose process is gone counts as not running, so a crashed watch blocks neither command.
+
 The first Ctrl-C stops the watch after the current ticket (at once when it is idle). A second Ctrl-C stops it at once, and the ticket at work ends as a failed session does.
 
 ## Run
