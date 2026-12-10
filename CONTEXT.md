@@ -19,7 +19,10 @@ A line or short paragraph in a project's backlog, kept as a GitHub issue labelle
 _Avoid_: ticket, story
 
 **Feature**:
-A folder holding one spec and the tickets split from it.
+A folder holding one spec and the tickets split from it. Its spec's status says where it stands: `ready-for-planner` when the spec is written and waits for a human to start the planner, `needs-info` when the planner asked a Question on the spec, and `planned` once its tickets are written.
+
+**Spec checklist**:
+What a spec must contain for the planner to split it into tickets without outside information. Flow 1 follows it when writing a spec, and lessons from the planner's retros can add to it.
 
 **Ticket**:
 One unit of work belonging to a feature, small enough for a single pull request.
@@ -40,6 +43,19 @@ _Avoid_: closed, finished
 **Role**:
 A job description an agent takes on for a run, such as implementer or reviewer: its instructions, model and tools. Roles belong to Isengard and are the same in every project; a project chooses which roles to use but does not rewrite them.
 _Avoid_: agent type, character
+
+**Role file**:
+One role's description, kept as a Markdown file in Isengard: front matter with its default agent settings, then the same sections in the same order for every role (Purpose, Inputs, Steps, Must never, Done when, When to ask a Question). Each run records a short hash of the role file it ran with.
+_Avoid_: prompt, persona
+
+**Planner**:
+The role that splits a spec into tickets, from the spec and the codebase alone. Only a human starts it, one spec at a time, and its tickets reach the base branch only through a pull request the human merges.
+
+**Fixer**:
+The role that addresses a human's review comments on a ticket's pull request, on the same ticket branch.
+
+**Merger**:
+The role that brings a ticket branch up to date with the base branch, resolving conflicts and running the tests.
 
 **Retro**:
 The last step of every run: the role looks back at its own work, both what went wrong and how efficiently it got there, and works out why each failed command failed, to find what should change so future runs go better. Every role does its own retro; there is no separate retro role.
