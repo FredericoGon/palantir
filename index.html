@@ -134,6 +134,11 @@
   .feature > summary { cursor: pointer; padding: 4px 6px; }
   .feature .ticket { margin: 6px; }
   .tnote { font-size: 12px; margin-top: 4px; }
+  .actions { margin: 8px 0; }
+  .actions button, .tactions button { font: inherit; font-size: 12px; margin: 2px 4px 2px 0; cursor: pointer; }
+  .actions button:disabled, .tactions button:disabled { opacity: .5; cursor: not-allowed; }
+  .actions .why { font-size: 11px; }
+  .reply.bad { color: #a00; }
   .linkbtn { font: inherit; font-size: 12px; background: none; border: 0; color: #0645ad; text-decoration: underline; cursor: pointer; padding: 0; }
   #pane { position: fixed; inset: 5% 10%; z-index: 50; background: #fff; border: 3px solid var(--ink); display: flex; flex-direction: column; box-shadow: 8px 8px 0 rgba(0,0,0,.4); }
   #pane[hidden] { display: none; }
@@ -533,11 +538,80 @@ const STATE_WORDS = { ready: "ready", blocked: "blocked", "waiting-for-answer": 
 const STATE_CHIP = { ready: "running", answered: "running", done: "done", "awaiting-review": "done", "waiting-for-answer": "stalled", skipped: "failed", blocked: "stalled", "not-for-agent": "stalled" };
 const openFileBtn = (p, path, label) => path ? `<button class="linkbtn" data-open="${esc(path)}" data-project="${esc(p.name)}">${esc(label)}</button>` : "";
 const listedTicketHtml = (p, t) => {
-  const head = `<div class="row"><b>${esc(t.title ?? t.id)}</b>${t.state ? `<span class="chip c-${STATE_CHIP[t.state] ?? "stalled"}">${esc(STATE_WORDS[t.state] ?? t.state)}</span>` : ""}${openFileBtn(p, t.path, "open ticket")}</div>`;
+  const head = `<div class="row"><b>${esc(t.title ?? t.id)}</b>${t.state ? `<span class="chip c-${STATE_CHIP[t.state] ?? "stalled"}">${esc(STATE_WORDS[t.state] ?? t.state)}</span>` : ""}${openFileBtn(p, t.path, "open ticket")}</div>${ticketActionsHtml(p, t)}`;
   const why = t.state && t.reason ? `<div class="muted">${esc(t.reason)}</div>` : "";
   return t.record ? ticketCard(p, t.record).replace('<div class="row">', head + why + '<div class="row">') : `<div class="ticket">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}<div class="muted">has not run</div></div>`;
 };
-const ticketsHtml = (p) => {
+// ---- actions: each a call to the project's own Isengard through POST /action ----
+const ACTION_NEEDS = { run: null, "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0" };
+const versionAtLeast = (v, min) => {
+  const a = String(v ?? "").match(/^(\d+)\.(\d+)\.(\d+)/), b = min.split(".").map(Number);
+  if (!a) return false;
+  for (let i = 0; i < 3; i++) { if (Number(a[i + 1]) !== b[i]) return Number(a[i + 1]) > b[i]; }
+  return true;
+};
+const isAlive = (p) => p.session?.state === "running" || p.watch?.alive === true;
+// Why an action can't be used here, or null when it can: no Isengard, one too old, or (for the ones that start agents) work already alive.
+const actionBlock = (p, action) => {
+  if (p.demoPlace) return null;
+  if (!p.isengardInstalled) return "no Isengard installed (node_modules/.bin/isengard)";
+  const needs = ACTION_NEEDS[action];
+  if (needs && !versionAtLeast(p.isengardVersion, needs)) return `needs Isengard ${needs}; installed ${p.isengardVersion ?? "unknown"}`;
+  return null;
+};
+const actionReplies = new Map(); // project -> { ok, text }
+const actionBtn = (p, action, label, { ticket = "", extra = null } = {}) => {
+  const why = actionBlock(p, action) ?? extra;
+  return `<button data-act="${action}" data-project="${esc(p.name)}"${ticket ? ` data-ticket="${esc(ticket)}"` : ""}${why ? ` disabled title="${esc(why)}"` : ""}>${esc(label)}</button>${why ? `<span class="muted why">${esc(why)}</span>` : ""}`;
+};
+const readyIds = (d) => (d?.features ?? []).flatMap((f) => f.tickets).filter((t) => t.ready).map((t) => t.id);
+const actionsHtml = (p, d) => {
+  const r = actionReplies.get(p.name);
+  const reply = r ? `<div class="reply${r.ok ? "" : " bad"}">${esc(r.text)}</div>` : "";
+  let buttons;
+  if (isAlive(p)) {
+    buttons = `${actionBtn(p, "stop", "Stop after this ticket")}${actionBtn(p, "stop-now", "Stop now")}`;
+  } else {
+    const noneReady = d && d.source === "isengard" && !readyIds(d).length ? "no ready tickets" : null;
+    buttons = `${actionBtn(p, "run", "Run ready tickets", { extra: noneReady })}${actionBtn(p, "watch", "Start watch")}`;
+  }
+  return `<div class="actions"><b>ACTIONS</b> ${buttons}${reply}</div>`;
+};
+const ticketActionsHtml = (p, t) => {
+  const run = !isAlive(p) && t.ready ? actionBtn(p, "run-ticket", "Run", { ticket: t.id }) : "";
+  const retry = t.state === "skipped" ? actionBtn(p, "retry", "Retry", { ticket: t.id }) : "";
+  return run || retry ? `<div class="tactions">${run}${retry}</div>` : "";
+};
+const limitsOf = (p) => p.limits ?? { maxTickets: null, intervalMinutes: 5, maxTicketsPerDay: 10 };
+function confirmText(p, action, ticket, d) {
+  if (action === "run-ticket") return `Run ${ticket} in ${p.name}? An agent will start work on it and spend tokens.`;
+  if (action === "run") {
+    const ready = readyIds(d), max = limitsOf(p).maxTickets;
+    return `Run the ready tickets in ${p.name}?\n\n${ready.length ? ready.join("\n") : "(the ready tickets are worked out by Isengard when it starts)"}${max ? `\n\nAt most ${max} tickets (--max-tickets from .isengard/config.json).` : ""}\n\nAgents will start and spend tokens.`;
+  }
+  if (action === "watch") { const l = limitsOf(p); return `Start a watch in ${p.name}?\n\nIt checks every ${l.intervalMinutes} minutes and starts at most ${l.maxTicketsPerDay} tickets a day.\n\nAgents will start and spend tokens.`; }
+  return null;
+}
+addEventListener("click", async (e) => {
+  const btn = e.target.closest?.("[data-act]");
+  if (!btn || btn.disabled) return;
+  const { act: action, project: name, ticket } = btn.dataset;
+  const p = (demo ? [...demoProjects(), ...state.projects] : state.projects).find((x) => x.name === name);
+  if (!p) return;
+  const sure = confirmText(p, action, ticket, p.demoPlace ? demoTicketList(p) : ticketLists.get(name)?.data);
+  if (sure && !confirm(sure)) return;
+  if (p.demoPlace) { actionReplies.set(name, { ok: true, text: `demo: ${action}${ticket ? ` ${ticket}` : ""} would have been sent; nothing ran` }); draw(); return; }
+  btn.disabled = true;
+  try {
+    const res = await fetch("/action", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: name, action, ...(ticket ? { ticket } : {}) }) });
+    const body = await res.json();
+    actionReplies.set(name, res.ok ? { ok: true, text: body.output || (body.started ? `Started; output in ${body.log}` : "Done.") } : { ok: false, text: body.error || "Isengard failed." });
+  } catch (err) { actionReplies.set(name, { ok: false, text: String(err) }); }
+  const cur = ticketLists.get(name); if (cur) ticketLists.set(name, { ...cur, at: 0 });
+  draw();
+});
+const ticketsHtml = (p) => actionsHtml(p, (p.demoPlace ? { data: demoTicketList(p) } : ticketLists.get(p.name))?.data) + ticketListHtml(p);
+const ticketListHtml = (p) => {
   const l = p.demoPlace ? { data: demoTicketList(p) } : ticketLists.get(p.name);
   const d = l?.data;
   if (!d) return p.tickets?.length ? `<div class="tickets"><b>TICKETS</b>${p.tickets.map((t) => ticketCard(p, t)).join("")}</div>` : l?.error ? `<div class="tickets"><b>TICKETS</b><div class="muted tnote">${esc(l.error)}</div></div>` : "";
@@ -780,7 +854,7 @@ function demoProjects() {
     runs.push({ ...mk(`reviewer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 200, i, "done"), ...figures("no-commits", 3), updatedAt: old });
     const setupIssues = i % 2 ? [] : [{ summary: "pandoc is not installed in the sandbox (fake)", detail: "A ticket needed pandoc, which the sandbox lacks.", role: "implementer", ticket: `${feat}/02` }];
     const tickets = demoTickets(feat);
-    const watch = demoWatch(i);
+    const watch = i % 3 === 1 ? null : demoWatch(i);
     return { name: `demo-${id} (fake)`, demoPlace: id, worktrees: ["a", "b"], runs, tickets, questions: tickets.filter((t) => t.question).map((t) => t.question), session: demoSession(i, feat, runs[0]), watch, setupIssues };
   });
 }
