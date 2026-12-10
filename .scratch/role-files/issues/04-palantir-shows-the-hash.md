@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-**Fixtures:** copied by a human from a real run of the engine built from `main` (after tickets 01 and 02) into `test/fixtures/role-hash/`, with the home folder replaced by `/home/dev`, before this ticket runs. Use them; don't hand-make records.
+**Fixtures:** in `test/fixtures/role-hash/` (see its README): real version 6 records and logs from one session of the engine built from `main` after tickets 01 to 03. Use them; don't hand-make records. They hold no changing hash between runs, so demo mode covers that case.
 
 - [ ] `/state` returns each run's `roleHash` from version 6 records
 - [ ] Council and Realms show the hash
