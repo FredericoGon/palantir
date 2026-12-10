@@ -165,10 +165,10 @@ function branchExists(projectDir: string, branch: string): boolean {
   }
 }
 
-function resumeFor(projectDir: string, ticket: Ticket): Ticket["resume"] {
+function resumeFor(projectDir: string, checkout: string, ticket: Ticket): Ticket["resume"] {
   let text: string;
   try {
-    text = git(projectDir, "show", `${ticket.branch}:${ticket.path}`);
+    text = git(checkout, "show", `${ticket.branch}:${ticket.path}`);
   } catch {
     return undefined;
   }
@@ -178,8 +178,18 @@ function resumeFor(projectDir: string, ticket: Ticket): Ticket["resume"] {
   return { role: asked.role, question: answered.number, agentSession: asked.agentSession, answer: answered.answer };
 }
 
-export function findReadyTickets(projectDir: string, config: Config): Readiness {
-  const all = listTickets(projectDir, config);
+export interface ReadinessSource {
+  /** Where tickets are read and branches looked up: the project folder, or the watch's own checkout. */
+  checkout?: string;
+  /** The ref a blocker must be done on: the base branch, or `origin/<base>` for a watch. */
+  baseRef?: string;
+}
+
+/** Records are always read from `projectDir`; tickets, branches and the base ref from `source`'s checkout. */
+export function findReadyTickets(projectDir: string, config: Config, source: ReadinessSource = {}): Readiness {
+  const checkout = source.checkout ?? projectDir;
+  const baseRef = source.baseRef ?? config.baseBranch;
+  const all = listTickets(checkout, config);
   const result: Readiness = { ready: [], skipped: [], blocked: [], warnings: [] };
   const outcomes = lastTicketOutcomes(projectDir);
   for (const ticket of all) {
@@ -192,7 +202,7 @@ export function findReadyTickets(projectDir: string, config: Config): Readiness 
         result.warnings.push(`${ticket.path}: blocker ${number} not found, treating ticket as not ready`);
         reasons.push(`blocker ${number} missing`);
         blocked = true;
-      } else if (statusOnBranch(projectDir, config.baseBranch, blocker) !== "done") {
+      } else if (statusOnBranch(checkout, baseRef, blocker) !== "done") {
         reasons.push(`blocked by ${number}`);
         blocked = true;
       }
@@ -201,8 +211,8 @@ export function findReadyTickets(projectDir: string, config: Config): Readiness 
       result.blocked.push({ ticket, reason: reasons.join(", ") });
       continue;
     }
-    if (branchExists(projectDir, ticket.branch)) {
-      const resume = resumeFor(projectDir, ticket);
+    if (branchExists(checkout, ticket.branch)) {
+      const resume = resumeFor(projectDir, checkout, ticket);
       if (resume) {
         result.ready.push({ ...ticket, resume });
         continue;
@@ -210,7 +220,7 @@ export function findReadyTickets(projectDir: string, config: Config): Readiness 
       result.skipped.push({
         ticket,
         reason: existingBranchReason(
-          statusOnBranch(projectDir, ticket.branch, ticket),
+          statusOnBranch(checkout, ticket.branch, ticket),
           outcomes.get(ticket.id),
           ticket.branch,
         ),

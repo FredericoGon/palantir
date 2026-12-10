@@ -23,10 +23,11 @@ The project's settings live in the committed file `.isengard/config.json`. Every
       "setup": ["npm install"],
       "copyToWorktree": ["node_modules"],
       "maxTickets": 3,
-      "retro": true
+      "retro": true,
+      "watch": { "intervalMinutes": 5, "maxTicketsPerDay": 10 }
     }
 
-`agents` changes a role's agent settings (`provider`, `model`, `effort`, `tools`, `mcpServers`), never its instructions. `sandbox` is one of `bwrap`, `docker`, `podman`, `seatbelt`, `no-sandbox`. `retro` (a boolean, default `true`) turns the retro on or off (see below). Put no secrets in the file. Run records and the live status go to `.isengard/`, which ignores its own contents (see below).
+`agents` changes a role's agent settings (`provider`, `model`, `effort`, `tools`, `mcpServers`), never its instructions. `sandbox` is one of `bwrap`, `docker`, `podman`, `seatbelt`, `no-sandbox`. `retro` (a boolean, default `true`) turns the retro on or off (see below). `watch` (both values optional, positive integers, the defaults shown) configures `isengard watch` (see below). Put no secrets in the file. Run records and the live status go to `.isengard/`, which ignores its own contents (see below).
 
 ## Credentials
 
@@ -92,7 +93,25 @@ Lines of version 3 have no `asked` outcome, `start` or `question`. Lines of vers
 
 Lines written by 0.1.0 have no `kind`. Each one describes a run and carries its ticket's outcome. Their token counts are too low, so treat them as unknown.
 
-`status.json` describes the session in progress: session id, start time, Isengard version, process id, `state` (`running` or `ended`), the queue, skipped tickets with their reasons, the ticket at work with each pipeline role's progress, finished tickets, and `updatedAt`. It's replaced atomically on every change and at least every 15 seconds. When the session ends it's marked `ended` and stays until the next session. If `state` is `running` but `updatedAt` has stopped moving, the session was interrupted. A dry run writes neither file.
+`status.json` (schema version 2) describes the session in progress: session id, start time, Isengard version, process id, `state` (`running` or `ended`), the queue, skipped tickets with their reasons, the ticket at work with each pipeline role's progress, finished tickets, and `updatedAt`. It's replaced atomically on every change and at least every 15 seconds. When the session ends it's marked `ended` and stays until the next session. If `state` is `running` but `updatedAt` has stopped moving, the session was interrupted. While a watch is alive the file also has a `watch` section (see "Watch"). A dry run writes neither file.
+
+## Watch
+
+    isengard watch                                    # check every 5 minutes
+    isengard watch --interval 10 --max-tickets-per-day 4
+
+`isengard watch`, started in the project's folder, runs until it is stopped, in the foreground, printing what it does. It checks once as soon as it starts, then every interval after the previous check ends (5 minutes unless `watch.intervalMinutes` or `--interval` says otherwise; the flags override the config). A check:
+
+1. fetches the base branch from `origin`. If the fetch fails, nothing is started: the reason is printed and shown in the live status with the time it began, and the next check tries again;
+2. brings `.isengard/base/`, a worktree of the project that the watch owns, to `origin/<baseBranch>`: it is created detached when missing, re-created when broken, and otherwise reset hard and cleaned after every fetch. Nobody should edit it;
+3. works out the ready tickets from that worktree, counting a blocker done when it is `done` on `origin/<baseBranch>`, so merging a blocker's pull request on the host makes its dependent ticket start at the next check;
+4. runs the ready tickets one at a time as ordinary sessions, in the order `isengard run` uses. Ticket branches are ordinary branches of the repository, cut from `origin/<baseBranch>`.
+
+The developer's checkout is never touched: it may be on any branch with any changes. Records, logs and the live status go in the project folder, as `isengard run` writes them. A check that finds nothing ready costs only the fetch.
+
+While the watch is alive the live status has a `watch` section: `pid`, `startedAt`, `lastCheckAt`, `nextCheckAt`, `intervalMinutes` and `fetchFailure` (`reason` and `since`, or `null`). It stays between sessions, when the session part says none is running, and is removed when the watch exits. A second `isengard watch`, or one started while a session is running, refuses to start. `watch.maxTicketsPerDay` (default 10, or `--max-tickets-per-day`) is read and validated, but not enforced yet.
+
+The first Ctrl-C stops the watch after the current ticket (at once when it is idle). A second Ctrl-C stops it at once, and the ticket at work ends as a failed session does.
 
 ## Run
 

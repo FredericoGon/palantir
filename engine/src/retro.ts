@@ -93,11 +93,14 @@ export async function runRetro(params: {
   name: string;
   /** Skips the retro for this reason, before anything else is checked. */
   skipReason?: string;
+  /** Aborted when the session is stopped at once; no retro runs after that. */
+  signal?: AbortSignal;
 }): Promise<RetroRun> {
   const skipped = (reason: string): RetroRun => ({
     record: { outcome: "skipped", reason, tokens: { ...UNKNOWN_TOKENS }, commits: [], findings: [] },
   });
   if (params.skipReason) return skipped(params.skipReason);
+  if (params.signal?.aborted) return skipped("the session was stopped");
   if (!params.enabled) return skipped(`retros are turned off ("retro": false in .isengard/config.json)`);
   if (!params.agent.sessionStorage) return skipped(`the ${params.agent.name} agent provider cannot resume a session`);
   if (!params.sessionId) return skipped("the run's agent session id was not captured, so the session cannot be resumed");
@@ -116,6 +119,7 @@ export async function runRetro(params: {
         prompt,
         resumeSession: sessionId,
         name: `${params.name}-retro`,
+        signal: params.signal,
       });
       commits.push(...result.commits.map((c) => c.sha));
       tokens = addTokens(tokens, totals.tokens() ?? sumUsage(result.iterations));

@@ -1,0 +1,285 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AgentProvider } from "@ai-hero/sandcastle";
+import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ConfigError, loadConfig } from "../src/config.ts";
+import type { Publisher, PullRequestRequest } from "../src/publisher.ts";
+import { runningSession } from "../src/status.ts";
+import { watch, type WatchOptions } from "../src/watch.ts";
+
+let dir: string;
+let remote: string;
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+const T1 = ".scratch/f/issues/01-a.md";
+const T2 = ".scratch/f/issues/02-b.md";
+const B1 = "sandcastle/f/01-a";
+const B2 = "sandcastle/f/02-b";
+
+const ticket = (title: string, blockedBy: string, status = "ready-for-agent") =>
+  `# ${title}\n\n**Blocked by:** ${blockedBy}\n\n**Status:** ${status}\n`;
+
+const DONE = `sed -i 's/^\\*\\*Status:\\*\\* ready-for-agent/**Status:** done/' .scratch/f/issues/*.md && git add -A && git commit -qm work`;
+
+function fakeAgent(script: string, prompts?: string[]): AgentProvider {
+  return {
+    name: "fake",
+    env: {},
+    captureSessions: false,
+    buildPrintCommand: ({ prompt }) => {
+      prompts?.push(prompt);
+      return { command: `sh -c '${script.replaceAll("'", "'\\''")}'` };
+    },
+    parseStreamLine: () => [],
+  };
+}
+
+function setup(publisherHook?: (request: PullRequestRequest) => void) {
+  const requests: PullRequestRequest[] = [];
+  const publisher: Publisher = {
+    async openPullRequest(request) {
+      requests.push(request);
+      git(request.cwd, "push", "-u", "origin", request.branch);
+      publisherHook?.(request);
+      return `https://example.test/pull/${requests.length}`;
+    },
+  };
+  const logs: string[] = [];
+  const prompts: string[] = [];
+  const options = (script: string, extra: Partial<WatchOptions> = {}): WatchOptions => ({
+    cwd: dir,
+    maxChecks: 1,
+    sleep: async () => {},
+    log: (l) => logs.push(l),
+    warn: (l) => logs.push(l),
+    agent: (role) => fakeAgent(role === "reviewer" ? "true" : script, prompts),
+    sandbox: noSandbox(),
+    publisher,
+    ...extra,
+  });
+  return { requests, logs, prompts, options };
+}
+
+/** Changes origin/main the way merging a pull request on the host does. */
+function mergeOnRemote(change: (clone: string) => void) {
+  const clone = mkdtempSync(join(tmpdir(), "isengard-clone-"));
+  try {
+    git(clone, "clone", "-q", remote, ".");
+    git(clone, "config", "user.email", "t@example.com");
+    git(clone, "config", "user.name", "Test");
+    change(clone);
+    git(clone, "add", "-A");
+    git(clone, "commit", "-qm", "merge");
+    git(clone, "push", "-q", "origin", "main");
+  } finally {
+    rmSync(clone, { recursive: true, force: true });
+  }
+}
+
+const readStatus = () => JSON.parse(readFileSync(join(dir, ".isengard/status.json"), "utf8"));
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "isengard-watch-"));
+  remote = mkdtempSync(join(tmpdir(), "isengard-watch-remote-"));
+  git(remote, "init", "--bare", "-b", "main");
+  git(dir, "init", "-b", "main");
+  git(dir, "config", "user.email", "t@example.com");
+  git(dir, "config", "user.name", "Test");
+  git(dir, "remote", "add", "origin", remote);
+  mkdirSync(join(dir, ".scratch/f/issues"), { recursive: true });
+  writeFileSync(join(dir, ".scratch/f/spec.md"), "# Spec for f\n");
+  writeFileSync(join(dir, T1), ticket("First", "None"));
+  writeFileSync(join(dir, T2), ticket("Second", "01"));
+  writeFileSync(join(dir, "notes.txt"), "committed\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-m", "tickets");
+  git(dir, "push", "-u", "origin", "main");
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(remote, { recursive: true, force: true });
+});
+
+describe("isengard watch", () => {
+  it("starts a ticket ready on origin/<base> at its first check and leaves the developer's checkout alone", async () => {
+    git(dir, "checkout", "-q", "-b", "dev");
+    writeFileSync(join(dir, "notes.txt"), "my uncommitted work\n");
+    const { requests, prompts, options } = setup();
+
+    const result = await watch(options(DONE));
+
+    expect(result.checks).toBe(1);
+    expect(result.sessions[0].results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/01", "done"]]);
+    expect(requests).toMatchObject([{ branch: B1, base: "main" }]);
+    expect(git(dir, "--git-dir", remote, "branch", "--list", B1)).toContain(B1);
+    expect(git(dir, "branch", "--show-current")).toBe("dev");
+    expect(readFileSync(join(dir, "notes.txt"), "utf8")).toBe("my uncommitted work\n");
+    expect(git(dir, "status", "--porcelain", "--untracked-files=no")).toBe("M notes.txt");
+    expect(prompts[0]).toContain("# Spec for f");
+    expect(git(dir, "merge-base", "--is-ancestor", "origin/main", B1)).toBe("");
+
+    const records = readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(records.filter((r) => r.kind === "ticket").map((r) => [r.ticket, r.outcome])).toEqual([["f/01", "done"]]);
+    expect(existsSync(join(dir, ".isengard/base/.scratch/f/spec.md"))).toBe(true);
+    expect(git(join(dir, ".isengard/base"), "rev-parse", "HEAD")).toBe(git(dir, "rev-parse", "origin/main"));
+  });
+
+  it("starts a dependent ticket at the next check once its blocker is merged on the remote, cut from the merged base", async () => {
+    const { requests, prompts, options } = setup();
+    const merged: string[] = [];
+
+    const result = await watch(
+      options(DONE, {
+        maxChecks: 3,
+        sleep: async () => {
+          if (merged.length === 0) {
+            merged.push("x");
+            mergeOnRemote((clone) => writeFileSync(join(clone, T1), ticket("First", "None", "done")));
+          }
+        },
+      }),
+    );
+
+    expect(result.checks).toBe(3);
+    expect(result.sessions.map((s) => s.results.map((r) => r.ticket.id))).toEqual([["f/01"], ["f/02"]]);
+    expect(requests.map((r) => r.branch)).toEqual([B1, B2]);
+    expect(git(dir, "merge-base", "--is-ancestor", "origin/main", B2)).toBe("");
+    expect(git(dir, "show", `origin/main:${T1}`)).toContain("**Status:** done");
+    expect(prompts.some((p) => p.includes("# Second"))).toBe(true);
+  });
+
+  it("runs the checks one interval apart and keeps the watch section alive between them", async () => {
+    const { options } = setup();
+    const seen: { status: any; ms: number; alive: boolean; second: string }[] = [];
+
+    await watch(
+      options("true", {
+        intervalMinutes: 2,
+        maxChecks: 2,
+        sleep: async (ms) => {
+          const status = readStatus();
+          let second = "started";
+          await watch(options("true")).catch((e) => (second = (e as Error).message));
+          seen.push({ status, ms, alive: runningSession(dir) !== null, second });
+        },
+      }),
+    );
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0].ms).toBe(120_000);
+    expect(seen[0].alive).toBe(true);
+    expect(seen[0].second).toContain(`A watch is already running in this project (pid ${process.pid})`);
+    expect(seen[0].status).toMatchObject({
+      schemaVersion: 2,
+      state: "ended",
+      watch: { pid: process.pid, intervalMinutes: 2, fetchFailure: null },
+    });
+    expect(seen[0].status.watch.lastCheckAt).toMatch(/^\d{4}-/);
+    expect(seen[0].status.watch.nextCheckAt).toMatch(/^\d{4}-/);
+    expect(readStatus().watch).toBeUndefined();
+    expect(runningSession(dir)).toBeNull();
+  });
+
+  it("refuses to start while a session is running in the project", async () => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(join(dir, ".isengard/status.json"), JSON.stringify({ schemaVersion: 2, state: "running", pid: process.pid }));
+    const { options } = setup();
+    await expect(watch(options("true"))).rejects.toThrow(/A session is running/);
+  });
+
+  it("uses the interval from the config, and the flag over it; rejects values that are not positive integers", async () => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ watch: { intervalMinutes: 7 } }));
+    const { options } = setup();
+    const waits: number[] = [];
+    const sleep = async (ms: number) => void waits.push(ms);
+    await watch(options("true", { maxChecks: 2, sleep }));
+    await watch(options("true", { maxChecks: 2, sleep, intervalMinutes: 1 }));
+    expect(waits).toEqual([7 * 60_000, 60_000]);
+    expect(loadConfig(dir).watch).toEqual({ intervalMinutes: 7, maxTicketsPerDay: 10 });
+    await expect(watch(options("true", { maxTicketsPerDay: 0 }))).rejects.toThrow(/positive whole number/);
+    writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ watch: { intervalMinutes: 0 } }));
+    expect(() => loadConfig(dir)).toThrow(ConfigError);
+  });
+
+  it("resets the base worktree after each fetch and re-creates it when it is broken", async () => {
+    const { options } = setup();
+    const base = join(dir, ".isengard/base");
+    await watch(options("true"));
+    writeFileSync(join(base, "stray.txt"), "x");
+    writeFileSync(join(base, "notes.txt"), "edited");
+    await watch(options("true"));
+    expect(existsSync(join(base, "stray.txt"))).toBe(false);
+    expect(readFileSync(join(base, "notes.txt"), "utf8")).toBe("committed\n");
+
+    rmSync(join(base, ".git"));
+    mergeOnRemote((clone) => writeFileSync(join(clone, "notes.txt"), "merged\n"));
+    await watch(options("true"));
+    expect(readFileSync(join(base, "notes.txt"), "utf8")).toBe("merged\n");
+    expect(git(base, "rev-parse", "HEAD")).toBe(git(dir, "rev-parse", "origin/main"));
+
+    rmSync(base, { recursive: true, force: true });
+    await watch(options("true"));
+    expect(readFileSync(join(base, "notes.txt"), "utf8")).toBe("merged\n");
+  });
+
+  it("starts nothing when the fetch fails, shows why in the live status, and retries at the next check", async () => {
+    const { requests, logs, options } = setup();
+    git(dir, "remote", "set-url", "origin", join(remote, "missing"));
+    const seen: any[] = [];
+
+    const result = await watch(
+      options(DONE, {
+        maxChecks: 3,
+        sleep: async () => {
+          seen.push(readStatus().watch.fetchFailure);
+          if (seen.length === 2) git(dir, "remote", "set-url", "origin", remote);
+        },
+      }),
+    );
+
+    expect(seen[0].reason).toMatch(/\S/);
+    expect(seen[0].since).toMatch(/^\d{4}-/);
+    expect(seen[1].since).toBe(seen[0].since);
+    expect(result.fetchFailures).toHaveLength(2);
+    expect(logs.some((l) => l.includes("Fetch failed") && l.includes(seen[0].reason))).toBe(true);
+    expect(result.sessions.map((s) => s.results.map((r) => r.ticket.id))).toEqual([["f/01"]]);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("stops after the current ticket on the first SIGINT", async () => {
+    mergeOnRemote((clone) => writeFileSync(join(clone, T2), ticket("Second", "None")));
+    const { requests, options } = setup(() => void process.emit("SIGINT"));
+    const slept: number[] = [];
+
+    const result = await watch(options(DONE, { maxChecks: 5, sleep: async (ms) => void slept.push(ms) }));
+
+    expect(requests.map((r) => r.branch)).toEqual([B1]);
+    expect(result.sessions[0].results.map((r) => r.ticket.id)).toEqual(["f/01"]);
+    expect(slept).toEqual([]);
+    expect(readStatus().watch).toBeUndefined();
+  });
+
+  it("stops at once on a second SIGINT, ending the ticket at work as failed", async () => {
+    const { requests, options } = setup();
+    const timer = setTimeout(() => {
+      process.emit("SIGINT");
+      process.emit("SIGINT");
+    }, 1500);
+    const started = Date.now();
+
+    const result = await watch(options("sleep 60", { maxChecks: 5 }));
+    clearTimeout(timer);
+
+    expect(Date.now() - started).toBeLessThan(30_000);
+    expect(requests).toEqual([]);
+    expect(result.sessions[0].results.map((r) => r.outcome)).toEqual(["failed"]);
+    expect(readStatus().watch).toBeUndefined();
+  }, 40_000);
+});
