@@ -183,6 +183,14 @@ export interface ReadinessSource {
   checkout?: string;
   /** The ref a blocker must be done on: the base branch, or `origin/<base>` for a watch. */
   baseRef?: string;
+  /** Why a ticket that is otherwise ready is left out (a watch's skips), or undefined to take it. */
+  skip?: (ticket: Ticket) => string | undefined;
+}
+
+/** `<feature>/<n>` with the number padded the way ticket ids are. */
+export function normalizeId(id: string): string {
+  const match = id.trim().match(/^(.+)\/(\d+)$/);
+  return match ? `${match[1]}/${match[2].padStart(2, "0")}` : id.trim();
 }
 
 /** Records are always read from `projectDir`; tickets, branches and the base ref from `source`'s checkout. */
@@ -209,6 +217,11 @@ export function findReadyTickets(projectDir: string, config: Config, source: Rea
     }
     if (blocked) {
       result.blocked.push({ ticket, reason: reasons.join(", ") });
+      continue;
+    }
+    const skipReason = source.skip?.(ticket);
+    if (skipReason) {
+      result.skipped.push({ ticket, reason: skipReason });
       continue;
     }
     if (branchExists(checkout, ticket.branch)) {

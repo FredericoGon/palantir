@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const RECORD_SCHEMA_VERSION = 4;
+export const RECORD_SCHEMA_VERSION = 5;
 export const RECORDS_DIR = ".isengard";
 export const RECORDS_FILE = "runs.jsonl";
 
@@ -17,6 +17,8 @@ export const UNKNOWN_TOKENS: Tokens = { input: null, output: null, cacheRead: nu
 /** How a ticket's pipeline ended: the ticket's own outcome. */
 /** `ready-for-human`: the work is finished but a human check remains, so a draft pull request was opened. */
 export type TicketOutcome = "done" | "ready-for-human" | "blocked" | "no-commits" | "failed" | "asked";
+
+export type StartedBy = "run" | "answer" | "watch";
 
 /** How one run ended: it committed, it ended without committing, it failed, or it asked a Question. Never a ticket outcome. */
 export type RunOutcome = "committed" | "no-commits" | "failed" | "asked";
@@ -73,6 +75,12 @@ export interface TicketRecord {
   ticket: string;
   ticketPath: string;
   branch: string;
+  /** When the ticket's pipeline started. */
+  startedAt: string;
+  /** The ticket file's blob id on the base ref when the pipeline started; null when it could not be read. */
+  ticketBlob: string | null;
+  /** What started the session: `isengard run`, `isengard answer` or `isengard watch`. */
+  startedBy: StartedBy;
   endedAt: string;
   outcome: TicketOutcome;
   pullRequest: string | null;
@@ -133,8 +141,17 @@ export interface AnswerRecord {
   resumed: boolean;
 }
 
+/** One per `isengard retry`: lifts the watch's skip of a ticket whose last attempt needed a human. */
+export interface RetryRecord {
+  schemaVersion: typeof RECORD_SCHEMA_VERSION;
+  kind: "retry";
+  project: string;
+  ticket: string;
+  when: string;
+}
+
 /** Appends one record to the project's run log, creating the folder and its own ignore file first. */
-export function appendRecord(projectDir: string, record: RunRecord | TicketRecord | AnswerRecord): void {
+export function appendRecord(projectDir: string, record: RunRecord | TicketRecord | AnswerRecord | RetryRecord): void {
   appendFileSync(join(ensureRecordsDir(projectDir), RECORDS_FILE), `${JSON.stringify(record)}\n`);
 }
 
@@ -212,4 +229,64 @@ export function lastAskedRun(
     }
   }
   return found;
+}
+
+/**
+ * Each ticket's latest ticket record, by ticket id, with whether a `retry` record came after it. Records are
+ * ordered by their place in the file. Lines that can't be read are ignored.
+ */
+export function latestAttempts(
+  projectDir: string,
+): Map<string, { outcome: string; ticketBlob: string | null; retried: boolean }> {
+  const attempts = new Map<string, { outcome: string; ticketBlob: string | null; retried: boolean }>();
+  let text: string;
+  try {
+    text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
+  } catch {
+    return attempts;
+  }
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const record = JSON.parse(line);
+      if (typeof record?.ticket !== "string") continue;
+      if (record.kind === "ticket") {
+        attempts.set(record.ticket, { outcome: record.outcome, ticketBlob: record.ticketBlob ?? null, retried: false });
+      } else if (record.kind === "retry") {
+        const attempt = attempts.get(record.ticket);
+        if (attempt) attempt.retried = true;
+      }
+    } catch {
+      // A torn or foreign line says nothing about an attempt.
+    }
+  }
+  return attempts;
+}
+
+/** The local calendar day of a moment, as `YYYY-MM-DD`. */
+export function localDay(date: Date): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+}
+
+/** How many ticket sessions the watch started on the local day of `now`, resumes included. */
+export function watchStartsOnDay(projectDir: string, now: Date): number {
+  let text: string;
+  try {
+    text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
+  } catch {
+    return 0;
+  }
+  const today = localDay(now);
+  let count = 0;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const record = JSON.parse(line);
+      if (record?.kind === "ticket" && record.startedBy === "watch" && localDay(new Date(record.startedAt)) === today) count++;
+    } catch {
+      // A torn or foreign line says nothing about the day.
+    }
+  }
+  return count;
 }

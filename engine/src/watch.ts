@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { loadConfig } from "./config.ts";
 import { git, gitOk } from "./git.ts";
 import type { Publisher } from "./publisher.ts";
-import { RECORDS_DIR, ensureRecordsDir } from "./records.ts";
+import { RECORDS_DIR, ensureRecordsDir, watchStartsOnDay } from "./records.ts";
 import type { AgentSettings } from "./roles.ts";
 import { run, type RunResult } from "./session.ts";
 import { runningSession, setWatchSection, type WatchSection } from "./status.ts";
@@ -18,7 +18,7 @@ export interface WatchOptions {
   cwd: string;
   /** Minutes between the end of one check and the start of the next; overrides the config. */
   intervalMinutes?: number;
-  /** Read and validated here; enforced by the daily cap. Overrides the config. */
+  /** The daily cap on tickets the watch starts. Overrides the config. */
   maxTicketsPerDay?: number;
   /** Stops after this many checks; for tests, which run one check at a time. */
   maxChecks?: number;
@@ -26,6 +26,8 @@ export interface WatchOptions {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   /** How often the live status is refreshed when nothing changes; for tests. */
   statusRefreshMs?: number;
+  /** The clock the watch reads the local day from; for tests. */
+  now?: () => Date;
   log?: (line: string) => void;
   warn?: (line: string) => void;
   /** Overrides, for tests: the agent a role runs with, the sandbox and the publisher. */
@@ -123,6 +125,7 @@ export async function watch(options: WatchOptions): Promise<WatchResult> {
   const maxTicketsPerDay = options.maxTicketsPerDay ?? config.watch.maxTicketsPerDay;
   const baseRef = `origin/${config.baseBranch}`;
   const sleep = options.sleep ?? defaultSleep;
+  const now = options.now ?? (() => new Date());
 
   const alive = runningSession(cwd);
   if (alive) {
@@ -140,6 +143,9 @@ export async function watch(options: WatchOptions): Promise<WatchResult> {
     nextCheckAt: null,
     intervalMinutes,
     fetchFailure: null,
+    startedToday: watchStartsOnDay(cwd, now()),
+    maxTicketsPerDay,
+    skipped: [],
   };
   const publish = () => setWatchSection(cwd, section);
   publish();
@@ -188,6 +194,8 @@ export async function watch(options: WatchOptions): Promise<WatchResult> {
 
   async function check(): Promise<void> {
     log(`\nChecking ${baseRef}.`);
+    section.startedToday = watchStartsOnDay(cwd, now());
+    section.skipped = [];
     const failure = fetchBase(cwd, config.baseBranch);
     if (failure) {
       section.fetchFailure = { reason: failure, since: section.fetchFailure?.since ?? new Date().toISOString() };
@@ -213,6 +221,9 @@ export async function watch(options: WatchOptions): Promise<WatchResult> {
         checkout,
         baseRef,
         watch: section,
+        startedBy: "watch",
+        now,
+        cap: { remaining: Math.max(0, maxTicketsPerDay - section.startedToday), reason: `daily cap of ${maxTicketsPerDay} reached` },
         shouldStop: () => stopping,
         signal: abort.signal,
         statusRefreshMs: options.statusRefreshMs,
@@ -226,6 +237,7 @@ export async function watch(options: WatchOptions): Promise<WatchResult> {
     } catch (error) {
       warn(`The check failed: ${(error as Error).message}`);
     }
+    section.startedToday = watchStartsOnDay(cwd, now());
     setWatchSection(cwd, section);
   }
 }
