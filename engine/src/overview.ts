@@ -1,12 +1,13 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadConfig } from "./config.ts";
+import { loadConfig, type Config } from "./config.ts";
+import { git } from "./git.ts";
 import { watchSkip } from "./session.ts";
 import { runningSession } from "./status.ts";
-import { findReadyTickets, listTickets, type Ticket } from "./tickets.ts";
+import { findReadyTickets, listTickets, parseOpenQuestion, parseStatus, planTicket, resumeFor, type Ticket } from "./tickets.ts";
 import { BASE_WORKTREE } from "./watch.ts";
 
-export const TICKETS_SCHEMA_VERSION = 1;
+export const TICKETS_SCHEMA_VERSION = 2;
 
 export const TICKET_STATES = [
   "ready",
@@ -31,11 +32,69 @@ export interface TicketEntry {
   reason: string | null;
 }
 
+export const PLAN_STATES = ["ready", "waiting-for-answer", "answered", "awaiting-review", "planned"] as const;
+export type PlanState = (typeof PLAN_STATES)[number];
+
+export interface FeatureEntry {
+  slug: string;
+  specPath: string | null;
+  /** The spec's `Status:` line, or null with no spec. */
+  specStatus: string | null;
+  /** Where the spec stands in planning, or null when it isn't waiting to be planned. */
+  plan: PlanState | null;
+  tickets: TicketEntry[];
+}
+
 export interface TicketsOverview {
   schemaVersion: number;
   base: string;
   source: "local" | "origin";
-  features: { slug: string; specPath: string | null; tickets: TicketEntry[] }[];
+  features: FeatureEntry[];
+}
+
+/** The plan branch as a ref that exists: the local branch, else the remote one, else undefined. */
+function planRef(checkout: string, branch: string): string | undefined {
+  for (const ref of [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`]) {
+    try {
+      git(checkout, "rev-parse", "--verify", "--quiet", ref);
+      return ref;
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
+
+function planState(
+  cwd: string,
+  checkout: string,
+  baseRef: string,
+  config: Config,
+  slug: string,
+  specStatus: string | null,
+): PlanState | null {
+  if (specStatus === "planned") return "planned";
+  const ticket = planTicket(config, slug);
+  const ref = planRef(checkout, ticket.branch);
+  if (ref) {
+    let text: string;
+    try {
+      text = git(checkout, "show", `${ref}:${ticket.path}`);
+    } catch {
+      return null;
+    }
+    if (parseOpenQuestion(text)) return "waiting-for-answer";
+    if (resumeFor(cwd, checkout, { ...ticket, branch: ref })) return "answered";
+    let ahead = 0;
+    try {
+      ahead = Number(git(checkout, "rev-list", "--count", `${baseRef}..${ref}`));
+    } catch {
+      ahead = 0;
+    }
+    return ahead > 0 ? "awaiting-review" : null;
+  }
+  if (specStatus === "ready-for-planner" && !existsSync(join(checkout, ".scratch", slug, "issues"))) return "ready";
+  return null;
 }
 
 /**
@@ -82,9 +141,14 @@ export function tickets(options: { cwd: string }): TicketsOverview {
     schemaVersion: TICKETS_SCHEMA_VERSION,
     base: config.baseBranch,
     source: watching ? "origin" : "local",
-    features: slugs.map((slug) => ({
+    features: slugs.map((slug) => {
+      const specFile = join(scratch, slug, "spec.md");
+      const specStatus = existsSync(specFile) ? parseStatus(readFileSync(specFile, "utf8")) : null;
+      return {
       slug,
-      specPath: existsSync(join(scratch, slug, "spec.md")) ? `.scratch/${slug}/spec.md` : null,
+      specPath: specStatus !== null ? `.scratch/${slug}/spec.md` : null,
+      specStatus,
+      plan: specStatus !== null ? planState(cwd, checkout, baseRef, config, slug, specStatus) : null,
       tickets: all
         .filter((t) => t.feature === slug)
         .map((t) => {
@@ -94,12 +158,18 @@ export function tickets(options: { cwd: string }): TicketsOverview {
           if (t.status === "needs-info") return entry(t, "waiting-for-answer", "waiting for an answer");
           return entry(t, "not-for-agent", `status is ${t.status || "missing"}, not ready-for-agent`);
         }),
-    })),
+      };
+    }),
   };
 }
 
 export function formatTickets(overview: TicketsOverview): string {
   const lines = [`Base ${overview.base} (${overview.source})`];
+  const waiting = overview.features.filter((f) => f.plan !== null && f.plan !== "planned");
+  if (waiting.length > 0) {
+    lines.push("", "Specs waiting to be planned");
+    for (const f of waiting) lines.push(`  ${f.slug}  ${f.plan}  (${f.specPath})`);
+  }
   for (const feature of overview.features) {
     lines.push("", `${feature.slug}${feature.specPath ? ` (${feature.specPath})` : ""}`);
     if (feature.tickets.length === 0) lines.push("  no tickets");
