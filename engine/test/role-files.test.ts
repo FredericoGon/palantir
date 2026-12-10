@@ -25,12 +25,31 @@ const edit = (file: string, change: (text: string) => string) => {
 describe("role files", () => {
   it("are the available roles, with includes replaced", () => {
     const all = loadRoles();
-    expect(Object.keys(all)).toEqual(["implementer", "reviewer"]);
+    expect(Object.keys(all)).toEqual(["implementer", "planner", "reviewer"]);
     for (const { text } of Object.values(all)) {
       expect(text).not.toContain("{{include");
       expect(text).toContain("### Question <n>");
       expect(text.indexOf("## Purpose")).toBeLessThan(text.indexOf("## Inputs"));
     }
+  });
+
+  it("give the planner Opus and medium effort by default, and the checklist and Question text", () => {
+    mkdirSync(join(project, ".isengard"));
+    const configure = (agents: object) =>
+      writeFileSync(join(project, ".isengard/config.json"), JSON.stringify({ pipeline: ["planner", "reviewer"], agents }));
+    configure({});
+    expect(loadConfig(project, roles).agents.planner).toEqual({ provider: "claude-code", model: "opus", effort: "medium" });
+    configure({ planner: { model: "sonnet", effort: "high" } });
+    expect(loadConfig(project, roles).agents.planner).toEqual({ provider: "claude-code", model: "sonnet", effort: "high" });
+    const text = loadRoles()["planner"].text;
+    expect(text).toContain("# Spec checklist");
+    expect(text).toContain("### Question <n>");
+  });
+
+  it("give the reviewer a plan check and keep its ticket steps", () => {
+    const text = loadRoles()["reviewer"].text;
+    expect(text).toContain("### Reviewing a plan");
+    expect(text).toContain("- do what the ticket asks and meet each acceptance criterion");
   });
 
   it("build a prompt that starts with the role and ends with the ticket and spec", () => {
