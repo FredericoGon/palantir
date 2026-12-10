@@ -91,16 +91,10 @@ export async function run(options: RunOptions): Promise<RunResult> {
     }
   }
   if (!options.dryRun && options.checkout === undefined) preflight(options.cwd, config.baseBranch);
-  const attempts = options.watch ? latestAttempts(options.cwd) : undefined;
   const found = findReadyTickets(options.cwd, config, {
     checkout,
     baseRef,
-    skip: (ticket) => {
-      const last = attempts?.get(ticket.id);
-      if (!last || last.retried || !["failed", "no-commits", "blocked"].includes(last.outcome)) return undefined;
-      if (ticketBlob(checkout, baseRef, ticket) !== last.ticketBlob) return undefined;
-      return `needs a human after ${last.outcome}; change the ticket or run \`isengard retry ${ticket.id}\``;
-    },
+    skip: options.watch ? watchSkip(options.cwd, checkout, baseRef) : undefined,
   });
   const { skipped, blocked, warnings } = found;
   const ready = options.only === undefined ? found.ready : found.ready.filter((t) => t.id === options.only);
@@ -184,6 +178,17 @@ export async function run(options: RunOptions): Promise<RunResult> {
   const allSkipped = [...skipped, ...skippedForLimit];
   log(summary(results, allSkipped, setupIssues));
   return { ready, results, skipped: allSkipped, setupIssues };
+}
+
+/** The watch's skip: a ticket whose last attempt needs a human, until it is changed or retried. */
+export function watchSkip(projectDir: string, checkout: string, baseRef: string): (ticket: Ticket) => string | undefined {
+  const attempts = latestAttempts(projectDir);
+  return (ticket) => {
+    const last = attempts.get(ticket.id);
+    if (!last || last.retried || !["failed", "no-commits", "blocked"].includes(last.outcome)) return undefined;
+    if (ticketBlob(checkout, baseRef, ticket) !== last.ticketBlob) return undefined;
+    return `needs a human after ${last.outcome}; change the ticket or run \`isengard retry ${ticket.id}\``;
+  };
 }
 
 /** The ticket file's blob id on `ref`, or null when it is not there. */

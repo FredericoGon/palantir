@@ -24,6 +24,8 @@ export interface Ticket {
 export interface Skipped {
   ticket: Ticket;
   reason: string;
+  /** Why a ticket marked ready is left out, when it is not a skip by the watch. */
+  kind?: "waiting-for-answer" | "awaiting-review";
 }
 
 export interface Readiness {
@@ -148,12 +150,16 @@ export function openQuestionOnBranch(projectDir: string, branch: string, ticket:
  * Why a ticket whose branch exists is not run: it waits for an answer, its pipeline last stopped without finishing
  * or asking (so its branch was kept with no pull request for a human to look at), or it is awaiting review.
  */
-function existingBranchReason(status: string | undefined, lastOutcome: string | undefined, branch: string): string {
-  if (status === "needs-info") return "waiting for an answer";
+function existingBranchReason(
+  status: string | undefined,
+  lastOutcome: string | undefined,
+  branch: string,
+): { reason: string; kind?: Skipped["kind"] } {
+  if (status === "needs-info") return { reason: "waiting for an answer", kind: "waiting-for-answer" };
   if (lastOutcome === "blocked") {
-    return `stopped without finishing or asking (status ${status ?? "unknown"}), no pull request; see branch ${branch}`;
+    return { reason: `stopped without finishing or asking (status ${status ?? "unknown"}), no pull request; see branch ${branch}` };
   }
-  return `branch ${branch} already exists, awaiting review`;
+  return { reason: `branch ${branch} already exists, awaiting review`, kind: "awaiting-review" };
 }
 
 function branchExists(projectDir: string, branch: string): boolean {
@@ -232,11 +238,7 @@ export function findReadyTickets(projectDir: string, config: Config, source: Rea
       }
       result.skipped.push({
         ticket,
-        reason: existingBranchReason(
-          statusOnBranch(checkout, ticket.branch, ticket),
-          outcomes.get(ticket.id),
-          ticket.branch,
-        ),
+        ...existingBranchReason(statusOnBranch(checkout, ticket.branch, ticket), outcomes.get(ticket.id), ticket.branch),
       });
       continue;
     }
