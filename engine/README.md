@@ -144,7 +144,7 @@ The first Ctrl-C stops the watch after the current ticket (at once when it is id
 
 ### Stopping
 
-The first Ctrl-C in an `isengard run` session stops it after the current ticket and says so. A second Ctrl-C stops it at once, and the ticket at work ends as a failed session does. This is how a watch behaves too.
+The first Ctrl-C in an `isengard run` session stops it after the current ticket and says so. A second Ctrl-C stops it at once, and the ticket at work ends as a failed session does: if it had committed nothing, its uncommitted changes are discarded and its branch and worktree removed, so it can run again. This is how a watch behaves too.
 
 From another shell in the project's folder:
 

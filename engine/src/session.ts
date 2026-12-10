@@ -251,6 +251,23 @@ function summary(results: RunResult["results"], skipped: RunResult["skipped"], s
   return lines.join("\n");
 }
 
+/**
+ * Deletes a ticket branch that holds no work, with the Sandcastle worktree still using it. Sandcastle keeps a
+ * worktree that has uncommitted changes (a run stopped at once mid-edit), and git won't delete a branch a worktree
+ * uses, so without this the branch stays and the ticket looks awaiting review for good. Uncommitted work in it is
+ * discarded, as it is when a run ends with no commits.
+ */
+function dropEmptyBranch(cwd: string, branch: string): boolean {
+  let listing = "";
+  try { listing = git(cwd, "worktree", "list", "--porcelain"); } catch {}
+  for (const block of listing.split("\n\n")) {
+    const path = block.match(/^worktree (.+)$/m)?.[1];
+    if (path && block.includes(`\nbranch refs/heads/${branch}`)) gitOk(cwd, "worktree", "remove", "--force", path);
+  }
+  gitOk(cwd, "worktree", "prune");
+  return gitOk(cwd, "branch", "-D", branch);
+}
+
 /** A failed run that committed nothing must not leave a branch that looks awaiting review. */
 function removeIfEmpty(cwd: string, branch: string, baseBranch: string): void {
   if (!gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)) return;
@@ -432,7 +449,7 @@ async function runTicket(
     }
 
     if (!anyCommits) {
-      git(cwd, "branch", "-D", ticket.branch);
+      dropEmptyBranch(cwd, ticket.branch);
       log(`No commits for ${ticket.path}; branch removed so it can be tried again.`);
       outcome = "no-commits";
       return { outcome };
@@ -472,7 +489,7 @@ async function runTicket(
         }
       }
     }
-    if (outcome === "failed" && !anyCommits) gitOk(cwd, "branch", "-D", ticket.branch);
+    if (outcome === "failed" && !anyCommits) dropEmptyBranch(cwd, ticket.branch);
     if (runCount === 0) {
       const now = new Date().toISOString();
       record({
