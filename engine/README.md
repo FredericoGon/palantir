@@ -29,6 +29,10 @@ The project's settings live in the committed file `.isengard/config.json`. Every
 
 `agents` changes a role's agent settings (`provider`, `model`, `effort`, `tools`, `mcpServers`), never its instructions. `sandbox` is one of `bwrap`, `docker`, `podman`, `seatbelt`, `no-sandbox`. `retro` (a boolean, default `true`) turns the retro on or off (see below). `watch` (both values optional, positive integers, the defaults shown) configures `isengard watch` (see below). Put no secrets in the file. Run records and the live status go to `.isengard/`, which ignores its own contents (see below).
 
+### Commit line
+
+Isengard starts each Claude Code agent with `--settings` carrying `Co-Authored-By: Claude <noreply@anthropic.com>` as the commit line, so commits credit Claude without naming the model. To change it, set your own preference in `.claude/settings.json` on the base branch: `"attribution": {"commit": "..."}` (an empty string hides the line), `"attribution": false`, or the older boolean `includeCoAuthoredBy`. Isengard then leaves its flag out and Claude Code follows your file. Other providers are unaffected.
+
 ### Roles
 
 Roles are Markdown files shipped in the package, in `roles/` next to `dist/`: `implementer.md` and `reviewer.md`. The available roles are the files there. Each starts with front matter holding the role's default `provider`, `model` and optional `effort` (no other key is allowed; a project's `agents` settings win over them), then a `# Role: <name>` title and exactly these sections in this order: `## Purpose`, `## Inputs`, `## Steps`, `## Must never`, `## Done when`, `## When to ask a Question`. A line holding only `{{include <name>}}` is replaced by `roles/shared/<name>.md`, one level deep; `shared/` also holds `retro.md`, the retro text. Isengard checks every role file when it loads the configuration and fails naming the file and the problem if one is malformed.

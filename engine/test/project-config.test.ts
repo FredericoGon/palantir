@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { buildAgent } from "../src/agents.ts";
+import { buildAgent, hasAttributionPreference } from "../src/agents.ts";
 import type { Publisher } from "../src/publisher.ts";
 import { loadRoles, type AgentSettings } from "../src/roles.ts";
 import { RECORDS_DIR, RECORDS_FILE } from "../src/records.ts";
@@ -111,6 +111,55 @@ describe("project config: agent settings", () => {
     expect(command).toContain("--allowedTools 'Read,Edit'");
     expect(command).toContain(`--mcp-config '{"mcpServers":{"docs":{"command":"docs-server"}}}'`);
     expect(command).toContain("opus");
+  });
+
+  it("adds the commit line setting by default, together with tools and MCP servers", () => {
+    const { command } = buildAgent("implementer", {
+      provider: "claude-code",
+      model: "opus",
+      tools: ["Read"],
+      mcpServers: { docs: { command: "d" } },
+    }).buildPrintCommand({ prompt: "hi", dangerouslySkipPermissions: true });
+    expect(command).toContain(`--settings '{"attribution":{"commit":"Co-Authored-By: Claude <noreply@anthropic.com>"}}'`);
+    expect(command).toContain("--allowedTools 'Read'");
+    expect(command).toContain("--mcp-config");
+  });
+
+  it("leaves the commit line setting out of other providers' commands", () => {
+    const { command } = buildAgent("implementer", { provider: "codex", model: "gpt-5" }).buildPrintCommand({
+      prompt: "hi",
+      dangerouslySkipPermissions: true,
+    });
+    expect(command).not.toContain("--settings");
+  });
+
+  describe("a project's commit line preference", () => {
+    const preferences: [string, string][] = [
+      ["attribution false", '{"attribution":false}'],
+      ["a commit string", '{"attribution":{"commit":"x"}}'],
+      ["an empty commit string", '{"attribution":{"commit":""}}'],
+      ["includeCoAuthoredBy true", '{"includeCoAuthoredBy":true}'],
+      ["includeCoAuthoredBy false", '{"includeCoAuthoredBy":false}'],
+    ];
+    const none: [string, string | undefined][] = [
+      ["a missing file", undefined],
+      ["invalid JSON", "{nope"],
+      ["attribution without commit", '{"attribution":{"pr":"x"}}'],
+      ["a non-string commit", '{"attribution":{"commit":1}}'],
+      ["attribution true", '{"attribution":true}'],
+      ["a non-boolean includeCoAuthoredBy", '{"includeCoAuthoredBy":"no"}'],
+      ["a JSON null", "null"],
+    ];
+    for (const [name, text] of preferences) it(`counts ${name}`, () => expect(hasAttributionPreference(text)).toBe(true));
+    for (const [name, text] of none) it(`does not count ${name}`, () => expect(hasAttributionPreference(text)).toBe(false));
+
+    it("omits the flag from the command when the project has a preference", () => {
+      const { command } = buildAgent("implementer", { provider: "claude-code", model: "opus" }, true).buildPrintCommand({
+        prompt: "hi",
+        dangerouslySkipPermissions: true,
+      });
+      expect(command).not.toContain("--settings");
+    });
   });
 
   it("offers no setting that replaces a role's instructions", async () => {

@@ -14,13 +14,35 @@ import type { AgentSettings } from "./roles.ts";
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
-/** Builds the Sandcastle agent for a role from its merged settings. */
-export function buildAgent(_role: string, settings: AgentSettings): AgentProvider {
+const COMMIT_LINE = "Co-Authored-By: Claude <noreply@anthropic.com>";
+const ATTRIBUTION_SETTINGS = JSON.stringify({ attribution: { commit: COMMIT_LINE } });
+
+/** Whether a project's `.claude/settings.json` text states its own preference for the commit line. */
+export function hasAttributionPreference(text: string | undefined): boolean {
+  if (text === undefined) return false;
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed === null || typeof parsed !== "object") return false;
+    const { attribution, includeCoAuthoredBy } = parsed as Record<string, unknown>;
+    if (attribution === false) return true;
+    if (attribution !== null && typeof attribution === "object" && typeof (attribution as Record<string, unknown>).commit === "string") return true;
+    return typeof includeCoAuthoredBy === "boolean";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Builds the Sandcastle agent for a role from its merged settings. `projectHasAttribution` says the
+ * project's own Claude settings already decide the commit line, so Isengard's default is left out.
+ */
+export function buildAgent(_role: string, settings: AgentSettings, projectHasAttribution = false): AgentProvider {
   const { provider, model, effort } = settings;
   switch (provider) {
     case "claude-code": {
       const agent = claudeCode(model, { effort: effort as never });
       const flags: string[] = [];
+      if (!projectHasAttribution) flags.push(`--settings ${shellQuote(ATTRIBUTION_SETTINGS)}`);
       if (settings.tools) flags.push(`--allowedTools ${shellQuote(settings.tools.join(","))}`);
       if (settings.mcpServers) {
         flags.push(`--mcp-config ${shellQuote(JSON.stringify({ mcpServers: settings.mcpServers }))}`);
