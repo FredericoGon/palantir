@@ -94,6 +94,62 @@ afterEach(() => {
   rmSync(remote, { recursive: true, force: true });
 });
 
+describe("Ctrl-C in isengard run", () => {
+  const T2 = ".scratch/f/issues/02-b.md";
+  const second = () => {
+    writeFileSync(join(dir, T2), "# Second\n\n**Blocked by:** None\n\n**Status:** ready-for-agent\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-m", "second ticket");
+  };
+  const DONE_ALL = "sed -i 's/^\\*\\*Status:\\*\\* ready-for-agent/**Status:** done/' .scratch/f/issues/*.md && git add -A && git commit -qm work";
+
+  it("stops after the current ticket on the first SIGINT", async () => {
+    second();
+    const { requests, publisher } = fakePublisher();
+    const before = process.listeners("SIGINT").length;
+    const result = await run({
+      cwd: dir,
+      dryRun: false,
+      log: () => {},
+      warn: () => {},
+      agent: (role) => fakeAgent(role === "reviewer" ? "true" : DONE_ALL),
+      sandbox: noSandbox(),
+      publisher: {
+        async openPullRequest(request) {
+          process.emit("SIGINT");
+          return publisher.openPullRequest(request);
+        },
+      },
+    });
+    expect(requests.map((r) => r.branch)).toEqual(["sandcastle/f/01-a"]);
+    expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(process.listeners("SIGINT").length).toBe(before);
+  });
+
+  it("stops at once on a second SIGINT, ending the ticket at work as failed", async () => {
+    second();
+    const timer = setTimeout(() => {
+      process.emit("SIGINT");
+      process.emit("SIGINT");
+    }, 1500);
+    const started = Date.now();
+    const logs: string[] = [];
+    const result = await run({
+      cwd: dir,
+      dryRun: false,
+      log: (l) => logs.push(l),
+      warn: () => {},
+      agent: () => fakeAgent("sleep 60"),
+      sandbox: noSandbox(),
+      publisher: fakePublisher().publisher,
+    });
+    clearTimeout(timer);
+    expect(Date.now() - started).toBeLessThan(30_000);
+    expect(result.results.map((r) => r.outcome)).toEqual(["failed"]);
+    expect(logs.join("\n")).toContain("Stopping at once.");
+  }, 40_000);
+});
+
 describe("isengard run", () => {
   it("pushes the branch and requests one pull request when the agent marks the ticket done", async () => {
     const seen = { prompts: [] as string[] };

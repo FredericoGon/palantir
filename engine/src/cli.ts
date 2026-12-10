@@ -4,6 +4,7 @@ import { answer } from "./answer.ts";
 import { formatTickets, tickets } from "./overview.ts";
 import { retry } from "./retry.ts";
 import { run } from "./session.ts";
+import { stop } from "./stop.ts";
 import { watch } from "./watch.ts";
 
 const args = process.argv.slice(2);
@@ -73,6 +74,14 @@ if (args[0] === "answer") {
   } catch (error) {
     fail((error as Error).message, 1);
   }
+} else if (args[0] === "stop") {
+  const rest = args.slice(1);
+  if (rest.some((a) => a !== "--now")) fail("Usage: isengard stop [--now]", 2);
+  try {
+    await stop({ cwd: process.cwd(), now: rest.includes("--now") });
+  } catch (error) {
+    fail((error as Error).message, 1);
+  }
 } else if (args[0] === "watch") {
   const usage = "Usage: isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]";
   const flags: Record<string, number> = {};
@@ -90,5 +99,5 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else {
-  fail("Usage: isengard run [--dry-run] [--max-tickets N]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard tickets [--json]\n       isengard retry <ticket>\n       isengard answer <ticket> <text> [--file <path>] [--no-resume]", 2);
+  fail("Usage: isengard run [--dry-run] [--max-tickets N]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard tickets [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard answer <ticket> <text> [--file <path>] [--no-resume]", 2);
 }

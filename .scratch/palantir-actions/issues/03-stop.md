@@ -4,11 +4,11 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] One SIGINT stops an `isengard run` session after the current ticket; two stop it at once, the ticket ending as a failed session
-- [ ] Sandcastle's own SIGINT handler no longer exits a `run` session at once once its sandbox is open (as the watch already handles it)
-- [ ] `isengard stop` signals a live watch, or else a live session, once; `--now` twice
-- [ ] With nothing alive, or a dead pid, `isengard stop` says so and exits 0
-- [ ] The engine README describes `isengard stop` and the new Ctrl-C behaviour
-- [ ] Tested through `run()` with an abort signal and through a `stop()` entry point against live status files naming a test process
+- [x] One SIGINT stops an `isengard run` session after the current ticket; two stop it at once, the ticket ending as a failed session
+- [x] Sandcastle's own SIGINT handler no longer exits a `run` session at once once its sandbox is open (as the watch already handles it)
+- [x] `isengard stop` signals a live watch, or else a live session, once; `--now` twice
+- [x] With nothing alive, or a dead pid, `isengard stop` says so and exits 0
+- [x] The engine README describes `isengard stop` and the new Ctrl-C behaviour
+- [x] Tested through `run()` with an abort signal and through a `stop()` entry point against live status files naming a test process

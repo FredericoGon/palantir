@@ -135,6 +135,18 @@ The first Ctrl-C stops the watch after the current ticket (at once when it is id
     isengard answer <ticket> "<text>"   # answer a Question (see above)
     isengard retry <ticket>        # let the watch try a skipped ticket again (see "Watch")
     isengard tickets [--json]      # list every ticket with its readiness and why (see "Tickets")
+    isengard stop [--now]          # stop the session or watch alive in the project (see "Stopping")
+
+### Stopping
+
+The first Ctrl-C in an `isengard run` session stops it after the current ticket and says so. A second Ctrl-C stops it at once, and the ticket at work ends as a failed session does. This is how a watch behaves too.
+
+From another shell in the project's folder:
+
+    isengard stop          # one SIGINT: stop after the current ticket
+    isengard stop --now    # two SIGINTs: stop at once
+
+`isengard stop` reads the live status and signals the watch's process if a watch is alive, otherwise the running session's. It prints what it signalled and returns without waiting for the process to end. With nothing alive, or a process that is gone, it says "Nothing is running in this project." and exits 0.
 
 Never type a bare `npx isengard`: if the command isn't installed in the project, npx downloads and runs an unrelated npm package that happens to be called `isengard`. Use `npx --no isengard …` (which fails instead of downloading) or a package script.
 
