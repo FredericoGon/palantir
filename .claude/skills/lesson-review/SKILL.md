@@ -16,7 +16,7 @@ Terms are defined in `CONTEXT.md`: Role, Retro, Lesson, Lesson inbox, Lesson rev
 - Isengard's home is `$ISENGARD_HOME` if set, otherwise `~/.isengard`. Resolve it first and tell the developer which folder you are reading.
 - Inbox: `<home>/lessons/inbox/`. Handled lessons: `<home>/lessons/done/`.
 - Each lesson is a markdown file named `<date>-<role>-<slug>.md` with front matter (`kind`, `role`, `project`, `ticket`, `session`, `started`) and a body of summary, detail and command.
-- What a lesson may change lives in the role files: `engine/roles/<role>.md` for one role, `engine/roles/shared/` for text roles share (`guidance.md`, `question.md`) and the retro text (`retro.md`). Each role file has the same sections in the same order: Purpose, Inputs, Steps, Must never, Done when, When to ask a Question.
+- What a lesson may change lives in the role files: `engine/roles/<role>.md` for one role (implementer, reviewer or planner), `engine/roles/shared/` for text roles share (`guidance.md`, `question.md`, and the planner's `spec-checklist.md`) and the retro text (`retro.md`). Each role file has the same sections in the same order: Purpose, Inputs, Steps, Must never, Done when, When to ask a Question.
 
 ## Steps
 

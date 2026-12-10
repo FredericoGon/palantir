@@ -4,11 +4,17 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `planner.md` loads and passes the shape check; its defaults are Opus and medium effort, and a project's `agents` settings still win
-- [ ] The planner includes the spec checklist and the shared Question text
-- [ ] The reviewer has a `### Reviewing a plan` subsection, and its existing ticket steps are unchanged
-- [ ] The packed tarball contains `roles/planner.md` and `roles/shared/spec-checklist.md`
-- [ ] The engine README lists the planner role and the checklist's path in the installed package
-- [ ] Covered by tests (`role-files.test.ts`, `package.test.ts`)
+- [x] `planner.md` loads and passes the shape check; its defaults are Opus and medium effort, and a project's `agents` settings still win
+- [x] The planner includes the spec checklist and the shared Question text
+- [x] The reviewer has a `### Reviewing a plan` subsection, and its existing ticket steps are unchanged
+- [x] The packed tarball contains `roles/planner.md` and `roles/shared/spec-checklist.md`
+- [x] The engine README lists the planner role and the checklist's path in the installed package
+- [x] Covered by tests (`role-files.test.ts`, `package.test.ts`)
+
+## Comments
+
+- The shared Question text says "ticket"; the planner's Inputs tell it to read "spec" there, so it asks on `spec.md`.
+- The planner's `ready-for-human` line is worded "a check only a human can do" because `questions.test.ts` requires that phrase on every `ready-for-human` line in a role.
+- Two existing tests (`run.test.ts` available-roles message) now list `planner`.
