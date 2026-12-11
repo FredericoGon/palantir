@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 2,
+  "base": "main",
+  "source": "local",
+  "features": [
+    {
+      "slug": "languages",
+      "specPath": ".scratch/languages/spec.md",
+      "specStatus": "ready-for-planner",
+      "plan": "waiting-for-answer",
+      "tickets": []
+    },
+    {
+      "slug": "later",
+      "specPath": ".scratch/later/spec.md",
+      "specStatus": "ready-for-planner",
+      "plan": "ready",
+      "tickets": []
+    },
+    {
+      "slug": "report",
+      "specPath": ".scratch/report/spec.md",
+      "specStatus": "ready-for-planner",
+      "plan": "awaiting-review",
+      "tickets": []
+    },
+    {
+      "slug": "textstats",
+      "specPath": ".scratch/textstats/spec.md",
+      "specStatus": "planned",
+      "plan": "planned",
+      "tickets": [
+        {
+          "id": "textstats/01",
+          "path": ".scratch/textstats/issues/01-per-file-block.md",
+          "title": "01 Print words, lines and characters for one file",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": true,
+          "state": "ready",
+          "reason": null
+        },
+        {
+          "id": "textstats/02",
+          "path": ".scratch/textstats/issues/02-several-files-total.md",
+          "title": "02 Accept several files and print a total",
+          "status": "ready-for-agent",
+          "blockedBy": [
+            "textstats/01"
+          ],
+          "ready": false,
+          "state": "blocked",
+          "reason": "blocked by 01"
+        },
+        {
+          "id": "textstats/03",
+          "path": ".scratch/textstats/issues/03-unreadable-file-error.md",
+          "title": "03 Report unreadable files and keep going",
+          "status": "ready-for-agent",
+          "blockedBy": [
+            "textstats/02"
+          ],
+          "ready": false,
+          "state": "blocked",
+          "reason": "blocked by 02"
+        }
+      ]
+    }
+  ]
+}

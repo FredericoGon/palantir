@@ -1,0 +1,64 @@
+
+--- Run started: 2026-12-10T23:59:14.680Z ---
+Iteration 1/1
+Setting up sandbox
+Setting up sandbox done (0.1s)
+Agent started
+Bash(git ls-files; cat CLAUDE.md AGENTS.md CONTEXT.md 2>/dev/null; ls docs docs/* 2>/dev/null; cat .scratch/languages/spec.md; ls -R .scratch)
+Bash(cat src/cli.js test/cli.test.js package.json .isengard/config.json; head -30 .scratch/textstats/spec.md .scratch/later/spec.md; git log --stat -3)
+The spec doesn't say which languages are affected, what "correct" means for them, or how it should be tested. These choices are costly to get wrong, so I'll ask on the spec rather than guess.
+Bash(sed -i 's/^\*\*Status:\*\* ready-for-planner$/**Status:** needs-info/' .scratch/languages/spec.md
+cat >> .scratch/languages/spec.md <<'EOF'
+
+## Questions
+
+### Question 1
+
+**What**: The spec needs the following before it can be split into tickets:
+
+1. **Which languages or scripts** count words wrongly today, and what does "correct" mean for each? `src/cli.js` currently counts words with `text.split(/\s+/)`. That works for space-separated languages but gives one "word" for a whole run of Chinese, Japanese or Thai text. It also counts punctuation such as a lone `—` or `«` as a word.
+2. **How words are counted** (the implementation decision), and on which Node version it must run. `package.json` has no `engines` field.
+3. **Testing decisions**: which sample texts in which languages are the fixtures, and where the expected counts come from (a human count, another tool, or whatever the chosen method outputs).
+4. **Out of scope**: for example, whether the line and character counts from the `textstats` spec, other statistics, or a `--lang`/locale option are excluded.
+5. **Release**: whether this ships as a new version, and in what order relative to the `textstats` spec, which also changes `src/cli.js`.
+
+**Why**: The spec has a problem statement, one user story and a one-line solution, but no implementation, testing or out-of-scope decisions. "Correct" can mean several different counting rules, and each gives a different number for the same text. If I pick one, the implementer will write tests that lock in that number, and those would be costly to undo if it's the wrong rule. I read `CLAUDE.md`, `src/cli.js`, `test/cli.test.js` and `package.json`. There is no `CONTEXT.md` and there are no ADRs that settle this.
+
+**Options** (for part 1 and 2):
+
+- **A. Use `Intl.Segmenter` with `granularity: "word"` and count the segments where `isWordLike` is true (recommended).** It's built into Node with no dependencies, so it fits "plain Node, no dependencies". It handles CJK and Thai, and it skips punctuation. The catch: the count depends on the ICU data in the Node build, so the expected numbers in tests are whatever ICU says, and they can change between Node versions.
+- **B. Keep splitting on whitespace but drop punctuation-only tokens.** This is simple and predictable, and it fixes counts for European languages, but CJK and Thai stay wrong.
+- **C. Count each CJK character as one word and split everything else on whitespace.** This is what many editors do and the numbers are predictable, but it needs a hand-maintained list of Unicode ranges, and Thai, Lao and Khmer stay wrong.
+
+For parts 3 to 5 there is no recommendation: they depend on what you choose above. If you choose A, I suggest fixtures in English, French, German, Chinese, Japanese and Thai, tested through `node src/cli.js <file>` as `test/cli.test.js` already does, with the expected counts checked once by a human.
+EOF
+git add .scratch/languages/spec.md && git commit -q -m "languages: question on spec
+
+The spec is too thin to split: it doesn't define which languages are
+affected, what counts as a correct word count, how words are counted,
+the test fixtures, what is out of scope, or the release. Status set to
+needs-info and a Question added to the spec.
+
+Co-Authored-By: Claude <noreply@anthropic.com>" && git log --oneline -1)
+I didn't write any tickets for `languages`: the spec is too thin to split. Instead I set its status to `needs-info` and added a Question to `.scratch/languages/spec.md`. That is committed as `ff720c1` ("languages: question on spec").
+
+**What's missing:** the spec has the problem, a one-line solution and one user story, but nothing else. It doesn't say which languages count wrongly, what a "correct" count means, how words should be counted, which test texts to use, what's out of scope, or how it's released.
+
+**Why this matters:** right now `src/cli.js` counts words by splitting on whitespace (`split(/\s+/)`). That treats a whole sentence of Chinese, Japanese or Thai as one word, and counts lone punctuation such as `—` as a word. Each way of fixing it gives a different number for the same text. Whichever one I picked, the tests would lock in its numbers, which would be costly to undo if it's the wrong rule.
+
+**What I asked:** one Question in five parts: which languages and what "correct" means, how to count and on which Node version, test fixtures, what's out of scope, and the release. For how to count, I gave three options:
+
+- **A (recommended):** Node's built-in `Intl.Segmenter`, counting only the pieces it marks as words. It needs no dependencies and handles Chinese, Japanese, Thai and punctuation. The catch is that the exact counts can change between Node versions.
+- **B:** keep splitting on spaces but ignore punctuation. This fixes European languages, but Chinese, Japanese and Thai stay wrong.
+- **C:** count each Chinese or Japanese character as one word. The numbers are predictable, but it needs a hand-kept list of character ranges, and Thai stays wrong.
+
+The `languages` plan stays on hold until someone answers on the spec; after that I can write the tickets.
+Agent stopped
+Capturing session
+Syncing 1 commit to host
+Syncing 1 commit to host done (0.0s)
+Collecting commits
+Collecting commits done (0.1s)
+Reached max iterations (1).
+Run complete: reached 1 iteration(s) without completion signal.
+Context window: 25k

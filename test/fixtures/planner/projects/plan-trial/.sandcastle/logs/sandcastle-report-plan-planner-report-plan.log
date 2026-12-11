@@ -1,0 +1,179 @@
+
+--- Run started: 2026-12-10T23:52:56.354Z ---
+Iteration 1/1
+Setting up sandbox
+Setting up sandbox done (0.1s)
+Agent started
+Bash(git ls-files; for f in CLAUDE.md AGENTS.md CONTEXT.md README* docs/agents/*; do [ -f "$f" ] && { echo "=== $f"; cat "$f"; }; done; ls docs/adr 2>/dev/null)
+Bash(for f in CLAUDE.md package.json src/cli.js test/cli.test.js .scratch/textstats/spec.md .isengard/config.json; do echo "=== $f"; cat "$f"; done)
+Bash(cd .scratch/report && sed -i 's/^\*\*Status:\*\* ready-for-planner$/**Status:** needs-info/' spec.md && cat >> spec.md <<'EOF'
+
+## Questions
+
+### Question 1
+
+**What**: The spec says only that `textstats` "can also write its statistics to a report file". Before splitting it into tickets I need these decided:
+
+1. **How the user asks for a report**: a flag such as `--report <path>`, a fixed file name next to the input (e.g. `<file>.stats`), or something else?
+2. **Report format**: the same text the terminal shows, JSON, CSV, or another format? Comparing drafts later (story 1) suggests a machine-readable format, but the spec does not say.
+3. **Existing report**: overwrite it, append to it (one entry per run, which helps comparing drafts), or refuse?
+4. **Which statistics**: only `words` (what `src/cli.js` prints today), or words, lines and characters, with several files and a total, as the `textstats` spec (`.scratch/textstats/spec.md`, still `ready-for-planner`) adds? If the latter, should `report` wait for `textstats` to land?
+5. **Terminal output**: does the CLI still print the statistics when it writes a report?
+6. **Errors**: what happens when the report file cannot be written (message, exit code)?
+7. **Testing**: confirm the tests run the CLI as a child process with `node --test` on temporary files, as `test/cli.test.js` does, and check the report file's contents.
+
+**Why**: The spec has no Implementation Decisions or Testing Decisions section, and the code (`src/cli.js`, one file, no options) does not settle any of these points. Each one changes the CLI's interface or file format, which users and later drafts will depend on, so a wrong guess would be costly to undo. Point 1 also touches the `textstats` spec, whose Out of Scope says "Options or flags".
+
+**Options**:
+
+- **A (recommended)**: `textstats --report <path> <file>...` writes the same blocks the terminal shows (after `textstats`'s change: words, lines, characters, total) to `<path>`, overwriting it; the terminal output is unchanged; a write failure prints `textstats: cannot write <path>` to standard error with exit code 1; `report` is blocked by `textstats`. Trade-off: simplest and consistent, but comparing drafts is by eye or `diff`, and it adds the first flag.
+- **B**: As A, but the report is JSON (`{ "files": [{ "file", "words", "lines", "characters" }], "total": {...} }`). Trade-off: easy for tools to compare, but a second output format to maintain.
+- **C**: As A or B, but append one timestamped entry per run instead of overwriting. Trade-off: keeps a history of drafts in one file, but the file grows and the timestamp makes tests need care.
+- **D**: No flag; always write `<file>.stats` next to each input. Trade-off: no option parsing, but writes files the user did not ask for on every run.
+EOF
+cd - >/dev/null && git add .scratch/report/spec.md && git commit -q -m "report: question on the spec
+
+The report spec has no implementation or testing decisions: how the
+report is requested, its format, overwrite vs append, which statistics,
+terminal output and write errors are all open. Set the spec to
+needs-info and asked Question 1 instead of guessing. No tickets yet.
+
+Co-Authored-By: Claude <noreply@anthropic.com>" && git log --oneline -1)
+I didn't write any tickets. The `report` spec is too thin to split without guessing: it has no Implementation Decisions or Testing Decisions section, and the code doesn't answer these points either. I set the spec's status to `needs-info` and added Question 1 under `## Questions` in `.scratch/report/spec.md`. That is committed on its own as `c1dd25d`.
+
+The question asks the human to decide:
+1. **How a report is requested:** a `--report <path>` flag, a fixed file next to the input, or something else. The `textstats` spec puts "Options or flags" out of scope, so adding a flag also touches that spec.
+2. **Format:** the same text the terminal shows, JSON, or another format.
+3. **Existing report file:** overwrite it, append to it, or refuse.
+4. **Which statistics:** only the word count the CLI prints today, or the words, lines, characters and total that the `textstats` spec adds. If the latter, should `report` wait for `textstats` to land?
+5. **Terminal output:** whether it still prints when a report is written.
+6. **Write errors:** the message and exit code.
+7. **Testing:** confirm that tests run the CLI on temporary files and check the report file's contents.
+
+My recommendation in the question is option A: `--report <path>`, writing the same text the terminal shows, overwriting the file, terminal output unchanged, and `report` blocked by `textstats`. Options B, C and D (JSON, appending one entry per run, an automatic `<file>.stats`) are listed with their trade-offs.
+
+I'll split the spec into tickets once the question is answered.
+Agent stopped
+Capturing session
+Syncing 1 commit to host
+Syncing 1 commit to host done (0.0s)
+Collecting commits
+Collecting commits done (0.1s)
+Reached max iterations (1).
+Run complete: reached 1 iteration(s) without completion signal.
+Context window: 24k
+
+--- Run started: 2026-12-10T23:53:28.121Z ---
+Iteration 1/1
+Setting up sandbox
+Setting up sandbox done (0.1s)
+Resuming session
+Agent started
+Bash(git log --oneline -4; sed -n '/## Questions/,$p' .scratch/report/spec.md; git diff c1dd25d --stat)
+Bash(git diff c1dd25d -- .scratch/report/spec.md | head -20; ls -R .scratch)
+Bash(mkdir -p .scratch/report/issues && cd .scratch/report/issues && cat > 01-report-flag.md <<'EOF'
+# 01 Write the statistics to a report file with `--report <path>`
+
+**What to build:**
+
+Add a `--report <path>` option to `textstats` in `src/cli.js`, so that `textstats --report <path> <file>...` writes its statistics to `<path>` as well as printing them.
+
+- The report is plain text and holds exactly the text that `textstats` prints to standard output for the same files: one block per file (`<file>`, `words: N`, `lines: N`, `characters: N`, blank line between blocks) and the `total` block when there are two or more files, as the `textstats` feature defines it.
+- An existing file at `<path>` is overwritten.
+- The terminal output is unchanged: the same text is still printed to standard output, and the exit code is the same as without `--report`.
+- Files that cannot be read behave as the `textstats` feature defines (`textstats: cannot read <file>` on standard error, exit code 1). That message goes to standard error only, not into the report; the report holds the blocks and total of the files that were read, the same as standard output.
+- `--report` with no path after it is a usage error: print the usage message to standard error and exit with code 2, as the CLI does today when no file is given. Update the usage message to `Usage: textstats [--report <path>] <file>...`.
+
+**Prerequisite outside this feature:** the `textstats` feature (`.scratch/textstats/spec.md`: words, lines, characters, several files, total) must be merged first. This ticket builds on its output and cannot be started before that lands. It cannot be listed under Blocked by, because that only names tickets of this feature.
+
+**Blocked by:** None (can start immediately once the `textstats` feature is merged, see above)
+
+**Status:** ready-for-agent
+
+- [ ] The `textstats` feature is merged on the base branch before work starts.
+- [ ] `textstats --report <path> <file>` writes a file at `<path>` whose contents equal the command's standard output.
+- [ ] With two or more files, the report holds every file's block and the `total` block, the same as standard output.
+- [ ] An existing file at `<path>` is replaced, not appended to.
+- [ ] Standard output and the exit code are the same with and without `--report`.
+- [ ] With an unreadable input file, the `cannot read` message is on standard error only, and the report matches standard output.
+- [ ] `--report` with no path prints the usage message `Usage: textstats [--report <path>] <file>...` to standard error and exits with code 2.
+- [ ] Tests in `test/cli.test.js` run the CLI as a child process with `node --test` on temporary files, as the existing test does, and cover each item above by reading the report file back; `npm test` passes.
+
+## Comments
+
+- The answer to Question 1 names "textstats/03" as the prerequisite, but the `textstats` feature has no tickets yet, so this ticket names the whole `textstats` feature instead of a ticket number.
+- Decided without asking (the spec and answer are silent): unreadable input files are reported on standard error only and kept out of the report; `--report` without a path is a usage error with exit code 2, matching the CLI's existing usage error; the usage message mentions the new option.
+- Decided without asking: `--report <path>` is recognised anywhere among the arguments, not only first, so `textstats a.txt --report out.txt` also works. Every other argument is still treated as a file.
+EOF
+cat > 02-report-write-error.md <<'EOF'
+# 02 Report a report file that cannot be written
+
+**What to build:**
+
+In `src/cli.js`, when `textstats --report <path> <file>...` cannot write `<path>` (for example, its folder does not exist or is not writable), print `textstats: cannot write <path>` to standard error and exit with code 1.
+
+- The terminal output is unchanged: the statistics are still printed to standard output in full, as without `--report`.
+- No stack trace is printed; the one-line message is the only thing on standard error for this failure (any `cannot read` messages for input files still appear as before).
+
+**Blocked by:** 01
+
+**Status:** ready-for-agent
+
+- [ ] When `<path>` cannot be written, standard error holds `textstats: cannot write <path>` and no stack trace.
+- [ ] The exit code is 1 in that case.
+- [ ] Standard output still holds the full statistics in that case.
+- [ ] Tests in `test/cli.test.js` run the CLI as a child process with `node --test`, using a report path inside a temporary folder that does not exist, and check the message, the exit code and standard output; `npm test` passes.
+
+## Comments
+
+- Decided without asking: the statistics are printed to standard output before the write is attempted, so a failed write does not hide them; this follows "terminal output unchanged" in the answer to Question 1.
+EOF
+cd ../ && sed -i 's/^\*\*Status:\*\* ready-for-planner$/**Status:** planned/' spec.md && grep -n Status: spec.md && cd ../.. && git add .scratch/report && git commit -q -F - <<'EOF'
+report: tickets
+
+Tickets, following Option A from the answer to Question 1:
+
+- 01-report-flag: `--report <path>` writes the same plain-text blocks
+  as standard output to <path>, overwriting it; terminal output unchanged.
+- 02-report-write-error: `textstats: cannot write <path>` with exit 1
+  when the report cannot be written (blocked by 01).
+
+Spec status set to planned.
+
+For the reviewer to check:
+- Ticket 01 needs the textstats feature merged first. textstats has no
+  tickets yet, so the ticket names the feature, not "textstats/03".
+- Decisions made without asking (in each ticket's Comments): read errors
+  stay on stderr and out of the report; `--report` with no path is a
+  usage error (exit 2) with an updated usage line; the flag is accepted
+  anywhere among the arguments; stats print before the report is written.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+EOF
+git log --oneline -1; git status --short)
+I wrote two tickets following your answer (Option A), set the spec's status to `planned`, and committed both together as `c180b06`. No new question was needed.
+
+- **`01-report-flag.md`**: `textstats --report <path> <file>...` writes the same plain-text blocks that go to the terminal into `<path>`, replacing any existing file. The terminal output and exit code don't change. It says up front that the `textstats` feature must be merged first.
+- **`02-report-write-error.md`**: if the report can't be written, the CLI prints `textstats: cannot write <path>` to standard error and exits with code 1. The statistics still print to the terminal. Blocked by 01.
+
+The spec's one user story is covered by ticket 01, and the tests in both tickets follow `test/cli.test.js`.
+
+For the reviewer:
+- **"textstats/03" doesn't exist yet.** The `textstats` feature has no tickets, so ticket 01 names the whole feature as the prerequisite instead of that ticket number.
+- **Ticket 01 can be picked up too early.** It is `ready-for-agent` with Blocked by `None`, because that line can only name tickets of this feature. Only the ticket text says to wait for `textstats`, so an agent could start it early. If that's a concern, keep it out of the queue until `textstats` is merged.
+- **Decisions I made where the spec was silent** (each is noted in the ticket's Comments):
+  - "Cannot read" errors for input files go to standard error only and stay out of the report.
+  - `--report` with no path is a usage error (exit code 2), and the usage message becomes `Usage: textstats [--report <path>] <file>...`.
+  - `--report` works anywhere among the arguments, not only first.
+  - The statistics print to the terminal before the report is written.
+
+<promise>COMPLETE</promise>
+Agent stopped
+Capturing session
+Syncing 1 commit to host
+Syncing 1 commit to host done (0.0s)
+Collecting commits
+Collecting commits done (0.1s)
+Agent signaled completion after 1 iteration(s).
+Run complete: agent finished after 1 iteration(s).
+Context window: 29k
