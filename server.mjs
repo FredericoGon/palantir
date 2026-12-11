@@ -552,7 +552,7 @@ async function pullList(url, res) {
   if (!(await knownProject(name))) return reply(res, 404, { error: `unknown project ${name}` });
   const cached = pullsCache.get(name);
   if (cached && url.searchParams.get("refresh") !== "1" && Date.now() - cached.at < PULLS_TTL_MS) return reply(res, 200, { project: name, pulls: cached.pulls, reason: null, fetchedAt: new Date(cached.at).toISOString(), cached: true });
-  const r = await runAttached("gh", ["pr", "list", "--state", "open", "--json", "number,url,headRefName,headRefOid,isDraft,mergeable"], join(ROOT, name));
+  const r = await runAttached("gh", ["pr", "list", "--state", "open", "--limit", "200", "--json", "number,url,headRefName,headRefOid,isDraft,mergeable"], join(ROOT, name));
   let pulls = null;
   if (r.code === 0) { try { const j = JSON.parse(r.out); if (Array.isArray(j)) pulls = j; } catch {} }
   if (!pulls) return reply(res, 200, { project: name, pulls: [], reason: r.code === 0 ? "gh gave an answer Palantír could not read" : ideasFailure(r), fetchedAt: null, cached: false });

@@ -133,6 +133,7 @@
   .feature { border: 2px solid var(--ink); margin-top: 6px; background: #f4f0ff; }
   .feature > summary { cursor: pointer; padding: 4px 6px; }
   .feature .ticket { margin: 6px; }
+  .feature > .pull { display: flex; gap: 8px; justify-content: space-between; align-items: baseline; flex-wrap: wrap; margin: 6px; padding: 0 2px; }
   .ideas { margin-top: 10px; }
   .ideas > details > summary { cursor: pointer; font: 9px var(--pixel); }
   .idea { border: 2px solid var(--ink); margin-top: 6px; padding: 4px 6px; background: #fffbe8; }
@@ -571,7 +572,7 @@ const pullHtml = (p, branch, rec) => {
   const unusable = l?.error || l?.data?.reason;
   if (unusable) {
     const link = safeUrl(rec?.pullRequest);
-    return `<div class="row pull">${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">pull request</a>` : `<span class="muted">no pull request link</span>`}<span class="chip c-stalled">state unknown</span></div>`;
+    return `<div class="row pull">${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">pull request</a>` : `<span class="muted">no pull request link</span>`}<span class="chip c-stalled">state unknown</span><span class="muted">${esc(unusable)}</span></div>`;
   }
   if (!l?.data) return "";
   const pr = branch ? l.data.pulls.find((x) => x.branch === branch) : null;

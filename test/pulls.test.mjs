@@ -67,7 +67,7 @@ test("/pulls lists the open pull requests with gh run in the project's folder, t
   assert.equal(a.body.pulls[0].head, "62ae311cab1de903e32ba9260a64c8a020a5a2e1");
   const first = await calls();
   assert.equal(first.length, 1);
-  assert.deepEqual(first[0].args, ["pr", "list", "--state", "open", "--json", "number,url,headRefName,headRefOid,isDraft,mergeable"]);
+  assert.deepEqual(first[0].args, ["pr", "list", "--state", "open", "--limit", "200", "--json", "number,url,headRefName,headRefOid,isDraft,mergeable"]);
   assert.match(first[0].cwd, /alpha$/);
 
   await writeFile(join(tmp, "gh-pr-list.json"), "[]");
@@ -138,6 +138,11 @@ test("without a usable gh, the card keeps the records' link with 'state unknown'
   const out = html({ name: "demo" }, "sandcastle/cart/03-discount", { pullRequest: "https://github.com/example/demo/pull/3" });
   assert.match(out, /href="https:\/\/github.com\/example\/demo\/pull\/3"/);
   assert.match(out, /state unknown/);
+  assert.match(out, /gh is not signed in/, "says why the state is unknown");
+});
+test("a plan's pull request row is laid out like a ticket's", async () => {
+  const html = await readFile(INDEX, "utf8");
+  assert.match(html, /\.feature > \.pull \{ display: flex;/);
 });
 test("the page asks for /pulls only while a project has something awaiting review, at most once a minute", async () => {
   const html = await readFile(INDEX, "utf8");
