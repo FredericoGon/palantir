@@ -21,9 +21,9 @@ Wire it in: `PROVIDERS` in `engine/src/roles.ts` gains `antigravity`, and `build
 
 - [ ] The print command is `agy --input-format stream-json --output-format stream-json --model <model> [--dangerously-skip-permissions] --print-timeout '0s' [--conversation <id>]`, with no `--sandbox` and no `--effort`, and the prompt on standard input
 - [ ] The prototype's fixtures still parse: session id, text, tool calls, and the resumed turn's own tokens (not the cumulative `result.usage`)
-- [ ] On ticket 01's `checkpoint-turn.ndjson`, the reported tokens equal the sum of every step's `usage`, which equals `result.usage`
+- [ ] On ticket 01's `first-turn.ndjson` and `gemini-first-turn.ndjson`, the reported tokens equal the sum of every step's `usage`, which equals `result.usage`; on `resumed-turn.ndjson` they are the turn's own steps (6810), not `result.usage`; a `checkpoint` step with `usage` (built in the shape of Antigravity's documented example, since none was captured) is counted too
 - [ ] A turn with no step usage falls back to `result.usage`
-- [ ] A `result` with status `ERROR` fails the run with its message (ticket 01's `error-limit.ndjson` when there is one, else the prototype's `ERROR_LINE`)
+- [ ] A `result` with status `ERROR` fails the run with its message (the prototype's `ERROR_LINE`: ticket 01 could not capture a real one)
 - [ ] Capture copies the session file out to `<Isengard's home>/sessions/antigravity/<id>.db` and resume copies it back in, through the handle; a failing copy out leaves the run finished and the session reported as not resumable
 - [ ] `antigravity` as a role's own `provider` is refused with a message pointing to `providers`
 - [ ] Covered by tests in `engine/test/antigravity.test.ts` (parsing on real fixtures, the command, session storage with a fake handle) and `project-config.test.ts`; `npm run typecheck` and `npm test` pass in `engine/`

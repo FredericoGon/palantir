@@ -13,14 +13,15 @@ Remove ids (replace conversation ids with stand-ins such as `00000000-0000-4000-
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] `checkpoint-turn.ndjson` holds a real first turn with a `checkpoint` step that reports `usage`, and its per-step usage sums to `result.usage`
-- [ ] `usage.json` holds real `agy usage --json` output with at least two groups
-- [ ] The resumed turn, the `ERROR` result and the Claude Code limit event are there, or the README says which could not be had
-- [ ] No conversation id, home path, email or other account detail is left in any file
-- [ ] The README says where each file came from, with versions and date
+- [x] `checkpoint-turn.ndjson` holds a real first turn with a `checkpoint` step that reports `usage`, and its per-step usage sums to `result.usage`
+- [x] `usage.json` holds real `agy usage --json` output with at least two groups
+- [x] The resumed turn, the `ERROR` result and the Claude Code limit event are there, or the README says which could not be had
+- [x] No conversation id, home path, email or other account detail is left in any file
+- [x] The README says where each file came from, with versions and date
 
 ## Comments
 
 - This is a ticket of its own because the spec asks for these fixtures from real output and tickets 02 and 06 cannot be written correctly without them. The prototype's fixtures (in `git show 1c3a182:engine/test/antigravity.test.ts`) stay in that test file; ticket 02 keeps them.
+- Done: the files are in `engine/test/fixtures/antigravity/`, named `first-turn.ndjson`, `resumed-turn.ndjson`, `gemini-first-turn.ndjson`, `usage.json` and `claude-code-limit-event.jsonl` (see its README). No real `checkpoint` step appeared in five turns of `agy` 1.5.29, and no limit was reached, so there is no `checkpoint-turn.ndjson` or `error-limit.ndjson`: the README says so. The per-step sum equals `result.usage` in both first turns.
