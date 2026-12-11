@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 2,
+  "base": "main",
+  "source": "local",
+  "features": [
+    {
+      "slug": "cart",
+      "specPath": ".scratch/cart/spec.md",
+      "specStatus": "planned",
+      "plan": "planned",
+      "planBranch": "sandcastle/cart/plan",
+      "tickets": [
+        {
+          "id": "cart/01",
+          "path": ".scratch/cart/issues/01-count-units.md",
+          "title": "01: Count the units",
+          "branch": "sandcastle/cart/01-count-units",
+          "status": "done",
+          "blockedBy": [],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "cart/02",
+          "path": ".scratch/cart/issues/02-format-price.md",
+          "title": "02: Format a price",
+          "branch": "sandcastle/cart/02-format-price",
+          "status": "done",
+          "blockedBy": [],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "cart/03",
+          "path": ".scratch/cart/issues/03-discount.md",
+          "title": "03: Discount",
+          "branch": "sandcastle/cart/03-discount",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": false,
+          "state": "awaiting-review",
+          "reason": "branch sandcastle/cart/03-discount was updated by a merge; look again and merge once more"
+        },
+        {
+          "id": "cart/04",
+          "path": ".scratch/cart/issues/04-cart-page.md",
+          "title": "04: Cart page",
+          "branch": "sandcastle/cart/04-cart-page",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": false,
+          "state": "awaiting-review",
+          "reason": "branch sandcastle/cart/04-cart-page already exists, awaiting review"
+        },
+        {
+          "id": "cart/05",
+          "path": ".scratch/cart/issues/05-sku-list.md",
+          "title": "05: List of SKUs",
+          "branch": "sandcastle/cart/05-sku-list",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": false,
+          "state": "awaiting-review",
+          "reason": "branch sandcastle/cart/05-sku-list already exists, awaiting review"
+        },
+        {
+          "id": "cart/06",
+          "path": ".scratch/cart/issues/06-lower-threshold.md",
+          "title": "06: Lower the free-shipping threshold",
+          "branch": "sandcastle/cart/06-lower-threshold",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": false,
+          "state": "waiting-for-answer",
+          "reason": "waiting for an answer"
+        },
+        {
+          "id": "cart/07",
+          "path": ".scratch/cart/issues/07-shipping.md",
+          "title": "07: Shipping",
+          "branch": "sandcastle/cart/07-shipping",
+          "status": "done",
+          "blockedBy": [],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        },
+        {
+          "id": "cart/08",
+          "path": ".scratch/cart/issues/08-raise-threshold.md",
+          "title": "08: Raise the free-shipping threshold",
+          "branch": "sandcastle/cart/08-raise-threshold",
+          "status": "done",
+          "blockedBy": [],
+          "ready": false,
+          "state": "done",
+          "reason": "done"
+        }
+      ]
+    },
+    {
+      "slug": "gift",
+      "specPath": ".scratch/gift/spec.md",
+      "specStatus": "ready-for-planner",
+      "plan": "awaiting-review",
+      "planBranch": "sandcastle/gift/plan",
+      "tickets": []
+    }
+  ]
+}
