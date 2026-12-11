@@ -4,8 +4,12 @@
 
 **Blocked by:** 07
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] Project A pins 0.8.0 exactly
-- [ ] A spec planned from Palantír reaches a tickets pull request with version 6 records under `<feature>/plan`
-- [ ] Its tickets are merged and one of them runs to a pull request
+- [x] Project A pins 0.8.0 exactly
+- [x] A spec planned from Palantír reaches a tickets pull request with version 6 records under `<feature>/plan`
+- [x] Its tickets are merged and one of them runs to a pull request
+
+## Notes
+
+- Project A pins 0.8.0. A spec was planned from Palantír's Plan button and split into 2 chained tickets, with version 6 records under `<feature>/plan`. The tickets PR was reviewed and merged, and ticket 01 ran to a pull request that was reviewed and merged.
