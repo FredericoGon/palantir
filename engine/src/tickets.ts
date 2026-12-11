@@ -161,6 +161,9 @@ function existingBranchReason(
   branch: string,
 ): { reason: string; kind?: Skipped["kind"] } {
   if (status === "needs-info") return { reason: "waiting for an answer", kind: "waiting-for-answer" };
+  if (lastOutcome === "look-again") {
+    return { reason: `branch ${branch} was updated by a merge; look again and merge once more`, kind: "awaiting-review" };
+  }
   if (lastOutcome === "blocked") {
     return { reason: `stopped without finishing or asking (status ${status ?? "unknown"}), no pull request; see branch ${branch}` };
   }
