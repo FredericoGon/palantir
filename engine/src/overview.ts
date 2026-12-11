@@ -25,6 +25,8 @@ export interface TicketEntry {
   id: string;
   path: string;
   title: string;
+  /** The branch Isengard uses for the ticket, whether or not it exists. */
+  branch: string;
   status: string;
   blockedBy: string[];
   ready: boolean;
@@ -42,6 +44,8 @@ export interface FeatureEntry {
   specStatus: string | null;
   /** Where the spec stands in planning, or null when it isn't waiting to be planned. */
   plan: PlanState | null;
+  /** The branch Isengard uses for the feature's plan, whether or not it exists. */
+  planBranch: string;
   tickets: TicketEntry[];
 }
 
@@ -119,6 +123,7 @@ export function tickets(options: { cwd: string }): TicketsOverview {
     id: t.id,
     path: t.path,
     title: t.title,
+    branch: t.branch,
     status: t.status,
     blockedBy: t.blockedBy.map((n) => `${t.feature}/${n}`),
     ready,
@@ -149,6 +154,7 @@ export function tickets(options: { cwd: string }): TicketsOverview {
         specPath: specStatus !== null ? `.scratch/${slug}/spec.md` : null,
         specStatus,
         plan: specStatus !== null ? planState(cwd, checkout, baseRef, config, slug, specStatus) : null,
+        planBranch: planTicket(config, slug).branch,
         tickets: all
           .filter((t) => t.feature === slug)
           .map((t) => {

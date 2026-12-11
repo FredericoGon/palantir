@@ -109,6 +109,7 @@ describe("isengard tickets", () => {
       id: "f/03",
       path: file("03", "ready"),
       title: "Ready one",
+      branch: "sandcastle/f/03-ready",
       status: "ready-for-agent",
       blockedBy: ["f/01"],
       ready: true,
@@ -117,6 +118,18 @@ describe("isengard tickets", () => {
     });
     expect(overview.features[0].tickets.find((t) => t.id === "f/02")!.ready).toBe(false);
     expect(snapshot()).toEqual(before);
+  });
+
+  it("gives each ticket's branch and each feature's plan branch, and keeps look-again awaiting review", () => {
+    rec({ kind: "ticket", session: "s", ticket: "f/07", outcome: "look-again", ticketBlob: null });
+    const overview = tickets({ cwd: dir });
+    expect(overview.schemaVersion).toBe(2);
+    expect(overview.features.map((f) => f.planBranch)).toEqual(["sandcastle/f/plan", "sandcastle/g/plan"]);
+    expect(overview.features[0].tickets.find((t) => t.id === "f/07")!.branch).toBe("sandcastle/f/07-review");
+    expect(states(overview)["f/07"]).toEqual([
+      "awaiting-review",
+      "branch sandcastle/f/07-review was updated by a merge; look again and merge once more",
+    ]);
   });
 
   it("reports each plan state of a spec and lists the specs waiting to be planned at the top", () => {

@@ -4,9 +4,9 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Every ticket has `branch` and every feature `planBranch`, and `schemaVersion` is still 2
-- [ ] A ticket whose last outcome is `look-again` is `awaiting-review` with a look-again reason
-- [ ] The engine README describes the fields
-- [ ] Covered by tests (`tickets.test.ts`)
+- [x] Every ticket has `branch` and every feature `planBranch`, and `schemaVersion` is still 2
+- [x] A ticket whose last outcome is `look-again` is `awaiting-review` with a look-again reason
+- [x] The engine README describes the fields
+- [x] Covered by tests (`tickets.test.ts`)
