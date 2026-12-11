@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const PLANNER_TICKETS = fileURLToPath(new URL("./fixtures/planner/projects/plan-trial/tickets.json", import.meta.url));
 const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
 let tmp, projects, port, child;
 
@@ -32,6 +33,7 @@ async function makeProject(name, { version, config } = {}) {
   await writeFile(cli, `#!/usr/bin/env node
 const args = process.argv.slice(2);
 require("fs").appendFileSync(${JSON.stringify(join(dir, "calls.jsonl"))}, JSON.stringify({ args, cwd: process.cwd() }) + "\\n");
+if (args[0] === "tickets") { process.stdout.write(require("fs").readFileSync(${JSON.stringify(PLANNER_TICKETS)}, "utf8")); process.exit(0); }
 if (args.includes("feat/13")) { console.error("feat/13 is blocked by feat/12."); process.exit(1); }
 if (args[0] === "stop") { console.log("Signalled the session."); process.exit(0); }
 console.log("Started " + args.join(" "));
@@ -55,6 +57,8 @@ before(async () => {
   await mkdir(projects);
   await makeProject("new", { version: "0.6.0", config: { maxTickets: 3, watch: { intervalMinutes: 15 } } });
   await makeProject("older", { version: "0.5.0" });
+  await makeProject("planning", { version: "0.8.0" });
+  await makeProject("seven", { version: "0.7.0" });
   await makeProject("oldest", { version: "0.2.0" });
   await makeProject("bare");
   port = await spare();
@@ -155,4 +159,42 @@ test("/state carries the version and the limits for the confirmations", async ()
   assert.equal(p.isengardVersion, "0.6.0");
   assert.deepEqual(p.limits, { maxTickets: 3, intervalMinutes: 15, maxTicketsPerDay: 10 });
   assert.deepEqual(state.projects.find((x) => x.name === "bare").limits, { maxTickets: null, intervalMinutes: 5, maxTicketsPerDay: 10 });
+});
+
+const plans = async (name) => (await calls(name)).filter((c) => c.args[0] === "plan");
+
+test("plan runs `plan <feature>` detached, for a feature ready to plan", async () => {
+  const r = await post({ project: "planning", action: "plan", feature: "later" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.match(r.body.log, /^\.isengard\/console\/\d{8}T\d{6}Z-plan\.log$/);
+  const all = await plans("planning");
+  assert.deepEqual(all.map((c) => c.args), [["plan", "later"]]);
+  assert.ok(all[0].cwd.endsWith("/projects/planning"));
+  assert.match(await readFile(join(projects, "planning", r.body.log), "utf8"), /^Started plan later/);
+});
+
+test("plan refuses a feature that is not ready to plan, with the reason", async () => {
+  for (const [feature, state] of [["textstats", "planned"], ["languages", "waiting-for-answer"], ["report", "awaiting-review"]]) {
+    const r = await post({ project: "planning", action: "plan", feature });
+    assert.equal(r.status, 409);
+    assert.match(r.body.error, new RegExp(`${feature} is not ready to plan \\(${state}\\)`));
+  }
+  const none = await post({ project: "planning", action: "plan", feature: "nothing" });
+  assert.equal(none.status, 409);
+  assert.match(none.body.error, /no feature nothing/);
+  assert.equal((await plans("planning")).length, 1, "only the first plan ran");
+});
+
+test("plan needs Isengard 0.8.0", async () => {
+  const r = await post({ project: "seven", action: "plan", feature: "later" });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.needs, "0.8.0");
+  assert.match(r.body.error, /needs Isengard 0\.8\.0/);
+  assert.equal((await calls("seven")).length, 0);
+});
+
+test("plan needs a feature name", async () => {
+  assert.equal((await post({ project: "planning", action: "plan" })).status, 400);
+  assert.equal((await post({ project: "planning", action: "plan", feature: "--now" })).status, 400);
+  assert.equal((await post({ project: "planning", action: "plan", feature: "a/b" })).status, 400);
 });

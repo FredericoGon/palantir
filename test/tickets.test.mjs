@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
 const FIXTURES = fileURLToPath(new URL("./fixtures/tickets/projects/", import.meta.url));
+const PLANNER = fileURLToPath(new URL("./fixtures/planner/projects/", import.meta.url));
 let tmp, projects, port, child;
 
 const spare = () => new Promise((resolve, reject) => {
@@ -18,10 +19,10 @@ const spare = () => new Promise((resolve, reject) => {
 });
 
 // A project folder with a stub isengard that prints a copy of real `isengard tickets --json` output.
-async function makeProject(name, { fixture, version, records = true }) {
+async function makeProject(name, { fixture, version, records = true, root = FIXTURES }) {
   const dir = join(projects, name);
   await mkdir(join(dir, ".isengard"), { recursive: true });
-  if (records) await cp(join(FIXTURES, fixture, ".isengard", "runs.jsonl"), join(dir, ".isengard", "runs.jsonl")).catch(() => {});
+  if (records) await cp(join(root, fixture, ".isengard", "runs.jsonl"), join(dir, ".isengard", "runs.jsonl")).catch(() => {});
   if (version) {
     // Laid out as npm installs the real package: .bin/isengard links to the scoped package's dist/cli.js.
     const pkg = join(dir, "node_modules", "@fredericogon", "isengard");
@@ -31,7 +32,7 @@ async function makeProject(name, { fixture, version, records = true }) {
     const cli = join(pkg, "dist", "cli.js");
     await writeFile(cli, `#!/usr/bin/env node
 if (process.argv.slice(2).join(" ") !== "tickets --json") { console.error("unexpected args"); process.exit(2); }
-process.stdout.write(require("fs").readFileSync(${JSON.stringify(join(FIXTURES, fixture, "tickets.json"))}, "utf8"));
+process.stdout.write(require("fs").readFileSync(${JSON.stringify(join(root, fixture, "tickets.json"))}, "utf8"));
 `);
     const bin = join(dir, "node_modules", ".bin", "isengard");
     await symlink("../@fredericogon/isengard/dist/cli.js", bin);
@@ -61,6 +62,8 @@ before(async () => {
   await writeFile(join(tmp, "outside.md"), "outside");
   await symlink(join(tmp, "outside.md"), join(notes, ".scratch", "link.md"));
   await makeProject("self", { fixture: "palantir", version: "1.2.0", records: false });
+  await makeProject("planner", { fixture: "plan-trial", version: "0.8.0", root: PLANNER });
+  await makeProject("planner-old", { fixture: "plan-trial", version: "0.5.0", root: PLANNER });
   await makeProject("old", { fixture: "notes-trial", version: "0.5.0" });
   await makeProject("bare", { fixture: "notes-trial" });
   port = await spare();
@@ -143,4 +146,46 @@ test("/file refuses anything else", async () => {
   }
   assert.equal((await get("/file?project=nope&path=.scratch/a.md")).status, 404);
   assert.equal((await get("/file?project=notes&path=.scratch/missing.md")).status, 404);
+});
+
+test("/tickets returns version 2 features with their plan state", async () => {
+  const r = await get("/tickets?project=planner");
+  assert.equal(r.status, 200);
+  assert.equal(r.body.source, "isengard");
+  assert.equal(r.body.listVersion, 2);
+  const by = Object.fromEntries(r.body.features.map((f) => [f.slug, f]));
+  assert.deepEqual(Object.keys(by).sort(), ["languages", "later", "report", "textstats"]);
+  assert.deepEqual(Object.fromEntries(Object.values(by).map((f) => [f.slug, f.plan])), {
+    languages: "waiting-for-answer", later: "ready", report: "awaiting-review", textstats: "planned",
+  });
+  assert.equal(by.later.specStatus, "ready-for-planner");
+  assert.equal(by.textstats.specStatus, "planned");
+  assert.deepEqual(by.textstats.tickets.map((t) => t.id), ["textstats/01", "textstats/02", "textstats/03"]);
+  assert.equal(by.later.planRun, null);
+});
+
+test("/tickets shows a feature's plan run on the feature, not among its tickets", async () => {
+  const r = await get("/tickets?project=planner");
+  const by = Object.fromEntries(r.body.features.map((f) => [f.slug, f]));
+  assert.equal(by.textstats.planRun.id, "textstats/plan");
+  assert.equal(by.textstats.planRun.outcome, "done");
+  assert.deepEqual(by.textstats.planRun.runs.map((x) => x.role), ["planner", "reviewer"]);
+  assert.ok(by.textstats.planRun.pullRequest);
+  assert.ok(by.languages.planRun.question, "the open Question on the spec");
+  assert.ok(!tickets(r.body).some((t) => t.id.endsWith("/plan")));
+});
+
+test("version 1 features carry no plan state", async () => {
+  const r = await get("/tickets?project=notes");
+  assert.equal(r.body.listVersion, 1);
+  assert.ok(r.body.features.every((f) => f.plan === null && f.specStatus === null && f.planRun === null));
+});
+
+test("plan runs from records show on their feature when Isengard is too old to list", async () => {
+  const r = await get("/tickets?project=planner-old");
+  assert.equal(r.body.source, "records");
+  const f = r.body.features.find((x) => x.slug === "textstats");
+  assert.equal(f.planRun.id, "textstats/plan");
+  assert.equal(f.plan, null);
+  assert.ok(!tickets(r.body).some((t) => t.id.endsWith("/plan")));
 });
