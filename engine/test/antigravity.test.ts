@@ -165,6 +165,15 @@ describe("antigravity agent provider", () => {
       expect(existsSync(`${hostFile()}.partial`)).toBe(false);
     });
 
+    it("drops an earlier turn's session when a later copy out fails", async () => {
+      const storage = antigravity("m").sessionStorage!;
+      await storage.captureToHost(args(fakeHandle({ [sandboxFile]: "turn 1" }).handle));
+      expect(await storage.existsOnHost("/h", id)).toBe(true);
+      await storage.captureToHost(args(fakeHandle({}, true).handle));
+      expect(await storage.existsOnHost("/h", id)).toBe(false);
+      expect(existsSync(`${hostFile()}.partial`)).toBe(false);
+    });
+
     it("rejects ids with slashes or dots", async () => {
       const storage = antigravity("m").sessionStorage!;
       mkdirSync(join(process.env.ISENGARD_HOME!, "sessions", "antigravity"), { recursive: true });

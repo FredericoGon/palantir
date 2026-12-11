@@ -106,7 +106,9 @@ function makeSessionStorage(): AgentSessionStorage {
         renameSync(partial, target);
       } catch {
         // A finished run stays finished: without the file the session is reported as not resumable.
+        // An earlier turn's file goes too, or a resume would silently continue without this turn.
         rmSync(partial, { force: true });
+        rmSync(target, { force: true });
       }
     },
     async resumeIntoSandbox({ sessionId, handle }) {
