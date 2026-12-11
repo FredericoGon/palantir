@@ -1,6 +1,6 @@
 # Spec: Merger
 
-**Status:** ready-for-planner
+**Status:** planned
 
 Idea #63, widened while grilling it: the merger doesn't only update a ticket branch, it finishes a pull request the developer has accepted. Decisions behind it: ADR 0011 (a click on Merge accepts the pull request), ADR 0002 (roles belong to Isengard), ADR 0003 (Isengard is the only writer), ADR 0007 (Questions and answers), ADR 0008 (the watch), ADR 0009 (Palantír's actions are Isengard commands), ADR 0010 (role files), and the terms Merger, Look again, Awaiting review, Question and Answer in `CONTEXT.md`.
 
