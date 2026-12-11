@@ -97,8 +97,22 @@ test("/tickets shows a plan's merger run under the plan", async () => {
   assert.equal(gift.planRun.runs[0].role, "merger");
 });
 
+test("a ticket known only from its records has its branch", async () => {
+  await cp(join(ROOT, "demo", ".isengard"), join(projects, "history", ".isengard"), { recursive: true });
+  const r = await get("/tickets?project=history");
+  const all = byId(r.features.flatMap((f) => f.tickets));
+  assert.equal(all["cart/03"].state, null);
+  assert.equal(all["cart/03"].branch, "sandcastle/cart/03-discount");
+});
+
 test("the page says the outcomes in words", async () => {
   const html = await readFile(INDEX, "utf8");
-  for (const w of ['merged: "merged"', '"look-again": "look again"', '"not-merged": "not merged"']) assert.ok(html.includes(w), w);
+  const src = html.match(/const OUTCOME_WORDS = [\s\S]*?\nconst outcomeWord = .*\n/)[0];
+  const word = new Function(`${src}return outcomeWord;`)();
+  assert.equal(word({ outcome: "merged", startedBy: "merge" }), "merged");
+  assert.equal(word({ outcome: "look-again", startedBy: "merge" }), "look again");
+  assert.equal(word({ outcome: "not-merged", reason: "Checks are running.", startedBy: "merge" }), "not merged: Checks are running.");
+  assert.equal(word({ outcome: "asked", startedBy: "merge" }), "asked (merge)");
+  assert.equal(word({ outcome: "done", startedBy: "run" }), "done");
   assert.match(html, /outcomeWord\(t\)/);
 });

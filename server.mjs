@@ -158,13 +158,14 @@ const runOutcomeStatus = { committed: "done", "no-commits": "done", failed: "fai
 function buildTickets(records) {
   const byTicket = new Map();
   const entry = (r) => {
-    if (!byTicket.has(r.ticket)) byTicket.set(r.ticket, { id: r.ticket, plan: isPlanId(r.ticket), ticketPath: r.ticketPath ?? null, outcome: null, reason: null, startedBy: null, pullRequest: null, attempts: 0, runs: [], lastEnd: "" });
+    if (!byTicket.has(r.ticket)) byTicket.set(r.ticket, { id: r.ticket, plan: isPlanId(r.ticket), ticketPath: r.ticketPath ?? null, branch: null, outcome: null, reason: null, startedBy: null, pullRequest: null, attempts: 0, runs: [], lastEnd: "" });
     return byTicket.get(r.ticket);
   };
   for (const r of records) {
     if (typeof r.ticket !== "string" || r.kind === "answer" || r.kind === "retry") continue;
     const t = entry(r);
     if ((r.endedAt ?? "") > t.lastEnd) t.lastEnd = r.endedAt;
+    t.branch ??= r.branch ?? null;
     if (r.kind === "ticket") {
       t.attempts++;
       if (!t.outcomeAt || (r.endedAt ?? "") >= t.outcomeAt) { t.outcome = r.outcome ?? null; t.reason = r.reason ?? null; t.startedBy = r.startedBy ?? null; t.pullRequest = r.pullRequest ?? t.pullRequest; t.outcomeAt = r.endedAt ?? ""; }
