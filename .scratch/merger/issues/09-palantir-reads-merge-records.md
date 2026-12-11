@@ -6,7 +6,7 @@ The fixtures are the real ones from ticket 08 in `test/fixtures/merger/`; read t
 
 **Blocked by:** 08
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] `/state` and `/tickets` show a merger's runs under their ticket, and under a plan for `<feature>/plan`
 - [x] The three new outcomes reach the page and are shown in words, `not-merged` with its reason
