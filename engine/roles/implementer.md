@@ -23,6 +23,7 @@ Follow the project's guidance. The ticket and the feature spec are given below. 
 - List a folder before using a glob in it.
 - Give commands absolute paths or run them in a subshell; never use a bare `cd` that a later call repeats.
 - Put multi-line or quote-heavy snippets in a script file instead of a one-liner.
+- Read long files in line ranges, after a search finds the part you need, instead of printing whole files; long output gets cut short.
 - Run the project's checks and tests and fix any failures before you commit.
 
 ## Must never
