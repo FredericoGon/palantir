@@ -41,6 +41,8 @@ export interface Publisher extends PullRequestOpener {
    * when it refuses (a required review, a branch rule, a moved head).
    */
   mergePullRequest(request: { cwd: string; number: number; head: string }): Promise<void>;
+  /** Takes the pull request out of draft. */
+  markPullRequestReady(request: { cwd: string; number: number }): Promise<void>;
   /** Adds one comment to the pull request. */
   commentOnPullRequest(request: { cwd: string; number: number; body: string }): Promise<void>;
 }
@@ -98,6 +100,14 @@ export const ghPublisher: Publisher = {
   async commentOnPullRequest({ cwd, number, body }) {
     try {
       execFileSync("gh", ["pr", "comment", String(number), "--body", body], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    } catch (error) {
+      throw new Error(reasonOf(error));
+    }
+  },
+
+  async markPullRequestReady({ cwd, number }) {
+    try {
+      execFileSync("gh", ["pr", "ready", String(number)], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     } catch (error) {
       throw new Error(reasonOf(error));
     }

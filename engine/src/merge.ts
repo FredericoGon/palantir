@@ -1,6 +1,8 @@
 import { createSandbox, type AgentProvider, type SandboxProvider } from "@ai-hero/sandcastle";
 import { randomUUID } from "node:crypto";
-import { basename } from "node:path";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { buildAgent, buildSandbox, hasAttributionPreference, withRunTotals, withSessionId } from "./agents.ts";
 import { loadConfig } from "./config.ts";
 import { git, gitOk } from "./git.ts";
@@ -21,7 +23,7 @@ import { runRetro } from "./retro.ts";
 import { buildPrompt, hashRoleText, loadRoles, type AgentSettings } from "./roles.ts";
 import { ownInterrupts } from "./session.ts";
 import { runningSession, StatusWriter } from "./status.ts";
-import { listTickets, normalizeId, openQuestionOnBranch, statusOnBranch, type Ticket } from "./tickets.ts";
+import { listTickets, normalizeId, openQuestionOnBranch, planTicket, statusOnBranch, type Ticket } from "./tickets.ts";
 
 export interface MergeOptions {
   /** The project's root directory. */
@@ -30,6 +32,8 @@ export interface MergeOptions {
   ticket: string;
   /** The pull request head the developer looked at; the merge is refused when the pull request is no longer there. */
   head?: string;
+  /** The developer did the check a `ready-for-human` ticket leaves to them. */
+  checked?: boolean;
   log?: (line: string) => void;
   warn?: (line: string) => void;
   publisher?: Publisher;
@@ -73,7 +77,7 @@ function worktrees(cwd: string): { path: string; branch?: string }[] {
 const isSandcastleWorktree = (path: string) => path.includes("/.sandcastle/worktrees/");
 
 /** Why the pull request cannot be merged now, or undefined when it can; changes nothing. */
-function refusal(cwd: string, ticket: Ticket, pr: OpenPullRequest | null, head: string | undefined): string | undefined {
+function refusal(cwd: string, ticket: Ticket, pr: OpenPullRequest | null, head: string | undefined, checked: boolean): string | undefined {
   const { branch } = ticket;
   const remoteBranch = `origin/${branch}`;
   if (!pr) return `${ticket.id} has no open pull request for branch ${branch}.`;
@@ -99,10 +103,13 @@ function refusal(cwd: string, ticket: Ticket, pr: OpenPullRequest | null, head: 
     return `origin/${branch} is not at the pull request's head ${pr.head}; try again in a moment.`;
   }
   const status = statusOnBranch(cwd, remoteBranch, ticket);
-  if (status === "ready-for-human") {
-    return `${ticket.id} is ready-for-human: a check only a human can do remains, and merging it needs \`--checked\`, which comes in a later version.`;
-  }
-  if (status !== "done") return `${ticket.id} has status ${status || "missing"} on ${branch}, not done.`;
+  if (ticket.plan) {
+    if (status !== "planned") return `The spec of ${ticket.id} has status ${status || "missing"} on ${branch}, not planned.`;
+  } else if (status === "ready-for-human") {
+    if (!checked) {
+      return `${ticket.id} is ready-for-human: a check only a human can do remains. Do it, then merge with \`isengard merge ${ticket.id} --checked\`.`;
+    }
+  } else if (status !== "done") return `${ticket.id} has status ${status || "missing"} on ${branch}, not done.`;
   const bad = pr.checks.find((c) => c.state === "failed") ?? pr.checks.find((c) => c.state === "pending");
   if (bad) return `The check ${bad.name} on the pull request ${bad.state === "failed" ? "failed" : "is still running"}.`;
   return undefined;
@@ -155,6 +162,44 @@ function cleanUp(cwd: string, branch: string, base: string, head: string, log: (
   }
 }
 
+
+/**
+ * Commits the ticket's status as `done` on its branch from a temporary worktree, as `isengard answer` does, and pushes it.
+ * Returns the new head. On a rejected push the local branch goes back to `tip`.
+ */
+function commitDone(cwd: string, ticket: Ticket, tip: string): string {
+  for (const tree of worktrees(cwd).filter((w) => w.branch === ticket.branch && isSandcastleWorktree(w.path))) {
+    gitOk(cwd, "worktree", "remove", "--force", tree.path);
+  }
+  gitOk(cwd, "worktree", "prune");
+  const worktree = mkdtempSync(join(tmpdir(), `isengard-checked-${basename(cwd)}-`));
+  try {
+    try {
+      git(cwd, "worktree", "add", "--quiet", worktree, ticket.branch);
+    } catch (error) {
+      throw new Error(`Cannot open branch ${ticket.branch} in a temporary worktree: ${(error as Error).message}`);
+    }
+    const file = join(worktree, ticket.path);
+    writeFileSync(
+      file,
+      readFileSync(file, "utf8").replace(/^(\*{0,2}Status(?::\*{0,2}|\*{1,2}:)[ \t]*)(.*)$/im, (_all, prefix: string) => `${prefix}done`),
+    );
+    git(worktree, "add", "--", ticket.path);
+    git(worktree, "commit", "--quiet", "-m", `Mark ${ticket.id} done: the developer did the remaining check`);
+    const commit = git(worktree, "rev-parse", "HEAD");
+    try {
+      git(worktree, "push", "--quiet", "origin", `HEAD:refs/heads/${ticket.branch}`);
+    } catch (error) {
+      gitOk(cwd, "worktree", "remove", "--force", worktree);
+      restoreBranch(cwd, ticket.branch, tip);
+      throw new Error(`Pushing ${ticket.branch} was rejected: ${(error as Error).message}`);
+    }
+    return commit;
+  } finally {
+    if (!gitOk(cwd, "worktree", "remove", "--force", worktree)) rmSync(worktree, { recursive: true, force: true });
+    gitOk(cwd, "worktree", "prune");
+  }
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -356,8 +401,9 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
   const publisher = options.publisher ?? ghPublisher;
   const config = loadConfig(cwd);
   const id = normalizeId(options.ticket);
-  const ticket = listTickets(cwd, config).find((t) => t.id === id);
-  if (!ticket) throw new Error(`No ticket ${id}. Use <feature>/<NN>, as in the records.`);
+  const planFeature = id.match(/^(.+)\/plan$/)?.[1];
+  const ticket = planFeature ? planTicket(config, planFeature) : listTickets(cwd, config).find((t) => t.id === id);
+  if (!ticket) throw new Error(`No ticket ${id}. Use <feature>/<NN> or <feature>/plan, as in the records.`);
   checkGitVersion(cwd);
 
   const base = config.baseBranch;
@@ -373,7 +419,7 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
   } catch (error) {
     throw new Error(`Cannot look up the pull request of ${ticket.branch}: ${(error as Error).message}`);
   }
-  const why = refusal(cwd, ticket, pr, options.head);
+  const why = refusal(cwd, ticket, pr, options.head, options.checked === true);
   if (why || !pr) throw new Error(why);
 
   const startedAt = new Date().toISOString();
@@ -391,11 +437,34 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
   const status = new StatusWriter(cwd, session, [ticket], [], options.statusRefreshMs);
   let outcome = "not-merged" as MergeResult["outcome"];
   let reason: string | undefined;
+  let mergedHead = pr.head;
   try {
     log(`\n=== Merging ${ticket.path} (${pr.url})`);
     status.startTicket(ticket, [role]);
     status.setRole(role, "working");
-    const finishMerge = async (head: string, pushed: boolean) => {
+    const humanCheck = !ticket.plan && options.checked === true && statusOnBranch(cwd, `origin/${ticket.branch}`, ticket) === "ready-for-human";
+    const finishMerge = async (tip: string, alreadyPushed: boolean) => {
+      let head = tip;
+      let pushed = alreadyPushed;
+      if (humanCheck) {
+        try {
+          head = commitDone(cwd, ticket, tip);
+          pushed = true;
+        } catch (error) {
+          outcome = "not-merged";
+          reason = (error as Error).message;
+          return;
+        }
+        if (pr.draft) {
+          try {
+            await publisher.markPullRequestReady({ cwd, number: pr.number });
+          } catch (error) {
+            outcome = "not-merged";
+            reason = `The ticket is marked done on the branch, but the pull request could not be taken out of draft: ${(error as Error).message}`;
+            return;
+          }
+        }
+      }
       if (pushed && pr.checks.length > 0) {
         outcome = "not-merged";
         reason = "The pull request has checks, and they are running on the update just pushed. Merge again once they pass.";
@@ -411,6 +480,7 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
         if (pushed) await mergeAfterPush(publisher, request, interrupts.options.signal);
         else await publisher.mergePullRequest(request);
         outcome = "merged";
+        mergedHead = head;
       } catch (error) {
         outcome = "not-merged";
         reason = `GitHub refused to merge the pull request: ${(error as Error).message}`;
@@ -495,7 +565,7 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
     if (outcome === "merged") {
       // Only once the merge is on record: nothing that goes wrong here may make it look refused.
       try {
-        cleanUp(cwd, ticket.branch, base, pr.head, log, warn);
+        cleanUp(cwd, ticket.branch, base, mergedHead, log, warn);
       } catch (error) {
         warn(`Warning: could not finish cleaning up after the merge: ${(error as Error).message}`);
       }

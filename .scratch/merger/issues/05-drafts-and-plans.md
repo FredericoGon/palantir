@@ -9,15 +9,15 @@ The CLI accepts `--checked` and `<feature>/plan`. The engine README documents bo
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `--checked` marks a `ready-for-human` ticket `done` on its branch, takes the pull request out of draft and merges it
-- [ ] A `ready-for-human` ticket without `--checked` is refused with its reason and nothing changes
-- [ ] `isengard merge <feature>/plan` merges a plan whose spec is `planned`, and refuses one whose spec isn't
-- [ ] A plan branch that is behind runs the merger like a ticket's
-- [ ] A draft whose branch was behind ends `look-again` still a draft and `ready-for-human`, and a second merge with `--checked` finishes it
-- [ ] The CLI usage and the engine README describe `--checked` and plans
-- [ ] Covered by tests in `merge.test.ts` (prior art: `plan.test.ts`)
+- [x] `--checked` marks a `ready-for-human` ticket `done` on its branch, takes the pull request out of draft and merges it
+- [x] A `ready-for-human` ticket without `--checked` is refused with its reason and nothing changes
+- [x] `isengard merge <feature>/plan` merges a plan whose spec is `planned`, and refuses one whose spec isn't
+- [x] A plan branch that is behind runs the merger like a ticket's
+- [x] A draft whose branch was behind ends `look-again` still a draft and `ready-for-human`, and a second merge with `--checked` finishes it
+- [x] The CLI usage and the engine README describe `--checked` and plans
+- [x] Covered by tests in `merge.test.ts` (prior art: `plan.test.ts`)
 
 ## Comments
 

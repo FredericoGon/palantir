@@ -24,6 +24,7 @@ const ticketText = (status: string) => `# 01: First\n\n**What to build:** a\n\n*
 function fakePublisher(overrides: Partial<OpenPullRequest> | null = {}, refuse?: string) {
   const merges: { number: number; head: string }[] = [];
   const comments: { number: number; body: string }[] = [];
+  const readies: number[] = [];
   const publisher: Publisher = {
     async openPullRequest() {
       throw new Error("not used");
@@ -42,12 +43,15 @@ function fakePublisher(overrides: Partial<OpenPullRequest> | null = {}, refuse?:
     async commentOnPullRequest({ number, body }) {
       comments.push({ number, body });
     },
+    async markPullRequestReady({ number }) {
+      readies.push(number);
+    },
     async mergePullRequest({ number, head }) {
       if (refuse) throw new Error(refuse);
       merges.push({ number, head });
     },
   };
-  return { merges, comments, publisher };
+  return { merges, comments, readies, publisher };
 }
 
 const records = () =>
@@ -157,7 +161,7 @@ describe("isengard merge", () => {
     expect(merges).toEqual([]);
   });
 
-  it("refuses a ticket whose status on the branch is not done, and says --checked comes later for ready-for-human", async () => {
+  it("refuses a ticket whose status on the branch is not done, and a ready-for-human one without --checked", async () => {
     pushBranch("ready-for-agent");
     await expect(go(fakePublisher().publisher)).rejects.toThrow(/status ready-for-agent .*not done/);
     git(dir, "push", "-q", "origin", "--delete", BRANCH);
@@ -604,5 +608,131 @@ Conflicted files:
       rmSync(stubs, { recursive: true, force: true });
     }
     expect(hasRecords()).toBe(false);
+  });
+});
+
+const PLAN_BRANCH = "sandcastle/f/plan";
+const SPEC = ".scratch/f/spec.md";
+
+/** Publishes the plan branch as the planner would have: the spec at `status` and a ticket file, pushed, no local branch. */
+function pushPlan(status = "planned") {
+  git(dir, "checkout", "-q", "-b", PLAN_BRANCH);
+  writeFileSync(join(dir, SPEC), `# Spec\n\n**Status:** ${status}\n`);
+  writeFileSync(join(dir, ".scratch/f/issues/02-second.md"), ticketText("ready-for-agent"));
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "plan");
+  git(dir, "push", "-q", "origin", PLAN_BRANCH);
+  git(dir, "checkout", "-q", "main");
+  git(dir, "branch", "-q", "-D", PLAN_BRANCH);
+}
+
+describe("isengard merge with --checked", () => {
+  it("refuses a ready-for-human ticket without --checked and changes nothing", async () => {
+    pushBranch("ready-for-human");
+    const before = remoteHead();
+    const { merges, readies, publisher } = fakePublisher({ draft: true });
+    await expect(go(publisher)).rejects.toThrow(/ready-for-human.*--checked/);
+    expect(merges).toEqual([]);
+    expect(readies).toEqual([]);
+    expect(remoteHead()).toBe(before);
+    expect(hasRecords()).toBe(false);
+  });
+
+  it("marks the ticket done on its branch, takes the draft out of draft and merges it", async () => {
+    pushBranch("ready-for-human");
+    const { merges, readies, publisher } = fakePublisher({ draft: true });
+    const seen: string[] = [];
+    const result = await go(
+      beforeMerge(publisher, () => seen.push(git(remote, "show", `${BRANCH}:${TICKET}`))),
+      { checked: true },
+    );
+    expect(result.outcome).toBe("merged");
+    expect(readies).toEqual([7]);
+    expect(seen[0]).toContain("**Status:** done");
+    expect(merges).toHaveLength(1);
+    expect(merges[0].head).not.toBe(git(dir, "rev-parse", "main"));
+  });
+
+  it("does not merge right after the push when the pull request has checks", async () => {
+    pushBranch("ready-for-human");
+    const { merges, readies, publisher } = fakePublisher({ draft: true, checks: [{ name: "ci", state: "passed" }] });
+    const result = await go(publisher, { checked: true });
+    expect(result).toMatchObject({ outcome: "not-merged", reason: expect.stringMatching(/checks.*running/) });
+    expect(readies).toEqual([7]);
+    expect(merges).toEqual([]);
+    expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+  });
+
+  it("ends look-again for a draft whose branch was behind, leaving it ready-for-human, and a second merge with --checked finishes it", async () => {
+    pushBranch("ready-for-human");
+    moveBase("work.txt", "base version\n");
+    const first = fakePublisher({ draft: true });
+    const resolve = `git merge --no-edit $BASE >/dev/null; echo resolved > work.txt; git add work.txt; git commit -q -m 'Merge base'`;
+    const home = mkdtempSync(join(tmpdir(), "isengard-merge-home-"));
+    process.env.ISENGARD_HOME = home;
+    try {
+      const result = await go(first.publisher, {
+        checked: true,
+        agent: fakeMerger({ shell: resolve }, NO_FINDINGS),
+        sandbox: noSandbox(),
+      });
+      expect(result.outcome).toBe("look-again");
+      expect(first.readies).toEqual([]);
+      expect(first.merges).toEqual([]);
+      expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** ready-for-human");
+      await expect(go(fakePublisher({ draft: true }).publisher)).rejects.toThrow(/--checked/);
+
+      const second = fakePublisher({ draft: true });
+      const seen: string[] = [];
+      const again = await go(beforeMerge(second.publisher, () => seen.push(git(remote, "show", `${BRANCH}:${TICKET}`))), { checked: true, agent: () => { throw new Error("no agent expected"); } });
+      expect(again.outcome).toBe("merged");
+      expect(second.readies).toEqual([7]);
+      expect(second.merges).toHaveLength(1);
+      expect(seen[0]).toContain("**Status:** done");
+    } finally {
+      delete process.env.ISENGARD_HOME;
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("isengard merge of a plan", () => {
+  const goPlan = (publisher: Publisher, extra: Partial<Parameters<typeof merge>[0]> = {}) =>
+    merge({ cwd: dir, ticket: "f/plan", publisher, log: () => {}, warn: () => {}, ...extra });
+
+  it("merges a plan whose spec is planned", async () => {
+    pushPlan();
+    const { merges, publisher } = fakePublisher();
+    const result = await goPlan(publisher);
+    expect(result.outcome).toBe("merged");
+    expect(merges).toHaveLength(1);
+    expect(records().at(-1)).toMatchObject({ kind: "ticket", ticket: "f/plan", branch: PLAN_BRANCH, outcome: "merged" });
+  });
+
+  it("refuses a plan whose spec is not planned, with the reason", async () => {
+    pushPlan("ready-for-planner");
+    const { merges, publisher } = fakePublisher();
+    await expect(goPlan(publisher)).rejects.toThrow(/status ready-for-planner .*not planned/);
+    expect(merges).toEqual([]);
+    expect(hasRecords()).toBe(false);
+  });
+
+  it("runs the merger on a plan branch that is behind", async () => {
+    pushPlan();
+    moveBase("base.txt", "base moved\n");
+    const home = mkdtempSync(join(tmpdir(), "isengard-merge-home-"));
+    process.env.ISENGARD_HOME = home;
+    try {
+      const prompts: string[] = [];
+      const { merges, publisher } = fakePublisher();
+      const result = await goPlan(publisher, { agent: fakeMerger({ shell: MERGE }, NO_FINDINGS, prompts), sandbox: noSandbox() });
+      expect(result.outcome).toBe("merged");
+      expect(prompts[0]).toContain("# Role: merger");
+      expect(merges).toHaveLength(1);
+      expect(records().find((r) => r.kind === "run")).toMatchObject({ role: "merger", ticket: "f/plan" });
+    } finally {
+      delete process.env.ISENGARD_HOME;
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
