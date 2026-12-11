@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
+import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { merge } from "../src/merge.ts";
 import { appendRecord, RECORD_SCHEMA_VERSION } from "../src/records.ts";
@@ -21,6 +23,7 @@ const ticketText = (status: string) => `# 01: First\n\n**What to build:** a\n\n*
 
 function fakePublisher(overrides: Partial<OpenPullRequest> | null = {}, refuse?: string) {
   const merges: { number: number; head: string }[] = [];
+  const comments: { number: number; body: string }[] = [];
   const publisher: Publisher = {
     async openPullRequest() {
       throw new Error("not used");
@@ -36,12 +39,15 @@ function fakePublisher(overrides: Partial<OpenPullRequest> | null = {}, refuse?:
         ...overrides,
       };
     },
+    async commentOnPullRequest({ number, body }) {
+      comments.push({ number, body });
+    },
     async mergePullRequest({ number, head }) {
       if (refuse) throw new Error(refuse);
       merges.push({ number, head });
     },
   };
-  return { merges, publisher };
+  return { merges, comments, publisher };
 }
 
 const records = () =>
@@ -214,19 +220,6 @@ describe("isengard merge", () => {
     expect(at).toBe(head);
   });
 
-  it("ends not-merged with a reason when the branch is behind the base, merging nothing", async () => {
-    pushBranch();
-    writeFileSync(join(dir, "base.txt"), "base moved\n");
-    git(dir, "add", "-A");
-    git(dir, "commit", "-qm", "base moves");
-    git(dir, "push", "-q", "origin", "main");
-    const { merges, publisher } = fakePublisher();
-    const result = await go(publisher);
-    expect(result).toMatchObject({ outcome: "not-merged", reason: expect.stringContaining("behind origin/main") });
-    expect(merges).toEqual([]);
-    expect(records()[0]).toMatchObject({ outcome: "not-merged", reason: expect.stringContaining("merger isn't available yet"), startedBy: "merge" });
-  });
-
   it("ends not-merged with GitHub's reason when it refuses the merge", async () => {
     pushBranch();
     const result = await go(fakePublisher({}, "At least 1 approving review is required").publisher);
@@ -353,5 +346,244 @@ describe("cleanup after a merge", () => {
     expect(records()[0]).toMatchObject({ outcome: "merged" });
     expect(records()[0]).not.toHaveProperty("reason");
     expect(warnings.join("\n")).toMatch(/could not finish cleaning up/);
+  });
+});
+
+// Lines shaped like the real `claude -p --output-format stream-json --verbose` output (Claude Code 2.1.330).
+const streamLines = (session: string, text: string) => [
+  JSON.stringify({ type: "system", subtype: "init", cwd: "/work", session_id: session, model: "claude-opus-5-5", permissionMode: "default" }),
+  JSON.stringify({
+    type: "assistant",
+    message: { role: "assistant", type: "message", content: [{ type: "text", text }], usage: { input_tokens: 1, output_tokens: 1 } },
+    parent_tool_use_id: null,
+    session_id: session,
+  }),
+  JSON.stringify({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    session_id: session,
+    usage: { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 },
+    result: text,
+  }),
+];
+
+const RETRO_LESSON = {
+  findings: [{ kind: "project-lesson", summary: "Tests run with vitest", detail: "Use npm test.", command: "npx jest", cause: "wrong runner" }],
+  failedCommands: [],
+};
+
+interface MergerStep {
+  /** A shell command run in the worktree; `$BASE` is the commit the prompt names. */
+  shell: string;
+  fail?: boolean;
+}
+
+/** A fake merger: one scripted work step, then one retro step when the session is resumed. */
+function fakeMerger(work: MergerStep, retro: { shell?: string; text: string } | null, prompts: string[] = []): (role: string) => AgentProvider {
+  let dirCount = 0;
+  const scratch = mkdtempSync(join(tmpdir(), "isengard-merge-agent-"));
+  return () => ({
+    ...claudeCode("opus"),
+    name: "claude-code",
+    env: {},
+    captureSessions: false,
+    sessionStorage: {
+      captureToHost: async () => {},
+      resumeIntoSandbox: async () => {},
+      readHostSession: async () => undefined,
+      existsOnHost: async () => true,
+      hostSessionFilePath: () => undefined,
+      findByIdOnHost: async () => ({ path: "/fake", searchedRoot: "/fake" }),
+    },
+    buildPrintCommand: ({ prompt, resumeSession }) => {
+      prompts.push(prompt);
+      const base = prompt.match(/Merge the commit `([0-9a-f]{40})`/)?.[1] ?? "";
+      const step = resumeSession ? { shell: retro?.shell ?? "true" } : { shell: work.shell.replaceAll("$BASE", base), fail: work.fail };
+      const file = join(scratch, `stream-${dirCount++}`);
+      const lines = streamLines(resumeSession ? "s-retro" : "s-merge", resumeSession ? (retro?.text ?? "") : "merged");
+      writeFileSync(file, lines.map((l) => `${l}\n`).join(""));
+      const script = `${step.shell}; cat '${file}'${"fail" in step && step.fail ? "; exit 1" : ""}`;
+      return { command: `sh -c '${script.replaceAll("'", "'\\''")}'` };
+    },
+  });
+}
+
+const NO_FINDINGS = { text: `<retro>\n${JSON.stringify({ findings: [], failedCommands: [] })}\n</retro>` };
+const MERGE = "git merge -q --no-edit $BASE";
+
+/** The base gains a commit on origin (and, unless `onlyRemote`, locally); returns its sha. */
+function moveBase(file: string, content: string, message = "base moves") {
+  writeFileSync(join(dir, file), content);
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", message);
+  git(dir, "push", "-q", "origin", "main");
+  return git(dir, "rev-parse", "HEAD");
+}
+
+const remoteHead = () => git(remote, "rev-parse", BRANCH);
+
+describe("isengard merge with the merger", () => {
+  let home: string;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "isengard-merge-home-"));
+    process.env.ISENGARD_HOME = home;
+  });
+  afterEach(() => {
+    delete process.env.ISENGARD_HOME;
+    rmSync(home, { recursive: true, force: true });
+  });
+  const withAgent = (agent: (role: string) => AgentProvider) => ({ agent, sandbox: noSandbox() });
+
+  it("runs the merger on origin's base commit even when the local base differs, pushes and merges, leaving the base's commits out of the run record", async () => {
+    pushBranch();
+    const baseCommit = moveBase("base.txt", "base moved\n");
+    git(dir, "reset", "-q", "--hard", "HEAD~1");
+    const before = remoteHead();
+    const prompts: string[] = [];
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await go(publisher, withAgent(fakeMerger({ shell: MERGE }, NO_FINDINGS, prompts)));
+    expect(result.outcome).toBe("merged");
+    expect(prompts[0]).toContain(`Merge the commit \`${baseCommit}\``);
+    expect(prompts[0]).toContain("# Role: merger");
+    expect(prompts[0]).toContain("**What to build:** a");
+    expect(merges).toHaveLength(1);
+    expect(merges[0].head).not.toBe(before);
+    expect(git(dir, "merge-base", "--is-ancestor", baseCommit, merges[0].head)).toBe("");
+    expect(comments).toEqual([]);
+    const run = records().find((r) => r.kind === "run");
+    expect(run).toMatchObject({ role: "merger", roleHash: expect.stringMatching(/^[0-9a-f]{12}$/), outcome: "committed", retro: { outcome: "done" } });
+    expect(run.commits).toHaveLength(1);
+    expect(run.commits).not.toContain(baseCommit);
+    expect(git(dir, "log", "-1", "--format=%P", run.commits[0]).split(" ")).toContain(baseCommit);
+    expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "merged", startedBy: "merge" });
+  });
+
+  it("ends look-again for a resolved conflict: pushed, one comment with the merge message, not merged; a second merge needs no agent", async () => {
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+    const { merges, comments, publisher } = fakePublisher();
+    const resolve = `git merge --no-edit $BASE >/dev/null; echo resolved > work.txt; git add work.txt; git commit -q -m 'Merge base
+
+Conflicted files:
+- work.txt: kept both ideas'`;
+    const result = await go(publisher, withAgent(fakeMerger({ shell: resolve }, NO_FINDINGS)));
+    expect(result).toMatchObject({ outcome: "look-again", pullRequest: "https://example.test/pull/7" });
+    expect(merges).toEqual([]);
+    expect(comments).toHaveLength(1);
+    expect(comments[0].body).toContain("Conflicted files:\n- work.txt: kept both ideas");
+    expect(comments[0].body).toMatch(/merge once more/);
+    expect(remoteHead()).toBe(git(dir, "rev-parse", BRANCH));
+    expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "look-again" });
+
+    const second = fakePublisher();
+    const again = await go(second.publisher, { agent: () => { throw new Error("no agent expected"); } });
+    expect(again.outcome).toBe("merged");
+    expect(second.merges).toHaveLength(1);
+    expect(records().filter((r) => r.kind === "run")).toHaveLength(1);
+  });
+
+  it("ends look-again when the agent also changes a file in a clean merge, and lists the later commit", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await go(publisher, withAgent(fakeMerger({ shell: `${MERGE}; echo fix > fix.txt; git add fix.txt; git commit -qm 'Fix the tests'` }, NO_FINDINGS)));
+    expect(result.outcome).toBe("look-again");
+    expect(merges).toEqual([]);
+    expect(comments[0].body).toContain("Commits after the merge:");
+    expect(comments[0].body).toContain("Fix the tests");
+  });
+
+  it("ends look-again when the retro commits a lesson in a clean merge", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const { merges, comments, publisher } = fakePublisher();
+    const retro = { shell: "echo lesson > lesson.md; git add lesson.md; git commit -qm 'Add a lesson'", text: `<retro>\n${JSON.stringify(RETRO_LESSON)}\n</retro>` };
+    const result = await go(publisher, withAgent(fakeMerger({ shell: MERGE }, retro)));
+    expect(result.outcome).toBe("look-again");
+    expect(merges).toEqual([]);
+    expect(comments).toHaveLength(1);
+    expect(comments[0].body).toContain("Add a lesson");
+  });
+
+  it("fails the run when the result lacks the base commit, leaving both branches where they were", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const before = remoteHead();
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await go(publisher, withAgent(fakeMerger({ shell: "echo x > x.txt; git add x.txt; git commit -qm 'not a merge'" }, NO_FINDINGS)));
+    expect(result).toMatchObject({ outcome: "not-merged", reason: expect.stringContaining("does not contain") });
+    expect(remoteHead()).toBe(before);
+    expect(git(dir, "rev-parse", BRANCH)).toBe(before);
+    expect(merges).toEqual([]);
+    expect(comments).toEqual([]);
+    expect(git(dir, "worktree", "list")).not.toContain("sandcastle");
+  });
+
+  it("pushes nothing and restores the local branch after a failing run, a run that commits nothing, and a stopped run", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const before = remoteHead();
+    const check = (result: { outcome: string }) => {
+      expect(result.outcome).toBe("not-merged");
+      expect(remoteHead()).toBe(before);
+      expect(git(dir, "rev-parse", BRANCH)).toBe(before);
+      expect(git(dir, "worktree", "list")).not.toContain("sandcastle");
+    };
+    const { merges, publisher } = fakePublisher();
+    check(await go(publisher, withAgent(fakeMerger({ shell: `${MERGE}; echo dirty > d.txt`, fail: true }, null))));
+    expect(records().filter((r) => r.kind === "run").at(-1)).toMatchObject({ outcome: "failed" });
+    check(await go(publisher, withAgent(fakeMerger({ shell: "true" }, NO_FINDINGS))));
+    expect(records().filter((r) => r.kind === "run").at(-1)).toMatchObject({ outcome: "no-commits" });
+    const stopping = go(publisher, withAgent(fakeMerger({ shell: "sleep 30" }, null)));
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    process.emit("SIGINT");
+    check(await stopping);
+    expect(merges).toEqual([]);
+  }, 60_000);
+
+  it("does not merge right after a push when the pull request has checks, and says why", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const { merges, publisher } = fakePublisher({ checks: [{ name: "build", state: "passed" }] });
+    const before = remoteHead();
+    const result = await go(publisher, withAgent(fakeMerger({ shell: MERGE }, NO_FINDINGS)));
+    expect(result).toMatchObject({ outcome: "not-merged", reason: expect.stringMatching(/checks.*running.*merge again once they pass/i) });
+    expect(merges).toEqual([]);
+    expect(remoteHead()).not.toBe(before);
+  });
+
+  it("retries the merge while GitHub is still working out whether it can be merged", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const { merges, publisher } = fakePublisher();
+    let attempts = 0;
+    const flaky: Publisher = {
+      ...publisher,
+      async mergePullRequest(request) {
+        if (attempts++ === 0) throw new Error("Pull request is not mergeable: the merge commit cannot be cleanly created, try again");
+        return publisher.mergePullRequest(request);
+      },
+    };
+    const result = await go(flaky, withAgent(fakeMerger({ shell: MERGE }, NO_FINDINGS)));
+    expect(result.outcome).toBe("merged");
+    expect(attempts).toBe(2);
+    expect(merges).toHaveLength(1);
+  });
+
+  it("refuses Git older than 2.38 up front, changing nothing", async () => {
+    pushBranch();
+    const stubs = mkdtempSync(join(tmpdir(), "isengard-merge-git-"));
+    const real = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    writeFileSync(join(stubs, "git"), `#!/bin/sh\nif [ "$1" = version ]; then echo 'git version 2.30.2'; exit 0; fi\nexec ${real} "$@"\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${stubs}:${path}`;
+    try {
+      await expect(go(fakePublisher().publisher)).rejects.toThrow(/Git 2\.38 or newer is needed to merge \(this is 2\.30\)/);
+    } finally {
+      process.env.PATH = path;
+      rmSync(stubs, { recursive: true, force: true });
+    }
+    expect(hasRecords()).toBe(false);
   });
 });

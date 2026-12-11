@@ -41,6 +41,8 @@ export interface Publisher extends PullRequestOpener {
    * when it refuses (a required review, a branch rule, a moved head).
    */
   mergePullRequest(request: { cwd: string; number: number; head: string }): Promise<void>;
+  /** Adds one comment to the pull request. */
+  commentOnPullRequest(request: { cwd: string; number: number; body: string }): Promise<void>;
 }
 
 interface RollupItem {
@@ -91,6 +93,14 @@ export const ghPublisher: Publisher = {
       draft: found.isDraft,
       checks: (found.statusCheckRollup ?? []).map(checkOf),
     };
+  },
+
+  async commentOnPullRequest({ cwd, number, body }) {
+    try {
+      execFileSync("gh", ["pr", "comment", String(number), "--body", body], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    } catch (error) {
+      throw new Error(reasonOf(error));
+    }
   },
 
   async mergePullRequest({ cwd, number, head }) {

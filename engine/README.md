@@ -200,14 +200,25 @@ MIT licensed.
     isengard merge <feature>/<NN>
     isengard merge <feature>/<NN> --head <sha>
 
-`isengard merge` accepts the pull request of a ticket whose branch already contains `origin/<baseBranch>`: it merges it with a merge commit, with no agent. It is one session for one pull request, with a live status in `status.json`, so `isengard stop` and `--now` see it. It:
+`isengard merge` accepts a ticket's pull request: it merges it with a merge commit, with no agent when the branch already contains `origin/<baseBranch>`, and through the merger when the branch is behind. It is one session for one pull request, with a live status in `status.json`, so `isengard stop` and `--now` see it. It:
 
 1. fetches the base and the ticket branch from `origin`, and finds the branch's open pull request with `gh`;
 2. refuses, starting nothing, changing nothing and writing no record, saying why, when: there is no open pull request; a session or a watch is running; the ticket has an open Question; the local branch has commits that `origin`'s doesn't; the branch is checked out in a worktree that isn't Sandcastle's, or in a Sandcastle worktree with uncommitted changes; `--head` was given and isn't the pull request's head commit (it moved since you looked); the ticket's status on the branch isn't `done` (a `ready-for-human` ticket is refused with its own message; `--checked` is not available yet); a check on the pull request failed or is still running, which it names;
 3. brings the local branch to `origin`'s, creating it when missing. Your checkout needn't be on the base branch or clean;
-4. merges the pull request with `gh pr merge --merge --match-head-commit <sha>`, so only the head Isengard checked is merged. It never uses `--admin` or `--auto`. When GitHub refuses (a required review, a branch rule), the outcome is `not-merged` and the reason carries GitHub's message.
+4. when the branch is behind `origin/<baseBranch>`, runs the merger (see below);
+5. merges the pull request with `gh pr merge --merge --match-head-commit <sha>`, so only the head Isengard checked is merged. It never uses `--admin` or `--auto`. When GitHub refuses (a required review, a branch rule), the outcome is `not-merged` and the reason carries GitHub's message.
 
-When the branch is behind `origin/<baseBranch>` the outcome is `not-merged`: the merger that updates it is not available yet. The ticket record has `startedBy: "merge"`, the pull request's URL and the outcome (`merged` or `not-merged` with `reason`), and there is no run record. The exit status is non-zero unless the pull request was merged. Git 2.38 or newer is required.
+### The merger, `look-again` and checks
+
+When the branch is behind, the merger (Opus, medium effort; a project's `agents.merger` settings win) runs in a Sandcastle sandbox on the ticket branch, with the project's `setup` and `copyToWorktree`. Its prompt names the commit of `origin/<baseBranch>` as just fetched (never the local base), the ticket's text as on the branch, and the spec. Its retro runs as for every role, and the live status shows it. It has a run record with role `merger` and its role hash; the run's `commits` leave out the commits that came from the base.
+
+Isengard then runs `git merge-tree --write-tree <branch before> <base commit>`. The merge is clean only when that succeeds and its tree equals the tree of the branch after the merger and its retro. It also checks that the old branch head and the base commit are both contained in the result; if not, the run failed.
+
+- Clean: Isengard pushes (an ordinary push) and merges the pull request. When the pull request has checks, it does not merge after the push: the outcome is `not-merged`, saying the checks are running and to merge again once they pass. Without checks it merges straight after the push, retrying for up to 30 seconds while GitHub is still working out whether it can be merged.
+- Anything else (conflicts, a fix, a project lesson the retro committed): Isengard pushes, posts one new comment on the pull request with the merge commit's message, any later commits listed and a line saying to look again and merge once more, and ends `look-again`. Merge again after you looked: the branch is then up to date and is merged with no agent.
+- A run that fails, is stopped, or commits nothing: nothing is pushed, the Sandcastle worktree is removed and the local branch is put back on the commit it had at the start. The branch is never deleted. A push that is rejected ends `not-merged` the same way. When GitHub refuses the merge after a push, the pushed update stays and the reason is reported.
+
+The ticket record has `startedBy: "merge"`, the pull request's URL and the outcome: `merged`, `look-again`, or `not-merged` with `reason`. A merge with no agent has a ticket record and no run record. The exit status is non-zero unless the pull request was merged. Git 2.38 or newer is required, and an older Git is refused up front.
 
 After a merge, Isengard cleans up. It:
 
