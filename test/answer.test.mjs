@@ -56,6 +56,8 @@ before(async () => {
   await makeProject("with", { isengard: true, records: [asked("with", "feat/01", 1)] });
   await makeProject("without", { isengard: false, records: [asked("without", "feat/01", 1)] });
   await makeProject("closed", { isengard: true, records: [asked("closed", "feat/01", 1), { schemaVersion: 4, kind: "answer", project: "closed", ticket: "feat/01", question: 1, answeredAt: T("20"), resumed: false }] });
+  const real = (await readFile(fileURLToPath(new URL("./fixtures/planner/projects/plan-trial/.isengard/runs.jsonl", import.meta.url)), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+  await makeProject("planned", { isengard: true, records: real });
   port = await spare();
   child = spawn(process.execPath, [SERVER], {
     env: { ...process.env, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
@@ -149,4 +151,26 @@ test("requests from other sites are refused and run nothing", async () => {
   assert.equal(rebound.status, 403);
   assert.match(rebound.body.error, /localhost/);
   assert.ok(await noCall("with"));
+});
+
+test("a spec's open Question, from real plan records, is answered by feature with `answer <feature>`", async () => {
+  const state = await (await fetch(`http://127.0.0.1:${port}/state`)).json();
+  const p = state.projects.find((x) => x.name === "planned");
+  assert.deepEqual(p.questions.map((q) => q.ticket), ["languages/plan"]);
+  assert.equal(p.tickets.find((t) => t.id === "languages/plan").question.number, 1);
+  assert.equal(p.tickets.find((t) => t.id === "report/plan").question, null);
+  const r = await post({ project: "planned", feature: "languages", text: "Cover Japanese and Thai", resume: false });
+  assert.equal(r.status, 200);
+  const c = await call("planned");
+  assert.deepEqual(c.args, ["answer", "languages", "--no-resume"]);
+  assert.equal(c.input, "Cover Japanese and Thai");
+});
+
+test("a feature with no open Question on its spec is refused and runs nothing", async () => {
+  await rm(join(projects, "planned", "call.json"), { force: true });
+  assert.equal((await post({ project: "planned", feature: "report", text: "x" })).status, 409);
+  assert.equal((await post({ project: "planned", feature: "textstats", text: "x" })).status, 409);
+  assert.equal((await post({ project: "planned", feature: "a/b", text: "x" })).status, 400);
+  assert.equal((await post({ project: "planned", feature: "..", text: "x" })).status, 400);
+  assert.equal(await noCall("planned"), true);
 });

@@ -391,17 +391,21 @@ async function answerQuestion(req, res) {
   if (refused) return reply(res, 403, { error: refused });
   let input;
   try { input = JSON.parse(await readBody(req)); } catch { return reply(res, 400, { error: "the request body must be JSON" }); }
-  const { project, ticket, text, resume = true } = input ?? {};
-  if (typeof project !== "string" || typeof ticket !== "string") return reply(res, 400, { error: "project and ticket are required" });
+  const { project, feature, text, resume = true } = input ?? {};
+  if (feature !== undefined && (typeof feature !== "string" || !feature || feature.includes("/") || feature.includes("\\") || feature === "." || feature === "..")) return reply(res, 400, { error: "feature must be a feature name" });
+  // A feature name stands for the Question on its spec, recorded under `<feature>/plan`; Isengard takes the name itself.
+  const ticket = feature !== undefined ? `${feature}/plan` : input?.ticket;
+  const target = feature ?? ticket;
+  if (typeof project !== "string" || typeof ticket !== "string") return reply(res, 400, { error: "project and ticket or feature are required" });
   if (typeof text !== "string" || !text.trim()) return reply(res, 400, { error: "the answer is empty" });
   const found = (await scan()).projects.find((p) => p.name === project);
   if (!found || !found.questions.some((q) => q.ticket === ticket)) {
-    return reply(res, found ? 409 : 404, { error: found ? `${ticket} has no open Question` : `unknown project ${project}` });
+    return reply(res, found ? 409 : 404, { error: found ? `${feature !== undefined ? `the spec of ${feature}` : ticket} has no open Question` : `unknown project ${project}` });
   }
   const bin = join(ROOT, project, "node_modules", ".bin", "isengard");
   try { await stat(bin); } catch { return reply(res, 409, { error: `${project} has no Isengard installed (node_modules/.bin/isengard), so Palantír cannot answer for it`, noIsengard: true }); }
   const wantResume = resume !== false;
-  const child = spawn(bin, ["answer", ticket, ...(wantResume ? [] : ["--no-resume"])], { cwd: join(ROOT, project), shell: false, detached: wantResume, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(bin, ["answer", target, ...(wantResume ? [] : ["--no-resume"])], { cwd: join(ROOT, project), shell: false, detached: wantResume, stdio: ["pipe", "pipe", "pipe"] });
   let out = "", err = "", answered = false;
   const finish = (code, body) => { if (!answered) { answered = true; reply(res, code, body); } };
   const early = () => { if (wantResume && RESUME_STARTED.test(out)) finish(200, { ok: true, resumed: true, output: out.trim() }); };
