@@ -564,9 +564,12 @@ async function pullList(url, res) {
 
 // ---------- POST /action: start, stop and retry work, each a call to the project's own Isengard ----------
 // What each action needs, as the oldest Isengard that has it.
-const ACTION_NEEDS = { run: "0.0.0", "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: PLAN_NEEDS };
-const DETACHED = new Set(["run", "run-ticket", "watch", "plan"]);
+const ACTION_NEEDS = { run: "0.0.0", "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: PLAN_NEEDS, merge: "0.10.0" };
+const DETACHED = new Set(["run", "run-ticket", "watch", "plan", "merge"]);
 const EARLY_EXIT_MS = Number(process.env.PALANTIR_EARLY_EXIT_MS ?? 2000);
+// A merge checks the branch and asks GitHub before it refuses, which takes seconds: wait longer for it, so a refusal, or a
+// merge that needs no agent, comes back to the page instead of hiding in the log. One that runs the merger goes on alone.
+const MERGE_WAIT_MS = Number(process.env.PALANTIR_MERGE_WAIT_MS ?? 15000);
 const TICKET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*\/\d+$/;
 // The limits a project's configuration sets, with Isengard's defaults for the watch, for the confirmations.
 async function projectLimits(projectPath) {
@@ -576,13 +579,17 @@ async function projectLimits(projectPath) {
   return { maxTickets: pos(c.maxTickets, null), intervalMinutes: pos(c.watch?.intervalMinutes, 5), maxTicketsPerDay: pos(c.watch?.maxTicketsPerDay, 10) };
 }
 const FEATURE_SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const actionArgs = (action, ticket, feature) => ({
+// Merge also takes a plan's pull request, as <feature>/plan.
+const MERGE_TICKET = /^[A-Za-z0-9][A-Za-z0-9._-]*\/(\d+|plan)$/;
+const COMMIT_ID = /^[0-9a-fA-F]{7,64}$/;
+const actionArgs = (action, ticket, feature, head, checked) => ({
   run: ["run"], "run-ticket": ["run", ticket], plan: ["plan", feature], watch: ["watch"], stop: ["stop"], "stop-now": ["stop", "--now"], retry: ["retry", ticket],
+  merge: ["merge", ticket, ...(head ? ["--head", head] : []), ...(checked ? ["--checked"] : [])],
 })[action];
 
 // Starts Isengard detached with its output in a log file in the project, and replies once it has started, or with
 // what it printed if it exits within a moment (a refusal).
-async function startDetached(res, project, action, bin, args) {
+async function startDetached(res, project, action, bin, args, waitMs = EARLY_EXIT_MS) {
   const dir = join(ROOT, project, ".isengard", "console");
   const when = new Date().toISOString().replace(/\.\d+Z$/, "Z").replace(/[-:]/g, "");
   const logPath = join(dir, `${when}-${action}.log`);
@@ -595,7 +602,7 @@ async function startDetached(res, project, action, bin, args) {
   let done = false;
   const finish = async (code, body) => { if (done) return; done = true; clearTimeout(timer); reply(res, code, body); };
   const printed = async () => { try { return (await readFile(logPath, "utf8")).trim(); } catch { return ""; } };
-  const timer = setTimeout(() => { child.unref(); finish(200, { ok: true, started: true, pid: child.pid, log: logRel, output: "" }); }, EARLY_EXIT_MS);
+  const timer = setTimeout(() => { child.unref(); finish(200, { ok: true, started: true, pid: child.pid, log: logRel, output: "" }); }, waitMs);
   child.on("error", (e) => finish(500, { error: `could not run Isengard: ${e.message}` }));
   child.on("close", async (code) => {
     const output = await printed();
@@ -609,9 +616,14 @@ async function runAction(req, res) {
   if (refused) return reply(res, 403, { error: refused });
   let input;
   try { input = JSON.parse(await readBody(req)); } catch { return reply(res, 400, { error: "the request body must be JSON" }); }
-  const { project, action, ticket, feature } = input ?? {};
+  const { project, action, ticket, feature, head, checked } = input ?? {};
   if (typeof action !== "string" || !Object.hasOwn(ACTION_NEEDS, action)) return reply(res, 400, { error: `action must be one of ${Object.keys(ACTION_NEEDS).join(", ")}` });
   if ((action === "run-ticket" || action === "retry") && (typeof ticket !== "string" || !TICKET_ID.test(ticket))) return reply(res, 400, { error: `${action} needs a ticket as <feature>/<NN>` });
+  if (action === "merge") {
+    if (typeof ticket !== "string" || !MERGE_TICKET.test(ticket)) return reply(res, 400, { error: "merge needs a ticket as <feature>/<NN> or <feature>/plan" });
+    if (head !== undefined && (typeof head !== "string" || !COMMIT_ID.test(head))) return reply(res, 400, { error: "head must be a commit id" });
+    if (checked !== undefined && typeof checked !== "boolean") return reply(res, 400, { error: "checked must be true or false" });
+  }
   if (action === "plan" && (typeof feature !== "string" || !FEATURE_SLUG.test(feature))) return reply(res, 400, { error: "plan needs a feature" });
   if (!(await knownProject(project))) return reply(res, 404, { error: `unknown project ${project}` });
   const bin = join(ROOT, project, "node_modules", ".bin", "isengard");
@@ -628,8 +640,8 @@ async function runAction(req, res) {
     try { f = JSON.parse(listed.out).features.find((x) => x.slug === feature); } catch { return reply(res, 409, { error: `isengard tickets failed: ${(listed.err || listed.out).trim().slice(0, 300) || `exit ${listed.code}`}` }); }
     if (f?.plan !== "ready") return reply(res, 409, { error: !f ? `${project} has no feature ${feature}` : f.plan ? `${feature} is not ready to plan (${f.plan})` : `${feature} is not waiting to be planned (its spec is ${f.specStatus ?? "not marked ready-for-planner"})` });
   }
-  const args = actionArgs(action, ticket, feature);
-  if (DETACHED.has(action)) return startDetached(res, project, action, bin, args);
+  const args = actionArgs(action, ticket, feature, head, checked === true);
+  if (DETACHED.has(action)) return startDetached(res, project, action, bin, args, action === "merge" ? MERGE_WAIT_MS : EARLY_EXIT_MS);
   const r = await runAttached(bin, args, join(ROOT, project));
   if (r.code === 0) return reply(res, 200, { ok: true, output: r.out.trim() });
   reply(res, 409, { error: (r.err || r.out).trim() || `isengard exited with ${r.code ?? "an error"}` });

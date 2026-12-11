@@ -108,14 +108,16 @@ test("an unknown project is refused", async () => {
 // The page's chip, taken from index.html and run against the real fixtures.
 async function pullHtmlWith(pulls, reason) {
   const html = await readFile(INDEX, "utf8");
-  const src = html.match(/const pullHtml = [\s\S]*?\n};\n/)[0];
+  const src = html.match(/const mergeBtn = .*\n/)[0] + html.match(/const pullHtml = [\s\S]*?\n};\n/)[0];
+  const isAlive = (p) => p.alive === true;
+  const actionBtn = (p, action, label, { ticket, data }) => `<button data-act="${action}" data-ticket="${ticket}" data-head="${data.head ?? ""}" data-draft="${data.draft ?? ""}">${label}</button>`;
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const safeUrl = (u) => (/^https:\/\//.test(u ?? "") ? u : null);
   const pullLists = new Map([["demo", { data: { pulls, reason } }]]);
-  return new Function("pullLists", "esc", "safeUrl", `${src}return pullHtml;`)(pullLists, esc, safeUrl);
+  return new Function("pullLists", "esc", "safeUrl", "isAlive", "actionBtn", `${src}return pullHtml;`)(pullLists, esc, safeUrl, isAlive, actionBtn);
 }
 test("each pull request state shows its chip; look again replaces it; no open pull request says so", async () => {
-  const pulls = JSON.parse(await readFile(join(FIXTURES, "gh-pr-list.json"), "utf8")).map((p) => ({ number: p.number, url: p.url, branch: p.headRefName, draft: p.isDraft, mergeable: p.mergeable }));
+  const pulls = JSON.parse(await readFile(join(FIXTURES, "gh-pr-list.json"), "utf8")).map((p) => ({ number: p.number, url: p.url, branch: p.headRefName, head: p.headRefOid, draft: p.isDraft, mergeable: p.mergeable }));
   const tickets = JSON.parse(await readFile(join(FIXTURES, "tickets.json"), "utf8"));
   const cart = tickets.features.find((f) => f.slug === "cart"), gift = tickets.features.find((f) => f.slug === "gift");
   const branchOf = (id) => cart.tickets.find((t) => t.id === id).branch;
@@ -132,6 +134,24 @@ test("each pull request state shows its chip; look again replaces it; no open pu
   assert.match(again, /look again/);
   assert.doesNotMatch(again, /checking/);
   assert.match(html(p, cart.planBranch, null), /no open pull request/);
+  assert.doesNotMatch(html(p, cart.planBranch, null, "cart/plan"), /Merge/, "no open pull request, no Merge");
+});
+test("Merge sits next to an open pull request, with its head and draft, and only while nothing is alive", async () => {
+  const raw = JSON.parse(await readFile(join(FIXTURES, "gh-pr-list.json"), "utf8"));
+  const pulls = raw.map((p) => ({ number: p.number, url: p.url, branch: p.headRefName, head: p.headRefOid, draft: p.isDraft, mergeable: p.mergeable }));
+  const html = await pullHtmlWith(pulls, null);
+  const open = pulls.find((x) => !x.draft), draft = pulls.find((x) => x.draft);
+  const out = html({ name: "demo" }, open.branch, null, "cart/05");
+  assert.match(out, new RegExp(`data-act="merge" data-ticket="cart/05" data-head="${open.head}" data-draft=""`));
+  assert.match(html({ name: "demo" }, draft.branch, null, "cart/04"), new RegExp(`data-ticket="cart/04" data-head="${draft.head}" data-draft="1"`));
+  assert.doesNotMatch(html({ name: "demo", alive: true }, open.branch, null, "cart/05"), /data-act="merge"/);
+  assert.match(html({ name: "demo" }, "no/such-branch", null, "cart/05"), /no open pull request/);
+  assert.doesNotMatch(html({ name: "demo" }, "no/such-branch", null, "cart/05"), /data-act="merge"/);
+});
+test("Merge stays next to 'state unknown', unless something is alive", async () => {
+  const html = await pullHtmlWith([], "gh is not signed in (run `gh auth login`)");
+  assert.match(html({ name: "demo" }, "b", { pullRequest: "https://github.com/example/demo/pull/3" }, "cart/03"), /data-act="merge" data-ticket="cart\/03"/);
+  assert.doesNotMatch(html({ name: "demo", alive: true }, "b", null, "cart/03"), /data-act="merge"/);
 });
 test("without a usable gh, the card keeps the records' link with 'state unknown'", async () => {
   const html = await pullHtmlWith([], "gh is not signed in (run `gh auth login`)");
@@ -148,8 +168,8 @@ test("the page asks for /pulls only while a project has something awaiting revie
   const html = await readFile(INDEX, "utf8");
   const src = html.match(/const pullLists = [\s\S]*?\n}\n/)[0];
   const sent = [];
-  const make = (data) => new Function("ticketLists", "fetch", "document", "draw", "Date", `${src}return refreshPullLists;`)(
-    new Map([["demo", { data }]]), (u) => { sent.push(u); return Promise.resolve({ ok: true, json: async () => ({ pulls: [] }) }); }, { activeElement: null }, () => {}, Date);
+  const make = (data) => new Function("ticketLists", "fetch", "document", "draw", "Date", "isAlive", `${src}return refreshPullLists;`)(
+    new Map([["demo", { data }]]), (u) => { sent.push(u); return Promise.resolve({ ok: true, json: async () => ({ pulls: [] }) }); }, { activeElement: null }, () => {}, Date, (p) => p.alive === true);
   const idle = { features: [{ slug: "cart", plan: "planned", tickets: [{ state: "done" }] }] };
   make(idle)([{ name: "demo" }]);
   assert.deepEqual(sent, []);
@@ -160,4 +180,16 @@ test("the page asks for /pulls only while a project has something awaiting revie
   await new Promise((r) => setTimeout(r, 10));
   refresh([{ name: "demo" }]);
   assert.equal(sent.length, 1);
+});
+test("when a session ends, /pulls is asked for again with refresh=1", async () => {
+  const html = await readFile(INDEX, "utf8");
+  const src = html.match(/const pullLists = [\s\S]*?\n}\n/)[0];
+  const sent = [];
+  const refresh = new Function("ticketLists", "fetch", "document", "draw", "Date", "isAlive", `${src}return refreshPullLists;`)(
+    new Map([["demo", { data: { features: [] } }]]), (u) => { sent.push(u); return Promise.resolve({ ok: true, json: async () => ({ pulls: [] }) }); }, { activeElement: null }, () => {}, Date, (p) => p.alive === true);
+  refresh([{ name: "demo", alive: true }]);
+  refresh([{ name: "demo", alive: true }]);
+  assert.deepEqual(sent, []);
+  refresh([{ name: "demo", alive: false }]);
+  assert.deepEqual(sent, ["/pulls?project=demo&refresh=1"]);
 });
