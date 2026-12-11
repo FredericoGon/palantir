@@ -13,20 +13,27 @@ A second `isengard merge` on a `look-again` ticket finds the branch up to date a
 
 **Blocked by:** 01, 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The merger is given `origin/<base>`'s commit even when the local base differs
-- [ ] A branch behind with no conflict runs the merger, is pushed and merged, and the run record leaves out the base's commits
-- [ ] A conflict the fake merger resolves ends `look-again`: pushed, one comment with the merge commit's message, not merged; a second `merge` merges it with no agent
-- [ ] A clean merge where the agent also changes a file ends `look-again`; so does one where the retro commits a lesson
-- [ ] A result that doesn't contain the old head or the base commit is a failed run
-- [ ] A failing run, a stopped run and one that commits nothing leave the local and remote branches on their old commits and push nothing
-- [ ] A pull request with checks isn't merged right after a push, and says why
-- [ ] Git older than 2.38 is refused with that message
-- [ ] The engine README describes the merger's part, `look-again` and the checks rule
-- [ ] Covered by tests in `merge.test.ts` with fake agents, a fake publisher and a local bare remote (prior art: `run.test.ts`, `stop.test.ts`, `retro.test.ts`)
+- [x] The merger is given `origin/<base>`'s commit even when the local base differs
+- [x] A branch behind with no conflict runs the merger, is pushed and merged, and the run record leaves out the base's commits
+- [x] A conflict the fake merger resolves ends `look-again`: pushed, one comment with the merge commit's message, not merged; a second `merge` merges it with no agent
+- [x] A clean merge where the agent also changes a file ends `look-again`; so does one where the retro commits a lesson
+- [x] A result that doesn't contain the old head or the base commit is a failed run
+- [x] A failing run, a stopped run and one that commits nothing leave the local and remote branches on their old commits and push nothing
+- [x] A pull request with checks isn't merged right after a push, and says why
+- [x] Git older than 2.38 is refused with that message
+- [x] The engine README describes the merger's part, `look-again` and the checks rule
+- [x] Covered by tests in `merge.test.ts` with fake agents, a fake publisher and a local bare remote (prior art: `run.test.ts`, `stop.test.ts`, `retro.test.ts`)
 
 ## Comments
 
 - Blocked by 03 as well as 01 only so that `merge.ts` is changed by one ticket at a time; nothing here needs the cleanup itself.
 - How to test the Git version refusal (a stub `git` on the `PATH`, or a function given the version) is left to the implementer, as long as no new seam is added for it beyond what the tests already use.
+
+- The Git version refusal is tested with a stub `git` on the `PATH` that reports 2.30.2 and otherwise runs the real one; no new seam.
+- `merge()` takes `agent`, `sandbox` and `rolesDir` options like `run()` does, for the fake agents.
+- The retry while GitHub works out mergeability only matches messages that say so (not mergeable, try again, being computed, ...); any other refusal is reported at once.
+- The merger isn't in `config.agents` unless a project configures it, so its settings come from `agents.merger` or else the role file's defaults.
+- A merger that commits only a Question isn't handled here (ticket 05): its result lacks the base commit, so it is a failed run and the branch is put back.
+- Not run against real Claude Code or `gh` output: the fake agent uses Sandcastle's real `claudeCode` stream parser with stream lines shaped like Claude Code's, and `gh pr comment` is untested against a real GitHub. A human should check one real conflict merge.
