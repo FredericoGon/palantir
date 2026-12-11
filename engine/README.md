@@ -201,7 +201,9 @@ MIT licensed.
 
 A read-only view of every feature and ticket in `.scratch/`, including tickets that have never run. It works out readiness as the next session would: from `.isengard/base/` and `origin/<baseBranch>` while a watch is alive (with the watch's skips), otherwise from the project folder and the local base branch. It fetches nothing and writes nothing.
 
-The JSON has `schemaVersion` (1), `base`, `source` (`local` or `origin`) and `features`. Each feature has `slug`, `specPath` (relative to the project, or `null`) and `tickets`. Each ticket has `id` (`<feature>/<NN>`), `path`, `title`, `status` (its `Status:` line), `blockedBy` (ticket ids, `<feature>/<NN>`), `ready`, `state` and `reason` (`null` when ready). `state` is one of:
+The text output lists the specs waiting to be planned in a group of their own at the top.
+
+The JSON has `schemaVersion` (2), `base`, `source` (`local` or `origin`) and `features`. Each feature has `slug`, `specPath` (relative to the project, or `null`), `specStatus` (the spec's `Status:` line, empty when it has none, or `null` with no spec), `plan` and `tickets`. Features without a spec list their tickets as before. `plan` says where the spec stands in planning, worked out from the same checkout and base as the tickets: `ready` (status `ready-for-planner`, no `issues/` folder, no plan branch), `waiting-for-answer` (the plan branch has an open Question on the spec), `answered` (its Question was answered, so `isengard answer` continues it), `awaiting-review` (the plan branch has commits and no open Question), `planned` (the spec's status is `planned`), or `null` when the spec isn't waiting to be planned. Version 1 had no `specStatus` or `plan`. Each ticket has `id` (`<feature>/<NN>`), `path`, `title`, `status` (its `Status:` line), `blockedBy` (ticket ids, `<feature>/<NN>`), `ready`, `state` and `reason` (`null` when ready). `state` is one of:
 
 - `ready`: a session would run it.
 - `answered`: its Question was answered, so a session resumes it (`ready` is true, `reason` is `null`).

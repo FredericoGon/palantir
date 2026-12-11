@@ -4,10 +4,17 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Each `plan` state is reported for a feature in that state
-- [ ] `schemaVersion` is 2, and features without a spec still list their tickets as before
-- [ ] The text output shows specs waiting to be planned at the top
-- [ ] The engine README describes the version 2 JSON
-- [ ] Covered by tests (prior art: `tickets.test.ts`)
+- [x] Each `plan` state is reported for a feature in that state
+- [x] `schemaVersion` is 2, and features without a spec still list their tickets as before
+- [x] The text output shows specs waiting to be planned at the top
+- [x] The engine README describes the version 2 JSON
+- [x] Covered by tests (prior art: `tickets.test.ts`)
+
+## Comments
+
+- `plan` is `planned` when the spec's status is `planned`; otherwise a plan branch (local or `origin/`) decides: open Question -> `waiting-for-answer`, answered -> `answered`, commits ahead of the base -> `awaiting-review`, an empty branch -> `null`. No branch: `ready` when `ready-for-planner` with no `issues/`.
+- `specStatus` is `""` for a spec with no Status line, `null` with no spec. Features with a spec are always listed.
+- "Awaiting review" follows the ticket (commits, no open Question), not an actual pull request lookup, since `tickets` fetches nothing.
+- No real `isengard tickets --json` output from a plan was available beyond the tests' local repos; Palantír fixtures (a later ticket) should be copied from the built engine.

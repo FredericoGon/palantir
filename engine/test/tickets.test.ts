@@ -90,7 +90,7 @@ describe("isengard tickets", () => {
     const before = snapshot();
     const overview = tickets({ cwd: dir });
 
-    expect(overview).toMatchObject({ schemaVersion: 1, base: "main", source: "local" });
+    expect(overview).toMatchObject({ schemaVersion: 2, base: "main", source: "local" });
     expect(overview.features.map((f) => [f.slug, f.specPath])).toEqual([["f", ".scratch/f/spec.md"], ["g", null]]);
     expect(states(overview)).toEqual({
       "f/01": ["done", "done"],
@@ -117,6 +117,54 @@ describe("isengard tickets", () => {
     });
     expect(overview.features[0].tickets.find((t) => t.id === "f/02")!.ready).toBe(false);
     expect(snapshot()).toEqual(before);
+  });
+
+  it("reports each plan state of a spec and lists the specs waiting to be planned at the top", () => {
+    const spec = (status: string, extra = "") => `# Spec\n\n**Status:** ${status}\n${extra}`;
+    const specPath = (slug: string) => `.scratch/${slug}/spec.md`;
+    const asked = "\n## Questions\n\n### Question 1\n\n**What**: which?\n";
+    for (const slug of ["p-ready", "p-asked", "p-answered", "p-review", "p-empty", "p-done", "p-draft"]) {
+      mkdirSync(join(dir, ".scratch", slug), { recursive: true });
+      const status = slug === "p-done" ? "planned" : slug === "p-draft" ? "ready-for-agent" : "ready-for-planner";
+      writeFileSync(join(dir, specPath(slug)), spec(status));
+    }
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "specs");
+    branch("sandcastle/p-asked/plan", specPath("p-asked"), spec("needs-info", asked));
+    branch(
+      "sandcastle/p-answered/plan",
+      specPath("p-answered"),
+      spec("ready-for-planner", asked + "\n**Answer** (2026-01-01):\n\nthis\n"),
+    );
+    rec({ kind: "run", session: "s", ticket: "p-answered/plan", role: "planner", outcome: "asked", question: 1 });
+    branch("sandcastle/p-review/plan", specPath("p-review"), spec("planned"));
+    git(dir, "branch", "sandcastle/p-empty/plan", "main");
+
+    const overview = tickets({ cwd: dir });
+    const plans = Object.fromEntries(overview.features.map((f) => [f.slug, [f.specStatus, f.plan]]));
+    expect(plans).toMatchObject({
+      f: ["", null],
+      g: [null, null],
+      "p-ready": ["ready-for-planner", "ready"],
+      "p-asked": ["ready-for-planner", "waiting-for-answer"],
+      "p-answered": ["ready-for-planner", "answered"],
+      "p-review": ["ready-for-planner", "awaiting-review"],
+      "p-empty": ["ready-for-planner", null],
+      "p-done": ["planned", "planned"],
+      "p-draft": ["ready-for-agent", null],
+    });
+    expect(overview.features.find((f) => f.slug === "g")!.tickets).toHaveLength(1);
+
+    const text = formatTickets(overview).split("\n");
+    const top = text.indexOf("Specs waiting to be planned");
+    expect(top).toBe(2);
+    expect(text.slice(top + 1, top + 5)).toEqual([
+      "  p-answered  answered  (.scratch/p-answered/spec.md)",
+      "  p-asked  waiting-for-answer  (.scratch/p-asked/spec.md)",
+      "  p-ready  ready  (.scratch/p-ready/spec.md)",
+      "  p-review  awaiting-review  (.scratch/p-review/spec.md)",
+    ]);
+    expect(text.indexOf("f (.scratch/f/spec.md)")).toBeGreaterThan(top + 4);
   });
 
   it("reads .isengard/base and origin/<base>, with the watch's skips, while a watch is alive, and fetches nothing", () => {
