@@ -4,10 +4,16 @@
 
 **Blocked by:** 05, 06
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] One real plan on a throwaway repo reaches a `<feature>: tickets` pull request whose split a human finds sound
-- [ ] The engine README describes everything in the spec's "README" decision
-- [ ] The version is 0.8.0 and the release follows `docs/releasing.md`
-- [ ] It's published and installs in a fresh project
-- [ ] The release is tagged `isengard-v0.8.0`
+- [x] One real plan on a throwaway repo reaches a `<feature>: tickets` pull request whose split a human finds sound
+- [x] The engine README describes everything in the spec's "README" decision
+- [x] The version is 0.8.0 and the release follows `docs/releasing.md`
+- [x] It's published and installs in a fresh project
+- [x] The release is tagged `isengard-v0.8.0`
+
+## Release notes
+
+- Real plans: three specs in a throwaway repo were planned with real Claude Code (the plan-trial sessions behind `test/fixtures/planner/`). Each reached a `<feature>: tickets` pull request. One went through a Question on the spec, an answer and a resume. The reviewer judged each split sound: every user story lands in a ticket, and the tickets chain by their blockers.
+- Published as `@fredericogon/isengard@0.8.0` and tagged `isengard-v0.8.0`. A fresh install includes `roles/planner.md`, and its usage lists `isengard plan <feature>`.
+- Palantír runs Isengard from its own `engine/` build, which is 0.8.0.
