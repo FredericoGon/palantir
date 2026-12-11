@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const RECORD_SCHEMA_VERSION = 6;
+export const RECORD_SCHEMA_VERSION = 7;
 export const RECORDS_DIR = ".isengard";
 export const RECORDS_FILE = "runs.jsonl";
 
@@ -16,9 +16,19 @@ export const UNKNOWN_TOKENS: Tokens = { input: null, output: null, cacheRead: nu
 
 /** How a ticket's pipeline ended: the ticket's own outcome. */
 /** `ready-for-human`: the work is finished but a human check remains, so a draft pull request was opened. */
-export type TicketOutcome = "done" | "ready-for-human" | "blocked" | "no-commits" | "failed" | "asked";
+/** `merged`, `look-again` and `not-merged` are the outcomes of `isengard merge`; `not-merged` is not `failed`. */
+export type TicketOutcome =
+  | "done"
+  | "ready-for-human"
+  | "blocked"
+  | "no-commits"
+  | "failed"
+  | "asked"
+  | "merged"
+  | "look-again"
+  | "not-merged";
 
-export type StartedBy = "run" | "answer" | "watch" | "plan";
+export type StartedBy = "run" | "answer" | "watch" | "plan" | "merge";
 
 /** How one run ended: it committed, it ended without committing, it failed, or it asked a Question. Never a ticket outcome. */
 export type RunOutcome = "committed" | "no-commits" | "failed" | "asked";
@@ -81,13 +91,15 @@ export interface TicketRecord {
   startedAt: string;
   /** The ticket file's blob id on the base ref when the pipeline started; null when it could not be read. */
   ticketBlob: string | null;
-  /** What started the session: `isengard run`, `isengard answer` or `isengard watch`. */
+  /** What started the session: `isengard run`, `answer`, `watch`, `plan` or `merge`. */
   startedBy: StartedBy;
   endedAt: string;
   outcome: TicketOutcome;
   pullRequest: string | null;
   /** The Question the pipeline stopped on, when the outcome is `asked`. */
   question?: { number: number; text: string; role: string };
+  /** Why the pull request was not merged, when the outcome is `not-merged`. */
+  reason?: string;
 }
 
 /** Sandcastle's per-iteration usage figures, added up; unknown when no iteration reported any. */

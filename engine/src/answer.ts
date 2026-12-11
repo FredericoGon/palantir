@@ -4,7 +4,7 @@ import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { basename, join } from "node:path";
 import { loadConfig } from "./config.ts";
 import { git, gitOk } from "./git.ts";
-import type { Publisher } from "./publisher.ts";
+import type { PullRequestOpener } from "./publisher.ts";
 import type { AgentSettings } from "./roles.ts";
 import { preflight, run } from "./session.ts";
 import { runningSession } from "./status.ts";
@@ -25,7 +25,7 @@ export interface AnswerOptions {
   /** Overrides, for tests: passed on to the resumed session. */
   agent?: (role: string, settings: AgentSettings) => AgentProvider;
   sandbox?: SandboxProvider;
-  publisher?: Publisher;
+  publisher?: PullRequestOpener;
 }
 
 export interface AnswerResult {

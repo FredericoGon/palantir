@@ -6,7 +6,7 @@ import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ROLES_DIR, buildPrompt, loadRoles } from "../src/roles.ts";
-import type { Publisher, PullRequestRequest } from "../src/publisher.ts";
+import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
 import { sumUsage } from "../src/records.ts";
 import { run } from "../src/session.ts";
 
@@ -38,7 +38,7 @@ const setStatus = (status: string) =>
 
 function fakePublisher() {
   const requests: PullRequestRequest[] = [];
-  const publisher: Publisher = {
+  const publisher: PullRequestOpener = {
     async openPullRequest(request) {
       requests.push(request);
       git(request.cwd, "push", "-u", "origin", request.branch);
@@ -453,7 +453,7 @@ describe("run records", () => {
     expect(rest).toEqual([]);
     expect(reviewer).toMatchObject({ kind: "run", role: "reviewer", outcome: "no-commits", commits: [] });
     expect(ticket).toMatchObject({
-      schemaVersion: 6,
+      schemaVersion: 7,
       kind: "ticket",
       ticket: "f/01",
       ticketPath: TICKET,
@@ -462,7 +462,7 @@ describe("run records", () => {
       pullRequest: "https://example.test/pull/1",
     });
     expect(r).toMatchObject({
-      schemaVersion: 6,
+      schemaVersion: 7,
       kind: "run",
       project: expect.any(String),
       ticket: "f/01",

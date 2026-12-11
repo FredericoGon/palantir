@@ -6,7 +6,7 @@ import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildAgent, hasAttributionPreference } from "../src/agents.ts";
-import type { Publisher } from "../src/publisher.ts";
+import type { PullRequestOpener } from "../src/publisher.ts";
 import { loadRoles, type AgentSettings } from "../src/roles.ts";
 import { RECORDS_DIR, RECORDS_FILE } from "../src/records.ts";
 import { run } from "../src/session.ts";
@@ -29,7 +29,7 @@ const fakeAgent = (script: string): AgentProvider => ({
 
 const markDone = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm work`;
 
-const publisher: Publisher = { openPullRequest: async () => "https://example.test/pull/1" };
+const publisher: PullRequestOpener = { openPullRequest: async () => "https://example.test/pull/1" };
 
 const writeConfig = (config: unknown) => {
   mkdirSync(join(dir, ".isengard"), { recursive: true });

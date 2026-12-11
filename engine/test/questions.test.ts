@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Publisher, PullRequestRequest } from "../src/publisher.ts";
+import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
 import { ROLES_DIR, loadRoles } from "../src/roles.ts";
 import { run } from "../src/session.ts";
 
@@ -80,7 +80,7 @@ function fakeAgent(shell: string, role = ""): AgentProvider {
 
 async function runWith(implementer: string, reviewer = "true", agentOverride?: (agent: AgentProvider) => AgentProvider) {
   const requests: PullRequestRequest[] = [];
-  const publisher: Publisher = {
+  const publisher: PullRequestOpener = {
     async openPullRequest(request) {
       requests.push(request);
       return "https://example.test/pull/1";
@@ -154,7 +154,7 @@ describe("a Question", () => {
 
     const [runRecord, ticketRecord] = records();
     expect(runRecord).toMatchObject({
-      schemaVersion: 6,
+      schemaVersion: 7,
       kind: "run",
       role: "implementer",
       outcome: "asked",
@@ -164,7 +164,7 @@ describe("a Question", () => {
       retro: { outcome: "skipped", reason: "the run asked a Question; the retro runs when the work ends" },
     });
     expect(ticketRecord).toMatchObject({
-      schemaVersion: 6,
+      schemaVersion: 7,
       kind: "ticket",
       outcome: "asked",
       pullRequest: null,
@@ -252,10 +252,10 @@ describe("the run records", () => {
     const { result } = await runWith(doneShell);
     expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
     expect(records().filter((r) => r.kind === "run")).toEqual([
-      expect.objectContaining({ schemaVersion: 6, outcome: "committed", start: "new" }),
-      expect.objectContaining({ schemaVersion: 6, outcome: "no-commits", start: "new" }),
+      expect.objectContaining({ schemaVersion: 7, outcome: "committed", start: "new" }),
+      expect.objectContaining({ schemaVersion: 7, outcome: "no-commits", start: "new" }),
     ]);
-    expect(records().at(-1)).toMatchObject({ schemaVersion: 6, kind: "ticket", outcome: "done" });
+    expect(records().at(-1)).toMatchObject({ schemaVersion: 7, kind: "ticket", outcome: "done" });
   });
 });
 

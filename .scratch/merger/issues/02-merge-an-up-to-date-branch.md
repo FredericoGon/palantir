@@ -13,18 +13,22 @@ Records (`engine/src/records.ts`): `RECORD_SCHEMA_VERSION` goes to 7. `StartedBy
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] An up-to-date ticket branch with an open pull request is merged with a merge commit, with no agent run, and a version 7 ticket record with `startedBy: "merge"`, the URL and `merged`
-- [ ] Each refusal in step 2 gives its reason, changes no branch and writes no record
-- [ ] A head that moved since `--head` was read is refused, and the merge always passes the expected head to the publisher
-- [ ] A merge GitHub refuses ends `not-merged` with the reason; nothing passes `--admin` or `--auto`
-- [ ] The local branch is created or brought to `origin`'s, with the developer's checkout on another branch and with uncommitted changes
-- [ ] A merge session has a live status while it runs, and `isengard tickets`/the watch skip are unchanged by `merged` and `not-merged` records
-- [ ] The CLI usage and the engine README describe `isengard merge`, its refusals and record version 7
-- [ ] Covered by tests in `engine/test/merge.test.ts`, through `merge()` with a fake publisher and a local bare remote (prior art: `plan.test.ts`, `answer.test.ts`)
+- [x] An up-to-date ticket branch with an open pull request is merged with a merge commit, with no agent run, and a version 7 ticket record with `startedBy: "merge"`, the URL and `merged`
+- [x] Each refusal in step 2 gives its reason, changes no branch and writes no record
+- [x] A head that moved since `--head` was read is refused, and the merge always passes the expected head to the publisher
+- [x] A merge GitHub refuses ends `not-merged` with the reason; nothing passes `--admin` or `--auto`
+- [x] The local branch is created or brought to `origin`'s, with the developer's checkout on another branch and with uncommitted changes
+- [x] A merge session has a live status while it runs, and `isengard tickets`/the watch skip are unchanged by `merged` and `not-merged` records
+- [x] The CLI usage and the engine README describe `isengard merge`, its refusals and record version 7
+- [x] Covered by tests in `engine/test/merge.test.ts`, through `merge()` with a fake publisher and a local bare remote (prior art: `plan.test.ts`, `answer.test.ts`)
 
 ## Comments
 
 - Deleting the branch and updating the local base after the merge are ticket 03, so that this ticket stays one reviewable slice. The spec's test "the branch is deleted on both sides" lands there.
 - The publisher's new methods should keep `openPullRequest` as it is. Pushes are ordinary `git push` to `origin`, so the local bare remote in tests sees them; only pull-request operations go through the publisher.
+
+- Decisions: `Publisher` is split so the existing fakes keep compiling: `PullRequestOpener` (just `openPullRequest`, used by run, plan, answer and the watch) and `Publisher extends PullRequestOpener` (adds `findOpenPullRequest` and `mergePullRequest`, used by `merge`). `isengard merge` handles `<feature>/<NN>` only; plans come with a later ticket.
+- Not run against real `gh`/GitHub here: `ghPublisher.findOpenPullRequest` maps `gh pr list --json number,url,headRefOid,isDraft,statusCheckRollup` by hand, so a human should run it once against a real pull request.
+- `--head` accepts an abbreviated sha of at least 7 characters. A first SIGINT during a merge stops it before the pull request is merged (`not-merged`).
