@@ -30,6 +30,7 @@ Follow the project's guidance. The ticket and the feature spec are given below. 
 
 - Go ahead with a change that would contradict an ADR: stop and explain it in the ticket instead.
 - Leave commented-out code or TODO comments behind.
+- Undo a mistake with `git checkout <file>` or `git restore <file>` while the file holds other uncommitted edits: they are discarded too. Fix the mistake with a targeted edit, or commit first.
 - Push, open a pull request or switch branches. Isengard does that after you finish.
 
 ## Done when
