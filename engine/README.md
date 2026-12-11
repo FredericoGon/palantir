@@ -45,6 +45,22 @@ The agent's credentials stay out of the config. Sandcastle only passes into the 
 
 Fill in the value (generate one with `claude setup-token`), or leave it empty to take it from the same variable in your environment. Gitignore `.sandcastle/.env` and commit a `.sandcastle/.env.example` without the value.
 
+### Sign-in
+
+For Antigravity, run:
+
+    isengard login antigravity
+
+It makes a sign-in just for Isengard, kept under `~/.isengard/antigravity/` (or `$ISENGARD_HOME/antigravity/`). It runs `agy login --no-browser` there: open the link, paste the code, and Isengard then prints whether `agy login --status` succeeded. It never touches your own Antigravity sign-in or your system's password store, and it never reads or prints the token file.
+
+`isengard login antigravity --remove` deletes that folder. It does not run `agy logout`; revoke access in your Google account's settings.
+
+Limits from Antigravity's terms:
+
+- Use only your own account; never share or pool one plan between people.
+- Turn off training use for private code in Antigravity's settings; by default Google may use what is sent for training.
+- Set AI Credit Overages to "Never". Isengard can't see that setting, and unattended runs could spend credits.
+
 ## Questions
 
 Every role is told the same thing when it cannot go on without a human. If the spec, `CONTEXT.md` and the ADRs do not settle a point and a wrong guess would be costly, or only a human can fix the problem, it sets the ticket's status to `needs-info`, adds a `### Question <n>` entry (**What**, **Why** and **Options**, with its recommendation marked) under `## Questions` at the bottom of the ticket, commits and stops. Anything else it decides itself and notes under `## Comments`. A role that finished the work but left a check only a human can do (such as looking at a page by eye) sets the status to `ready-for-human` instead of `done`, and Isengard opens a draft pull request for it.

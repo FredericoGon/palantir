@@ -52,3 +52,16 @@ export function writeFinding(kind: HomeKind, finding: Finding, source: FindingSo
   writeFileSync(file, `${[...front, "", ...body].join("\n")}\n`);
   return file;
 }
+
+/** The sign-in made for Isengard alone: the `HOME` of every `agy` that Isengard runs on the host. */
+export const antigravityHome = () => join(isengardHome(), "antigravity");
+
+/** Where `agy` keeps its token when `HOME` is the sign-in folder. Isengard only checks that it exists and shares its path. */
+export const antigravityTokenFile = () => join(antigravityHome(), ".gemini", "antigravity-cli", "antigravity-oauth-token");
+
+/** The environment for running `agy` on the host against Isengard's sign-in: its own `HOME`, and no system password store. */
+export function antigravityEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base, HOME: antigravityHome(), DBUS_SESSION_BUS_ADDRESS: "disabled:" };
+  delete env.XDG_RUNTIME_DIR;
+  return env;
+}
