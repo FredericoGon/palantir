@@ -340,4 +340,18 @@ describe("cleanup after a merge", () => {
     expect(warnings.join("\n")).toMatch(/could not delete .* on origin/);
     expect(records()[0]).toMatchObject({ outcome: "merged" });
   });
+
+  it("stays merged, with a warning, when the worktree holding the base is gone from disk", async () => {
+    pushBranch();
+    git(dir, "checkout", "-q", "--detach");
+    const gone = mkdtempSync(join(tmpdir(), "isengard-merge-base-"));
+    git(dir, "worktree", "add", "-q", gone, "main");
+    rmSync(gone, { recursive: true, force: true });
+    const warnings: string[] = [];
+    const result = await go(merging(fakePublisher().publisher), { warn: (l) => warnings.push(l) });
+    expect(result).toEqual({ ticket: "f/01", outcome: "merged", pullRequest: "https://example.test/pull/7" });
+    expect(records()[0]).toMatchObject({ outcome: "merged" });
+    expect(records()[0]).not.toHaveProperty("reason");
+    expect(warnings.join("\n")).toMatch(/could not finish cleaning up/);
+  });
 });

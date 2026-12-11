@@ -196,7 +196,6 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
         try {
           await publisher.mergePullRequest({ cwd, number: pr.number, head: pr.head });
           outcome = "merged";
-          cleanUp(cwd, ticket.branch, base, pr.head, log, options.warn ?? console.warn);
         } catch (error) {
           outcome = "not-merged";
           reason = `GitHub refused to merge the pull request: ${(error as Error).message}`;
@@ -223,6 +222,15 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
       pullRequest: pr.url,
       ...(reason ? { reason } : {}),
     });
+    if (outcome === "merged") {
+      // Only once the merge is on record: nothing that goes wrong here may make it look refused.
+      const warn = options.warn ?? console.warn;
+      try {
+        cleanUp(cwd, ticket.branch, base, pr.head, log, warn);
+      } catch (error) {
+        warn(`Warning: could not finish cleaning up after the merge: ${(error as Error).message}`);
+      }
+    }
     status.finishTicket(ticket, outcome, pr.url);
   } finally {
     interrupts.release();
