@@ -1,6 +1,6 @@
 # Spec: Antigravity as a second provider
 
-**Status:** ready-for-planner
+**Status:** planned
 
 Idea #68. Decisions behind it: ADR 0012 (a ticket runs on one provider, chosen by the human), ADR 0001 (unforked Sandcastle), ADR 0003 (Isengard is the only writer), ADR 0006 (retros resume the run's session), ADR 0007 (Questions), ADR 0008 (the watch), ADR 0009 (Palantír's actions), and the terms Provider, Primary provider, Run, Ticket, Session and Watch in `CONTEXT.md`.
 
