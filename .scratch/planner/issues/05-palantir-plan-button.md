@@ -6,12 +6,12 @@ Before an agent runs it, a human copies real `isengard tickets --json` output an
 
 **Blocked by:** 04
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] `/tickets` returns version 2 features with their plan state, and version 1 still reads
 - [x] `POST /action` with `plan` runs `plan <feature>`, and refuses a feature not ready to plan or an Isengard older than 0.8.0
 - [x] `/state` shows plan runs under their feature
-- [ ] Checked by eye on `PORT=4399`: the Plan button, the plan state and plan runs in Council and Realms
+- [x] Checked by eye on `PORT=4399`: the Plan button, the plan state and plan runs in Council and Realms
 - [x] Covered by tests built on the real fixtures (prior art: `test/tickets.test.mjs`, `test/action.test.mjs`, `test/state.test.mjs`)
 
 ## Comments
@@ -21,3 +21,5 @@ Before an agent runs it, a human copies real `isengard tickets --json` output an
 - `POST /action` `plan` takes `feature`, asks the project's Isengard for `tickets --json` and refuses (409, with the reason) unless that feature's `plan` is `ready`; Isengard still refuses on its own if a race slips through.
 - `/state` marks `<feature>/plan` tickets with `plan: true` and runs read from plan logs with `plan: true` and `ticket`.
 - Tests: `test/tickets.test.mjs`, `test/action.test.mjs`, and a new `test/plan-state.test.mjs`.
+- Checked by eye on `PORT=4399` against a throwaway project with real plan sessions (the fixtures' project) and Isengard 0.8.0 from `main`: Council shows the plan states (waiting for answer, ready to plan with its Plan button, awaiting review, planned), plan runs with the "plan" chip and Gandalf, and a spec's Question. Clicking Plan on a `ready` spec started a real `isengard plan` session, shown running at once. Realms tooltips read "Gandalf · plan · planner:plan · ...".
+- Seen in passing, not from this ticket: while any run is live (ticket or plan), its card shows "agent" until the run's record is written, since Sandcastle's logs name no role.
