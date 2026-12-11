@@ -23,7 +23,7 @@ export function login(args: string[]): number {
     console.log(`Removed ${folder}. Access can also be revoked in your Google account's settings.`);
     return 0;
   }
-  const probe = spawnSync("agy", ["--version"], { stdio: "ignore", env: antigravityEnv() });
+  const probe = spawnSync("agy", ["--version"], { stdio: "ignore" });
   if ((probe.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
     console.error("agy was not found on your PATH. Install the Antigravity CLI (https://antigravity.google), then run this again.");
     return 1;
