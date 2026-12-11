@@ -116,6 +116,7 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
           fail(`"pipeline" must be a non-empty list of role names`);
         }
         config.pipeline = value as string[];
+        if (config.pipeline.includes("merger")) fail(`the merger cannot be part of "pipeline": it runs only through \`isengard merge\``);
         break;
       case "agents":
         if (!isObject(value)) fail(`"agents" must be an object of agent settings by role name`);
