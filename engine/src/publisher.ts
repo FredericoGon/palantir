@@ -125,3 +125,8 @@ export const ghPublisher: Publisher = {
     }
   },
 };
+
+/** The publisher as a full `Publisher` when it is one (a test's may only open pull requests); undefined otherwise. */
+export function asPublisher(publisher: PullRequestOpener | undefined): Publisher | undefined {
+  return publisher && "findOpenPullRequest" in publisher ? (publisher as Publisher) : undefined;
+}

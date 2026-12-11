@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
-import { ghPublisher, type PullRequestOpener } from "./publisher.ts";
+import { asPublisher, ghPublisher, type PullRequestOpener } from "./publisher.ts";
+import { merge } from "./merge.ts";
 import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, latestAttempts, type StartedBy, type Tokens, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
@@ -148,6 +149,35 @@ export async function run(options: RunOptions): Promise<RunResult> {
     options.watch.skipped = [...skipped, ...skippedForLimit].map((s) => ({ ticket: s.ticket.id, reason: s.reason }));
   }
   if (options.dryRun || (options.watch && taken.length === 0)) {
+    return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
+  }
+
+  // A ticket whose Question the merger asked goes on as a merge, never as the project's pipeline.
+  const mergerResumes = taken.filter((t) => t.resume?.role === "merger");
+  taken = taken.filter((t) => t.resume?.role !== "merger");
+  for (const ticket of mergerResumes) {
+    if (options.shouldStop?.() || options.signal?.aborted) break;
+    if (options.watch) options.watch.startedToday++;
+    try {
+      await merge({
+        cwd: options.cwd,
+        ticket: ticket.id,
+        startedBy: options.startedBy ?? "run",
+        watch: options.watch,
+        signal: options.signal,
+        statusRefreshMs: options.statusRefreshMs,
+        log,
+        warn,
+        agent: options.agent,
+        rolesDir: options.rolesDir,
+        sandbox: options.sandbox,
+        publisher: asPublisher(options.publisher),
+      });
+    } catch (error) {
+      warn(`Resuming the merge of ${ticket.path} failed: ${(error as Error).message}`);
+    }
+  }
+  if (taken.length === 0 && mergerResumes.length > 0) {
     return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
   }
 
