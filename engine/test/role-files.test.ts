@@ -25,7 +25,7 @@ const edit = (file: string, change: (text: string) => string) => {
 describe("role files", () => {
   it("are the available roles, with includes replaced", () => {
     const all = loadRoles();
-    expect(Object.keys(all)).toEqual(["implementer", "planner", "reviewer"]);
+    expect(Object.keys(all)).toEqual(["implementer", "merger", "planner", "reviewer"]);
     for (const { text } of Object.values(all)) {
       expect(text).not.toContain("{{include");
       expect(text).toContain("### Question <n>");
@@ -44,6 +44,23 @@ describe("role files", () => {
     const text = loadRoles()["planner"].text;
     expect(text).toContain("# Spec checklist");
     expect(text).toContain("### Question <n>");
+  });
+
+  it("give the merger Opus and medium effort by default, which the project's settings override", () => {
+    mkdirSync(join(project, ".isengard"));
+    const configure = (agents: object) => writeFileSync(join(project, ".isengard/config.json"), JSON.stringify({ agents }));
+    configure({});
+    expect(loadConfig(project, roles).agents.merger).toBeUndefined();
+    configure({ merger: {} });
+    expect(loadConfig(project, roles).agents.merger).toEqual({ provider: "claude-code", model: "opus", effort: "medium" });
+    configure({ merger: { model: "sonnet", effort: "high" } });
+    expect(loadConfig(project, roles).agents.merger).toEqual({ provider: "claude-code", model: "sonnet", effort: "high" });
+    const text = loadRoles()["merger"].text;
+    expect(text).toContain("### Question <n>");
+    expect(text).toContain("Never rebase");
+    expect(text).toContain('"ours" is the ticket branch and "theirs" is the base');
+    expect(text).toContain("git merge --abort");
+    expect(text).toContain("Read the project's own guidance");
   });
 
   it("give the reviewer a plan check and keep its ticket steps", () => {

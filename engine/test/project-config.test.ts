@@ -202,6 +202,7 @@ describe("project config: mistakes are caught before anything runs", () => {
   const cases: [string, unknown, RegExp][] = [
     ["a pipeline naming an unknown role", { pipeline: ["implementer", "wizard"] }, new RegExp(`unknown role "wizard". Available roles: ${Object.keys(loadRoles()).join(", ")}`)],
     ["agent settings for an unknown role", { agents: { wizard: { model: "x" } } }, /unknown role "wizard"/],
+    ["a pipeline naming the merger", { pipeline: ["implementer", "merger"] }, /merger cannot be part of "pipeline".*isengard merge/],
     ["an unknown top-level key", { colour: "red" }, /unknown key "colour"/],
     ["an unknown agent key", { agents: { reviewer: { temperature: 1 } } }, /unknown key "agents.reviewer.temperature"/],
     ["a wrong type for the model", { agents: { reviewer: { model: 3 } } }, /"agents.reviewer.model" must be a non-empty string/],

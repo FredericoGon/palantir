@@ -153,6 +153,7 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
     }
   }
   if (pipeline) config.pipeline = pipeline;
+  if (config.pipeline.includes("merger")) fail(`the merger cannot be part of "pipeline": it runs only through \`isengard merge\``);
   for (const role of config.pipeline) {
     if (!(role in roles)) fail(`pipeline names unknown role "${role}". Available roles: ${roleList(roles)}`);
   }

@@ -11,15 +11,15 @@ The merger is never part of a project's `pipeline`: a project that lists it ther
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `merger.md` loads and passes the shape check; its defaults are Opus with medium effort
-- [ ] A project's `agents.merger` settings win over the role file's defaults
-- [ ] The role includes the shared guidance and Question text, and its Steps, Done when and Must never say what is listed above
-- [ ] A `pipeline` naming `merger` is refused with its reason
-- [ ] The packed tarball contains `roles/merger.md`
-- [ ] The engine README lists the merger role
-- [ ] Covered by tests (`role-files.test.ts`, `project-config.test.ts`, `package.test.ts`; `questions.test.ts` if it checks every role's Question wording)
+- [x] `merger.md` loads and passes the shape check; its defaults are Opus with medium effort
+- [x] A project's `agents.merger` settings win over the role file's defaults
+- [x] The role includes the shared guidance and Question text, and its Steps, Done when and Must never say what is listed above
+- [x] A `pipeline` naming `merger` is refused with its reason
+- [x] The packed tarball contains `roles/merger.md`
+- [x] The engine README lists the merger role
+- [x] Covered by tests (`role-files.test.ts`, `project-config.test.ts`, `package.test.ts`; `questions.test.ts` if it checks every role's Question wording)
 
 ## Comments
 
