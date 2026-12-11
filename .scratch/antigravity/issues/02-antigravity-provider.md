@@ -1,0 +1,34 @@
+# 02: The Antigravity agent provider
+
+**What to build:** `engine/src/antigravity.ts`, a Sandcastle `AgentProvider` for the `agy` command line, and its test `engine/test/antigravity.test.ts`. Start from the prototype, read without switching branches:
+
+    git show 1c3a182:engine/src/antigravity.ts
+    git show 1c3a182:engine/test/antigravity.test.ts
+
+Take those two files and nothing else from that commit. Change them as the spec says ("The provider"):
+
+- Never pass `--sandbox`; the `sandbox` option goes. `bwrap` is the sandbox.
+- No `--effort` either: the effort level is part of Antigravity's model names, and ticket 03 refuses `effort` for Antigravity. Drop the `effort` option.
+- Session storage works through the sandbox handle Sandcastle passes to `captureToHost` and `resumeIntoSandbox`: after a run, copy `~/.gemini/antigravity-cli/conversations/<id>.db` inside the sandbox out to `<Isengard's home>/sessions/antigravity/<id>.db` with `handle.copyFileOut`; before a resume, copy it back in with `handle.copyFileIn`. Reject ids containing `/`, `\` or `..` as the prototype does. Use `isengardHome()` from `engine/src/home.ts`, so `ISENGARD_HOME` moves it in tests. A failed copy out must not fail a finished run: the session is then reported as not resumable (no session id kept for it, or `existsOnHost` false), and the retro or a later resume says it cannot resume, as `retro.ts` and `session.ts` already do for a provider without a session.
+- Tokens: sum `usage` over every `step_update` that reports it in the turn (`agent_response`, `checkpoint` and any other step type), not only `agent_response`. Use `result.usage`, which covers the whole conversation, only when no step reported any.
+- A `result` with status `ERROR` fails the run with its message (the `error` field, else `response`), so a spent limit is named in the ticket's outcome. Check how Sandcastle treats the `error` event; if it doesn't fail the run on its own, make it fail.
+
+Wire it in: `PROVIDERS` in `engine/src/roles.ts` gains `antigravity`, and `buildAgent` in `engine/src/agents.ts` builds it. `withRunTotals` leaves it alone (its own `usage` event is the whole turn). Until ticket 03 adds `providers`, `engine/src/config.ts` refuses `antigravity` as `agents.<role>.provider`, saying it is chosen with the `providers` list. Run records need no change: `provider` and `model` already come from the agent.
+
+**Blocked by:** 01
+
+**Status:** ready-for-agent
+
+- [ ] The print command is `agy --input-format stream-json --output-format stream-json --model <model> [--dangerously-skip-permissions] --print-timeout '0s' [--conversation <id>]`, with no `--sandbox` and no `--effort`, and the prompt on standard input
+- [ ] The prototype's fixtures still parse: session id, text, tool calls, and the resumed turn's own tokens (not the cumulative `result.usage`)
+- [ ] On ticket 01's `checkpoint-turn.ndjson`, the reported tokens equal the sum of every step's `usage`, which equals `result.usage`
+- [ ] A turn with no step usage falls back to `result.usage`
+- [ ] A `result` with status `ERROR` fails the run with its message (ticket 01's `error-limit.ndjson` when there is one, else the prototype's `ERROR_LINE`)
+- [ ] Capture copies the session file out to `<Isengard's home>/sessions/antigravity/<id>.db` and resume copies it back in, through the handle; a failing copy out leaves the run finished and the session reported as not resumable
+- [ ] `antigravity` as a role's own `provider` is refused with a message pointing to `providers`
+- [ ] Covered by tests in `engine/test/antigravity.test.ts` (parsing on real fixtures, the command, session storage with a fake handle) and `project-config.test.ts`; `npm run typecheck` and `npm test` pass in `engine/`
+
+## Comments
+
+- Where sessions are kept is my choice: the spec says "Isengard's home" without a folder. `sessions/antigravity/` keeps them apart from the sign-in folder (`antigravity/`, ticket 04), which holds the token and is shared with sandboxes. Ticket 05 tests the copy in a real `bwrap` sandbox.
+- Refusing `antigravity` as a role's own `provider`, also once `providers` exists, is my reading of ADR 0012 ("a ticket runs on one provider"): an Antigravity ticket's sandbox blanks the Claude Code token, so a ticket mixing the two through per-role providers could not work. Ticket 03 keeps the refusal.
