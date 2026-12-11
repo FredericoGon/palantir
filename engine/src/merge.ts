@@ -444,7 +444,7 @@ function lookAgainComment(cwd: string, ticketId: string, before: string, baseCom
     .map((line) => line.slice(line.indexOf(" ") + 1));
   return [
     message || `The base was merged into the branch of ${ticketId}.`,
-    ...(later.length ? ["", "Commits after the merge:", ...later.map((line) => `- ${line}`)] : []),
+    ...(later.length ? ["", "Other commits in this update:", ...later.map((line) => `- ${line}`)] : []),
     "",
     `This update holds code you haven't seen. Look again, then merge once more with \`isengard merge ${ticketId}\`.`,
   ].join("\n");

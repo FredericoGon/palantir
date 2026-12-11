@@ -125,7 +125,7 @@ While the watch is alive the live status has a `watch` section: `pid`, `startedA
 
 ### The watch never loops
 
-The watch never starts a ticket again on its own when that ticket's latest ticket record is `failed`, `no-commits` or `blocked`. The reason shown is "needs a human after <outcome>; change the ticket or run `isengard retry <ticket>`". The skip lifts when the ticket's file on `origin/<baseBranch>` has a different blob id than the record's `ticketBlob` (clarify the ticket and merge the change), or after:
+The watch never starts a ticket again on its own when that ticket's latest ticket record is `failed`, `no-commits` or `blocked`, or `not-merged` when that merge was resuming an answered Question of the merger's (any other `not-merged` ticket simply awaits review). The reason shown is "needs a human after <outcome>; change the ticket or run `isengard retry <ticket>`". The skip lifts when the ticket's file on `origin/<baseBranch>` has a different blob id than the record's `ticketBlob` (clarify the ticket and merge the change), or after:
 
     isengard retry <ticket>        # e.g. isengard retry watch/02
 
@@ -221,7 +221,7 @@ When the branch is behind, the merger (Opus, medium effort; a project's `agents.
 Isengard then runs `git merge-tree --write-tree <branch before> <base commit>`. The merge is clean only when that succeeds and its tree equals the tree of the branch after the merger and its retro. It also checks that the old branch head and the base commit are both contained in the result; if not, the run failed.
 
 - Clean: Isengard pushes (an ordinary push) and merges the pull request. When the pull request has checks, it does not merge after the push: the outcome is `not-merged`, saying the checks are running and to merge again once they pass. Without checks it merges straight after the push, retrying for up to 30 seconds while GitHub is still working out whether it can be merged.
-- Anything else (conflicts, a fix, a project lesson the retro committed): Isengard pushes, posts one new comment on the pull request with the merge commit's message, any later commits listed and a line saying to look again and merge once more, and ends `look-again`. Merge again after you looked: the branch is then up to date and is merged with no agent.
+- Anything else (conflicts, a fix, a project lesson the retro committed): Isengard pushes, posts one new comment on the pull request with the merge commit's message, any other commits in the update listed and a line saying to look again and merge once more, and ends `look-again`. Merge again after you looked: the branch is then up to date and is merged with no agent.
 - A run that fails, is stopped, or commits nothing: nothing is pushed, the Sandcastle worktree is removed and the local branch is put back on the commit it had at the start. The branch is never deleted. A push that is rejected ends `not-merged` the same way. When GitHub refuses the merge after a push, the pushed update stays and the reason is reported.
 
 ### The merger's Questions

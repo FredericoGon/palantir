@@ -12,6 +12,7 @@ import { watch } from "../src/watch.ts";
 import { appendRecord, RECORD_SCHEMA_VERSION } from "../src/records.ts";
 import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
 import { tickets } from "../src/overview.ts";
+import { retry } from "../src/retry.ts";
 import { watchSkip } from "../src/session.ts";
 
 let dir: string;
@@ -497,7 +498,7 @@ Conflicted files:
     const result = await go(publisher, withAgent(fakeMerger({ shell: `${MERGE}; echo fix > fix.txt; git add fix.txt; git commit -qm 'Fix the tests'` }, NO_FINDINGS)));
     expect(result.outcome).toBe("look-again");
     expect(merges).toEqual([]);
-    expect(comments[0].body).toContain("Commits after the merge:");
+    expect(comments[0].body).toContain("Other commits in this update:");
     expect(comments[0].body).toContain("Fix the tests");
   });
 
@@ -875,6 +876,42 @@ Conflicted files:
     expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "look-again", startedBy: "watch" });
     expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
   });
+
+  it("is not resumed again by the watch after a failed resume, until a retry", async () => {
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+    await asked(TICKET, fakePublisher().publisher);
+    await answer({ cwd: dir, ticket: "f/01", text: "Keep both.", noResume: true, ...options(merger(TICKET), fakePublisher().publisher) });
+    const watched = () => records().filter((r) => r.kind === "ticket" && r.startedBy === "watch").map((r) => r.outcome);
+    const logs: string[] = [];
+    const sleep = async () => {};
+    await watch({ cwd: dir, maxChecks: 3, sleep, ...options(scripted(() => "exit 1"), fakePublisher().publisher), log: (l) => logs.push(l) });
+    expect(watched()).toEqual(["not-merged"]);
+    expect(logs.join("\n")).toContain("needs a human after not-merged; change the ticket or run `isengard retry f/01`");
+
+    retry({ cwd: dir, ticket: "f/01", log: () => {} });
+    await watch({ cwd: dir, maxChecks: 1, sleep, ...options(merger(TICKET), fakePublisher().publisher) });
+    expect(watched()).toEqual(["not-merged", "look-again"]);
+  }, 60_000);
+
+  it("holds back the tickets after it when isengard run is stopped during the resumed merge", async () => {
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+    await asked(TICKET, fakePublisher().publisher);
+    await answer({ cwd: dir, ticket: "f/01", text: "Keep both.", noResume: true, ...options(merger(TICKET), fakePublisher().publisher) });
+    moveBase(".scratch/f/issues/02-second.md", ticketText("ready-for-agent").replace("01: First", "02: Second"));
+    const started = join(home, "started");
+    const agent = scripted((prompt) => (prompt.includes("A human answered") ? `touch ${started}; sleep 2; ${finishing}` : "true"));
+    const listeners = process.listenerCount("SIGINT");
+    const running = run({ cwd: dir, dryRun: false, ...options(agent, fakePublisher().publisher) });
+    await vi.waitFor(() => expect(existsSync(started)).toBe(true), { timeout: 20_000, interval: 50 });
+    process.emit("SIGINT");
+    await running;
+    // The first stop lets the merge at work finish, as it does for a ticket.
+    expect(records().at(-1)).toMatchObject({ kind: "ticket", ticket: "f/01", outcome: "look-again" });
+    expect(records().filter((r) => r.ticket === "f/02")).toEqual([]);
+    expect(process.listenerCount("SIGINT")).toBe(listeners);
+  }, 60_000);
 
   it("is resumed for a plan whose merger asked on the spec, restoring the spec's status", async () => {
     moveBase(SPEC, "# Spec\n\n**Status:** ready-for-planner\n");

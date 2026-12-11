@@ -12,7 +12,7 @@ import { runRetro, type Finding } from "./retro.ts";
 import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings } from "./roles.ts";
 import { runningSession, StatusWriter, type WatchSection } from "./status.ts";
 import { tickets } from "./overview.ts";
-import { findReadyTickets, normalizeId, openQuestionOnBranch, planPullRequestBody, statusOnBranch, ticketsOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
+import { findReadyTickets, normalizeId, openQuestionOnBranch, planPullRequestBody, resumeFor, statusOnBranch, ticketsOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
 export type Outcome = "done" | "ready-for-human" | "blocked" | "no-commits" | "failed" | "asked";
 
@@ -155,6 +155,9 @@ export async function run(options: RunOptions): Promise<RunResult> {
   // A ticket whose Question the merger asked goes on as a merge, never as the project's pipeline.
   const mergerResumes = taken.filter((t) => t.resume?.role === "merger");
   taken = taken.filter((t) => t.resume?.role !== "merger");
+  // One owner of Ctrl-C for the resumed merges and the pipelines after them: a stop holds back everything queued.
+  const interrupts = ownInterrupts(options, log);
+  options = interrupts.options;
   for (const ticket of mergerResumes) {
     if (options.shouldStop?.() || options.signal?.aborted) break;
     if (options.watch) options.watch.startedToday++;
@@ -177,12 +180,10 @@ export async function run(options: RunOptions): Promise<RunResult> {
       warn(`Resuming the merge of ${ticket.path} failed: ${(error as Error).message}`);
     }
   }
-  if (taken.length === 0 && mergerResumes.length > 0) {
+  if (mergerResumes.length > 0 && (taken.length === 0 || options.shouldStop?.() || options.signal?.aborted)) {
+    interrupts.release();
     return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
   }
-
-  const interrupts = ownInterrupts(options, log);
-  options = interrupts.options;
 
   const session = randomUUID();
   const results: RunResult["results"] = [];
@@ -255,7 +256,11 @@ export function watchSkip(projectDir: string, checkout: string, baseRef: string)
   const attempts = latestAttempts(projectDir);
   return (ticket) => {
     const last = attempts.get(ticket.id);
-    if (!last || last.retried || !["failed", "no-commits", "blocked"].includes(last.outcome)) return undefined;
+    if (!last || last.retried) return undefined;
+    // A merge that ended not-merged leaves finished work awaiting review, except when it was resuming the merger's
+    // Question: the answer is still there, so without this every check would start the merger again.
+    const failedResume = last.outcome === "not-merged" && resumeFor(projectDir, checkout, ticket)?.role === "merger";
+    if (!failedResume && !["failed", "no-commits", "blocked"].includes(last.outcome)) return undefined;
     if (ticketBlob(checkout, baseRef, ticket) !== last.ticketBlob) return undefined;
     return `needs a human after ${last.outcome}; change the ticket or run \`isengard retry ${ticket.id}\``;
   };
