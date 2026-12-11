@@ -544,6 +544,24 @@ async function ideaList(url, res) {
   reply(res, 200, { project: name, ideas, reason: null, fetchedAt: new Date(at).toISOString(), cached: false });
 }
 
+// ---------- GET /pulls: a project's open pull requests, read with gh and cached; Palantír never writes to GitHub ----------
+const PULLS_TTL_MS = 60_000;
+const pullsCache = new Map(); // project -> { at, pulls }
+async function pullList(url, res) {
+  const name = url.searchParams.get("project");
+  if (!(await knownProject(name))) return reply(res, 404, { error: `unknown project ${name}` });
+  const cached = pullsCache.get(name);
+  if (cached && url.searchParams.get("refresh") !== "1" && Date.now() - cached.at < PULLS_TTL_MS) return reply(res, 200, { project: name, pulls: cached.pulls, reason: null, fetchedAt: new Date(cached.at).toISOString(), cached: true });
+  const r = await runAttached("gh", ["pr", "list", "--state", "open", "--json", "number,url,headRefName,headRefOid,isDraft,mergeable"], join(ROOT, name));
+  let pulls = null;
+  if (r.code === 0) { try { const j = JSON.parse(r.out); if (Array.isArray(j)) pulls = j; } catch {} }
+  if (!pulls) return reply(res, 200, { project: name, pulls: [], reason: r.code === 0 ? "gh gave an answer Palantír could not read" : ideasFailure(r), fetchedAt: null, cached: false });
+  const at = Date.now();
+  pulls = pulls.map((p) => ({ number: p.number, url: p.url ?? null, branch: String(p.headRefName ?? ""), head: p.headRefOid ?? null, draft: p.isDraft === true, mergeable: p.mergeable ?? "UNKNOWN" }));
+  pullsCache.set(name, { at, pulls });
+  reply(res, 200, { project: name, pulls, reason: null, fetchedAt: new Date(at).toISOString(), cached: false });
+}
+
 // ---------- POST /action: start, stop and retry work, each a call to the project's own Isengard ----------
 // What each action needs, as the oldest Isengard that has it.
 const ACTION_NEEDS = { run: "0.0.0", "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: PLAN_NEEDS };
@@ -622,6 +640,7 @@ createServer(async (req, res) => {
   if (req.method === "POST" && req.url === "/answer") { await answerQuestion(req, res); return; }
   if (req.method === "POST" && req.url === "/action") { await runAction(req, res); return; }
   if (req.method === "GET" && req.url.startsWith("/tickets?")) { await ticketList(new URL(req.url, "http://localhost"), res); return; }
+  if (req.method === "GET" && req.url.startsWith("/pulls?")) { await pullList(new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/ideas?")) { await ideaList(new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/file?")) { await serveFile(new URL(req.url, "http://localhost"), res); return; }
   if (req.url.startsWith("/state")) {
