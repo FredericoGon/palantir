@@ -279,7 +279,7 @@ describe("cleanup after a merge", () => {
       whenMerging?.();
     },
   });
-  const remoteHas = () => git(remote, "branch", "--list", BRANCH) !== "";
+  const remoteHas = () => git(remote, "--git-dir", remote, "branch", "--list", BRANCH) !== "";
   const localHas = () => git(dir, "branch", "--list", BRANCH) !== "";
 
   it("deletes the branch on both sides and fast-forwards a checked-out clean base", async () => {
@@ -429,7 +429,7 @@ function moveBase(file: string, content: string, message = "base moves") {
   return git(dir, "rev-parse", "HEAD");
 }
 
-const remoteHead = () => git(remote, "rev-parse", BRANCH);
+const remoteHead = () => git(remote, "--git-dir", remote, "rev-parse", BRANCH);
 
 describe("isengard merge with the merger", () => {
   let home: string;
@@ -647,7 +647,7 @@ describe("isengard merge with --checked", () => {
     const { merges, readies, publisher } = fakePublisher({ draft: true });
     const seen: string[] = [];
     const result = await go(
-      beforeMerge(publisher, () => seen.push(git(remote, "show", `${BRANCH}:${TICKET}`))),
+      beforeMerge(publisher, () => seen.push(git(remote, "--git-dir", remote, "show", `${BRANCH}:${TICKET}`))),
       { checked: true },
     );
     expect(result.outcome).toBe("merged");
@@ -664,7 +664,7 @@ describe("isengard merge with --checked", () => {
     const stuck = await go(failing, { checked: true });
     expect(stuck).toMatchObject({ outcome: "not-merged", reason: expect.stringMatching(/out of draft; merge again.*HTTP 502/) });
     expect(first.merges).toEqual([]);
-    expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+    expect(git(remote, "--git-dir", remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
 
     const second = fakePublisher({ draft: true });
     expect((await go(second.publisher)).outcome).toBe("merged");
@@ -679,7 +679,7 @@ describe("isengard merge with --checked", () => {
     expect(result).toMatchObject({ outcome: "not-merged", reason: expect.stringMatching(/checks.*running/) });
     expect(readies).toEqual([7]);
     expect(merges).toEqual([]);
-    expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+    expect(git(remote, "--git-dir", remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
   });
 
   it("ends look-again for a draft whose branch was behind, leaving it ready-for-human, and a second merge with --checked finishes it", async () => {
@@ -698,12 +698,12 @@ describe("isengard merge with --checked", () => {
       expect(result.outcome).toBe("look-again");
       expect(first.readies).toEqual([]);
       expect(first.merges).toEqual([]);
-      expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** ready-for-human");
+      expect(git(remote, "--git-dir", remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** ready-for-human");
       await expect(go(fakePublisher({ draft: true }).publisher)).rejects.toThrow(/--checked/);
 
       const second = fakePublisher({ draft: true });
       const seen: string[] = [];
-      const again = await go(beforeMerge(second.publisher, () => seen.push(git(remote, "show", `${BRANCH}:${TICKET}`))), { checked: true, agent: () => { throw new Error("no agent expected"); } });
+      const again = await go(beforeMerge(second.publisher, () => seen.push(git(remote, "--git-dir", remote, "show", `${BRANCH}:${TICKET}`))), { checked: true, agent: () => { throw new Error("no agent expected"); } });
       expect(again.outcome).toBe("merged");
       expect(second.readies).toEqual([7]);
       expect(second.merges).toHaveLength(1);
@@ -838,8 +838,8 @@ Conflicted files:
     expect(second.comments).toHaveLength(1);
     expect(second.comments[0].body).toContain("Conflicted files:\n- work.txt: kept both");
     expect(remoteHead()).toBe(git(dir, "rev-parse", BRANCH));
-    expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
-    expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("Keep both.");
+    expect(git(remote, "--git-dir", remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+    expect(git(remote, "--git-dir", remote, "show", `${BRANCH}:${TICKET}`)).toContain("Keep both.");
     expect(records().filter((r) => r.kind === "run").at(-1)).toMatchObject({ role: "merger", start: "resumed", outcome: "committed", agentSession: "s-resumed" });
     expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "look-again", startedBy: "answer" });
     expect(records().some((r) => r.kind === "run" && r.role === "implementer")).toBe(false);
@@ -860,7 +860,7 @@ Conflicted files:
     expect(second.merges).toEqual([]);
     expect(second.comments).toHaveLength(1);
     expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "look-again", startedBy: "run" });
-    expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+    expect(git(remote, "--git-dir", remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
     expect(records().some((r) => r.kind === "run" && r.role === "implementer")).toBe(false);
   });
 
@@ -874,7 +874,7 @@ Conflicted files:
     expect(second.merges).toEqual([]);
     expect(second.comments).toHaveLength(1);
     expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "look-again", startedBy: "watch" });
-    expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+    expect(git(remote, "--git-dir", remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
   });
 
   it("is not resumed again by the watch after a failed resume, until a retry", async () => {
@@ -924,7 +924,7 @@ Conflicted files:
     const result = await answer({ cwd: dir, ticket: "f", text: "Go on.", ...options(scripted(() => resumeShell), second.publisher) });
     expect(result.resumed).toBe(true);
     expect(second.merges).toEqual([]);
-    expect(git(remote, "show", `${PLAN_BRANCH}:${SPEC}`)).toContain("**Status:** planned");
+    expect(git(remote, "--git-dir", remote, "show", `${PLAN_BRANCH}:${SPEC}`)).toContain("**Status:** planned");
     expect(records().at(-1)).toMatchObject({ kind: "ticket", ticket: "f/plan", outcome: "look-again", startedBy: "answer" });
   });
 });
