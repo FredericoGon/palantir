@@ -13,7 +13,7 @@ The fixtures are the real `gh-pr-list.json` and `tickets.json` from ticket 08; t
 
 **Blocked by:** 09
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] `/pulls` returns the open pull requests, caches them for 60 seconds, and `refresh=1` skips the cache
 - [x] `/pulls` gives a reason when `gh` is missing, signed out, or there is no GitHub remote
