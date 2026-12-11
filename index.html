@@ -672,6 +672,7 @@ addEventListener("click", async (e) => {
   if (checked && !confirm(`${ticket} is a draft: its ticket leaves a check to you. Did you do it? Merging marks the ticket done, takes the pull request out of draft and merges it.`)) return;
   if (p.demoPlace) { actionReplies.set(name, { ok: true, text: `demo: ${action}${ticket ? ` ${ticket}` : ""}${feature ? ` ${feature}` : ""} would have been sent; nothing ran` }); draw(); return; }
   btn.disabled = true;
+  if (action === "merge") { actionReplies.set(name, { ok: true, text: `Merging ${ticket}…` }); draw(); }
   try {
     const res = await fetch("/action", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: name, action, ...(ticket ? { ticket } : {}), ...(feature ? { feature } : {}), ...(action === "merge" && head ? { head } : {}), ...(checked ? { checked: true } : {}) }) });
     const body = await res.json();
