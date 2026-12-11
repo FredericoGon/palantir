@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { merge } from "../src/merge.ts";
 import { appendRecord, RECORD_SCHEMA_VERSION } from "../src/records.ts";
 import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
@@ -542,6 +542,22 @@ Conflicted files:
     expect(merges).toEqual([]);
   }, 60_000);
 
+  it("pushes nothing and restores the local branch when stopped during the retro, after the merger committed", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const before = remoteHead();
+    const { merges, publisher } = fakePublisher();
+    const retroStarted = join(home, "retro-started");
+    const stopping = go(publisher, withAgent(fakeMerger({ shell: MERGE }, { shell: `touch ${retroStarted}; sleep 30`, text: NO_FINDINGS.text })));
+    await vi.waitFor(() => expect(existsSync(retroStarted)).toBe(true), { timeout: 20_000, interval: 50 });
+    process.emit("SIGINT");
+    expect(await stopping).toMatchObject({ outcome: "not-merged", reason: expect.stringContaining("stopped") });
+    expect(merges).toEqual([]);
+    expect(remoteHead()).toBe(before);
+    expect(git(dir, "rev-parse", BRANCH)).toBe(before);
+    expect(git(dir, "worktree", "list")).not.toContain("sandcastle");
+  }, 60_000);
+
   it("does not merge right after a push when the pull request has checks, and says why", async () => {
     pushBranch();
     moveBase("base.txt", "base moved\n");
@@ -553,7 +569,10 @@ Conflicted files:
     expect(remoteHead()).not.toBe(before);
   });
 
-  it("retries the merge while GitHub is still working out whether it can be merged", async () => {
+  it.each([
+    "Pull request is not mergeable: the merge commit cannot be cleanly created, try again",
+    "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)",
+  ])("retries the merge while GitHub is still catching up with the push: %s", async (message) => {
     pushBranch();
     moveBase("base.txt", "base moved\n");
     const { merges, publisher } = fakePublisher();
@@ -561,7 +580,7 @@ Conflicted files:
     const flaky: Publisher = {
       ...publisher,
       async mergePullRequest(request) {
-        if (attempts++ === 0) throw new Error("Pull request is not mergeable: the merge commit cannot be cleanly created, try again");
+        if (attempts++ === 0) throw new Error(message);
         return publisher.mergePullRequest(request);
       },
     };

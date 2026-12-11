@@ -158,8 +158,11 @@ function cleanUp(cwd: string, branch: string, base: string, head: string, log: (
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** GitHub says so while it is still working out whether a pull request can be merged. */
-const STILL_WORKING = /not mergeable|mergeable state|status is unknown|being computed|try again|base branch was modified|not yet/i;
+/**
+ * GitHub says so while it is still working out whether a pull request can be merged, or has not registered the push yet
+ * ("Head branch was modified"). Retrying is safe: every attempt names the head it expects.
+ */
+const STILL_WORKING = /not mergeable|mergeable state|status is unknown|being computed|try again|(?:base|head) branch was modified|not yet/i;
 const RETRY_FOR_MS = 30_000;
 
 /** Merges the pull request, retrying while GitHub is still working out whether it can be merged. */
@@ -435,7 +438,10 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
         });
         let after = ran.after;
         let failure = ran.failure;
-        if (after && !(gitOk(cwd, "merge-base", "--is-ancestor", before, after) && gitOk(cwd, "merge-base", "--is-ancestor", baseCommit, after))) {
+        if (!failure && interrupts.options.signal?.aborted) {
+          // Stopped once the merger was done, during its retro.
+          failure = "The merge was stopped; nothing was pushed.";
+        } else if (after && !(gitOk(cwd, "merge-base", "--is-ancestor", before, after) && gitOk(cwd, "merge-base", "--is-ancestor", baseCommit, after))) {
           failure = `The merger's result does not contain both the old branch head and ${base}'s commit ${baseCommit}.`;
         }
         if (failure || !after) {
