@@ -38,6 +38,10 @@ A ticket marked done on the base branch, meaning its pull request has been merge
 A ticket marked done on its own unmerged ticket branch, with its pull request open for a human to review.
 _Avoid_: closed, finished
 
+**Look again**:
+Where a ticket stands when the merger had to change code the human has not seen: its updated pull request is open, with a comment saying what was resolved and how, and it waits for the human to accept it once more.
+_Avoid_: re-review, needs approval
+
 ## Agents
 
 **Role**:
@@ -55,7 +59,7 @@ The role that splits a spec into tickets, from the spec and the codebase alone. 
 The role that addresses a human's review comments on a ticket's pull request, on the same ticket branch.
 
 **Merger**:
-The role that brings a ticket branch up to date with the base branch, resolving conflicts and running the tests.
+The role that gets an accepted pull request ready to merge: it brings the ticket branch up to date with the base branch, resolves conflicts and runs the tests. Only a human starts it, by accepting one ticket's pull request. Isengard then merges it, unless the merger had to change code the human has not seen; in that case the human looks again and accepts once more.
 
 **Retro**:
 The last step of every run: the role looks back at its own work, both what went wrong and how efficiently it got there, and works out why each failed command failed, to find what should change so future runs go better. Every role does its own retro; there is no separate retro role.
