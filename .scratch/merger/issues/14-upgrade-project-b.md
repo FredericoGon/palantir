@@ -4,8 +4,12 @@
 
 **Blocked by:** 12
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] Project B pins 0.10.0 exactly, through its own pull request
-- [ ] One real ticket's pull request is merged from Palantír's Merge button, with version 7 records
-- [ ] Its branch is gone on GitHub and locally, and the local base holds the merge (or a message said to pull)
+- [x] Project B pins 0.10.0 exactly, through its own pull request
+- [x] One real ticket's pull request is merged from Palantír's Merge button, with version 7 records
+- [x] Its branch is gone on GitHub and locally, and the local base holds the merge (or a message said to pull)
+
+## Comments
+
+- Project B pinned 0.10.0 through its own pull request. Its trial ticket fixed a crash when a staged summary's query is a list, checked on real staged data (the base crashed, the branch curated). Palantír's Merge button merged it with no agent; the record is version 7 with outcome `merged`, the branch is gone on GitHub and locally, and the local base holds the merge.
