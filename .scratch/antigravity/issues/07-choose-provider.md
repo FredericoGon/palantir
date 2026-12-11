@@ -12,13 +12,14 @@
   - With no terminal and no flag, and a ticket needing a choice, it exits with code 2 and names `--provider`.
   - With one provider, nothing is asked; `--provider` with its name or `alternate` is accepted.
   - `--dry-run` prints the suggestion and asks nothing.
+- `isengard tickets --json` gives the same suggestion, so Palantír never works it out again (ticket 08). Its `schemaVersion` goes to 3, and it gains a top-level `providers` (the listed names, primary first; the one provider when there is no list), and on each ticket a `provider`: for a `ready` ticket, the suggestion from `choice.ts`, in the order `isengard run` would take the ready tickets; for an `answered` ticket, the provider it resumes on (the one that asked, or the primary as above); `null` otherwise. With one provider, every ready or answered ticket shows that one.
 - `run()` takes the chosen provider per ticket (a new `RunOptions` field); `runTicket` already takes the ticket's provider (ticket 05), so the implementer, reviewer and their retros all run on it.
 - A ticket resumed after a Question is never part of the choice: it takes the provider of its last `asked` run record (`lastAskedRun` in `engine/src/records.ts`), or the primary when that provider is no longer listed; in that case it starts fresh (no resume of the session) and the run record's `startReason` says the asking provider is no longer listed. This holds for resumes from `isengard run`, `isengard answer`, the watch and a merger's Question.
 - The planner and the merger use the primary. `isengard watch` uses the primary for new tickets and never asks.
 - A run that hits its provider's limit fails as any run does (ticket 02 names the limit); nothing switches provider.
 - Run records keep their format: `provider` and `model` already say where a run went.
 
-The usage text in `cli.ts` and the engine README's "Run" and "Watch" sections describe the choice, `--provider` and what the watch does.
+The usage text in `cli.ts` and the engine README's "Run" and "Watch" sections describe the choice, `--provider` and what the watch does; the README's description of `isengard tickets --json` gains the new fields.
 
 **Blocked by:** 05, 06
 
@@ -30,10 +31,11 @@ The usage text in `cli.ts` and the engine README's "Run" and "Watch" sections de
 - [ ] `--provider <name>` and `--provider alternate` skip the question; an unlisted name is refused with exit 2
 - [ ] With no terminal, no flag and two providers, it exits with code 2 naming `--provider`, having started nothing
 - [ ] With one provider nothing is asked
+- [ ] `isengard tickets --json` (schema 3) carries `providers` and each ready ticket's suggested `provider`, matching what `isengard run` suggests on the same records, and each answered ticket's resume provider
 - [ ] A resumed ticket keeps the provider that asked; when that provider is no longer listed it starts fresh on the primary and `startReason` says why
 - [ ] The watch, the planner and the merger use the primary and never ask
 - [ ] The CLI usage and the engine README describe the choice
-- [ ] Covered by tests of `choice.ts`, of `run()` with a fake agent (one test per resume case), and of the CLI with a fake terminal; `npm run typecheck` and `npm test` pass in `engine/`
+- [ ] Covered by tests of `choice.ts`, of `run()` with a fake agent (one test per resume case), of `isengard tickets --json` (prior art: `engine/test/tickets.test.ts`), and of the CLI with a fake terminal; `npm run typecheck` and `npm test` pass in `engine/`
 
 ## Comments
 

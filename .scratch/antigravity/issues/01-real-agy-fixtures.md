@@ -1,6 +1,6 @@
 # 01: Real `agy` and Claude Code output for the tests
 
-**What to build:** A human captures real output that the later tickets' tests are built on, and commits it under `engine/test/fixtures/antigravity/`. Agents can't make these: they need a signed-in `agy` and real model runs. Use a throwaway project, with `agy` 1.5.29 or newer (spec, "What was checked" and "Testing Decisions").
+**What to build:** A human captures real output that the later tickets' tests are built on, and commits it under `engine/test/fixtures/antigravity/`. Agents can't make these: they need a signed-in `agy` and real model runs. Use a throwaway project, with `agy` 1.5.29 or newer (spec, "What was checked" and "Testing Decisions"). Run `agy` only inside a `bwrap` sandbox (Sandcastle's, as Isengard will), with a sign-in made for this in a scratch folder and its token file mounted read-only, never with `--dangerously-skip-permissions` on the host: there it could change anything on the machine. Don't use the developer's own sign-in.
 
 - `checkpoint-turn.ndjson`: the full stream of one first turn of `agy --input-format stream-json --output-format stream-json --dangerously-skip-permissions --print-timeout 0s --model <model>` (no `--sandbox`), long enough that it contains at least one `checkpoint` step reporting `usage`. In a first turn the per-step `usage` summed over every step must equal `result.usage`; check that it does.
 - `checkpoint-resumed.ndjson`: if it can be had, a resumed turn (`--conversation <id>`) of the same conversation, also with a `checkpoint` step.
