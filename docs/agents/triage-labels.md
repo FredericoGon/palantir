@@ -17,3 +17,15 @@ Edit the right-hand column to match whatever vocabulary you actually use.
 ## Final status
 
 Outside the triage roles, a finished ticket has the status `done`. The agent sets it on the ticket's own branch when the work is complete; the ticket counts as done for blocking purposes only once that branch's pull request is merged into the base branch.
+
+## Spec statuses
+
+A spec (`.scratch/<feature>/spec.md`) has a `Status:` line too, read by Isengard's planner:
+
+| Status              | Meaning                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------- |
+| `ready-for-planner` | Written and waiting to be split into tickets. Only a human starts the plan (`isengard plan <feature>` or Palantír's Plan button). |
+| `needs-info`        | The planner asked a Question on the spec, under `## Questions`; answer it with `isengard answer <feature>`, which sets the status back to `ready-for-planner` and resumes the plan. |
+| `planned`           | Split: the planner set it on the plan branch, and the tickets are in `issues/` once that branch's pull request is merged. |
+
+A spec written for agents directly, with its tickets made by hand, may carry a ticket status such as `ready-for-agent` instead.
