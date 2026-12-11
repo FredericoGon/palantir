@@ -59,6 +59,9 @@ before(async () => {
   await makeProject("older", { version: "0.5.0" });
   await makeProject("planning", { version: "0.8.0" });
   await makeProject("seven", { version: "0.7.0" });
+  await makeProject("merging", { version: "0.10.0" });
+  await makeProject("refusing", { version: "0.10.0" });
+  await makeProject("nine", { version: "0.9.0" });
   await makeProject("oldest", { version: "0.2.0" });
   await makeProject("bare");
   port = await spare();
@@ -197,4 +200,56 @@ test("plan needs a feature name", async () => {
   assert.equal((await post({ project: "planning", action: "plan" })).status, 400);
   assert.equal((await post({ project: "planning", action: "plan", feature: "--now" })).status, 400);
   assert.equal((await post({ project: "planning", action: "plan", feature: "a/b" })).status, 400);
+});
+
+const merges = async (name) => (await calls(name)).filter((c) => c.args[0] === "merge");
+const SHA = "0123456789abcdef0123456789abcdef01234567";
+
+test("merge runs `merge <ticket>` detached, with the head and the check when they apply", async () => {
+  const cases = [
+    [{ ticket: "feat/02" }, ["merge", "feat/02"]],
+    [{ ticket: "feat/plan" }, ["merge", "feat/plan"]],
+    [{ ticket: "feat/02", head: SHA }, ["merge", "feat/02", "--head", SHA]],
+    [{ ticket: "feat/02", head: SHA, checked: true }, ["merge", "feat/02", "--head", SHA, "--checked"]],
+    [{ ticket: "feat/plan", checked: true }, ["merge", "feat/plan", "--checked"]],
+    [{ ticket: "feat/02", checked: false }, ["merge", "feat/02"]],
+  ];
+  for (const [body, args] of cases) {
+    const before = (await merges("merging")).length;
+    const r = await post({ project: "merging", action: "merge", ...body });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.match(r.body.log, /^\.isengard\/console\/\d{8}T\d{6}Z-merge\.log$/);
+    const all = await merges("merging");
+    assert.equal(all.length, before + 1);
+    assert.deepEqual(all.at(-1).args, args);
+    assert.ok(all.at(-1).cwd.endsWith("/projects/merging"));
+  }
+});
+
+test("merge refuses a bad ticket id, head or check", async () => {
+  const before = (await calls("merging")).length;
+  for (const body of [{}, { ticket: "--now" }, { ticket: "feat" }, { ticket: "feat/abc" }, { ticket: "a/b/plan" }, { ticket: "feat/plan/x" },
+    { ticket: "feat/02", head: "--checked" }, { ticket: "feat/02", head: 5 }, { ticket: "feat/02", checked: "yes" }]) {
+    assert.equal((await post({ project: "merging", action: "merge", ...body })).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await calls("merging")).length, before);
+});
+
+test("plan ids are only for merge", async () => {
+  assert.equal((await post({ project: "merging", action: "run-ticket", ticket: "feat/plan" })).status, 400);
+  assert.equal((await post({ project: "merging", action: "retry", ticket: "feat/plan" })).status, 400);
+});
+
+test("merge needs Isengard 0.10.0, and says so", async () => {
+  const r = await post({ project: "nine", action: "merge", ticket: "feat/02" });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.needs, "0.10.0");
+  assert.match(r.body.error, /needs Isengard 0\.10\.0 or newer; nine has 0\.9\.0/);
+  assert.equal((await calls("nine")).length, 0);
+});
+
+test("Isengard's refusal of a merge comes back", async () => {
+  const r = await post({ project: "refusing", action: "merge", ticket: "feat/13" });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error, "feat/13 is blocked by feat/12.");
 });

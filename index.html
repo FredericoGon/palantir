@@ -553,13 +553,17 @@ function refreshTicketLists(projects) {
 const pullLists = new Map(); // project -> { data, error, at, loading }
 const PULL_REFRESH_MS = 60_000;
 const awaitingReview = (d) => (d?.features ?? []).some((f) => f.plan === "awaiting-review" || f.tickets.some((t) => t.state === "awaiting-review"));
+const wasAlive = new Map(); // project -> whether work was alive at the last look: a session ending, a merge's too, asks for /pulls again
 function refreshPullLists(projects) {
   for (const p of projects) {
-    if (p.demoPlace || !awaitingReview(ticketLists.get(p.name)?.data)) continue;
+    if (p.demoPlace) continue;
+    const alive = isAlive(p), ended = wasAlive.get(p.name) === true && !alive;
+    wasAlive.set(p.name, alive);
+    if (!ended && !awaitingReview(ticketLists.get(p.name)?.data)) continue;
     const cur = pullLists.get(p.name);
-    if (cur?.loading || (cur && Date.now() - cur.at < PULL_REFRESH_MS)) continue;
+    if (cur?.loading || (!ended && cur && Date.now() - cur.at < PULL_REFRESH_MS)) continue;
     pullLists.set(p.name, { ...cur, loading: true, at: cur?.at ?? 0 });
-    fetch(`/pulls?project=${encodeURIComponent(p.name)}`).then(async (r) => {
+    fetch(`/pulls?project=${encodeURIComponent(p.name)}${ended ? "&refresh=1" : ""}`).then(async (r) => {
       const body = await r.json();
       pullLists.set(p.name, r.ok ? { data: body, at: Date.now() } : { error: body.error ?? "failed", at: Date.now() });
     }).catch((e) => pullLists.set(p.name, { error: String(e), at: Date.now() })).then(() => { if (!document.activeElement?.matches?.(".answerbox textarea")) draw(); });
@@ -567,12 +571,12 @@ function refreshPullLists(projects) {
 }
 // What an awaiting-review ticket or plan says about its pull request: the open one matched on its branch, "look again", none open, or
 // (without a usable gh) the link from the records and "state unknown".
-const pullHtml = (p, branch, rec) => {
+const pullHtml = (p, branch, rec, id) => {
   const l = pullLists.get(p.name);
   const unusable = l?.error || l?.data?.reason;
   if (unusable) {
     const link = safeUrl(rec?.pullRequest);
-    return `<div class="row pull">${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">pull request</a>` : `<span class="muted">no pull request link</span>`}<span class="chip c-stalled">state unknown</span><span class="muted">${esc(unusable)}</span></div>`;
+    return `<div class="row pull">${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">pull request</a>` : `<span class="muted">no pull request link</span>`}<span class="chip c-stalled">state unknown</span><span class="muted">${esc(unusable)}</span>${mergeBtn(p, id)}</div>`;
   }
   if (!l?.data) return "";
   const pr = branch ? l.data.pulls.find((x) => x.branch === branch) : null;
@@ -584,8 +588,10 @@ const pullHtml = (p, branch, rec) => {
   else if (pr.mergeable === "MERGEABLE") chip = ["done", "merges cleanly"];
   else if (pr.mergeable === "CONFLICTING") chip = ["failed", "conflicts"];
   else chip = ["stalled", "checking"];
-  return `<div class="row pull">${link}<span class="chip c-${chip[0]}">${chip[1]}</span></div>`;
+  return `<div class="row pull">${link}<span class="chip c-${chip[0]}">${chip[1]}</span>${mergeBtn(p, id, pr)}</div>`;
 };
+// Merge accepts the pull request: offered next to an open one or to "state unknown", and only while nothing is alive in the project.
+const mergeBtn = (p, id, pr = null) => isAlive(p) ? "" : actionBtn(p, "merge", "Merge", { ticket: id, data: pr ? { head: pr.head ?? "", draft: pr.draft ? "1" : "" } : {} });
 const STATE_WORDS = { ready: "ready", blocked: "blocked", "waiting-for-answer": "waiting for answer", answered: "answered", "awaiting-review": "awaiting review", done: "done", "not-for-agent": "not for an agent", skipped: "skipped" };
 const STATE_CHIP = { ready: "running", answered: "running", done: "done", "awaiting-review": "done", "waiting-for-answer": "stalled", skipped: "failed", blocked: "stalled", "not-for-agent": "stalled" };
 const PLAN_WORDS = { ready: "ready to plan", "waiting-for-answer": "plan waiting for answer", answered: "plan answered", "awaiting-review": "plan awaiting review", planned: "planned" };
@@ -593,17 +599,17 @@ const PLAN_CHIP = { ready: "running", answered: "running", "awaiting-review": "d
 const planChip = (f) => f.plan ? `<span class="chip c-${PLAN_CHIP[f.plan] ?? "stalled"}">${esc(PLAN_WORDS[f.plan] ?? f.plan)}</span>` : "";
 const planButton = (p, f) => f.plan === "ready" && !isAlive(p) ? actionBtn(p, "plan", "Plan", { feature: f.slug }) : "";
 // A feature's plan runs, labelled "plan": the planner and the reviewer, with its Question and pull request.
-const planPullHtml = (p, f) => f.plan === "awaiting-review" ? pullHtml(p, f.planBranch, f.planRun) : "";
+const planPullHtml = (p, f) => f.plan === "awaiting-review" ? pullHtml(p, f.planBranch, f.planRun, `${f.slug}/plan`) : "";
 const planRunHtml = (p, f) => planPullHtml(p, f) + (f.planRun ? ticketCard(p, f.planRun).replace(`<b>${esc(f.planRun.id)}</b>`, `<b>plan</b>`) : "");
 const openFileBtn = (p, path, label) => path ? `<button class="linkbtn" data-open="${esc(path)}" data-project="${esc(p.name)}">${esc(label)}</button>` : "";
 const listedTicketHtml = (p, t) => {
   const head = `<div class="row"><b>${esc(t.title ?? t.id)}</b>${t.state ? `<span class="chip c-${STATE_CHIP[t.state] ?? "stalled"}">${esc(STATE_WORDS[t.state] ?? t.state)}</span>` : ""}${openFileBtn(p, t.path, "open ticket")}</div>${ticketActionsHtml(p, t)}`;
   const why = t.state && t.reason ? `<div class="muted">${esc(t.reason)}</div>` : "";
-  const pull = t.state === "awaiting-review" ? pullHtml(p, t.branch, t.record) : "";
+  const pull = t.state === "awaiting-review" ? pullHtml(p, t.branch, t.record, t.id) : "";
   return t.record ? ticketCard(p, t.record).replace('<div class="row">', head + why + pull + '<div class="row">') : `<div class="ticket">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}<div class="muted">has not run</div>${pull}</div>`;
 };
 // ---- actions: each a call to the project's own Isengard through POST /action ----
-const ACTION_NEEDS = { run: null, "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: "0.8.0" };
+const ACTION_NEEDS = { run: null, "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: "0.8.0", merge: "0.10.0" };
 const versionAtLeast = (v, min) => {
   const a = String(v ?? "").match(/^(\d+)\.(\d+)\.(\d+)/), b = min.split(".").map(Number);
   if (!a) return false;
@@ -620,9 +626,9 @@ const actionBlock = (p, action) => {
   return null;
 };
 const actionReplies = new Map(); // project -> { ok, text }
-const actionBtn = (p, action, label, { ticket = "", feature = "", extra = null } = {}) => {
+const actionBtn = (p, action, label, { ticket = "", feature = "", extra = null, data = {} } = {}) => {
   const why = actionBlock(p, action) ?? extra;
-  return `<button data-act="${action}" data-project="${esc(p.name)}"${ticket ? ` data-ticket="${esc(ticket)}"` : ""}${feature ? ` data-feature="${esc(feature)}"` : ""}${why ? ` disabled title="${esc(why)}"` : ""}>${esc(label)}</button>${why ? `<span class="muted why">${esc(why)}</span>` : ""}`;
+  return `<button data-act="${action}" data-project="${esc(p.name)}"${ticket ? ` data-ticket="${esc(ticket)}"` : ""}${feature ? ` data-feature="${esc(feature)}"` : ""}${Object.entries(data).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("")}${why ? ` disabled title="${esc(why)}"` : ""}>${esc(label)}</button>${why ? `<span class="muted why">${esc(why)}</span>` : ""}`;
 };
 const readyIds = (d) => (d?.features ?? []).flatMap((f) => f.tickets).filter((t) => t.ready).map((t) => t.id);
 const actionsHtml = (p, d) => {
@@ -645,6 +651,7 @@ const ticketActionsHtml = (p, t) => {
 const limitsOf = (p) => p.limits ?? { maxTickets: null, intervalMinutes: 5, maxTicketsPerDay: 10 };
 function confirmText(p, action, ticket, d, feature) {
   if (action === "plan") return `Plan ${feature} in ${p.name}? The planner will split its spec into tickets and spend tokens. Nothing runs on the tickets until you merge the pull request and run them.`;
+  if (action === "merge") return `Merge ${ticket} in ${p.name}?\n\nThis accepts the pull request. If the branch is behind the base, an agent may start and spend tokens to bring it up to date. If it has to resolve conflicts, Isengard stops for another look first; click Merge again to finish.`;
   if (action === "run-ticket") return `Run ${ticket} in ${p.name}? An agent will start work on it and spend tokens.`;
   if (action === "run") {
     const ready = readyIds(d), max = limitsOf(p).maxTickets;
@@ -656,15 +663,17 @@ function confirmText(p, action, ticket, d, feature) {
 addEventListener("click", async (e) => {
   const btn = e.target.closest?.("[data-act]");
   if (!btn || btn.disabled) return;
-  const { act: action, project: name, ticket, feature } = btn.dataset;
+  const { act: action, project: name, ticket, feature, head, draft } = btn.dataset;
   const p = (demo ? [...demoProjects(), ...state.projects] : state.projects).find((x) => x.name === name);
   if (!p) return;
   const sure = confirmText(p, action, ticket, p.demoPlace ? demoTicketList(p) : ticketLists.get(name)?.data, feature);
   if (sure && !confirm(sure)) return;
+  const checked = action === "merge" && draft === "1";
+  if (checked && !confirm(`${ticket} is a draft: its ticket leaves a check to you. Did you do it? Merging marks the ticket done, takes the pull request out of draft and merges it.`)) return;
   if (p.demoPlace) { actionReplies.set(name, { ok: true, text: `demo: ${action}${ticket ? ` ${ticket}` : ""}${feature ? ` ${feature}` : ""} would have been sent; nothing ran` }); draw(); return; }
   btn.disabled = true;
   try {
-    const res = await fetch("/action", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: name, action, ...(ticket ? { ticket } : {}), ...(feature ? { feature } : {}) }) });
+    const res = await fetch("/action", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: name, action, ...(ticket ? { ticket } : {}), ...(feature ? { feature } : {}), ...(action === "merge" && head ? { head } : {}), ...(checked ? { checked: true } : {}) }) });
     const body = await res.json();
     actionReplies.set(name, res.ok ? { ok: true, text: body.output || (body.started ? `Started; output in ${body.log}` : "Done.") } : { ok: false, text: body.error || "Isengard failed." });
   } catch (err) { actionReplies.set(name, { ok: false, text: String(err) }); }

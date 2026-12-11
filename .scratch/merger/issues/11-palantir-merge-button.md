@@ -6,12 +6,18 @@ The confirmation says that this accepts the pull request, that an agent may star
 
 **Blocked by:** 10
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] `POST /action` with `merge` starts Isengard with the right arguments for a ticket, a plan, a head and a check
-- [ ] It refuses a bad ticket id (400) and an Isengard older than 0.10.0 (409, with the version it needs)
-- [ ] The button shows only next to an open pull request or "state unknown", and only while nothing is alive in the project
-- [ ] Both confirmations say what the spec lists, and the draft's sends `checked` only once confirmed
-- [ ] `/pulls` is fetched again when a merge ends
+- [x] `POST /action` with `merge` starts Isengard with the right arguments for a ticket, a plan, a head and a check
+- [x] It refuses a bad ticket id (400) and an Isengard older than 0.10.0 (409, with the version it needs)
+- [x] The button shows only next to an open pull request or "state unknown", and only while nothing is alive in the project
+- [x] Both confirmations say what the spec lists, and the draft's sends `checked` only once confirmed
+- [x] `/pulls` is fetched again when a merge ends
 - [ ] Checked by eye on `PORT=4399`: the button and both confirmations
-- [ ] Covered by tests with a stub `isengard` (prior art: `test/action.test.mjs`)
+- [x] Covered by tests with a stub `isengard` (prior art: `test/action.test.mjs`)
+
+## Comments
+
+- Left for a human: look at the page by eye on `PORT=4399` (demo mode if there is no real project): the Merge button next to each pull request chip and "state unknown", and both confirmations (the plain one, and the extra one that appears for a draft before `checked` is sent). The wording is in `confirmText` and the click handler in `index.html`.
+- Decisions: the draft's second confirmation is a separate `confirm()` after the first, so cancelling either sends nothing. `head` is sent whenever `/pulls` gave one. After a project's session or watch stops being alive, the page asks for `/pulls?refresh=1` (any session, which includes a merge's), whether or not something awaits review.
+- Server validates `ticket` as `<feature>/<NN>` or `<feature>/plan` for `merge` only, `head` as a hex commit id, `checked` as a boolean.
