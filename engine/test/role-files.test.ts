@@ -55,6 +55,9 @@ describe("role files", () => {
     expect(loadConfig(project, roles).agents.merger).toEqual({ provider: "claude-code", model: "opus", effort: "medium" });
     configure({ merger: { model: "sonnet", effort: "high" } });
     expect(loadConfig(project, roles).agents.merger).toEqual({ provider: "claude-code", model: "sonnet", effort: "high" });
+    // Only the project's own "pipeline" may not name the merger: Isengard sets this one itself.
+    configure({});
+    expect(loadConfig(project, roles, ["merger"]).agents.merger).toEqual({ provider: "claude-code", model: "opus", effort: "medium" });
     const text = loadRoles()["merger"].text;
     expect(text).toContain("### Question <n>");
     expect(text).toContain("Never rebase");
