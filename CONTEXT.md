@@ -52,6 +52,13 @@ _Avoid_: agent type, character
 One role's description, kept as a Markdown file in Isengard: front matter with its default agent settings, then the same sections in the same order for every role (Purpose, Inputs, Steps, Must never, Done when, When to ask a Question). Each run records a short hash of the role file it ran with.
 _Avoid_: prompt, persona
 
+**Provider**:
+The coding tool whose agents a run uses, such as Claude Code or Antigravity. A ticket stays on one provider from start to finish.
+_Avoid_: engine, backend
+
+**Primary provider**:
+The first provider a project lists. It is used whenever there is nobody to ask, as in a watch.
+
 **Planner**:
 The role that splits a spec into tickets, from the spec and the codebase alone. Only a human starts it, one spec at a time, and its tickets reach the base branch only through a pull request the human merges.
 
