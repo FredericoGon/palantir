@@ -4,11 +4,12 @@ import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { basename, join } from "node:path";
 import { loadConfig } from "./config.ts";
 import { git, gitOk } from "./git.ts";
-import type { PullRequestOpener } from "./publisher.ts";
+import { asPublisher, type PullRequestOpener } from "./publisher.ts";
 import type { AgentSettings } from "./roles.ts";
 import { preflight, run } from "./session.ts";
 import { runningSession } from "./status.ts";
 import { appendRecord, openQuestionRecords, RECORD_SCHEMA_VERSION } from "./records.ts";
+import { merge } from "./merge.ts";
 import { plan } from "./plan.ts";
 import { listTickets, normalizeId, parseOpenQuestion, planTicket, withAnswer, type Ticket } from "./tickets.ts";
 
@@ -105,7 +106,8 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
     } else if (!onSpec && runningSession(cwd)) hold = "A session is running in this project, so nothing was started. The next `isengard run` will pick the ticket up.";
     else {
       try {
-        preflight(cwd, config.baseBranch);
+        // The merger works on its own branch from `origin`'s base: the developer's checkout may be anywhere.
+        if (asked.role !== "merger") preflight(cwd, config.baseBranch);
         resume = true;
       } catch (error) {
         hold = `The answer is recorded but nothing was started: ${(error as Error).message}${onSpec ? "" : " Then run `isengard run` to pick the ticket up."}`;
@@ -128,7 +130,18 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
     if (!gitOk(cwd, "worktree", "remove", "--force", worktree)) rmSync(worktree, { recursive: true, force: true });
     gitOk(cwd, "worktree", "prune");
   }
-  if (resume && onSpec) {
+  if (resume && asked.role === "merger") {
+    await merge({
+      cwd,
+      ticket: questionId,
+      startedBy: "answer",
+      log,
+      warn: options.warn,
+      agent: options.agent,
+      sandbox: options.sandbox,
+      publisher: asPublisher(options.publisher),
+    });
+  } else if (resume && onSpec) {
     await plan({
       cwd,
       feature: id,

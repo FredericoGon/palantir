@@ -11,16 +11,19 @@ The same holds for a plan (`<feature>/plan`) whose merger asked on the spec. The
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A merger's Question pushes nothing, leaves the pull request untouched and records `asked`
-- [ ] `isengard answer` resumes the merger, not the project's pipeline; the ticket's earlier status comes back and it ends `look-again`, pushed with its comment
-- [ ] The same through `isengard run` and through the watch
-- [ ] The same for a plan whose merger asked on the spec
-- [ ] A resumed merge never merges the pull request, even when the result is clean
-- [ ] The engine README describes the merger's Questions
-- [ ] Covered by tests (`merge.test.ts`, with prior art in `answer.test.ts`, `questions.test.ts`, `watch.test.ts`)
+- [x] A merger's Question pushes nothing, leaves the pull request untouched and records `asked`
+- [x] `isengard answer` resumes the merger, not the project's pipeline; the ticket's earlier status comes back and it ends `look-again`, pushed with its comment
+- [x] The same through `isengard run` and through the watch
+- [x] The same for a plan whose merger asked on the spec
+- [x] A resumed merge never merges the pull request, even when the result is clean
+- [x] The engine README describes the merger's Questions
+- [x] Covered by tests (`merge.test.ts`, with prior art in `answer.test.ts`, `questions.test.ts`, `watch.test.ts`)
 
 ## Comments
 
 - The spec lists `answer` and `watch` as `startedBy` values for a resume; I added `run`, because `isengard run` also hands the ticket to the merge code and its records already use `run`.
+- A resume always forces `look-again`, and Isengard commits the origin status back itself when the merger didn't (`Restore the status of <ticket> to <status> after the merger's Question`), so a pushed branch never says `ready-for-agent`.
+- A resume skips `ready-for-human`'s `--checked` refusal, since it never merges.
+- `isengard run` and the watch run merger resumes before they open their own live status, so there is one status writer; the watch passes its section through.

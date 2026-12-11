@@ -15,15 +15,17 @@ import {
   sumUsage,
   UNKNOWN_TOKENS,
   type RunOutcome,
+  type RunStart,
   type RunRecord,
+  type StartedBy,
   type Tokens,
   type TicketOutcome,
 } from "./records.ts";
 import { runRetro } from "./retro.ts";
 import { buildPrompt, hashRoleText, loadRoles, type AgentSettings } from "./roles.ts";
 import { ownInterrupts } from "./session.ts";
-import { runningSession, StatusWriter } from "./status.ts";
-import { listTickets, normalizeId, openQuestionOnBranch, planTicket, statusOnBranch, type Ticket } from "./tickets.ts";
+import { runningSession, StatusWriter, type WatchSection } from "./status.ts";
+import { listTickets, normalizeId, openQuestionOnBranch, planTicket, resumeFor, statusOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
 export interface MergeOptions {
   /** The project's root directory. */
@@ -34,6 +36,12 @@ export interface MergeOptions {
   head?: string;
   /** The developer did the check a `ready-for-human` ticket leaves to them. */
   checked?: boolean;
+  /** What started the merge, as its ticket record says; `merge` when absent. `answer`, `run` and `watch` resume a merger's Question. */
+  startedBy?: StartedBy;
+  /** Set by a watch handing a ticket over: its section stays in the live status, and its own pid is not a reason to refuse. */
+  watch?: WatchSection;
+  /** Ends the merge as a stopped one when aborted; a caller that has none gets Ctrl-C. */
+  signal?: AbortSignal;
   log?: (line: string) => void;
   warn?: (line: string) => void;
   publisher?: Publisher;
@@ -46,8 +54,10 @@ export interface MergeOptions {
 
 export interface MergeResult {
   ticket: string;
-  outcome: Extract<TicketOutcome, "merged" | "look-again" | "not-merged">;
+  outcome: Extract<TicketOutcome, "merged" | "look-again" | "not-merged" | "asked">;
   pullRequest: string;
+  /** The Question the merger asked, when the outcome is `asked`. */
+  question?: { number: number; text: string; role: string };
   /** Why the pull request was not merged, when the outcome is `not-merged`. */
   reason?: string;
 }
@@ -77,20 +87,32 @@ function worktrees(cwd: string): { path: string; branch?: string }[] {
 const isSandcastleWorktree = (path: string) => path.includes("/.sandcastle/worktrees/");
 
 /** Why the pull request cannot be merged now, or undefined when it can; changes nothing. */
-function refusal(cwd: string, ticket: Ticket, pr: OpenPullRequest | null, head: string | undefined, checked: boolean): string | undefined {
+function refusal(
+  cwd: string,
+  ticket: Ticket,
+  pr: OpenPullRequest | null,
+  head: string | undefined,
+  checked: boolean,
+  resuming: boolean,
+  ownWatch: boolean,
+): string | undefined {
   const { branch } = ticket;
   const remoteBranch = `origin/${branch}`;
   if (!pr) return `${ticket.id} has no open pull request for branch ${branch}.`;
   const alive = runningSession(cwd);
-  if (alive?.watch) return `A watch is running in this project (pid ${alive.watch.pid}). Stop it with Ctrl-C in its terminal first.`;
-  if (alive) return `A session is running in this project (pid ${alive.pid}). Wait for it or run \`isengard stop\`.`;
+  if (alive?.watch && !ownWatch) return `A watch is running in this project (pid ${alive.watch.pid}). Stop it with Ctrl-C in its terminal first.`;
+  if (alive && !(ownWatch && alive.state !== "running")) return `A session is running in this project (pid ${alive.pid}). Wait for it or run \`isengard stop\`.`;
   if (openQuestionRecords(cwd).has(ticket.id) || openQuestionOnBranch(cwd, remoteBranch, ticket)) {
     return `${ticket.id} has an open Question. Answer it with \`isengard answer ${ticket.id}\` first.`;
   }
   if (!gitOk(cwd, "rev-parse", "--verify", "--quiet", remoteBranch)) return `Branch ${branch} is not on origin.`;
   const hasLocal = gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`);
   if (hasLocal && git(cwd, "rev-list", "--count", `${remoteBranch}..refs/heads/${branch}`) !== "0") {
-    return `The local branch ${branch} has commits that origin's doesn't. Push them or delete the branch, then merge again.`;
+    // The merger's Question and its answer are local commits on purpose: that is a resume.
+    if (!resuming) return `The local branch ${branch} has commits that origin's doesn't. Push them or delete the branch, then merge again.`;
+    if (!gitOk(cwd, "merge-base", "--is-ancestor", remoteBranch, `refs/heads/${branch}`)) {
+      return `The local branch ${branch} and origin's have diverged since the merger asked. Delete the local branch, then merge again.`;
+    }
   }
   for (const tree of worktrees(cwd).filter((w) => w.branch === branch)) {
     if (!isSandcastleWorktree(tree.path)) return `Branch ${branch} is checked out in ${tree.path}. Check out another branch there first.`;
@@ -106,7 +128,7 @@ function refusal(cwd: string, ticket: Ticket, pr: OpenPullRequest | null, head: 
   if (ticket.plan) {
     if (status !== "planned") return `The spec of ${ticket.id} has status ${status || "missing"} on ${branch}, not planned.`;
   } else if (status === "ready-for-human") {
-    if (!checked) {
+    if (!checked && !resuming) {
       return `${ticket.id} is ready-for-human: a check only a human can do remains. Do it, then merge with \`isengard merge ${ticket.id} --checked\`.`;
     }
   } else if (status !== "done") return `${ticket.id} has status ${status || "missing"} on ${branch}, not done.`;
@@ -164,15 +186,15 @@ function cleanUp(cwd: string, branch: string, base: string, head: string, log: (
 
 
 /**
- * Commits the ticket's status as `done` on its branch from a temporary worktree, as `isengard answer` does, and pushes it.
- * Returns the new head. On a rejected push the local branch goes back to `tip`.
+ * Commits the ticket's status line on its local branch from a temporary worktree, as `isengard answer` does, and
+ * returns the new head. Nothing is pushed.
  */
-function commitDone(cwd: string, ticket: Ticket, tip: string): string {
+function commitStatus(cwd: string, ticket: Ticket, status: string, message: string): string {
   for (const tree of worktrees(cwd).filter((w) => w.branch === ticket.branch && isSandcastleWorktree(w.path))) {
     gitOk(cwd, "worktree", "remove", "--force", tree.path);
   }
   gitOk(cwd, "worktree", "prune");
-  const worktree = mkdtempSync(join(tmpdir(), `isengard-checked-${basename(cwd)}-`));
+  const worktree = mkdtempSync(join(tmpdir(), `isengard-status-${basename(cwd)}-`));
   try {
     try {
       git(cwd, "worktree", "add", "--quiet", worktree, ticket.branch);
@@ -182,23 +204,27 @@ function commitDone(cwd: string, ticket: Ticket, tip: string): string {
     const file = join(worktree, ticket.path);
     writeFileSync(
       file,
-      readFileSync(file, "utf8").replace(/^(\*{0,2}Status(?::\*{0,2}|\*{1,2}:)[ \t]*)(.*)$/im, (_all, prefix: string) => `${prefix}done`),
+      readFileSync(file, "utf8").replace(/^(\*{0,2}Status(?::\*{0,2}|\*{1,2}:)[ \t]*)(.*)$/im, (_all, prefix: string) => `${prefix}${status}`),
     );
     git(worktree, "add", "--", ticket.path);
-    git(worktree, "commit", "--quiet", "-m", `Mark ${ticket.id} done: the developer did the remaining check`);
-    const commit = git(worktree, "rev-parse", "HEAD");
-    try {
-      git(worktree, "push", "--quiet", "origin", `HEAD:refs/heads/${ticket.branch}`);
-    } catch (error) {
-      gitOk(cwd, "worktree", "remove", "--force", worktree);
-      restoreBranch(cwd, ticket.branch, tip);
-      throw new Error(`Pushing ${ticket.branch} was rejected: ${(error as Error).message}`);
-    }
-    return commit;
+    git(worktree, "commit", "--quiet", "-m", message);
+    return git(worktree, "rev-parse", "HEAD");
   } finally {
     if (!gitOk(cwd, "worktree", "remove", "--force", worktree)) rmSync(worktree, { recursive: true, force: true });
     gitOk(cwd, "worktree", "prune");
   }
+}
+
+/** Commits the ticket's status as `done` on its branch and pushes it. Returns the new head; a rejected push puts the local branch back on `tip`. */
+function commitDone(cwd: string, ticket: Ticket, tip: string): string {
+  const commit = commitStatus(cwd, ticket, "done", `Mark ${ticket.id} done: the developer did the remaining check`);
+  try {
+    git(cwd, "push", "--quiet", "origin", `${commit}:refs/heads/${ticket.branch}`);
+  } catch (error) {
+    restoreBranch(cwd, ticket.branch, tip);
+    throw new Error(`Pushing ${ticket.branch} was rejected: ${(error as Error).message}`);
+  }
+  return commit;
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -232,8 +258,18 @@ function restoreBranch(cwd: string, branch: string, commit: string): void {
   git(cwd, "branch", "--force", branch, commit);
 }
 
+/** A merger's answered Question, for the merger to pick up from. */
+interface MergerResume {
+  question: number;
+  agentSession?: string;
+  /** The status the ticket has on `origin`'s copy of the branch, to put back. */
+  originStatus: string;
+}
+
 interface MergerRun {
   failure?: string;
+  /** The Question the merger asked: it is committed on the local branch, and nothing is pushed. */
+  asked?: OpenQuestion;
   /** The branch after the merger and its retro. */
   after?: string;
 }
@@ -246,12 +282,13 @@ async function runMerger(params: {
   baseCommit: string;
   before: string;
   session: string;
+  resume?: MergerResume;
   signal?: AbortSignal;
   log: (line: string) => void;
   warn: (line: string) => void;
   record: (r: Omit<RunRecord, "schemaVersion" | "kind" | "session" | "project" | "ticket" | "ticketPath" | "branch">) => void;
 }): Promise<MergerRun> {
-  const { options, ticket, baseBranch, baseCommit, before, session, signal, warn } = params;
+  const { options, ticket, baseBranch, baseCommit, before, session, resume, signal, warn } = params;
   const { cwd } = options;
   const config = loadConfig(cwd);
   const merger = loadRoles(options.rolesDir)["merger"]!;
@@ -276,6 +313,9 @@ async function runMerger(params: {
   let failure: string | undefined;
   let sandbox: Awaited<ReturnType<typeof createSandbox>> | undefined;
   let retro: Awaited<ReturnType<typeof runRetro>> | undefined;
+  let asked: OpenQuestion | undefined;
+  let start: RunStart = "new";
+  let startReason: string | undefined;
   try {
     const sigintBefore = new Set(process.listeners("SIGINT"));
     sandbox = await createSandbox({
@@ -291,17 +331,45 @@ async function runMerger(params: {
       if (!sigintBefore.has(listener)) process.off("SIGINT", listener);
     }
     const ticketText = git(cwd, "show", `${ticket.branch}:${ticket.path}`);
-    const prompt = [
-      buildPrompt("merger", { projectDir: cwd, ticket, baseBranch, ticketText }, options.rolesDir),
+    const baseSection = [
       "## The base commit to merge",
       `Merge the commit \`${baseCommit}\` (the latest \`origin/${baseBranch}\`) into the branch. Use this commit, not the local \`${baseBranch}\`.`,
     ].join("\n\n");
+    const prompt = [buildPrompt("merger", { projectDir: cwd, ticket, baseBranch, ticketText }, options.rolesDir), baseSection].join("\n\n");
     try {
-      const result = await sandbox.run({ agent, prompt, name, signal });
+      let result;
+      if (resume) {
+        const answerPrompt = [
+          `A human answered Question ${resume.question} in \`${ticket.path}\`, on branch \`${ticket.branch}\`. Read the answer under that Question in the ticket.`,
+          `Then redo the merge from the start: the merge you abandoned to ask is gone. ${baseSection.split("\n\n")[1]}`,
+          `Answering set the ticket's status to its ready status; put its status line back to \`${resume.originStatus}\`, which is what it is on \`origin\`. If you still cannot go on, abandon the merge with \`git merge --abort\` and ask a new Question.`,
+        ].join("\n\n");
+        let unresumable: string | undefined;
+        if (!agent.sessionStorage) unresumable = `${agent.name} cannot resume a session`;
+        else if (!resume.agentSession) unresumable = "no agent session was captured for the run that asked";
+        if (!unresumable) {
+          try {
+            result = await sandbox.run({ agent, prompt: answerPrompt, name, resumeSession: resume.agentSession, signal });
+            start = "resumed";
+          } catch (error) {
+            if (!/resumeSession/.test((error as Error).message)) throw error;
+            unresumable = (error as Error).message;
+          }
+        }
+        if (!result) {
+          start = "fresh";
+          startReason = unresumable;
+          result = await sandbox.run({ agent, prompt: `${prompt}\n\n${answerPrompt}`, name, signal });
+        }
+      } else {
+        result = await sandbox.run({ agent, prompt, name, signal });
+      }
       sessionId = result.iterations.at(-1)?.sessionId;
       commits = result.commits.map((c) => c.sha);
       runTokens = tokens() ?? sumUsage(result.iterations);
       runOutcome = commits.length > 0 ? "committed" : "no-commits";
+      asked = openQuestionOnBranch(cwd, ticket.branch, ticket);
+      if (asked) runOutcome = "asked";
     } catch (error) {
       failure = signal?.aborted ? "The merge was stopped; nothing was pushed." : `The merger failed: ${(error as Error).message}`;
     }
@@ -312,7 +380,7 @@ async function runMerger(params: {
       sessionId: sessionId || stream.sessionId(),
       name,
       signal,
-      skipReason: failure ? "the run failed" : undefined,
+      skipReason: failure ? "the run failed" : asked ? "the run asked a Question; the retro runs when the work ends" : undefined,
     });
   } catch (error) {
     failure ??= `The merger could not start: ${(error as Error).message}`;
@@ -345,7 +413,9 @@ async function runMerger(params: {
     startedAt,
     endedAt: new Date().toISOString(),
     outcome: failure ? "failed" : runOutcome,
-    start: "new",
+    ...(asked ? { question: asked.number } : {}),
+    start,
+    ...(startReason ? { startReason } : {}),
     ...(sessionId || stream.sessionId() ? { agentSession: sessionId || stream.sessionId() } : {}),
     tokens: runTokens,
     commits,
@@ -358,6 +428,7 @@ async function runMerger(params: {
     },
   });
   if (failure) return { failure };
+  if (asked) return { asked };
   if (after === before) return { failure: "The merger committed nothing, so the branch is still behind the base." };
   return { after };
 }
@@ -373,7 +444,7 @@ function lookAgainComment(cwd: string, ticketId: string, before: string, baseCom
     .map((line) => line.slice(line.indexOf(" ") + 1));
   return [
     message || `The base was merged into the branch of ${ticketId}.`,
-    ...(later.length ? ["", "Commits after the merge:", ...later.map((line) => `- ${line}`)] : []),
+    ...(later.length ? ["", "Other commits in this update:", ...later.map((line) => `- ${line}`)] : []),
     "",
     `This update holds code you haven't seen. Look again, then merge once more with \`isengard merge ${ticketId}\`.`,
   ].join("\n");
@@ -419,7 +490,10 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
   } catch (error) {
     throw new Error(`Cannot look up the pull request of ${ticket.branch}: ${(error as Error).message}`);
   }
-  const why = refusal(cwd, ticket, pr, options.head, options.checked === true);
+  const asker = resumeFor(cwd, cwd, ticket);
+  const resuming = asker?.role === "merger" ? asker : undefined;
+  const ownWatch = options.startedBy === "watch" && options.watch !== undefined;
+  const why = refusal(cwd, ticket, pr, options.head, options.checked === true, resuming !== undefined, ownWatch);
   if (why || !pr) throw new Error(why);
 
   const startedAt = new Date().toISOString();
@@ -431,10 +505,11 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
       return null;
     }
   })();
-  const behind = !gitOk(cwd, "merge-base", "--is-ancestor", `origin/${base}`, `origin/${ticket.branch}`);
+  const behind = resuming !== undefined || !gitOk(cwd, "merge-base", "--is-ancestor", `origin/${base}`, `origin/${ticket.branch}`);
   const role = behind ? "merger" : "merge";
-  const interrupts = ownInterrupts({ cwd, dryRun: false }, log, true);
-  const status = new StatusWriter(cwd, session, [ticket], [], options.statusRefreshMs);
+  const interrupts = ownInterrupts({ cwd, dryRun: false, signal: options.signal }, log, true);
+  const status = new StatusWriter(cwd, session, [ticket], [], options.statusRefreshMs, options.watch);
+  let question: MergeResult["question"];
   let outcome = "not-merged" as MergeResult["outcome"];
   let reason: string | undefined;
   let mergedHead = pr.head;
@@ -488,7 +563,8 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
       }
     };
     try {
-      updateLocalBranch(cwd, ticket.branch);
+      // A resume keeps the local branch: the merger's Question and the answer are on it, and only there.
+      if (!resuming) updateLocalBranch(cwd, ticket.branch);
       if (!behind) await finishMerge(pr.head, false);
       else {
         const before = git(cwd, "rev-parse", `refs/heads/${ticket.branch}`);
@@ -504,23 +580,48 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
             branch: ticket.branch,
             ...r,
           });
+        const originStatus = statusOnBranch(cwd, `origin/${ticket.branch}`, ticket) ?? "";
         const ran = await runMerger({
-          options, ticket, baseBranch: base, baseCommit, before, session, signal: interrupts.options.signal, log, warn, record,
+          options,
+          ticket,
+          baseBranch: base,
+          baseCommit,
+          before,
+          session,
+          resume: resuming ? { question: resuming.question, agentSession: resuming.agentSession, originStatus } : undefined,
+          signal: interrupts.options.signal,
+          log,
+          warn,
+          record,
         });
         let after = ran.after;
         let failure = ran.failure;
-        if (!failure && interrupts.options.signal?.aborted) {
+        if (ran.asked) {
+          question = { number: ran.asked.number, text: ran.asked.text, role: "merger" };
+          outcome = "asked";
+          after = undefined;
+        } else if (!failure && interrupts.options.signal?.aborted) {
           // Stopped once the merger was done, during its retro.
           failure = "The merge was stopped; nothing was pushed.";
         } else if (after && !(gitOk(cwd, "merge-base", "--is-ancestor", before, after) && gitOk(cwd, "merge-base", "--is-ancestor", baseCommit, after))) {
           failure = `The merger's result does not contain both the old branch head and ${base}'s commit ${baseCommit}.`;
         }
-        if (failure || !after) {
+        if (!failure && after && resuming && statusOnBranch(cwd, after, ticket) !== originStatus) {
+          // The answer made the ticket ready again; the pushed branch must say what `origin`'s says.
+          try {
+            after = commitStatus(cwd, ticket, originStatus, `Restore the status of ${ticket.id} to ${originStatus} after the merger's Question`);
+          } catch (error) {
+            failure = (error as Error).message;
+          }
+        }
+        if (ran.asked) {
+          // Kept on the local branch for the answer; nothing is pushed and the pull request is untouched.
+        } else if (failure || !after) {
           restoreBranch(cwd, ticket.branch, before);
           outcome = "not-merged";
           reason = failure;
         } else {
-          const plain = isPlainMerge(cwd, before, baseCommit, after);
+          const plain = !resuming && isPlainMerge(cwd, before, baseCommit, after);
           try {
             git(cwd, "push", "--quiet", "origin", `refs/heads/${ticket.branch}:refs/heads/${ticket.branch}`);
           } catch (error) {
@@ -546,7 +647,7 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
       outcome = "not-merged";
       reason = (error as Error).message;
     }
-    status.setRole(role, outcome === "merged" || outcome === "look-again" ? "done" : "failed");
+    status.setRole(role, outcome === "not-merged" ? "failed" : "done");
     appendRecord(cwd, {
       schemaVersion: RECORD_SCHEMA_VERSION,
       kind: "ticket",
@@ -557,10 +658,11 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
       branch: ticket.branch,
       startedAt,
       ticketBlob,
-      startedBy: "merge",
+      startedBy: options.startedBy ?? "merge",
       endedAt: new Date().toISOString(),
       outcome,
       pullRequest: pr.url,
+      ...(question ? { question } : {}),
       ...(reason ? { reason } : {}),
     });
     if (outcome === "merged") {
@@ -579,9 +681,11 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
   log(
     outcome === "merged"
       ? `Merged ${pr.url}.`
-      : outcome === "look-again"
+      : outcome === "asked"
+        ? `The merger asked Question ${question?.number}; nothing was pushed and the pull request is untouched. Answer it with \`isengard answer ${ticket.id}\`.`
+        : outcome === "look-again"
         ? `Pushed an update that holds code you haven't seen; look at ${pr.url}, then merge again.`
         : `Not merged: ${reason}`,
   );
-  return { ticket: ticket.id, outcome, pullRequest: pr.url, ...(reason ? { reason } : {}) };
+  return { ticket: ticket.id, outcome, pullRequest: pr.url, ...(question ? { question } : {}), ...(reason ? { reason } : {}) };
 }

@@ -4,14 +4,15 @@ import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
-import { ghPublisher, type PullRequestOpener } from "./publisher.ts";
+import { asPublisher, ghPublisher, type PullRequestOpener } from "./publisher.ts";
+import { merge } from "./merge.ts";
 import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, latestAttempts, type StartedBy, type Tokens, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
 import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings } from "./roles.ts";
 import { runningSession, StatusWriter, type WatchSection } from "./status.ts";
 import { tickets } from "./overview.ts";
-import { findReadyTickets, normalizeId, openQuestionOnBranch, planPullRequestBody, statusOnBranch, ticketsOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
+import { findReadyTickets, normalizeId, openQuestionOnBranch, planPullRequestBody, resumeFor, statusOnBranch, ticketsOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
 export type Outcome = "done" | "ready-for-human" | "blocked" | "no-commits" | "failed" | "asked";
 
@@ -151,8 +152,38 @@ export async function run(options: RunOptions): Promise<RunResult> {
     return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
   }
 
+  // A ticket whose Question the merger asked goes on as a merge, never as the project's pipeline.
+  const mergerResumes = taken.filter((t) => t.resume?.role === "merger");
+  taken = taken.filter((t) => t.resume?.role !== "merger");
+  // One owner of Ctrl-C for the resumed merges and the pipelines after them: a stop holds back everything queued.
   const interrupts = ownInterrupts(options, log);
   options = interrupts.options;
+  for (const ticket of mergerResumes) {
+    if (options.shouldStop?.() || options.signal?.aborted) break;
+    if (options.watch) options.watch.startedToday++;
+    try {
+      await merge({
+        cwd: options.cwd,
+        ticket: ticket.id,
+        startedBy: options.startedBy ?? "run",
+        watch: options.watch,
+        signal: options.signal,
+        statusRefreshMs: options.statusRefreshMs,
+        log,
+        warn,
+        agent: options.agent,
+        rolesDir: options.rolesDir,
+        sandbox: options.sandbox,
+        publisher: asPublisher(options.publisher),
+      });
+    } catch (error) {
+      warn(`Resuming the merge of ${ticket.path} failed: ${(error as Error).message}`);
+    }
+  }
+  if (mergerResumes.length > 0 && (taken.length === 0 || options.shouldStop?.() || options.signal?.aborted)) {
+    interrupts.release();
+    return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
+  }
 
   const session = randomUUID();
   const results: RunResult["results"] = [];
@@ -225,7 +256,11 @@ export function watchSkip(projectDir: string, checkout: string, baseRef: string)
   const attempts = latestAttempts(projectDir);
   return (ticket) => {
     const last = attempts.get(ticket.id);
-    if (!last || last.retried || !["failed", "no-commits", "blocked"].includes(last.outcome)) return undefined;
+    if (!last || last.retried) return undefined;
+    // A merge that ended not-merged leaves finished work awaiting review, except when it was resuming the merger's
+    // Question: the answer is still there, so without this every check would start the merger again.
+    const failedResume = last.outcome === "not-merged" && resumeFor(projectDir, checkout, ticket)?.role === "merger";
+    if (!failedResume && !["failed", "no-commits", "blocked"].includes(last.outcome)) return undefined;
     if (ticketBlob(checkout, baseRef, ticket) !== last.ticketBlob) return undefined;
     return `needs a human after ${last.outcome}; change the ticket or run \`isengard retry ${ticket.id}\``;
   };

@@ -125,7 +125,7 @@ While the watch is alive the live status has a `watch` section: `pid`, `startedA
 
 ### The watch never loops
 
-The watch never starts a ticket again on its own when that ticket's latest ticket record is `failed`, `no-commits` or `blocked`. The reason shown is "needs a human after <outcome>; change the ticket or run `isengard retry <ticket>`". The skip lifts when the ticket's file on `origin/<baseBranch>` has a different blob id than the record's `ticketBlob` (clarify the ticket and merge the change), or after:
+The watch never starts a ticket again on its own when that ticket's latest ticket record is `failed`, `no-commits` or `blocked`, or `not-merged` when that merge was resuming an answered Question of the merger's (any other `not-merged` ticket simply awaits review). The reason shown is "needs a human after <outcome>; change the ticket or run `isengard retry <ticket>`". The skip lifts when the ticket's file on `origin/<baseBranch>` has a different blob id than the record's `ticketBlob` (clarify the ticket and merge the change), or after:
 
     isengard retry <ticket>        # e.g. isengard retry watch/02
 
@@ -221,10 +221,18 @@ When the branch is behind, the merger (Opus, medium effort; a project's `agents.
 Isengard then runs `git merge-tree --write-tree <branch before> <base commit>`. The merge is clean only when that succeeds and its tree equals the tree of the branch after the merger and its retro. It also checks that the old branch head and the base commit are both contained in the result; if not, the run failed.
 
 - Clean: Isengard pushes (an ordinary push) and merges the pull request. When the pull request has checks, it does not merge after the push: the outcome is `not-merged`, saying the checks are running and to merge again once they pass. Without checks it merges straight after the push, retrying for up to 30 seconds while GitHub is still working out whether it can be merged.
-- Anything else (conflicts, a fix, a project lesson the retro committed): Isengard pushes, posts one new comment on the pull request with the merge commit's message, any later commits listed and a line saying to look again and merge once more, and ends `look-again`. Merge again after you looked: the branch is then up to date and is merged with no agent.
+- Anything else (conflicts, a fix, a project lesson the retro committed): Isengard pushes, posts one new comment on the pull request with the merge commit's message, any other commits in the update listed and a line saying to look again and merge once more, and ends `look-again`. Merge again after you looked: the branch is then up to date and is merged with no agent.
 - A run that fails, is stopped, or commits nothing: nothing is pushed, the Sandcastle worktree is removed and the local branch is put back on the commit it had at the start. The branch is never deleted. A push that is rejected ends `not-merged` the same way. When GitHub refuses the merge after a push, the pushed update stays and the reason is reported.
 
-The ticket record has `startedBy: "merge"`, the pull request's URL and the outcome: `merged`, `look-again`, or `not-merged` with `reason`. A merge with no agent has a ticket record and no run record. The exit status is non-zero unless the pull request was merged. Git 2.38 or newer is required, and an older Git is refused up front.
+### The merger's Questions
+
+The merger asks as every role does, but first abandons the merge (`git merge --abort`), since a Question can't be committed in the middle of one. The Question is committed on the local ticket branch only: Isengard pushes nothing, leaves the pull request on GitHub untouched (no comment, no change of draft), skips the retro and ends with the ticket outcome `asked` (the ticket record has the `question`, with role `merger`; the run record has outcome `asked` and the agent session). `isengard merge` refuses the ticket while the Question is open.
+
+`isengard answer` records the answer as for any ticket (status `ready-for-agent`, or `ready-for-planner` for a spec). Because the role that asked is the merger, resuming continues as a merge and never as the project's pipeline: `isengard answer` (`startedBy: "answer"`), `isengard run` (`"run"`) and the watch (`"watch"`) hand the ticket to the merge code. Unlike the pipeline, that doesn't need your checkout to be on the base branch or clean. A plan whose merger asked on the spec resumes the same way through `isengard answer <feature>`.
+
+`isengard merge` lets through the local commits that hold the Question and its answer, since they are the resume; any other local commit is still refused. The merger redoes the merge from the latest `origin/<baseBranch>`, resuming its agent session where the provider can (run record `start: resumed`; otherwise `start: fresh` with `startReason`). Isengard then puts the status the ticket has on `origin`'s copy of the branch back if the merger didn't. A resumed merge always ends `look-again` (pushed, with its comment) or `asked` again, even when the result is clean: it never merges the pull request. The merge after that needs no agent. When the resumed run fails or commits nothing, nothing is pushed and the local branch goes back to where it was, with the answer kept.
+
+The ticket record has `startedBy: "merge"` (`answer`, `run` or `watch` for a resume), the pull request's URL and the outcome: `merged`, `look-again`, `not-merged` with `reason`, or `asked`. A merge with no agent has a ticket record and no run record. The exit status is non-zero unless the pull request was merged. Git 2.38 or newer is required, and an older Git is refused up front.
 
 After a merge, Isengard cleans up. It:
 

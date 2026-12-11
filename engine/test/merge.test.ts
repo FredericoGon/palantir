@@ -5,10 +5,14 @@ import { join } from "node:path";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { answer } from "../src/answer.ts";
 import { merge } from "../src/merge.ts";
+import { run } from "../src/session.ts";
+import { watch } from "../src/watch.ts";
 import { appendRecord, RECORD_SCHEMA_VERSION } from "../src/records.ts";
 import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
 import { tickets } from "../src/overview.ts";
+import { retry } from "../src/retry.ts";
 import { watchSkip } from "../src/session.ts";
 
 let dir: string;
@@ -494,7 +498,7 @@ Conflicted files:
     const result = await go(publisher, withAgent(fakeMerger({ shell: `${MERGE}; echo fix > fix.txt; git add fix.txt; git commit -qm 'Fix the tests'` }, NO_FINDINGS)));
     expect(result.outcome).toBe("look-again");
     expect(merges).toEqual([]);
-    expect(comments[0].body).toContain("Commits after the merge:");
+    expect(comments[0].body).toContain("Other commits in this update:");
     expect(comments[0].body).toContain("Fix the tests");
   });
 
@@ -751,3 +755,179 @@ describe("isengard merge of a plan", () => {
     }
   });
 });
+
+describe("the merger's Questions", () => {
+  let home: string;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "isengard-merge-home-"));
+    process.env.ISENGARD_HOME = home;
+  });
+  afterEach(() => {
+    delete process.env.ISENGARD_HOME;
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  /** A fake merger whose work step depends on the prompt: the first run, the one resumed after an answer, or the retro. */
+  function scripted(work: (prompt: string) => string, prompts: string[] = []): (role: string) => AgentProvider {
+    const scratch = mkdtempSync(join(tmpdir(), "isengard-merge-agent-"));
+    let count = 0;
+    return () => ({
+      ...claudeCode("opus"),
+      name: "claude-code",
+      env: {},
+      captureSessions: false,
+      sessionStorage: {
+        captureToHost: async () => {},
+        resumeIntoSandbox: async () => {},
+        readHostSession: async () => undefined,
+        existsOnHost: async () => true,
+        hostSessionFilePath: () => undefined,
+        findByIdOnHost: async () => ({ path: "/fake", searchedRoot: "/fake" }),
+      },
+      buildPrintCommand: ({ prompt, resumeSession }) => {
+        prompts.push(prompt);
+        const retro = prompt.includes("<retro>");
+        const base = prompt.match(/Merge the commit `([0-9a-f]{40})`/)?.[1] ?? "";
+        const file = join(scratch, `stream-${count++}`);
+        writeFileSync(file, streamLines(resumeSession ? "s-resumed" : "s-merge", retro ? NO_FINDINGS.text : "ok").map((l) => `${l}\n`).join(""));
+        const shell = retro ? "true" : work(prompt).replaceAll("$BASE", base);
+        return { command: `sh -c '${`${shell}; cat '${file}'`.replaceAll("'", "'\\''")}'` };
+      },
+    });
+  }
+
+  const asking = (path: string) =>
+    `git merge --no-commit --no-edit $BASE >/dev/null || true; git merge --abort; sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${path}; printf '\\n## Questions\\n\\n### Question 1\\n\\n**What:** Which side?\\n' >> ${path}; git add -A; git commit -qm 'Ask question 1'`;
+  const finishing = `git merge --no-commit --no-edit $BASE >/dev/null || true; echo resolved > work.txt; git add work.txt; git commit -qm 'Merge base
+
+Conflicted files:
+- work.txt: kept both'`;
+  const merger = (path: string, prompts?: string[]) =>
+    scripted((prompt) => (prompt.includes("A human answered") ? finishing : asking(path)), prompts);
+  const options = (agent: (role: string) => AgentProvider, publisher: Publisher) => ({ agent, sandbox: noSandbox(), publisher, log: () => {}, warn: () => {} });
+
+  async function asked(path: string, publisher: Publisher, prompts?: string[]) {
+    return go(publisher, { agent: merger(path, prompts), sandbox: noSandbox() });
+  }
+
+  it("pushes nothing, leaves the pull request alone, and records asked with the run's agent session", async () => {
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+    const before = remoteHead();
+    const { merges, comments, readies, publisher } = fakePublisher();
+    const result = await asked(TICKET, publisher);
+    expect(result).toMatchObject({ outcome: "asked", question: { number: 1, role: "merger" } });
+    expect([merges, comments, readies]).toEqual([[], [], []]);
+    expect(remoteHead()).toBe(before);
+    expect(git(dir, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** needs-info");
+    expect(records().find((r) => r.kind === "run")).toMatchObject({ role: "merger", outcome: "asked", question: 1, agentSession: "s-merge", retro: { outcome: "skipped" } });
+    expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "asked", startedBy: "merge", question: { number: 1, role: "merger" } });
+    await expect(go(fakePublisher().publisher)).rejects.toThrow(/open Question/);
+  });
+
+  it("is resumed by isengard answer as a merge: the merger's session, the earlier status back, look-again, pushed with its comment", async () => {
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+    await asked(TICKET, fakePublisher().publisher);
+    const second = fakePublisher();
+    const prompts: string[] = [];
+    const result = await answer({ cwd: dir, ticket: "f/01", text: "Keep both.", ...options(merger(TICKET, prompts), second.publisher) });
+    expect(result.resumed).toBe(true);
+    expect(prompts.find((p) => p.includes("A human answered"))).toContain("`done`");
+    expect(second.merges).toEqual([]);
+    expect(second.comments).toHaveLength(1);
+    expect(second.comments[0].body).toContain("Conflicted files:\n- work.txt: kept both");
+    expect(remoteHead()).toBe(git(dir, "rev-parse", BRANCH));
+    expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+    expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("Keep both.");
+    expect(records().filter((r) => r.kind === "run").at(-1)).toMatchObject({ role: "merger", start: "resumed", outcome: "committed", agentSession: "s-resumed" });
+    expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "look-again", startedBy: "answer" });
+    expect(records().some((r) => r.kind === "run" && r.role === "implementer")).toBe(false);
+
+    const third = fakePublisher();
+    const again = await go(third.publisher, { agent: () => { throw new Error("no agent expected"); } });
+    expect(again.outcome).toBe("merged");
+  });
+
+  it("is resumed by isengard run, and never merges even when the result is clean", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    await asked(TICKET, fakePublisher().publisher);
+    await answer({ cwd: dir, ticket: "f/01", text: "Go on.", noResume: true, ...options(merger(TICKET), fakePublisher().publisher) });
+    const second = fakePublisher();
+    const clean = scripted(() => "git merge --no-edit $BASE >/dev/null");
+    await run({ cwd: dir, dryRun: false, ...options(clean, second.publisher) });
+    expect(second.merges).toEqual([]);
+    expect(second.comments).toHaveLength(1);
+    expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "look-again", startedBy: "run" });
+    expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+    expect(records().some((r) => r.kind === "run" && r.role === "implementer")).toBe(false);
+  });
+
+  it("is resumed by the watch, which keeps its section in the live status", async () => {
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+    await asked(TICKET, fakePublisher().publisher);
+    await answer({ cwd: dir, ticket: "f/01", text: "Keep both.", noResume: true, ...options(merger(TICKET), fakePublisher().publisher) });
+    const second = fakePublisher();
+    await watch({ cwd: dir, maxChecks: 1, intervalMinutes: 1, ...options(merger(TICKET), second.publisher) });
+    expect(second.merges).toEqual([]);
+    expect(second.comments).toHaveLength(1);
+    expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "look-again", startedBy: "watch" });
+    expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+  });
+
+  it("is not resumed again by the watch after a failed resume, until a retry", async () => {
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+    await asked(TICKET, fakePublisher().publisher);
+    await answer({ cwd: dir, ticket: "f/01", text: "Keep both.", noResume: true, ...options(merger(TICKET), fakePublisher().publisher) });
+    const watched = () => records().filter((r) => r.kind === "ticket" && r.startedBy === "watch").map((r) => r.outcome);
+    const logs: string[] = [];
+    const sleep = async () => {};
+    await watch({ cwd: dir, maxChecks: 3, sleep, ...options(scripted(() => "exit 1"), fakePublisher().publisher), log: (l) => logs.push(l) });
+    expect(watched()).toEqual(["not-merged"]);
+    expect(logs.join("\n")).toContain("needs a human after not-merged; change the ticket or run `isengard retry f/01`");
+
+    retry({ cwd: dir, ticket: "f/01", log: () => {} });
+    await watch({ cwd: dir, maxChecks: 1, sleep, ...options(merger(TICKET), fakePublisher().publisher) });
+    expect(watched()).toEqual(["not-merged", "look-again"]);
+  }, 60_000);
+
+  it("holds back the tickets after it when isengard run is stopped during the resumed merge", async () => {
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+    await asked(TICKET, fakePublisher().publisher);
+    await answer({ cwd: dir, ticket: "f/01", text: "Keep both.", noResume: true, ...options(merger(TICKET), fakePublisher().publisher) });
+    moveBase(".scratch/f/issues/02-second.md", ticketText("ready-for-agent").replace("01: First", "02: Second"));
+    const started = join(home, "started");
+    const agent = scripted((prompt) => (prompt.includes("A human answered") ? `touch ${started}; sleep 2; ${finishing}` : "true"));
+    const listeners = process.listenerCount("SIGINT");
+    const running = run({ cwd: dir, dryRun: false, ...options(agent, fakePublisher().publisher) });
+    await vi.waitFor(() => expect(existsSync(started)).toBe(true), { timeout: 20_000, interval: 50 });
+    process.emit("SIGINT");
+    await running;
+    // The first stop lets the merge at work finish, as it does for a ticket.
+    expect(records().at(-1)).toMatchObject({ kind: "ticket", ticket: "f/01", outcome: "look-again" });
+    expect(records().filter((r) => r.ticket === "f/02")).toEqual([]);
+    expect(process.listenerCount("SIGINT")).toBe(listeners);
+  }, 60_000);
+
+  it("is resumed for a plan whose merger asked on the spec, restoring the spec's status", async () => {
+    moveBase(SPEC, "# Spec\n\n**Status:** ready-for-planner\n");
+    pushPlan();
+    moveBase("base.txt", "base moved\n");
+    const first = await goPlanWith(fakePublisher().publisher, { agent: merger(SPEC), sandbox: noSandbox() });
+    expect(first).toMatchObject({ outcome: "asked", question: { number: 1, role: "merger" } });
+    const second = fakePublisher();
+    const resumeShell = "git merge --no-edit $BASE >/dev/null";
+    const result = await answer({ cwd: dir, ticket: "f", text: "Go on.", ...options(scripted(() => resumeShell), second.publisher) });
+    expect(result.resumed).toBe(true);
+    expect(second.merges).toEqual([]);
+    expect(git(remote, "show", `${PLAN_BRANCH}:${SPEC}`)).toContain("**Status:** planned");
+    expect(records().at(-1)).toMatchObject({ kind: "ticket", ticket: "f/plan", outcome: "look-again", startedBy: "answer" });
+  });
+});
+
+const goPlanWith = (publisher: Publisher, extra: Partial<Parameters<typeof merge>[0]> = {}) =>
+  merge({ cwd: dir, ticket: "f/plan", publisher, log: () => {}, warn: () => {}, ...extra });
