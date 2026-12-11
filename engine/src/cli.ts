@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { answer } from "./answer.ts";
+import { merge } from "./merge.ts";
 import { plan } from "./plan.ts";
 import { formatTickets, tickets } from "./overview.ts";
 import { retry } from "./retry.ts";
@@ -62,6 +63,24 @@ if (args[0] === "answer") {
   } catch (error) {
     fail((error as Error).message, 1);
   }
+} else if (args[0] === "merge") {
+  const usage = "Usage: isengard merge <feature>/<NN> [--head <sha>]";
+  const rest = args.slice(1);
+  let head: string | undefined;
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === "--head") {
+      head = rest[++i];
+      if (!head) fail(usage, 2);
+    } else positional.push(rest[i]);
+  }
+  if (positional.length !== 1 || positional[0].startsWith("--") || !/^.+\/\d+$/.test(positional[0])) fail(usage, 2);
+  try {
+    const result = await merge({ cwd: process.cwd(), ticket: positional[0], head });
+    if (result.outcome !== "merged") process.exitCode = 1;
+  } catch (error) {
+    fail((error as Error).message, 1);
+  }
 } else if (args[0] === "plan") {
   if (args.length !== 2 || args[1].startsWith("--")) fail("Usage: isengard plan <feature>", 2);
   try {
@@ -110,5 +129,5 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else {
-  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature>\n       isengard tickets [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume]", 2);
+  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature>\n       isengard merge <feature>/<NN> [--head <sha>]\n       isengard tickets [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume]", 2);
 }

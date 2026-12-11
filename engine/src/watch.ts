@@ -4,7 +4,7 @@ import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { join } from "node:path";
 import { loadConfig } from "./config.ts";
 import { git, gitOk } from "./git.ts";
-import type { Publisher } from "./publisher.ts";
+import type { PullRequestOpener } from "./publisher.ts";
 import { RECORDS_DIR, ensureRecordsDir, watchStartsOnDay } from "./records.ts";
 import type { AgentSettings } from "./roles.ts";
 import { run, type RunResult } from "./session.ts";
@@ -33,7 +33,7 @@ export interface WatchOptions {
   /** Overrides, for tests: the agent a role runs with, the sandbox and the publisher. */
   agent?: (role: string, settings: AgentSettings) => AgentProvider;
   sandbox?: SandboxProvider;
-  publisher?: Publisher;
+  publisher?: PullRequestOpener;
 }
 
 export interface WatchResult {

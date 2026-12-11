@@ -10,7 +10,7 @@ import { answer } from "../src/answer.ts";
 import { run } from "../src/session.ts";
 import { setWatchSection } from "../src/status.ts";
 import { ConfigError, loadConfig } from "../src/config.ts";
-import type { Publisher, PullRequestRequest } from "../src/publisher.ts";
+import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
 import { retry } from "../src/retry.ts";
 import { runningSession } from "../src/status.ts";
 import { watch, type WatchOptions } from "../src/watch.ts";
@@ -46,7 +46,7 @@ function fakeAgent(script: string, prompts?: string[]): AgentProvider {
 
 function setup(publisherHook?: (request: PullRequestRequest) => void) {
   const requests: PullRequestRequest[] = [];
-  const publisher: Publisher = {
+  const publisher: PullRequestOpener = {
     async openPullRequest(request) {
       requests.push(request);
       git(request.cwd, "push", "-u", "origin", request.branch);
@@ -401,7 +401,7 @@ describe("isengard watch", () => {
       await watch(options(DONE));
       const record = records().find((r) => r.kind === "ticket");
       expect(record).toMatchObject({
-        schemaVersion: 6,
+        schemaVersion: 7,
         startedBy: "watch",
         ticketBlob: git(dir, "rev-parse", `origin/main:${T1}`),
       });
@@ -456,7 +456,7 @@ describe("isengard watch", () => {
       expect(retried).toEqual(["f/01"]);
       expect(result.sessions.map((s) => s.results.map((r) => r.ticket.id))).toEqual([["f/01"]]);
       expect(requests).toHaveLength(1);
-      expect(records().find((r) => r.kind === "retry")).toMatchObject({ schemaVersion: 6, ticket: "f/01" });
+      expect(records().find((r) => r.kind === "retry")).toMatchObject({ schemaVersion: 7, ticket: "f/01" });
     });
 
     const logs: string[] = [];
@@ -471,7 +471,7 @@ describe("isengard watch", () => {
     it("keeps to a daily cap, ignores sessions started by `isengard run`, and resets on the next local day", async () => {
       mergeOnRemote((clone) => writeFileSync(join(clone, T2), ticket("Second", "None")));
       mkdirSync(join(dir, ".isengard"), { recursive: true });
-      const byRun = { schemaVersion: 6, kind: "ticket", ticket: "g/01", startedBy: "run", startedAt: new Date(2026, 5, 10, 9).toISOString() };
+      const byRun = { schemaVersion: 7, kind: "ticket", ticket: "g/01", startedBy: "run", startedAt: new Date(2026, 5, 10, 9).toISOString() };
       appendFileSync(join(dir, ".isengard/runs.jsonl"), `${JSON.stringify(byRun)}\n`);
       let clock = new Date(2026, 5, 10, 10);
       const { requests, logs: watchLogs, options } = setup();

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
-import { ghPublisher, type Publisher } from "./publisher.ts";
+import { ghPublisher, type PullRequestOpener } from "./publisher.ts";
 import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, latestAttempts, type StartedBy, type Tokens, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
@@ -50,7 +50,7 @@ export interface RunOptions {
   /** The folder the role files are read from; for tests. */
   rolesDir?: string;
   sandbox?: SandboxProvider;
-  publisher?: Publisher;
+  publisher?: PullRequestOpener;
 }
 
 export interface RunResult {

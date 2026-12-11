@@ -11,7 +11,7 @@ import { retry } from "../src/retry.ts";
 import { run } from "../src/session.ts";
 import { tickets } from "../src/overview.ts";
 import { loadRoles, hashRoleText } from "../src/roles.ts";
-import type { Publisher, PullRequestRequest } from "../src/publisher.ts";
+import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
 
 let dir: string;
 let remote: string;
@@ -45,7 +45,7 @@ const PLANNER = [
 
 function fakePublisher() {
   const requests: PullRequestRequest[] = [];
-  const publisher: Publisher = {
+  const publisher: PullRequestOpener = {
     async openPullRequest(request) {
       requests.push(request);
       git(request.cwd, "push", "-u", "origin", request.branch);
@@ -121,14 +121,14 @@ describe("isengard plan", () => {
     const all = records();
     const runs = all.filter((r) => r.kind === "run");
     expect(runs.map((r) => [r.ticket, r.role, r.schemaVersion])).toEqual([
-      ["f/plan", "planner", 6],
-      ["f/plan", "reviewer", 6],
+      ["f/plan", "planner", 7],
+      ["f/plan", "reviewer", 7],
     ]);
     const roleFiles = loadRoles();
     expect(runs.map((r) => r.roleHash)).toEqual([hashRoleText(roleFiles.planner!.text), hashRoleText(roleFiles.reviewer!.text)]);
     expect(runs[0]).toMatchObject({ ticketPath: SPEC, branch: BRANCH, retro: { outcome: expect.any(String) } });
     const ticket = all.find((r) => r.kind === "ticket");
-    expect(ticket).toMatchObject({ ticket: "f/plan", outcome: "done", pullRequest: "https://example.test/pull/1", startedBy: "plan", schemaVersion: 6 });
+    expect(ticket).toMatchObject({ ticket: "f/plan", outcome: "done", pullRequest: "https://example.test/pull/1", startedBy: "plan", schemaVersion: 7 });
   });
 
   it("gives the planner the spec and the plan branch in its prompt, and uses Opus with medium effort by default", async () => {

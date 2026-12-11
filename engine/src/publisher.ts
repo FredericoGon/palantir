@@ -12,17 +12,96 @@ export interface PullRequestRequest {
   draft?: boolean;
 }
 
-export interface Publisher {
+/** What a pull request's check says: `passed`, `failed`, or `pending` while it is still running. */
+export interface PullRequestCheck {
+  name: string;
+  state: "passed" | "failed" | "pending";
+}
+
+export interface OpenPullRequest {
+  number: number;
+  url: string;
+  /** The commit the pull request's branch is at on GitHub. */
+  head: string;
+  draft: boolean;
+  checks: PullRequestCheck[];
+}
+
+/** Opens pull requests: all that a session of agents needs of GitHub. */
+export interface PullRequestOpener {
   /** Publishes the branch and opens a pull request; returns its URL. */
   openPullRequest(request: PullRequestRequest): Promise<string>;
 }
 
-/** Pushes with git and opens the pull request with the `gh` CLI. */
+export interface Publisher extends PullRequestOpener {
+  /** The open pull request whose head is the branch, or null when there is none. */
+  findOpenPullRequest(request: { cwd: string; branch: string }): Promise<OpenPullRequest | null>;
+  /**
+   * Merges the pull request with a merge commit, only when its head is still `head`. Rejects with GitHub's reason
+   * when it refuses (a required review, a branch rule, a moved head).
+   */
+  mergePullRequest(request: { cwd: string; number: number; head: string }): Promise<void>;
+}
+
+interface RollupItem {
+  name?: string;
+  context?: string;
+  status?: string;
+  conclusion?: string;
+  state?: string;
+}
+
+function checkOf(item: RollupItem): PullRequestCheck {
+  const name = item.name ?? item.context ?? "unnamed check";
+  if (item.context !== undefined) {
+    const state = (item.state ?? "").toUpperCase();
+    return { name, state: state === "SUCCESS" ? "passed" : state === "PENDING" || state === "EXPECTED" ? "pending" : "failed" };
+  }
+  if ((item.status ?? "").toUpperCase() !== "COMPLETED") return { name, state: "pending" };
+  return { name, state: ["SUCCESS", "NEUTRAL", "SKIPPED"].includes((item.conclusion ?? "").toUpperCase()) ? "passed" : "failed" };
+}
+
+function reasonOf(error: unknown): string {
+  const stderr = (error as { stderr?: unknown }).stderr;
+  const text = typeof stderr === "string" ? stderr : Buffer.isBuffer(stderr) ? stderr.toString("utf8") : "";
+  return text.trim() || (error as Error).message;
+}
+
+/** Pushes with git and works with pull requests through the `gh` CLI. It never merges around a rule: no `--admin`, no `--auto`. */
 export const ghPublisher: Publisher = {
   async openPullRequest({ cwd, branch, base, title, body, draft }) {
     git(cwd, "push", "-u", "origin", branch);
     const args = ["pr", "create", "--base", base, "--head", branch, "--title", title, "--body", body];
     if (draft) args.push("--draft");
     return execFileSync("gh", args, { cwd, encoding: "utf8" }).trim();
+  },
+
+  async findOpenPullRequest({ cwd, branch }) {
+    const out = execFileSync(
+      "gh",
+      ["pr", "list", "--state", "open", "--head", branch, "--json", "number,url,headRefOid,isDraft,statusCheckRollup"],
+      { cwd, encoding: "utf8" },
+    );
+    const found = (JSON.parse(out) as { number: number; url: string; headRefOid: string; isDraft: boolean; statusCheckRollup?: RollupItem[] }[])[0];
+    if (!found) return null;
+    return {
+      number: found.number,
+      url: found.url,
+      head: found.headRefOid,
+      draft: found.isDraft,
+      checks: (found.statusCheckRollup ?? []).map(checkOf),
+    };
+  },
+
+  async mergePullRequest({ cwd, number, head }) {
+    try {
+      execFileSync("gh", ["pr", "merge", String(number), "--merge", "--match-head-commit", head], {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (error) {
+      throw new Error(reasonOf(error));
+    }
   },
 };

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { Publisher } from "../src/publisher.ts";
+import type { PullRequestOpener } from "../src/publisher.ts";
 import { run } from "../src/session.ts";
 
 const enabled = process.env.ISENGARD_E2E === "1";
@@ -32,7 +32,7 @@ describe.skipIf(!enabled)("end to end: a real Claude Code agent in a real bwrap 
       writeFileSync(join(dir, ".sandcastle/.env"), "CLAUDE_CODE_OAUTH_TOKEN=\n");
 
       const opened: string[] = [];
-      const publisher: Publisher = {
+      const publisher: PullRequestOpener = {
         async openPullRequest(request) {
           opened.push(request.branch);
           return "https://example.test/pull/1";

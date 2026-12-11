@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Publisher, PullRequestRequest } from "../src/publisher.ts";
+import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
 import { loadRoles, retroPrompt } from "../src/roles.ts";
 import { run } from "../src/session.ts";
 
@@ -115,7 +115,7 @@ const retroStep = (session: string, text: string, shell?: string, usage = { in: 
 
 async function runWith(perRole: Record<string, Step[]>, opts: { resumable?: boolean } = {}) {
   const requests: PullRequestRequest[] = [];
-  const publisher: Publisher = {
+  const publisher: PullRequestOpener = {
     async openPullRequest(request) {
       requests.push(request);
       return "https://example.test/pull/1";
@@ -197,7 +197,7 @@ describe("the retro", () => {
     });
     const impl = runRecord("implementer");
     expect(impl).toMatchObject({
-      schemaVersion: 6,
+      schemaVersion: 7,
       outcome: "committed",
       tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 },
       retro: {
@@ -212,7 +212,7 @@ describe("the retro", () => {
     });
     expect(impl.retro).not.toHaveProperty("reason");
     expect(runRecord("reviewer").retro).toMatchObject({ outcome: "done", findings: [] });
-    expect(records().find((r) => r.kind === "ticket")).toMatchObject({ schemaVersion: 6, outcome: "done" });
+    expect(records().find((r) => r.kind === "ticket")).toMatchObject({ schemaVersion: 7, outcome: "done" });
   });
 
   it("records the retro's commits apart from the run's", async () => {

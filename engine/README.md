@@ -90,10 +90,10 @@ Each finding is one markdown file named `<date>-<role>-<slug>.md`. Its front mat
 
 Isengard writes two files to `.isengard/`, for you and for tools such as Palantír. Both carry a `schemaVersion`.
 
-`runs.jsonl` is append-only, one JSON object per line (schema version 6). A plan session's lines use the ticket id `<feature>/plan`:
+`runs.jsonl` is append-only, one JSON object per line (schema version 7). A plan session's lines use the ticket id `<feature>/plan`:
 
 - A `"kind": "run"` line is written as soon as each run ends. It holds the session id, ticket, role, `roleHash`, provider, model, start and end time, outcome (`committed`, `no-commits`, `failed` or `asked`), `start` (always `new` for now), `question` (the Question's number, when the run asked) and `agentSession` (when the provider reported one), tokens (`input`, `output`, `cacheRead`, `cacheWrite`), branch and commits. Tokens are the whole run's totals, and `null` when the provider reports none. A `retro` object holds the retro's `outcome` (`done`, `skipped` or `failed`), a `reason` when it was skipped or failed, its own `tokens` (counted the same way), its `commits` (apart from the run's) and its `findings`, each with a `kind` and a `summary`.
-- A `"kind": "ticket"` line is written once a ticket's pipeline ends, with the session id, ticket, outcome (`done`, `ready-for-human`, `blocked`, `no-commits`, `failed` or `asked`) and pull request link (`null` when none was opened). A ticket line also has `startedAt`, `ticketBlob` (the ticket file's blob id on the base ref when the pipeline started, `null` if unreadable) and `startedBy` (`run`, `answer`, `watch` or `plan`). An `asked` ticket line also has `question`: its `number`, `text` and the `role` that asked. `ready-for-human` means the agent finished the work but left a check only a human can do, so a draft pull request was opened. `blocked` means the pipeline ended with the ticket in any other state that isn't done and with no Question; nothing is pushed and the branch is kept, the session summary lists it under "Stopped without finishing or asking", and `isengard run` then skips the ticket with that reason until a human deals with the branch.
+- A `"kind": "ticket"` line is written once a ticket's pipeline ends, with the session id, ticket, outcome (`done`, `ready-for-human`, `blocked`, `no-commits`, `failed`, `asked`, `merged`, `look-again` or `not-merged`) and pull request link (`null` when none was opened). A ticket line also has `startedAt`, `ticketBlob` (the ticket file's blob id on the base ref when the pipeline started, `null` if unreadable) and `startedBy` (`run`, `answer`, `watch`, `plan` or `merge`). A `not-merged` ticket line also has `reason`. `merged`, `look-again` and `not-merged` come from `isengard merge`; `not-merged` is not `failed`, so it never makes finished work look failed and the watch's skip ignores all three. An `asked` ticket line also has `question`: its `number`, `text` and the `role` that asked. `ready-for-human` means the agent finished the work but left a check only a human can do, so a draft pull request was opened. `blocked` means the pipeline ended with the ticket in any other state that isn't done and with no Question; nothing is pushed and the branch is kept, the session summary lists it under "Stopped without finishing or asking", and `isengard run` then skips the ticket with that reason until a human deals with the branch.
 
 - A `"kind": "answer"` line is written by `isengard answer`, with the `project`, `ticket`, `question` (the number answered), `text`, `answeredAt` and `resumed` (whether a resume started).
 
@@ -101,7 +101,7 @@ Isengard writes two files to `.isengard/`, for you and for tools such as Palant�
 
 `roleHash` is the first 12 hex characters of the SHA-256 of the role's assembled text (its includes replaced), taken before the run's own ticket and spec details are added. It changes when a role file or a file it includes changes, so a run can be traced to the wording it used. Retro runs have no hash of their own.
 
-Lines of version 5 have no `roleHash`. Lines of version 4 have no `startedAt`, `ticketBlob` or `startedBy`, and there are no `retry` lines. Lines of version 3 have no `asked` outcome, `start` or `question`. Lines of version 1 and 2 have no `retro`, and stay valid to read.
+Lines of version 6 and older have no `merged`, `look-again` or `not-merged` outcomes, no `reason` and no `merge` start. Lines of version 5 have no `roleHash`. Lines of version 4 have no `startedAt`, `ticketBlob` or `startedBy`, and there are no `retry` lines. Lines of version 3 have no `asked` outcome, `start` or `question`. Lines of version 1 and 2 have no `retro`, and stay valid to read.
 
 Lines written by 0.1.0 have no `kind`. Each one describes a run and carries its ticket's outcome. Their token counts are too low, so treat them as unknown.
 
@@ -148,6 +148,7 @@ The first Ctrl-C stops the watch after the current ticket (at once when it is id
     isengard retry <ticket>        # let the watch try a skipped ticket again (see "Watch"); <feature>/plan for a plan
     isengard tickets [--json]      # list every ticket with its readiness and why (see "Tickets")
     isengard stop [--now]          # stop the session or watch alive in the project (see "Stopping")
+    isengard merge <feature>/<NN> [--head <sha>]   # merge a ticket's pull request (see "Merge")
 
 ### Running one ticket
 
@@ -193,6 +194,20 @@ Run it from the base branch with no uncommitted changes to tracked files. It exi
 Source, design notes and Palantír (a pixel-art viewer for these runs): https://github.com/FredericoGon/palantir
 
 MIT licensed.
+
+## Merge
+
+    isengard merge <feature>/<NN>
+    isengard merge <feature>/<NN> --head <sha>
+
+`isengard merge` accepts the pull request of a ticket whose branch already contains `origin/<baseBranch>`: it merges it with a merge commit, with no agent. It is one session for one pull request, with a live status in `status.json`, so `isengard stop` and `--now` see it. It:
+
+1. fetches the base and the ticket branch from `origin`, and finds the branch's open pull request with `gh`;
+2. refuses, starting nothing, changing nothing and writing no record, saying why, when: there is no open pull request; a session or a watch is running; the ticket has an open Question; the local branch has commits that `origin`'s doesn't; the branch is checked out in a worktree that isn't Sandcastle's, or in a Sandcastle worktree with uncommitted changes; `--head` was given and isn't the pull request's head commit (it moved since you looked); the ticket's status on the branch isn't `done` (a `ready-for-human` ticket is refused with its own message; `--checked` is not available yet); a check on the pull request failed or is still running, which it names;
+3. brings the local branch to `origin`'s, creating it when missing. Your checkout needn't be on the base branch or clean;
+4. merges the pull request with `gh pr merge --merge --match-head-commit <sha>`, so only the head Isengard checked is merged. It never uses `--admin` or `--auto`. When GitHub refuses (a required review, a branch rule), the outcome is `not-merged` and the reason carries GitHub's message.
+
+When the branch is behind `origin/<baseBranch>` the outcome is `not-merged`: the merger that updates it is not available yet. The ticket record has `startedBy: "merge"`, the pull request's URL and the outcome (`merged` or `not-merged` with `reason`), and there is no run record. The exit status is non-zero unless the pull request was merged. Deleting the branch afterwards is not done yet. Git 2.38 or newer is required.
 
 ## Tickets
 
