@@ -511,7 +511,7 @@ const answerBoxHtml = (p, q, k) => {
   const r = replies.get(k);
   return `<div class="answerbox" data-k="${esc(k)}" data-project="${esc(p.name)}" data-ticket="${esc(q.ticket)}"${isPlanId(q.ticket) ? ` data-feature="${esc(q.ticket.slice(0, -5))}"` : ""}><b>ANSWER</b>
     <textarea rows="4" style="width:100%" placeholder="Your answer to question ${esc(q.number)}">${esc(drafts.get(k) ?? "")}</textarea>
-    <button data-resume="1">Answer and resume</button> <button data-resume="0">Answer only</button>
+    <button data-resume="1">Answer and resume</button>${isPlanId(q.ticket) ? "" : ` <button data-resume="0">Answer only</button>`}
     ${r ? `<div class="reply" style="${r.error ? "color:#a00" : ""}">${esc(r.error ?? r.output)}</div>` : ""}</div>`;
 };
 const questionHtml = (p, q) => {
