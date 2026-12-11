@@ -464,6 +464,10 @@ const lastAction = (run) => {
 const fmtNum = (n) => (n === null || n === undefined ? "—" : n.toLocaleString());
 const fmtTokens = (t) => (!t || t.total === null ? "—" : `${fmtNum(t.total)} tokens (${fmtNum(t.output)} out)`);
 const fmtDur = (ms) => (ms === null || ms === undefined ? "—" : ms < 60e3 ? `${Math.round(ms / 1e3)}s` : `${Math.round(ms / 60e3)}m`);
+const OUTCOME_WORDS = { merged: "merged", "look-again": "look again", "not-merged": "not merged", "no-commits": "no changes" };
+const MERGE_OUTCOMES = new Set(["merged", "look-again", "not-merged"]);
+// "(merge)" only where the outcome doesn't say it already, as in "asked (merge)".
+const outcomeWord = (t) => (OUTCOME_WORDS[t.outcome] ?? t.outcome) + (t.outcome === "not-merged" && t.reason ? `: ${t.reason}` : "") + (t.startedBy === "merge" && !MERGE_OUTCOMES.has(t.outcome) ? " (merge)" : "");
 const runWord = (o) => (o === "no-commits" ? "no changes" : o);
 const safeUrl = (u) => (/^https:\/\//.test(u ?? "") ? u : null);
 const KIND_WORDS = { "project-lesson": "project lesson", "role-lesson": "role lesson", "setup-issue": "setup issue" };
@@ -523,7 +527,7 @@ const questionHtml = (p, q) => {
 const openQuestionCount = (s) => s.projects.reduce((n, p) => n + (p.questions?.length ?? 0), 0);
 const ticketCard = (p, t) => {
   const pr = safeUrl(t.pullRequest);
-  return `<div class="ticket${t.question ? " asking" : ""}"><div class="row"><b>${esc(t.id)}</b>${t.question ? `<span class="chip c-stalled">open question</span>` : ""}${t.answered ? answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`)) : ""}<span class="muted">${t.outcome ? esc(t.outcome) : "in progress"} · ${t.attempts} attempt${t.attempts === 1 ? "" : "s"}</span></div>
+  return `<div class="ticket${t.question ? " asking" : ""}"><div class="row"><b>${esc(t.id)}</b>${t.question ? `<span class="chip c-stalled">open question</span>` : ""}${t.answered ? answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`)) : ""}<span class="muted">${t.outcome ? esc(outcomeWord(t)) : "in progress"} · ${t.attempts} attempt${t.attempts === 1 ? "" : "s"}</span></div>
     <div class="row"><span>${esc(fmtTokens(t.tokens))}${t.retroTokens?.total != null ? ` <span class="muted">+ ${esc(fmtTokens(t.retroTokens))} in retros</span>` : ""}</span>${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">pull request</a>` : `<span class="muted">no pull request</span>`}</div>
     ${t.question ? questionHtml(p, t.question) : ""}${t.runs.map((r) => `<details class="run"><summary>${esc(r.role)} · ${esc(r.model ?? "?")} · ${esc(runWord(r.outcome))}${startWord(r) ? ` · ${esc(startWord(r))}` : ""} · ${fmtDur(r.durationMs)} · ${esc(fmtTokens(r.tokens))}${r.roleHash ? ` <span class="muted" title="role hash">· ${esc(r.roleHash)}</span>` : ""}</summary>
       <div class="muted">input ${fmtNum(r.tokens.input)} · output ${fmtNum(r.tokens.output)} · cache read ${fmtNum(r.tokens.cacheRead)} · cache write ${fmtNum(r.tokens.cacheWrite)}</div></details>${retroHtml(r.retro)}`).join("")}</div>`;

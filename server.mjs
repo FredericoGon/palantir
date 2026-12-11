@@ -158,16 +158,17 @@ const runOutcomeStatus = { committed: "done", "no-commits": "done", failed: "fai
 function buildTickets(records) {
   const byTicket = new Map();
   const entry = (r) => {
-    if (!byTicket.has(r.ticket)) byTicket.set(r.ticket, { id: r.ticket, plan: isPlanId(r.ticket), ticketPath: r.ticketPath ?? null, outcome: null, pullRequest: null, attempts: 0, runs: [], lastEnd: "" });
+    if (!byTicket.has(r.ticket)) byTicket.set(r.ticket, { id: r.ticket, plan: isPlanId(r.ticket), ticketPath: r.ticketPath ?? null, branch: null, outcome: null, reason: null, startedBy: null, pullRequest: null, attempts: 0, runs: [], lastEnd: "" });
     return byTicket.get(r.ticket);
   };
   for (const r of records) {
     if (typeof r.ticket !== "string" || r.kind === "answer" || r.kind === "retry") continue;
     const t = entry(r);
     if ((r.endedAt ?? "") > t.lastEnd) t.lastEnd = r.endedAt;
+    t.branch ??= r.branch ?? null;
     if (r.kind === "ticket") {
       t.attempts++;
-      if (!t.outcomeAt || (r.endedAt ?? "") >= t.outcomeAt) { t.outcome = r.outcome ?? null; t.pullRequest = r.pullRequest ?? t.pullRequest; t.outcomeAt = r.endedAt ?? ""; }
+      if (!t.outcomeAt || (r.endedAt ?? "") >= t.outcomeAt) { t.outcome = r.outcome ?? null; t.reason = r.reason ?? null; t.startedBy = r.startedBy ?? null; t.pullRequest = r.pullRequest ?? t.pullRequest; t.outcomeAt = r.endedAt ?? ""; }
       continue;
     }
     const v1 = r.kind !== "run";
@@ -480,7 +481,7 @@ async function ticketList(url, res) {
   }
   const seen = new Set();
   const features = list.features.map((f) => ({
-    ...newFeature(f.slug), specPath: f.specPath ?? null, specStatus: f.specStatus ?? null, plan: f.plan ?? null, planRun: records.get(`${f.slug}/plan`) ?? null,
+    ...newFeature(f.slug), specPath: f.specPath ?? null, specStatus: f.specStatus ?? null, plan: f.plan ?? null, planBranch: f.planBranch ?? null, planRun: records.get(`${f.slug}/plan`) ?? null,
     tickets: (f.tickets ?? []).map((t) => { seen.add(t.id); return mergeTicket(t, records.get(t.id) ?? null); }),
   }));
   for (const t of records.values()) {
@@ -493,9 +494,9 @@ async function ticketList(url, res) {
   reply(res, 200, { project: name, source: "isengard", isengardVersion: version, listVersion: list.schemaVersion ?? 1, needs: TICKETS_NEEDS, note: null, base: list.base ?? null, ticketsSource: list.source ?? null, features });
 }
 // A feature as /tickets shows it. Version 1 of `isengard tickets --json` has no spec status or plan state: they stay null.
-const newFeature = (slug) => ({ slug, specPath: null, specStatus: null, plan: null, planRun: null, tickets: [] });
+const newFeature = (slug) => ({ slug, specPath: null, specStatus: null, plan: null, planBranch: null, planRun: null, tickets: [] });
 const mergeTicket = (t, rec) => ({
-  id: t?.id ?? rec.id, path: t?.path ?? rec?.ticketPath ?? null, title: t?.title ?? null, status: t?.status ?? null,
+  id: t?.id ?? rec.id, path: t?.path ?? rec?.ticketPath ?? null, title: t?.title ?? null, branch: t?.branch ?? rec?.branch ?? null, status: t?.status ?? null,
   blockedBy: t?.blockedBy ?? [], ready: t?.ready ?? null, state: t?.state ?? null, reason: t?.reason ?? null, record: rec,
 });
 
