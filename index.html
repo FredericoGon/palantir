@@ -454,6 +454,8 @@ const STATUS_WORDS = { running: "on the road", done: "quest done", failed: "fall
 const chip = (s) => `<span class="chip c-${s}" title="${s}">${STATUS_WORDS[s] ?? s}</span>`;
 const ago = (iso) => { const s = Math.round((Date.now() - new Date(iso)) / 1000); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s/60)}m ago` : s < 86400 ? `${Math.round(s/3600)}h ago` : `${Math.round(s/86400)}d ago`; };
 const shortBranch = (b) => (b ?? "").replace(/^sandcastle\//, "");
+// A plan run's name: it belongs to a feature, not a ticket.
+const planTag = (r) => r.plan ? `<span class="chip c-asked" title="a plan run for ${esc(String(r.ticket ?? "").split("/")[0])}">plan</span> ` : "";
 const lastAction = (run) => {
   const a = [...run.actions].reverse().find((x) => x.kind !== "phase") ?? run.actions.at(-1);
   if (!a) return esc(run.phase);
@@ -543,6 +545,12 @@ function refreshTicketLists(projects) {
 }
 const STATE_WORDS = { ready: "ready", blocked: "blocked", "waiting-for-answer": "waiting for answer", answered: "answered", "awaiting-review": "awaiting review", done: "done", "not-for-agent": "not for an agent", skipped: "skipped" };
 const STATE_CHIP = { ready: "running", answered: "running", done: "done", "awaiting-review": "done", "waiting-for-answer": "stalled", skipped: "failed", blocked: "stalled", "not-for-agent": "stalled" };
+const PLAN_WORDS = { ready: "ready to plan", "waiting-for-answer": "plan waiting for answer", answered: "plan answered", "awaiting-review": "plan awaiting review", planned: "planned" };
+const PLAN_CHIP = { ready: "running", answered: "running", "awaiting-review": "done", planned: "done", "waiting-for-answer": "stalled" };
+const planChip = (f) => f.plan ? `<span class="chip c-${PLAN_CHIP[f.plan] ?? "stalled"}">${esc(PLAN_WORDS[f.plan] ?? f.plan)}</span>` : "";
+const planButton = (p, f) => f.plan === "ready" && !isAlive(p) ? actionBtn(p, "plan", "Plan", { feature: f.slug }) : "";
+// A feature's plan runs, labelled "plan": the planner and the reviewer, with its Question and pull request.
+const planRunHtml = (p, f) => f.planRun ? ticketCard(p, f.planRun).replace(`<b>${esc(f.planRun.id)}</b>`, `<b>plan</b>`) : "";
 const openFileBtn = (p, path, label) => path ? `<button class="linkbtn" data-open="${esc(path)}" data-project="${esc(p.name)}">${esc(label)}</button>` : "";
 const listedTicketHtml = (p, t) => {
   const head = `<div class="row"><b>${esc(t.title ?? t.id)}</b>${t.state ? `<span class="chip c-${STATE_CHIP[t.state] ?? "stalled"}">${esc(STATE_WORDS[t.state] ?? t.state)}</span>` : ""}${openFileBtn(p, t.path, "open ticket")}</div>${ticketActionsHtml(p, t)}`;
@@ -550,7 +558,7 @@ const listedTicketHtml = (p, t) => {
   return t.record ? ticketCard(p, t.record).replace('<div class="row">', head + why + '<div class="row">') : `<div class="ticket">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}<div class="muted">has not run</div></div>`;
 };
 // ---- actions: each a call to the project's own Isengard through POST /action ----
-const ACTION_NEEDS = { run: null, "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0" };
+const ACTION_NEEDS = { run: null, "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: "0.8.0" };
 const versionAtLeast = (v, min) => {
   const a = String(v ?? "").match(/^(\d+)\.(\d+)\.(\d+)/), b = min.split(".").map(Number);
   if (!a) return false;
@@ -567,9 +575,9 @@ const actionBlock = (p, action) => {
   return null;
 };
 const actionReplies = new Map(); // project -> { ok, text }
-const actionBtn = (p, action, label, { ticket = "", extra = null } = {}) => {
+const actionBtn = (p, action, label, { ticket = "", feature = "", extra = null } = {}) => {
   const why = actionBlock(p, action) ?? extra;
-  return `<button data-act="${action}" data-project="${esc(p.name)}"${ticket ? ` data-ticket="${esc(ticket)}"` : ""}${why ? ` disabled title="${esc(why)}"` : ""}>${esc(label)}</button>${why ? `<span class="muted why">${esc(why)}</span>` : ""}`;
+  return `<button data-act="${action}" data-project="${esc(p.name)}"${ticket ? ` data-ticket="${esc(ticket)}"` : ""}${feature ? ` data-feature="${esc(feature)}"` : ""}${why ? ` disabled title="${esc(why)}"` : ""}>${esc(label)}</button>${why ? `<span class="muted why">${esc(why)}</span>` : ""}`;
 };
 const readyIds = (d) => (d?.features ?? []).flatMap((f) => f.tickets).filter((t) => t.ready).map((t) => t.id);
 const actionsHtml = (p, d) => {
@@ -590,7 +598,8 @@ const ticketActionsHtml = (p, t) => {
   return run || retry ? `<div class="tactions">${run}${retry}</div>` : "";
 };
 const limitsOf = (p) => p.limits ?? { maxTickets: null, intervalMinutes: 5, maxTicketsPerDay: 10 };
-function confirmText(p, action, ticket, d) {
+function confirmText(p, action, ticket, d, feature) {
+  if (action === "plan") return `Plan ${feature} in ${p.name}? The planner will split its spec into tickets and spend tokens. Nothing runs on the tickets until you merge the pull request and run them.`;
   if (action === "run-ticket") return `Run ${ticket} in ${p.name}? An agent will start work on it and spend tokens.`;
   if (action === "run") {
     const ready = readyIds(d), max = limitsOf(p).maxTickets;
@@ -602,15 +611,15 @@ function confirmText(p, action, ticket, d) {
 addEventListener("click", async (e) => {
   const btn = e.target.closest?.("[data-act]");
   if (!btn || btn.disabled) return;
-  const { act: action, project: name, ticket } = btn.dataset;
+  const { act: action, project: name, ticket, feature } = btn.dataset;
   const p = (demo ? [...demoProjects(), ...state.projects] : state.projects).find((x) => x.name === name);
   if (!p) return;
-  const sure = confirmText(p, action, ticket, p.demoPlace ? demoTicketList(p) : ticketLists.get(name)?.data);
+  const sure = confirmText(p, action, ticket, p.demoPlace ? demoTicketList(p) : ticketLists.get(name)?.data, feature);
   if (sure && !confirm(sure)) return;
-  if (p.demoPlace) { actionReplies.set(name, { ok: true, text: `demo: ${action}${ticket ? ` ${ticket}` : ""} would have been sent; nothing ran` }); draw(); return; }
+  if (p.demoPlace) { actionReplies.set(name, { ok: true, text: `demo: ${action}${ticket ? ` ${ticket}` : ""}${feature ? ` ${feature}` : ""} would have been sent; nothing ran` }); draw(); return; }
   btn.disabled = true;
   try {
-    const res = await fetch("/action", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: name, action, ...(ticket ? { ticket } : {}) }) });
+    const res = await fetch("/action", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: name, action, ...(ticket ? { ticket } : {}), ...(feature ? { feature } : {}) }) });
     const body = await res.json();
     actionReplies.set(name, res.ok ? { ok: true, text: body.output || (body.started ? `Started; output in ${body.log}` : "Done.") } : { ok: false, text: body.error || "Isengard failed." });
   } catch (err) { actionReplies.set(name, { ok: false, text: String(err) }); }
@@ -625,7 +634,8 @@ const ticketListHtml = (p) => {
   return `<div class="tickets"><b>TICKETS</b>${d.note ? `<div class="muted tnote">${esc(d.note)}</div>` : ""}${d.features.map((f) => {
     const k = `feat|${p.name}|${f.slug}`;
     const n = f.tickets.length, ready = f.tickets.filter((t) => t.ready).length;
-    return `<details class="feature" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><b>${esc(f.slug)}</b> <span class="muted">${n} ticket${n === 1 ? "" : "s"}${d.source === "isengard" ? ` · ${ready} ready` : ""}</span> ${openFileBtn(p, f.specPath, "open spec")}</summary>${f.tickets.map((t) => listedTicketHtml(p, t)).join("")}</details>`;
+    const waiting = !n && f.plan && f.plan !== "planned";
+    return `<details class="feature" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><b>${esc(f.slug)}</b> <span class="muted">${waiting ? "spec" : `${n} ticket${n === 1 ? "" : "s"}`}${d.source === "isengard" ? ` · ${ready} ready` : ""}</span> ${planChip(f)} ${openFileBtn(p, f.specPath, "open spec")}${planButton(p, f)}</summary>${planRunHtml(p, f)}${f.tickets.map((t) => listedTicketHtml(p, t)).join("")}</details>`;
   }).join("")}</div>`;
 };
 
@@ -766,7 +776,7 @@ const VARIANTS = {
         <div class="card">${spr(r, "lg")}
           <div class="body">
             <div class="row"><span class="who">${esc(C.name.toUpperCase())}</span>${chip(r.status)}</div>
-            <div class="muted ellipsis">${esc(r.agent ?? "agent")} · ${esc(shortBranch(r.branch))}</div>
+            <div class="muted ellipsis">${planTag(r)}${esc(r.agent ?? "agent")} · ${esc(shortBranch(r.branch))}</div>
             <div class="muted">${esc(r.phase)} · iter ${r.iteration}/${r.maxIter ?? "?"} · ${r.toolCalls} tool calls · ${ago(r.updatedAt)}</div>
             <div class="bar"><i style="width:${pct}%"></i></div>
             <div class="ellipsis">${r.error ? `<span class="t-failed">${esc(r.error)}</span>` : lastAction(r)}</div>
@@ -777,7 +787,7 @@ const VARIANTS = {
         ${(p.questions ?? []).length ? `<div class="queue win"><b>QUESTIONS</b> ${p.questions.length} open</div>` : ""}
         ${live.map(card).join("") || `<div>${esc(places[p.name].quiet)}</div>`}
         ${rest.length ? `<details class="older"${live.length ? "" : " open"}><summary>${rest.length} TALES TOLD</summary>
-          ${rest.map((r) => `<div class="mini">${spr(r, "sm")}<span class="ellipsis" style="flex:1">${esc(character(r.role).name)} <span class="muted">${esc(shortBranch(r.branch))}</span></span>${chip(r.status)}<span class="muted">${ago(r.updatedAt)}</span></div>`).join("")}
+          ${rest.map((r) => `<div class="mini">${spr(r, "sm")}<span class="ellipsis" style="flex:1">${esc(character(r.role).name)} ${planTag(r)}<span class="muted">${esc(shortBranch(r.branch))}</span></span>${chip(r.status)}<span class="muted">${ago(r.updatedAt)}</span></div>`).join("")}
         </details>` : ""}${ticketsHtml(p)}${ideasHtml(p)}</section>`; }).join("")}</div>` },
 
   B: { name: "Chronicle (24h)", render: (s) => {
@@ -791,7 +801,7 @@ const VARIANTS = {
           const kind = lost ? "lost" : isLive(r) ? "running o-running" : `o-${r.outcome ?? r.status}`;
           const word = lost ? "lost session" : isLive(r) ? "still running" : runWord(r.outcome ?? r.status);
           const tip = `${r.role} · ${r.model ?? "—"} · ${word} · ${fmtDur(r.durationMs)} · ${fmtTokens(r.tokens)}${r.roleHash ? ` · role ${r.roleHash}` : ""}`;
-          return `<div class="lane"><div class="who">${spr(r, "sm")}<div style="min-width:0"><b>${esc(C.name.toUpperCase())}</b><div class="muted ellipsis">${esc(shortBranch(r.branch))}</div></div></div>
+          return `<div class="lane"><div class="who">${spr(r, "sm")}<div style="min-width:0"><b>${esc(C.name.toUpperCase())}</b><div class="muted ellipsis">${planTag(r)}${esc(shortBranch(r.branch))}</div></div></div>
             <div class="track">${b === 0 ? `<span class="muted" style="margin-left:6px;line-height:12px;background:#fff;padding:0 4px">elder days · ${ago(r.updatedAt)}</span>` : `<div class="seg ${kind}" style="--c:${color};left:${a}%;width:${Math.max(0.6, b - a)}%" title="${esc(tip)}"></div>`}</div>
             <div class="ellipsis">${chip(r.status)} ${r.error ? `<span class="t-failed">${esc(r.error)}</span>` : lastAction(r)}</div></div>`;
         }).join("")).join("") + `</div>`;
@@ -823,7 +833,7 @@ const VARIANTS = {
           ? (se?.current ? sessionActions(se) : "") + (se?.current ? "" : live.map((r) => `<div class="line">${spr(r, "sm")}<b>${esc(character(r.role).name.toUpperCase())}:</b><span class="ellipsis">${r.error ? esc(r.error) : lastAction(r)}</span></div>`).join("")) + `<span class="more blink">▼</span>`
           : (se ? "" : `<div>${esc(places[p.name].quiet)}</div>`) + `<span class="more blink">▼</span>`);
         el.querySelector("[data-bench]").innerHTML = `<span class="lbl">AT THE INN:</span>` + (rest.map((r) =>
-          `<span title="${esc(character(r.role).name)} · ${esc(r.agent)} · ${STATUS_WORDS[r.status]} · ${ago(r.updatedAt)}${r.roleHash ? " · role " + esc(r.roleHash) : ""}${r.error ? " · " + esc(r.error) : ""}">${spr(r, "sm")}</span>`).join("") || `<span class="muted">no one</span>`);
+          `<span title="${esc(character(r.role).name)} · ${r.plan ? "plan · " : ""}${esc(r.agent)} · ${STATUS_WORDS[r.status]} · ${ago(r.updatedAt)}${r.roleHash ? " · role " + esc(r.roleHash) : ""}${r.error ? " · " + esc(r.error) : ""}">${spr(r, "sm")}</span>`).join("") || `<span class="muted">no one</span>`);
       }
     } },
 };
@@ -869,7 +879,11 @@ function demoTicketList(p) {
   const rec = (n) => p.tickets.find((t) => t.id === `${feat}/0${n}`) ?? null;
   const row = (n, state, reason, status = "ready-for-agent", blockedBy = []) => ({ id: `${feat}/0${n}`, path: `.scratch/${feat}/issues/0${n}-demo.md`, title: `0${n}: Demo step ${n}`, status, blockedBy, ready: state === "ready" || state === "answered", state, reason, record: rec(n) });
   return { source: "isengard", note: null, base: "main", features: [
-    { slug: feat, specPath: `.scratch/${feat}/spec.md`, tickets: [
+    { slug: `${feat}-next`, specPath: `.scratch/${feat}-next/spec.md`, specStatus: "ready-for-planner", plan: "ready", planRun: null, tickets: [] },
+    { slug: `${feat}-asked`, specPath: `.scratch/${feat}-asked/spec.md`, specStatus: "needs-info", plan: "waiting-for-answer", planRun: null, tickets: [] },
+    { slug: feat, specPath: `.scratch/${feat}/spec.md`, specStatus: "planned", plan: "planned", planRun: { id: `${feat}/plan`, outcome: "done", attempts: 1, pullRequest: "https://github.com/example/demo/pull/9", tokens: { total: 52000, output: 3600, input: 8, cacheRead: 40000, cacheWrite: 8400 }, retroTokens: { total: null }, question: null, answered: null, runs: [
+      { role: "planner", model: "opus", outcome: "committed", start: "new", durationMs: 46e3, roleHash: "747949df0685", tokens: { total: 40000, output: 3000, input: 8, cacheRead: 30000, cacheWrite: 7000 }, retro: null },
+      { role: "reviewer", model: "sonnet", outcome: "no-commits", start: "new", durationMs: 14e3, roleHash: "a7886584b647", tokens: { total: 12000, output: 600, input: 4, cacheRead: 10000, cacheWrite: 1400 }, retro: null }] }, tickets: [
       row(1, "done", "done", "done"), row(2, "awaiting-review", "its branch is waiting for review", "in-progress"),
       row(3, "skipped", `needs a human after failed; change the ticket or run \`isengard retry ${feat}/03\``), row(4, "waiting-for-answer", "waiting for an answer to its Question"),
       row(5, "answered", null), row(6, "ready", null),
@@ -918,6 +932,7 @@ function demoProjects() {
     runs.push(i % 2
       ? { ...mk(`fixer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 300, i, "failed"), ...figures("failed", 4), updatedAt: old, error: "Agent invocation failed: exited with code 1" }
       : { ...mk("agent", `sandcastle/${feat}/00-setup`, 400, i, "done"), ...figures("committed", 9), updatedAt: old });
+    runs.push({ ...mk("planner:plan", `sandcastle/${feat}/plan`, 120, i, "done"), ...figures("committed", 1), updatedAt: old, plan: true, ticket: `${feat}/plan` });
     runs.push({ ...mk(`reviewer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 200, i, "done"), ...figures("no-commits", 3), updatedAt: old });
     const setupIssues = i % 2 ? [] : [{ summary: "pandoc is not installed in the sandbox (fake)", detail: "A ticket needed pandoc, which the sandbox lacks.", role: "implementer", ticket: `${feat}/02` }];
     const tickets = demoTickets(feat);

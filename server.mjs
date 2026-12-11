@@ -150,13 +150,15 @@ function waitingAnswers(records) {
   return waiting;
 }
 
+// A plan's runs and outcome are recorded under `<feature>/plan`, the same id form as a ticket's.
+const isPlanId = (id) => typeof id === "string" && /^[^/]+\/plan$/.test(id);
 const runNameOf = (r) => `${r.role}-${String(r.ticket).replace("/", "-")}`.toLowerCase();
 const runOutcomeStatus = { committed: "done", "no-commits": "done", failed: "failed", asked: "asked" };
 
 function buildTickets(records) {
   const byTicket = new Map();
   const entry = (r) => {
-    if (!byTicket.has(r.ticket)) byTicket.set(r.ticket, { id: r.ticket, ticketPath: r.ticketPath ?? null, outcome: null, pullRequest: null, attempts: 0, runs: [], lastEnd: "" });
+    if (!byTicket.has(r.ticket)) byTicket.set(r.ticket, { id: r.ticket, plan: isPlanId(r.ticket), ticketPath: r.ticketPath ?? null, outcome: null, pullRequest: null, attempts: 0, runs: [], lastEnd: "" });
     return byTicket.get(r.ticket);
   };
   for (const r of records) {
@@ -215,6 +217,8 @@ function applyRecord(run, records) {
     .sort((a, b) => b.endedAt.localeCompare(a.endedAt))[0];
   if (!rec) return;
   run.record = true;
+  run.ticket = rec.ticket ?? null;
+  run.plan = isPlanId(rec.ticket);
   run.agent ??= runNameOf(rec);
   run.branch ??= rec.branch ?? null;
   run.role = rec.role;
@@ -415,6 +419,7 @@ async function answerQuestion(req, res) {
 
 // ---------- GET /tickets and GET /file: every ticket from the project's own Isengard, merged with records ----------
 const TICKETS_NEEDS = "0.6.0";
+const PLAN_NEEDS = "0.8.0";
 const versionAtLeast = (v, min) => {
   const a = String(v ?? "").match(/^(\d+)\.(\d+)\.(\d+)/), b = min.split(".").map(Number);
   if (!a) return false;
@@ -454,8 +459,9 @@ async function ticketList(url, res) {
     const features = new Map();
     for (const t of records.values()) {
       const slug = t.id.split("/")[0];
-      if (!features.has(slug)) features.set(slug, { slug, specPath: null, tickets: [] });
-      features.get(slug).tickets.push(mergeTicket(null, t));
+      if (!features.has(slug)) features.set(slug, newFeature(slug));
+      if (isPlanId(t.id)) features.get(slug).planRun = t;
+      else features.get(slug).tickets.push(mergeTicket(null, t));
     }
     return reply(res, 200, { project: name, source: "records", isengardVersion: version, needs: TICKETS_NEEDS, note, base: null, features: [...features.values()] });
   };
@@ -470,18 +476,20 @@ async function ticketList(url, res) {
   }
   const seen = new Set();
   const features = list.features.map((f) => ({
-    slug: f.slug, specPath: f.specPath ?? null,
+    ...newFeature(f.slug), specPath: f.specPath ?? null, specStatus: f.specStatus ?? null, plan: f.plan ?? null, planRun: records.get(`${f.slug}/plan`) ?? null,
     tickets: (f.tickets ?? []).map((t) => { seen.add(t.id); return mergeTicket(t, records.get(t.id) ?? null); }),
   }));
   for (const t of records.values()) {
-    if (seen.has(t.id)) continue;
+    if (seen.has(t.id) || isPlanId(t.id)) continue;
     const slug = t.id.split("/")[0];
     let f = features.find((x) => x.slug === slug);
-    if (!f) features.push((f = { slug, specPath: null, tickets: [] }));
+    if (!f) features.push((f = { ...newFeature(slug), planRun: records.get(`${slug}/plan`) ?? null }));
     f.tickets.push(mergeTicket(null, t));
   }
-  reply(res, 200, { project: name, source: "isengard", isengardVersion: version, needs: TICKETS_NEEDS, note: null, base: list.base ?? null, ticketsSource: list.source ?? null, features });
+  reply(res, 200, { project: name, source: "isengard", isengardVersion: version, listVersion: list.schemaVersion ?? 1, needs: TICKETS_NEEDS, note: null, base: list.base ?? null, ticketsSource: list.source ?? null, features });
 }
+// A feature as /tickets shows it. Version 1 of `isengard tickets --json` has no spec status or plan state: they stay null.
+const newFeature = (slug) => ({ slug, specPath: null, specStatus: null, plan: null, planRun: null, tickets: [] });
 const mergeTicket = (t, rec) => ({
   id: t?.id ?? rec.id, path: t?.path ?? rec?.ticketPath ?? null, title: t?.title ?? null, status: t?.status ?? null,
   blockedBy: t?.blockedBy ?? [], ready: t?.ready ?? null, state: t?.state ?? null, reason: t?.reason ?? null, record: rec,
@@ -533,8 +541,8 @@ async function ideaList(url, res) {
 
 // ---------- POST /action: start, stop and retry work, each a call to the project's own Isengard ----------
 // What each action needs, as the oldest Isengard that has it.
-const ACTION_NEEDS = { run: "0.0.0", "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0" };
-const DETACHED = new Set(["run", "run-ticket", "watch"]);
+const ACTION_NEEDS = { run: "0.0.0", "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: PLAN_NEEDS };
+const DETACHED = new Set(["run", "run-ticket", "watch", "plan"]);
 const EARLY_EXIT_MS = Number(process.env.PALANTIR_EARLY_EXIT_MS ?? 2000);
 const TICKET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*\/\d+$/;
 // The limits a project's configuration sets, with Isengard's defaults for the watch, for the confirmations.
@@ -544,8 +552,9 @@ async function projectLimits(projectPath) {
   const pos = (v, d) => (Number.isInteger(v) && v >= 1 ? v : d);
   return { maxTickets: pos(c.maxTickets, null), intervalMinutes: pos(c.watch?.intervalMinutes, 5), maxTicketsPerDay: pos(c.watch?.maxTicketsPerDay, 10) };
 }
-const actionArgs = (action, ticket) => ({
-  run: ["run"], "run-ticket": ["run", ticket], watch: ["watch"], stop: ["stop"], "stop-now": ["stop", "--now"], retry: ["retry", ticket],
+const FEATURE_SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const actionArgs = (action, ticket, feature) => ({
+  run: ["run"], "run-ticket": ["run", ticket], plan: ["plan", feature], watch: ["watch"], stop: ["stop"], "stop-now": ["stop", "--now"], retry: ["retry", ticket],
 })[action];
 
 // Starts Isengard detached with its output in a log file in the project, and replies once it has started, or with
@@ -577,9 +586,10 @@ async function runAction(req, res) {
   if (refused) return reply(res, 403, { error: refused });
   let input;
   try { input = JSON.parse(await readBody(req)); } catch { return reply(res, 400, { error: "the request body must be JSON" }); }
-  const { project, action, ticket } = input ?? {};
+  const { project, action, ticket, feature } = input ?? {};
   if (typeof action !== "string" || !Object.hasOwn(ACTION_NEEDS, action)) return reply(res, 400, { error: `action must be one of ${Object.keys(ACTION_NEEDS).join(", ")}` });
   if ((action === "run-ticket" || action === "retry") && (typeof ticket !== "string" || !TICKET_ID.test(ticket))) return reply(res, 400, { error: `${action} needs a ticket as <feature>/<NN>` });
+  if (action === "plan" && (typeof feature !== "string" || !FEATURE_SLUG.test(feature))) return reply(res, 400, { error: "plan needs a feature" });
   if (!(await knownProject(project))) return reply(res, 404, { error: `unknown project ${project}` });
   const bin = join(ROOT, project, "node_modules", ".bin", "isengard");
   try { await stat(bin); } catch { return reply(res, 409, { error: `${project} has no Isengard installed (node_modules/.bin/isengard), so Palantír cannot ${action.replace("-", " ")} for it`, noIsengard: true }); }
@@ -588,7 +598,14 @@ async function runAction(req, res) {
   if (needs !== "0.0.0" && !versionAtLeast(version, needs)) {
     return reply(res, 409, { error: `${action} needs Isengard ${needs} or newer; ${project} has ${version ?? "an unknown version"}`, needs, isengardVersion: version });
   }
-  const args = actionArgs(action, ticket);
+  if (action === "plan") {
+    // Only a feature whose spec is ready to plan: ask the project's own Isengard, which knows the plan branch and the tickets.
+    const listed = await runAttached(bin, ["tickets", "--json"], join(ROOT, project));
+    let f;
+    try { f = JSON.parse(listed.out).features.find((x) => x.slug === feature); } catch { return reply(res, 409, { error: `isengard tickets failed: ${(listed.err || listed.out).trim().slice(0, 300) || `exit ${listed.code}`}` }); }
+    if (f?.plan !== "ready") return reply(res, 409, { error: !f ? `${project} has no feature ${feature}` : f.plan ? `${feature} is not ready to plan (${f.plan})` : `${feature} is not waiting to be planned (its spec is ${f.specStatus ?? "not marked ready-for-planner"})` });
+  }
+  const args = actionArgs(action, ticket, feature);
   if (DETACHED.has(action)) return startDetached(res, project, action, bin, args);
   const r = await runAttached(bin, args, join(ROOT, project));
   if (r.code === 0) return reply(res, 200, { ok: true, output: r.out.trim() });
