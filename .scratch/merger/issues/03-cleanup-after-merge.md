@@ -6,12 +6,12 @@ Because deleting the branch removes what stopped `isengard run` from taking a ti
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] After a merge the branch is gone on `origin` and locally, and the Sandcastle worktree is removed when clean
-- [ ] The local base is fast-forwarded when checked out and clean, and when not checked out anywhere
-- [ ] When the local base is checked out with changes to tracked files, or has diverged, it is left alone with a message to pull, and the local ticket branch is kept
-- [ ] A failing cleanup step is a warning and the outcome stays `merged`
-- [ ] `isengard run` skips a ticket that is `done` only on `origin/<base>`, with the reason above, and carries on with a warning when the fetch fails
-- [ ] The engine README describes the cleanup and the skip
-- [ ] Covered by tests (`merge.test.ts`, `run.test.ts`; see `docs/agents/lessons.md` for running a ticket twice in `run.test.ts`)
+- [x] After a merge the branch is gone on `origin` and locally, and the Sandcastle worktree is removed when clean
+- [x] The local base is fast-forwarded when checked out and clean, and when not checked out anywhere
+- [x] When the local base is checked out with changes to tracked files, or has diverged, it is left alone with a message to pull, and the local ticket branch is kept
+- [x] A failing cleanup step is a warning and the outcome stays `merged`
+- [x] `isengard run` skips a ticket that is `done` only on `origin/<base>`, with the reason above, and carries on with a warning when the fetch fails
+- [x] The engine README describes the cleanup and the skip
+- [x] Covered by tests (`merge.test.ts`, `run.test.ts`; see `docs/agents/lessons.md` for running a ticket twice in `run.test.ts`)

@@ -207,7 +207,18 @@ MIT licensed.
 3. brings the local branch to `origin`'s, creating it when missing. Your checkout needn't be on the base branch or clean;
 4. merges the pull request with `gh pr merge --merge --match-head-commit <sha>`, so only the head Isengard checked is merged. It never uses `--admin` or `--auto`. When GitHub refuses (a required review, a branch rule), the outcome is `not-merged` and the reason carries GitHub's message.
 
-When the branch is behind `origin/<baseBranch>` the outcome is `not-merged`: the merger that updates it is not available yet. The ticket record has `startedBy: "merge"`, the pull request's URL and the outcome (`merged` or `not-merged` with `reason`), and there is no run record. The exit status is non-zero unless the pull request was merged. Deleting the branch afterwards is not done yet. Git 2.38 or newer is required.
+When the branch is behind `origin/<baseBranch>` the outcome is `not-merged`: the merger that updates it is not available yet. The ticket record has `startedBy: "merge"`, the pull request's URL and the outcome (`merged` or `not-merged` with `reason`), and there is no run record. The exit status is non-zero unless the pull request was merged. Git 2.38 or newer is required.
+
+After a merge, Isengard cleans up. It:
+
+1. deletes the branch on `origin`;
+2. removes the branch's Sandcastle worktree when it has no uncommitted changes;
+3. fetches the base, then fast-forwards the local base: in place when it is checked out with no changes to tracked files, or by updating the ref when it isn't checked out anywhere. When the local base has diverged, or is checked out with changes to tracked files, it is left alone and a message tells you to pull;
+4. deletes the local ticket branch, only once the local base contains the merge. When the local base was left alone, the local branch is kept.
+
+A cleanup step that fails is a warning; the outcome stays `merged`.
+
+Because the branch is gone, it no longer stops `isengard run` from taking a ticket whose `done` has not reached your local base. So `isengard run` fetches the base before choosing tickets and skips any ready ticket that is already `done` on `origin/<baseBranch>`, with the reason "done on origin/<baseBranch>; pull first". When the fetch fails it warns and carries on with what it knows.
 
 ## Tickets
 

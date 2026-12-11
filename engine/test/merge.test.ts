@@ -67,6 +67,15 @@ function pushBranch(status = "done") {
   git(dir, "branch", "-q", "-D", BRANCH);
 }
 
+/** Wraps a publisher so that `inspect` runs just before the pull request is merged. */
+const beforeMerge = (publisher: Publisher, inspect: () => void): Publisher => ({
+  ...publisher,
+  async mergePullRequest(request) {
+    inspect();
+    return publisher.mergePullRequest(request);
+  },
+});
+
 const go = (publisher: Publisher, extra: Partial<Parameters<typeof merge>[0]> = {}) =>
   merge({ cwd: dir, ticket: "f/01", publisher, log: () => {}, warn: () => {}, ...extra });
 
@@ -98,7 +107,6 @@ describe("isengard merge", () => {
     const result = await go(publisher, { head: head.slice(0, 10) });
     expect(result).toMatchObject({ outcome: "merged", pullRequest: "https://example.test/pull/7" });
     expect(merges).toEqual([{ number: 7, head }]);
-    expect(git(dir, "rev-parse", BRANCH)).toBe(head);
     const all = records();
     expect(all).toHaveLength(1);
     expect(all[0]).toMatchObject({
@@ -119,8 +127,10 @@ describe("isengard merge", () => {
     writeFileSync(join(dir, "scratch.txt"), "mine\n");
     writeFileSync(join(dir, TICKET), "changed locally\n");
     const { publisher } = fakePublisher();
-    await go(publisher);
-    expect(git(dir, "rev-parse", BRANCH)).toBe(git(dir, "rev-parse", `origin/${BRANCH}`));
+    const head = git(dir, "rev-parse", `origin/${BRANCH}`);
+    let local = "";
+    await go(beforeMerge(publisher, () => (local = git(dir, "rev-parse", BRANCH))));
+    expect(local).toBe(head);
     expect(readFileSync(join(dir, TICKET), "utf8")).toBe("changed locally\n");
     expect(git(dir, "branch", "--show-current")).toBe("main");
   });
@@ -198,8 +208,10 @@ describe("isengard merge", () => {
     writeFileSync(join(tree, TICKET), "dirty\n");
     await expect(go(fakePublisher().publisher)).rejects.toThrow(/uncommitted changes/);
     git(tree, "checkout", "--", TICKET);
-    await go(fakePublisher().publisher);
-    expect(git(tree, "rev-parse", "HEAD")).toBe(git(dir, "rev-parse", `origin/${BRANCH}`));
+    const head = git(dir, "rev-parse", `origin/${BRANCH}`);
+    let at = "";
+    await go(beforeMerge(fakePublisher().publisher, () => (at = git(tree, "rev-parse", "HEAD"))));
+    expect(at).toBe(head);
   });
 
   it("ends not-merged with a reason when the branch is behind the base, merging nothing", async () => {
@@ -243,5 +255,89 @@ describe("isengard merge", () => {
     const entry = tickets({ cwd: dir }).features.flatMap((f) => f.tickets).find((t) => t.id === "f/01");
     expect(entry).toBeDefined();
     expect(skip({ id: "f/01", path: TICKET } as never)).toBeUndefined();
+  });
+});
+
+describe("cleanup after a merge", () => {
+  /** What the pull request's merge on GitHub does: the base gains a merge commit of the branch. */
+  function mergeOnRemote(): string {
+    const work = mkdtempSync(join(tmpdir(), "isengard-merge-work-"));
+    git(work, "clone", "-q", remote, ".");
+    git(work, "config", "user.email", "t@example.com");
+    git(work, "config", "user.name", "Test");
+    git(work, "merge", "-q", "--no-ff", "-m", "Merge pull request", `origin/${BRANCH}`);
+    git(work, "push", "-q", "origin", "main");
+    rmSync(work, { recursive: true, force: true });
+    return git(dir, "rev-parse", "--verify", `refs/remotes/origin/${BRANCH}`);
+  }
+  const merging = (publisher: Publisher, whenMerging?: () => void): Publisher => ({
+    ...publisher,
+    async mergePullRequest(request) {
+      await publisher.mergePullRequest(request);
+      mergeOnRemote();
+      whenMerging?.();
+    },
+  });
+  const remoteHas = () => git(remote, "branch", "--list", BRANCH) !== "";
+  const localHas = () => git(dir, "branch", "--list", BRANCH) !== "";
+
+  it("deletes the branch on both sides and fast-forwards a checked-out clean base", async () => {
+    pushBranch();
+    const before = git(dir, "rev-parse", "main");
+    const result = await go(merging(fakePublisher().publisher));
+    expect(result.outcome).toBe("merged");
+    expect(remoteHas()).toBe(false);
+    expect(localHas()).toBe(false);
+    expect(git(dir, "rev-parse", "main")).toBe(git(dir, "rev-parse", "origin/main"));
+    expect(git(dir, "rev-parse", "main")).not.toBe(before);
+    expect(readFileSync(join(dir, "work.txt"), "utf8")).toBe("work\n");
+  });
+
+  it("fast-forwards the base when it is checked out nowhere, and removes a clean Sandcastle worktree", async () => {
+    pushBranch();
+    const tree = join(dir, ".sandcastle/worktrees/sandcastle-f-01-first");
+    mkdirSync(join(dir, ".sandcastle/worktrees"), { recursive: true });
+    git(dir, "worktree", "add", "-q", tree, "-b", BRANCH, `origin/${BRANCH}`);
+    git(dir, "checkout", "-q", "--detach");
+    await go(merging(fakePublisher().publisher));
+    expect(git(dir, "rev-parse", "main")).toBe(git(dir, "rev-parse", "origin/main"));
+    expect(git(dir, "worktree", "list")).not.toContain("sandcastle-f-01-first");
+    expect(localHas()).toBe(false);
+  });
+
+  it("leaves a base checked out with changes to tracked files alone, says to pull, and keeps the local branch", async () => {
+    pushBranch();
+    writeFileSync(join(dir, TICKET), "edited\n");
+    const before = git(dir, "rev-parse", "main");
+    const lines: string[] = [];
+    const result = await go(merging(fakePublisher().publisher), { log: (l) => lines.push(l) });
+    expect(result.outcome).toBe("merged");
+    expect(git(dir, "rev-parse", "main")).toBe(before);
+    expect(lines.join("\n")).toMatch(/pull/);
+    expect(localHas()).toBe(true);
+    expect(remoteHas()).toBe(false);
+  });
+
+  it("leaves a diverged base alone and keeps the local branch", async () => {
+    pushBranch();
+    writeFileSync(join(dir, "mine.txt"), "mine\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "local only");
+    const before = git(dir, "rev-parse", "main");
+    const lines: string[] = [];
+    await go(merging(fakePublisher().publisher), { log: (l) => lines.push(l) });
+    expect(git(dir, "rev-parse", "main")).toBe(before);
+    expect(lines.join("\n")).toMatch(/pull/);
+    expect(localHas()).toBe(true);
+  });
+
+  it("warns for a failing cleanup step and the outcome stays merged", async () => {
+    pushBranch();
+    const warnings: string[] = [];
+    const publisher = merging(fakePublisher().publisher, () => git(dir, "remote", "set-url", "origin", "/nonexistent/remote"));
+    const result = await go(publisher, { warn: (l) => warnings.push(l) });
+    expect(result.outcome).toBe("merged");
+    expect(warnings.join("\n")).toMatch(/could not delete .* on origin/);
+    expect(records()[0]).toMatchObject({ outcome: "merged" });
   });
 });

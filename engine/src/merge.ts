@@ -98,6 +98,45 @@ function updateLocalBranch(cwd: string, branch: string): void {
 }
 
 /**
+ * Tidies up after a merged pull request: the branch on `origin`, its clean Sandcastle worktree, the local base
+ * (fast-forwarded when that is safe) and then the local ticket branch, once the local base holds the merge. Each step
+ * that fails is a warning; the pull request stays merged.
+ */
+function cleanUp(cwd: string, branch: string, base: string, head: string, log: (line: string) => void, warn: (line: string) => void): void {
+  const step = (what: string, action: () => void): boolean => {
+    try {
+      action();
+      return true;
+    } catch (error) {
+      warn(`Warning: could not ${what}: ${(error as Error).message}`);
+      return false;
+    }
+  };
+  step(`delete ${branch} on origin`, () => git(cwd, "push", "--quiet", "origin", "--delete", branch));
+  for (const tree of worktrees(cwd).filter((w) => w.branch === branch && isSandcastleWorktree(w.path))) {
+    step(`remove the worktree ${tree.path}`, () => {
+      if (git(tree.path, "status", "--porcelain") !== "") throw new Error("it has uncommitted changes, so it was kept");
+      git(cwd, "worktree", "remove", tree.path);
+    });
+  }
+  if (!step(`fetch ${base}`, () => git(cwd, "fetch", "--quiet", "origin", base))) return;
+  const pull = `Local ${base} was not updated; pull it (\`git pull\`) to get the merge. Local branch ${branch} is kept until then.`;
+  if (gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${base}`)) {
+    const checkedOut = worktrees(cwd).find((w) => w.branch === base);
+    const fastForwardable = gitOk(cwd, "merge-base", "--is-ancestor", `refs/heads/${base}`, `origin/${base}`);
+    if (!fastForwardable) log(pull);
+    else if (checkedOut) {
+      if (git(checkedOut.path, "status", "--porcelain", "--untracked-files=no") !== "") log(pull);
+      else step(`fast-forward ${base}`, () => git(checkedOut.path, "merge", "--ff-only", "--quiet", `origin/${base}`));
+    } else step(`fast-forward ${base}`, () => git(cwd, "branch", "--force", base, `origin/${base}`));
+  } else log(pull);
+  if (!gitOk(cwd, "merge-base", "--is-ancestor", head, `refs/heads/${base}`)) return;
+  if (gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)) {
+    step(`delete the local branch ${branch}`, () => git(cwd, "branch", "--delete", "--force", branch));
+  }
+}
+
+/**
  * Merges the open pull request of a ticket whose branch already contains `origin/<base>`, with a merge commit and no
  * agent, only if its head is the commit expected. Refuses, starting nothing and writing no record, when the pull
  * request is not in a state to be merged. Anything after that is recorded as `merged`, `look-again` or `not-merged`.
@@ -157,6 +196,7 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
         try {
           await publisher.mergePullRequest({ cwd, number: pr.number, head: pr.head });
           outcome = "merged";
+          cleanUp(cwd, ticket.branch, base, pr.head, log, options.warn ?? console.warn);
         } catch (error) {
           outcome = "not-merged";
           reason = `GitHub refused to merge the pull request: ${(error as Error).message}`;

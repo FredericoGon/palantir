@@ -136,6 +136,7 @@ describe("isengard run --dry-run", () => {
   it("does not list a ticket whose blocker is missing, and warns naming it", async () => {
     ticket("f", "02-b.md", { status: "ready-for-agent", blockedBy: "07" });
     commit();
+    git(dir, "push", "origin", "main");
     const { ready, warnings } = await dryRun();
     expect(ready).toEqual([]);
     expect(warnings).toHaveLength(1);
