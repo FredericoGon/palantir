@@ -197,8 +197,6 @@ MIT licensed.
 
 ## Merge
 
-`<feature>/plan` works on the plan branch `sandcastle/<feature>/plan`: its status check reads the spec on the branch, which must be `planned`. A plan branch that is behind runs the merger like a ticket's.
-
     isengard merge <feature>/<NN>
     isengard merge <feature>/<NN> --head <sha>
     isengard merge <feature>/<NN> --checked
@@ -210,8 +208,11 @@ MIT licensed.
 2. refuses, starting nothing, changing nothing and writing no record, saying why, when: there is no open pull request; a session or a watch is running; the ticket has an open Question; the local branch has commits that `origin`'s doesn't; the branch is checked out in a worktree that isn't Sandcastle's, or in a Sandcastle worktree with uncommitted changes; `--head` was given and isn't the pull request's head commit (it moved since you looked); the ticket's status on the branch isn't `done` (a `ready-for-human` ticket is refused with its own message unless `--checked` was given; for a plan, the spec's status on the plan branch must be `planned`); a check on the pull request failed or is still running, which it names;
 3. brings the local branch to `origin`'s, creating it when missing. Your checkout needn't be on the base branch or clean;
 4. when the branch is behind `origin/<baseBranch>`, runs the merger (see below);
-5. for a `ready-for-human` ticket with `--checked`, commits the ticket's status as `done` on the branch from a temporary worktree (as `isengard answer` does), pushes, and takes a draft pull request out of draft (`gh pr ready`). The `--checked` flag says you did the check the ticket left to you. This step comes after the merger: when the merger ends `look-again`, the draft stays a draft and `ready-for-human`, and the second merge needs `--checked` again. The push follows the checks rule below;
-6. merges the pull request with `gh pr merge --merge --match-head-commit <sha>`, so only the head Isengard checked is merged. It never uses `--admin` or `--auto`. When GitHub refuses (a required review, a branch rule), the outcome is `not-merged` and the reason carries GitHub's message.
+5. for a `ready-for-human` ticket with `--checked`, commits the ticket's status as `done` on the branch from a temporary worktree (as `isengard answer` does), and pushes. The `--checked` flag says you did the check the ticket left to you. This step comes after the merger: when the merger ends `look-again`, the draft stays a draft and `ready-for-human`, and the second merge needs `--checked` again. The push follows the checks rule below;
+6. takes the pull request out of draft (`gh pr ready`) when it still is one. If that fails, the outcome is `not-merged` and the next merge tries again;
+7. merges the pull request with `gh pr merge --merge --match-head-commit <sha>`, so only the head Isengard checked is merged. It never uses `--admin` or `--auto`. When GitHub refuses (a required review, a branch rule), the outcome is `not-merged` and the reason carries GitHub's message.
+
+`<feature>/plan` works on the plan branch `sandcastle/<feature>/plan`: its status check reads the spec on the branch, which must be `planned`. A plan branch that is behind runs the merger like a ticket's.
 
 ### The merger, `look-again` and checks
 

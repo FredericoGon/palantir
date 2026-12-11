@@ -455,14 +455,15 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
           reason = (error as Error).message;
           return;
         }
-        if (pr.draft) {
-          try {
-            await publisher.markPullRequestReady({ cwd, number: pr.number });
-          } catch (error) {
-            outcome = "not-merged";
-            reason = `The ticket is marked done on the branch, but the pull request could not be taken out of draft: ${(error as Error).message}`;
-            return;
-          }
+      }
+      // Also when the ticket was already done: an earlier merge may have stopped between marking it done and this.
+      if (pr.draft) {
+        try {
+          await publisher.markPullRequestReady({ cwd, number: pr.number });
+        } catch (error) {
+          outcome = "not-merged";
+          reason = `The pull request could not be taken out of draft; merge again to retry: ${(error as Error).message}`;
+          return;
         }
       }
       if (pushed && pr.checks.length > 0) {

@@ -653,6 +653,21 @@ describe("isengard merge with --checked", () => {
     expect(merges[0].head).not.toBe(git(dir, "rev-parse", "main"));
   });
 
+  it("takes the pull request out of draft on the next merge when that failed after the ticket was marked done", async () => {
+    pushBranch("ready-for-human");
+    const first = fakePublisher({ draft: true });
+    const failing: Publisher = { ...first.publisher, markPullRequestReady: async () => { throw new Error("HTTP 502"); } };
+    const stuck = await go(failing, { checked: true });
+    expect(stuck).toMatchObject({ outcome: "not-merged", reason: expect.stringMatching(/out of draft; merge again.*HTTP 502/) });
+    expect(first.merges).toEqual([]);
+    expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+
+    const second = fakePublisher({ draft: true });
+    expect((await go(second.publisher)).outcome).toBe("merged");
+    expect(second.readies).toEqual([7]);
+    expect(second.merges).toHaveLength(1);
+  });
+
   it("does not merge right after the push when the pull request has checks", async () => {
     pushBranch("ready-for-human");
     const { merges, readies, publisher } = fakePublisher({ draft: true, checks: [{ name: "ci", state: "passed" }] });
