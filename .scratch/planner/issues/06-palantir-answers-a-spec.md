@@ -4,9 +4,16 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] A spec's open Question shows on its feature with an Answer box
-- [ ] `POST /answer` with a feature answers the spec's Question, and refuses one with no open Question
+- [x] A spec's open Question shows on its feature with an Answer box
+- [x] `POST /answer` with a feature answers the spec's Question, and refuses one with no open Question
 - [ ] Checked by eye on `PORT=4399`
-- [ ] Covered by tests built on the real fixtures (prior art: `test/answer.test.mjs`)
+- [x] Covered by tests built on the real fixtures (prior art: `test/answer.test.mjs`)
+
+## Comments
+
+- Fixtures: the real ones from 05 already hold a plan session whose planner asked a Question (`languages/plan`, open) and one answered (`report/plan`), so I added none; `test/answer.test.mjs` reads their `runs.jsonl`.
+- `POST /answer` takes `feature` in place of `ticket`: it looks for the open Question under `<feature>/plan` and runs `isengard answer <feature>` (with `--no-resume` for Answer only). A feature name with `/` or `..` gets 400; one with no open Question gets 409 and runs nothing.
+- The page's Answer box on a plan's Question sends `feature`; its footer says "spec" instead of "ticket file".
+- Not checked by eye (no browser here). Check on `PORT=4399` with the `plan-trial` fixture project: the open Question of `languages` shows on its feature with an Answer box, and answering it works.

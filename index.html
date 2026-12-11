@@ -485,7 +485,7 @@ addEventListener("click", async (e) => {
   if (!text.trim()) { replies.set(k, { error: "Write an answer first." }); draw(); return; }
   btn.disabled = true;
   try {
-    const res = await fetch("/answer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: box.dataset.project, ticket: box.dataset.ticket, text, resume: btn.dataset.resume === "1" }) });
+    const res = await fetch("/answer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: box.dataset.project, ...(box.dataset.feature ? { feature: box.dataset.feature } : { ticket: box.dataset.ticket }), text, resume: btn.dataset.resume === "1" }) });
     const body = await res.json();
     replies.set(k, res.ok ? { output: body.output || "Answered." } : { error: body.error || "Isengard failed." });
     // Once answered the Question is no longer open and its box goes, so Isengard's reply moves to the answered line.
@@ -504,11 +504,12 @@ const answerReplies = new Map();
 const answeredHtml = (a, reply) => `<span class="chip c-done">answered</span><span class="muted">${a.resumed ? "resuming" : "waiting for the next isengard run"}${a.answeredAt ? ` · ${ago(a.answeredAt)}` : ""}</span>${reply ? `<div class="reply">${esc(reply)}</div>` : ""}`;
 // Answer boxes keep what was typed, and the reply, across the 1.5s redraws.
 const drafts = new Map(), replies = new Map();
+const isPlanId = (id) => typeof id === "string" && /^[^/]+\/plan$/.test(id);
 const answerBoxHtml = (p, q, k) => {
   if (p.demoPlace) return `<div class="muted">demo: nothing to answer</div>`;
   if (!p.isengardInstalled) return `<div class="muted answerbox">Palantír can't answer here: ${esc(p.name)} has no Isengard installed (node_modules/.bin/isengard). Install it in the project, or answer in a terminal with <code>isengard answer</code>.</div>`;
   const r = replies.get(k);
-  return `<div class="answerbox" data-k="${esc(k)}" data-project="${esc(p.name)}" data-ticket="${esc(q.ticket)}"><b>ANSWER</b>
+  return `<div class="answerbox" data-k="${esc(k)}" data-project="${esc(p.name)}" data-ticket="${esc(q.ticket)}"${isPlanId(q.ticket) ? ` data-feature="${esc(q.ticket.slice(0, -5))}"` : ""}><b>ANSWER</b>
     <textarea rows="4" style="width:100%" placeholder="Your answer to question ${esc(q.number)}">${esc(drafts.get(k) ?? "")}</textarea>
     <button data-resume="1">Answer and resume</button> <button data-resume="0">Answer only</button>
     ${r ? `<div class="reply" style="${r.error ? "color:#a00" : ""}">${esc(r.error ?? r.output)}</div>` : ""}</div>`;
@@ -517,7 +518,7 @@ const questionHtml = (p, q) => {
   const k = `${p.name}|${q.ticket}|${q.number}`;
   return `<details class="question" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><span class="chip c-stalled">asked</span> <b>${esc(q.ticket)}</b> ${esc(q.title)} <span class="muted">· ${esc(q.role ?? "agent")}${q.askedAt ? ` · ${ago(q.askedAt)}` : ""}</span></summary>
     <div class="qtext">${questionText(q.text)}</div>
-    <div class="muted">ticket file ${esc(q.ticketPath ?? "?")} · branch ${esc(q.branch ?? "?")} · question ${esc(q.number)}</div>${answerBoxHtml(p, q, k)}</details>`;
+    <div class="muted">${isPlanId(q.ticket) ? "spec" : "ticket file"} ${esc(q.ticketPath ?? "?")} · branch ${esc(q.branch ?? "?")} · question ${esc(q.number)}</div>${answerBoxHtml(p, q, k)}</details>`;
 };
 const openQuestionCount = (s) => s.projects.reduce((n, p) => n + (p.questions?.length ?? 0), 0);
 const ticketCard = (p, t) => {
