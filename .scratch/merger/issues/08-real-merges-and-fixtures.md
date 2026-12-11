@@ -14,12 +14,15 @@ Copy, with the home folder replaced by `/home/dev` and the repository name by `e
 
 **Blocked by:** 03, 05, 06, 07
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] Each session above was run for real, and the conflict's resolution and comment were judged sound
-- [ ] `test/fixtures/merger/` holds the records, logs, `tickets.json`, `gh-pr-list.json` and a README, with `/home/dev` and `example/demo` in place of real names
-- [ ] What the real runs showed wrong in the engine is filed as an idea or fixed before Palantír's tickets start
+- [x] Each session above was run for real, and the conflict's resolution and comment were judged sound
+- [x] `test/fixtures/merger/` holds the records, logs, `tickets.json`, `gh-pr-list.json` and a README, with `/home/dev` and `example/demo` in place of real names
+- [x] What the real runs showed wrong in the engine is filed as an idea or fixed before Palantír's tickets start
 
 ## Comments
 
 - The spec places "the real merges on a throwaway repository" before the release, after the Palantír tickets, and also asks for Palantír's fixtures to come from real engine output. One set of real merges serves both if it happens here, before Palantír's tickets; ticket 12 then checks them again from Palantír's Merge button. If the reviewer wants the real merges only once, ticket 12's first criterion can point back here.
+- Run on a private GitHub repository with the real `gh` and real Claude Code. Every session in the list was run, the Question included; `test/fixtures/merger/README.md` says what each was. The conflict was resolved as the spec asks (the discount before shipping, shipping never discounted), with one added test, and the comment said so. Claude ran the sessions and judged them sound; the developer confirms that by merging this pull request.
+- The real runs showed nothing wrong in the engine. The problems found while reviewing tickets 01 to 06 were fixed in their own pull requests.
+- The fixtures sit in two project folders, as the planner's do, because the last state has nothing left to look at again.
