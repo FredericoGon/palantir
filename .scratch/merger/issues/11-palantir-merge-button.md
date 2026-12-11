@@ -6,7 +6,7 @@ The confirmation says that this accepts the pull request, that an agent may star
 
 **Blocked by:** 10
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] `POST /action` with `merge` starts Isengard with the right arguments for a ticket, a plan, a head and a check
 - [x] It refuses a bad ticket id (400) and an Isengard older than 0.10.0 (409, with the version it needs)
