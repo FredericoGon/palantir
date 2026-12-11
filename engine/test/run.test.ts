@@ -728,3 +728,35 @@ describe("live status", () => {
     expect(readStatus().finished[0].outcome).toBe("failed");
   });
 });
+
+describe("isengard run and tickets done on the remote base", () => {
+  /** Marks the ticket done on origin/main only, as merging its pull request on GitHub does. */
+  function doneOnRemote() {
+    git(dir, "push", "-q", "origin", "main");
+    const work = mkdtempSync(join(tmpdir(), "isengard-work-"));
+    git(work, "clone", "-q", remote, ".");
+    git(work, "config", "user.email", "t@example.com");
+    git(work, "config", "user.name", "Test");
+    writeFileSync(join(work, TICKET), "# Add the thing\n\n**Blocked by:** None\n\n**Status:** done\n");
+    git(work, "commit", "-qam", "merge the pull request");
+    git(work, "push", "-q", "origin", "main");
+    rmSync(work, { recursive: true, force: true });
+  }
+
+  it("skips a ready ticket that is done only on origin/main, saying to pull first", async () => {
+    doneOnRemote();
+    const { result, logs, requests } = await runWith(setStatus("done"));
+    expect(result.results).toEqual([]);
+    expect(logs.join("\n")).toMatch(/01-a\.md: done on origin\/main; pull first/);
+    expect(requests).toEqual([]);
+    expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+  });
+
+  it("warns and carries on with what it knows when the fetch fails", async () => {
+    doneOnRemote();
+    git(dir, "remote", "set-url", "origin", "/nonexistent/remote");
+    const { result, logs } = await runWith(setStatus("done"));
+    expect(logs.join("\n")).toMatch(/Warning: cannot fetch main from origin/);
+    expect(result.results.map((r) => r.ticket.id)).toEqual(["f/01"]);
+  });
+});

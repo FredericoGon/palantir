@@ -104,10 +104,24 @@ export async function run(options: RunOptions): Promise<RunResult> {
     options = { ...options, only: entry.id };
   }
   if (!options.dryRun && options.checkout === undefined) preflight(options.cwd, config.baseBranch);
+  const remoteBase = `origin/${config.baseBranch}`;
+  let fetched = false;
+  if (gitOk(options.cwd, "remote", "get-url", "origin")) {
+    try {
+      git(options.cwd, "fetch", "--quiet", "origin", config.baseBranch);
+      fetched = true;
+    } catch (error) {
+      warn(`Warning: cannot fetch ${config.baseBranch} from origin (${(error as Error).message}); carrying on with what is known.`);
+    }
+  }
+  const watching = options.watch ? watchSkip(options.cwd, checkout, baseRef) : undefined;
   const found = findReadyTickets(options.cwd, config, {
     checkout,
     baseRef,
-    skip: options.watch ? watchSkip(options.cwd, checkout, baseRef) : undefined,
+    skip: (ticket) => {
+      if (fetched && statusOnBranch(options.cwd, remoteBase, ticket) === "done") return `done on ${remoteBase}; pull first`;
+      return watching?.(ticket);
+    },
   });
   const { skipped, blocked, warnings } = found;
   const ready = options.only === undefined ? found.ready : found.ready.filter((t) => t.id === options.only);
