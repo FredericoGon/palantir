@@ -113,7 +113,6 @@ export async function run(options: RunOptions): Promise<RunResult> {
     options = { ...options, only: entry.id };
   }
   if (!options.dryRun) checkProvider(options, config.providers[0]!);
-  if (!options.dryRun) checkProvider(options, config.providers[0]!);
   if (!options.dryRun && options.checkout === undefined) preflight(options.cwd, config.baseBranch);
   const remoteBase = `origin/${config.baseBranch}`;
   let fetched = false;
