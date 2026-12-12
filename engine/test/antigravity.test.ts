@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, realpathSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -42,13 +42,35 @@ describe("antigravity agent provider", () => {
     process.env.ISENGARD_HOME = join(dir, "home");
   });
 
+  let afterEachRestorePath: (() => void) | undefined;
   afterEach(() => {
+    afterEachRestorePath?.();
+    afterEachRestorePath = undefined;
     if (previousHome === undefined) delete process.env.ISENGARD_HOME;
     else process.env.ISENGARD_HOME = previousHome;
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("runs agy by its real path when it is on the host's PATH, as the sandbox's PATH may not reach it", () => {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "agy"), "#!/bin/sh\n", { mode: 0o755 });
+    const previousPath = process.env.PATH;
+    process.env.PATH = bin;
+    try {
+      const { command } = buildAgent("implementer", { provider: "antigravity", model: "m" }).buildPrintCommand({ prompt: "p", dangerouslySkipPermissions: false });
+      expect(command.startsWith(`'${realpathSync(join(bin, "agy"))}' --input-format`)).toBe(true);
+    } finally {
+      process.env.PATH = previousPath;
+    }
+  });
+
   it("builds a stream-json command without --sandbox or --effort, with the prompt on stdin", () => {
+    const previousPath = process.env.PATH;
+    process.env.PATH = dir;
+    afterEachRestorePath = () => {
+      process.env.PATH = previousPath;
+    };
     const agent = buildAgent("implementer", { provider: "antigravity", model: "claude-sonnet-5-5-medium" });
     const prompt = "Line 1\n'quoted' \"prompt\"";
     const { command, stdin } = agent.buildPrintCommand({ prompt, dangerouslySkipPermissions: true, resumeSession: "conv-123" });

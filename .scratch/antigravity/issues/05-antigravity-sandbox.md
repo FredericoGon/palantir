@@ -12,13 +12,19 @@
 
 **Blocked by:** 02, 03, 04
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] An Antigravity sandbox has the token file read-only at the link's target, the agent can read it but not change or delete it, and it cannot see the rest of Isengard's home
-- [ ] `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` are empty inside an Antigravity sandbox, even when `.sandcastle/.env` sets them
-- [ ] A Claude Code sandbox has no token mount and keeps its credentials
-- [ ] The link is made before the project's `setup` commands run
-- [ ] A session file is copied out after a run and back in before a resume, and the resumed run continues it; a failed copy out leaves the run finished and the retro reports it cannot resume
-- [ ] A project whose primary is Antigravity runs its implementer, reviewer and their retros on Antigravity, and the run records show `antigravity`, the model, tokens, outcome and session
-- [ ] A missing `agy` or sign-in is reported before the ticket starts, with `isengard login antigravity`
-- [ ] Covered by tests in a real `bwrap` sandbox with a stand-in `agy` script and a dummy token file, skipped where `bwrap` is missing as `e2e.test.ts` is; the rest through `run()` with a fake agent; `npm run typecheck` and `npm test` pass in `engine/`
+- [x] An Antigravity sandbox has the token file read-only at the link's target, the agent can read it but not change or delete it, and it cannot see the rest of Isengard's home
+- [x] `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` are empty inside an Antigravity sandbox, even when `.sandcastle/.env` sets them
+- [x] A Claude Code sandbox has no token mount and keeps its credentials
+- [x] The link is made before the project's `setup` commands run
+- [x] A session file is copied out after a run and back in before a resume, and the resumed run continues it; a failed copy out leaves the run finished and the retro reports it cannot resume
+- [x] A project whose primary is Antigravity runs its implementer, reviewer and their retros on Antigravity, and the run records show `antigravity`, the model, tokens, outcome and session
+- [x] A missing `agy` or sign-in is reported before the ticket starts, with `isengard login antigravity`
+- [x] Covered by tests in a real `bwrap` sandbox with a stand-in `agy` script and a dummy token file, skipped where `bwrap` is missing as `e2e.test.ts` is; the rest through `run()` with a fake agent; `npm run typecheck` and `npm test` pass in `engine/`
+
+## Comments
+
+- `agy` is not on the sandbox's `PATH` when it lives in the home folder (`bwrap` leaves those `PATH` folders out, and `PATH` cannot be set through the sandbox's `env`). Isengard mounts the real `agy` file read-only at its host path and the provider runs it by that path (`antigravity(model, { command })`); the README says so.
+- A refused provider is checked through `providerRefusal` (an option on `run`, `plan` and `merge`, default: the real check of `agy` and the token file) so tests can set it. It is checked for the primary only, as ticket 07 adds the choice; `runTicket` takes the provider as a last parameter that defaults to the primary.
+- The criterion on session copy and resume is covered by ticket 02's tests of the provider's session storage with a fake handle; the real-`bwrap` test here covers the mounts, link, blanked variables and `agy` reachability with a stand-in `agy`. No real `agy` was run in a sandbox here.

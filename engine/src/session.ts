@@ -1,5 +1,5 @@
 import { createSandbox, type AgentProvider, type SandboxProvider } from "@ai-hero/sandcastle";
-import { buildAgent, hasAttributionPreference, buildSandbox, withRunTotals, withSessionId } from "./agents.ts";
+import { antigravityRefusal, buildAgent, hasAttributionPreference, buildSandbox, readyCommands, withRunTotals, withSessionId } from "./agents.ts";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { loadConfig, type Config } from "./config.ts";
@@ -9,16 +9,24 @@ import { merge } from "./merge.ts";
 import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, latestAttempts, type StartedBy, type Tokens, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
-import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings } from "./roles.ts";
+import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { runningSession, StatusWriter, type WatchSection } from "./status.ts";
 import { tickets } from "./overview.ts";
 import { findReadyTickets, normalizeId, openQuestionOnBranch, planPullRequestBody, resumeFor, statusOnBranch, ticketsOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
 export type Outcome = "done" | "ready-for-human" | "blocked" | "no-commits" | "failed" | "asked";
 
+/** Throws why a provider cannot run now, before any sandbox starts or run record is written. */
+export function checkProvider(options: { providerRefusal?: (provider: ProviderName) => string | undefined }, provider: ProviderName): void {
+  const why = options.providerRefusal ? options.providerRefusal(provider) : provider === "antigravity" ? antigravityRefusal() : undefined;
+  if (why) throw new Error(why);
+}
+
 export interface RunOptions {
   /** The project's root directory. */
   cwd: string;
+  /** Why a provider cannot run now, or undefined; replaces the real check of `agy` and the sign-in, for tests. */
+  providerRefusal?: (provider: ProviderName) => string | undefined;
   dryRun: boolean;
   /** Limits how many tickets this session takes; overrides the config's `maxTickets`. */
   maxTickets?: number;
@@ -104,6 +112,8 @@ export async function run(options: RunOptions): Promise<RunResult> {
     if (!entry.ready) throw new Error(`${entry.id} is not ready (${entry.state}): ${entry.reason ?? entry.state}`);
     options = { ...options, only: entry.id };
   }
+  if (!options.dryRun) checkProvider(options, config.providers[0]!);
+  if (!options.dryRun) checkProvider(options, config.providers[0]!);
   if (!options.dryRun && options.checkout === undefined) preflight(options.cwd, config.baseBranch);
   const remoteBase = `origin/${config.baseBranch}`;
   let fetched = false;
@@ -172,6 +182,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
         log,
         warn,
         agent: options.agent,
+        providerRefusal: options.providerRefusal,
         rolesDir: options.rolesDir,
         sandbox: options.sandbox,
         publisher: asPublisher(options.publisher),
@@ -204,7 +215,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
       status.startTicket(ticket, config.pipeline);
       let result: RunResult["results"][number];
       try {
-        result = { ticket, ...(await runTicket(options, ticket, config, session, status, setupIssues)) };
+        result = { ticket, ...(await runTicket(options, ticket, config, session, status, setupIssues, config.providers[0]!)) };
       } catch (error) {
         warn(`Ticket ${ticket.path} failed: ${(error as Error).message}`);
         removeIfEmpty(options.cwd, ticket.branch, baseRef);
@@ -345,6 +356,7 @@ export async function runTicket(
   session: string,
   live: StatusWriter,
   setupIssues: RunResult["setupIssues"],
+  provider: ProviderName = config.providers[0]!,
 ): Promise<{ outcome: Outcome; pullRequest?: string; question?: TicketRecord["question"]; status?: string }> {
   const log = options.log ?? console.log;
   const cwd = options.cwd;
@@ -360,8 +372,9 @@ export async function runTicket(
       return false;
     }
   };
+  const settingsFor = (role: string) => config.providerAgents[provider]?.[role] ?? config.agents[role]!;
   const agentFor = (role: string) =>
-    options.agent ? options.agent(role, config.agents[role]) : buildAgent(role, config.agents[role], projectHasAttribution());
+    options.agent ? options.agent(role, settingsFor(role)) : buildAgent(role, settingsFor(role), projectHasAttribution());
   const project = basename(cwd);
   const resume = ticket.resume;
   const startedAt = (options.now?.() ?? new Date()).toISOString();
@@ -391,10 +404,10 @@ export async function runTicket(
     const sandbox = await createSandbox({
       branch: ticket.branch,
       baseBranch,
-      sandbox: options.sandbox ?? (await buildSandbox(config.sandbox)),
+      sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider)),
       cwd,
-      hooks: config.setup.length
-        ? { sandbox: { onSandboxReady: config.setup.map((command) => ({ command })) } }
+      hooks: readyCommands(provider, config.setup).length
+        ? { sandbox: { onSandboxReady: readyCommands(provider, config.setup) } }
         : undefined,
       copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
     });
@@ -492,7 +505,7 @@ export async function runTicket(
             role,
             roleHash: roleHash(role),
             provider: agent.name,
-            model: config.agents[role].model,
+            model: settingsFor(role).model,
             startedAt,
             endedAt: new Date().toISOString(),
             outcome: runOutcome,
@@ -584,7 +597,7 @@ export async function runTicket(
         role: pipeline[0],
         roleHash: roleHash(pipeline[0]),
         provider: agentFor(pipeline[0]).name,
-        model: config.agents[pipeline[0]].model,
+        model: settingsFor(pipeline[0]!).model,
         startedAt: now,
         endedAt: now,
         outcome: "failed",

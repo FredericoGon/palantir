@@ -28,6 +28,8 @@ export interface AntigravityOptions {
   readonly env?: Record<string, string>;
   /** Whether session capture/resume is enabled. Default: `true`. */
   readonly captureSessions?: boolean;
+  /** The `agy` program to run: a path when the sandbox's `PATH` does not reach it. Default: `"agy"`. */
+  readonly command?: string;
   /** Value for `--print-timeout`. Default: `"0s"` (disabled so Sandcastle's idle timeout governs). */
   readonly printTimeout?: string;
 }
@@ -161,7 +163,7 @@ export function antigravity(model: string, options?: AntigravityOptions): AgentP
 
     buildPrintCommand({ prompt, dangerouslySkipPermissions, resumeSession }: AgentCommandOptions): PrintCommand {
       const parts = [
-        "agy",
+        options?.command ? shellQuote(options.command) : "agy",
         "--input-format stream-json",
         "--output-format stream-json",
         `--model ${shellQuote(model)}`,

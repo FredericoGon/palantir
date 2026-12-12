@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { buildAgent, buildSandbox, hasAttributionPreference, withRunTotals, withSessionId } from "./agents.ts";
+import { buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withRunTotals, withSessionId } from "./agents.ts";
 import { loadConfig } from "./config.ts";
 import { git, gitOk } from "./git.ts";
 import { writeFinding } from "./home.ts";
@@ -22,14 +22,16 @@ import {
   type TicketOutcome,
 } from "./records.ts";
 import { runRetro } from "./retro.ts";
-import { buildPrompt, hashRoleText, loadRoles, type AgentSettings } from "./roles.ts";
-import { ownInterrupts } from "./session.ts";
+import { buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
+import { checkProvider, ownInterrupts } from "./session.ts";
 import { runningSession, StatusWriter, type WatchSection } from "./status.ts";
 import { listTickets, normalizeId, openQuestionOnBranch, planTicket, resumeFor, statusOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
 export interface MergeOptions {
   /** The project's root directory. */
   cwd: string;
+  /** Why a provider cannot run now, or undefined; replaces the real check of `agy` and the sign-in, for tests. */
+  providerRefusal?: (provider: ProviderName) => string | undefined;
   /** `<feature>/<NN>` */
   ticket: string;
   /** The pull request head the developer looked at; the merge is refused when the pull request is no longer there. */
@@ -293,7 +295,8 @@ async function runMerger(params: {
   const config = loadConfig(cwd);
   const merger = loadRoles(options.rolesDir)["merger"]!;
   const roleHash = hashRoleText(merger.text);
-  const settings = config.agents["merger"] ?? merger.defaults;
+  const provider = config.providers[0]!;
+  const settings = config.providerAgents[provider]?.["merger"] ?? config.agents["merger"] ?? merger.defaults;
   const attribution = (() => {
     try {
       return hasAttributionPreference(git(cwd, "show", `origin/${baseBranch}:.claude/settings.json`));
@@ -321,9 +324,11 @@ async function runMerger(params: {
     sandbox = await createSandbox({
       branch: ticket.branch,
       baseBranch,
-      sandbox: options.sandbox ?? (await buildSandbox(config.sandbox)),
+      sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider)),
       cwd,
-      hooks: config.setup.length ? { sandbox: { onSandboxReady: config.setup.map((command) => ({ command })) } } : undefined,
+      hooks: readyCommands(provider, config.setup).length
+        ? { sandbox: { onSandboxReady: readyCommands(provider, config.setup) } }
+        : undefined,
       copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
     });
     // Isengard owns Ctrl-C here; Sandcastle's own handler would exit the process at once.
@@ -471,6 +476,7 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
   const { cwd } = options;
   const publisher = options.publisher ?? ghPublisher;
   const config = loadConfig(cwd);
+  checkProvider(options, config.providers[0]!);
   const id = normalizeId(options.ticket);
   const planFeature = id.match(/^(.+)\/plan$/)?.[1];
   const ticket = planFeature ? planTicket(config, planFeature) : listTickets(cwd, config).find((t) => t.id === id);

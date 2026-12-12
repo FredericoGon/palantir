@@ -8,10 +8,13 @@ import {
   type AgentProvider,
   type SandboxProvider,
 } from "@ai-hero/sandcastle";
+import { accessSync, constants, existsSync, realpathSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { antigravity } from "./antigravity.ts";
 import type { SandboxName } from "./config.ts";
+import { antigravityTokenFile } from "./home.ts";
 import { UNKNOWN_TOKENS, type Tokens } from "./records.ts";
-import type { AgentSettings } from "./roles.ts";
+import type { AgentSettings, ProviderName } from "./roles.ts";
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
@@ -68,15 +71,70 @@ export function buildAgent(_role: string, settings: AgentSettings, projectHasAtt
     case "pi":
       return pi(model, { thinking: effort as never });
     case "antigravity":
-      return antigravity(model);
+      return antigravity(model, { command: findAgy() });
   }
 }
 
-/** Builds the sandbox provider the project chose from those Sandcastle offers. */
-export async function buildSandbox(name: SandboxName): Promise<SandboxProvider> {
+/** The real path of `agy` on the host's `PATH`, or undefined when there is none. */
+export function findAgy(pathVariable: string | undefined = process.env.PATH): string | undefined {
+  for (const dir of (pathVariable ?? "").split(delimiter)) {
+    if (!dir) continue;
+    const file = join(dir, "agy");
+    try {
+      accessSync(file, constants.X_OK);
+      return realpathSync(file);
+    } catch {}
+  }
+  return undefined;
+}
+
+/**
+ * Why an Antigravity run cannot start, or undefined when it can: `agy` must be on the host and Isengard's sign-in
+ * must exist. The message names the command that fixes it.
+ */
+export function antigravityRefusal(): string | undefined {
+  if (!findAgy()) {
+    return "Antigravity needs `agy`, which was not found on your PATH. Install the Antigravity CLI (https://antigravity.google), then run `isengard login antigravity`.";
+  }
+  if (!existsSync(antigravityTokenFile())) {
+    return `Antigravity has no sign-in for Isengard (${antigravityTokenFile()} is missing). Run \`isengard login antigravity\`.`;
+  }
+  return undefined;
+}
+
+/** Where `agy` looks for its token, inside the sandbox. */
+const SANDBOX_TOKEN_FILE = "~/.gemini/antigravity-cli/antigravity-oauth-token";
+
+/** The command, run when an Antigravity sandbox is ready, that links the shared token file to where `agy` looks for it. */
+export function tokenLinkCommand(): string {
+  return `mkdir -p ~/.gemini/antigravity-cli && ln -sf ${shellQuote(antigravityTokenFile())} ${SANDBOX_TOKEN_FILE}`;
+}
+
+/** The commands to run when a sandbox is ready: the provider's own first, then the project's `setup` commands. */
+export function readyCommands(provider: ProviderName, setup: readonly string[]): { command: string }[] {
+  return [...(provider === "antigravity" ? [tokenLinkCommand()] : []), ...setup].map((command) => ({ command }));
+}
+
+/**
+ * Builds the sandbox provider the project chose from those Sandcastle offers. An Antigravity ticket's `bwrap`
+ * sandbox gets the token file and `agy` itself read-only (the host's home is not on the sandbox's `PATH`), and has
+ * the other provider's credentials blanked; any other provider's sandbox gets neither.
+ */
+export async function buildSandbox(name: SandboxName, provider: ProviderName = "claude-code"): Promise<SandboxProvider> {
   switch (name) {
-    case "bwrap":
-      return (await import("@ai-hero/sandcastle/sandboxes/bwrap")).bwrap();
+    case "bwrap": {
+      const { bwrap } = await import("@ai-hero/sandcastle/sandboxes/bwrap");
+      if (provider !== "antigravity") return bwrap();
+      const agy = findAgy();
+      const token = antigravityTokenFile();
+      return bwrap({
+        env: { CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: "" },
+        mounts: [
+          { hostPath: token, sandboxPath: token, readonly: true },
+          ...(agy ? [{ hostPath: agy, sandboxPath: agy, readonly: true }] : []),
+        ],
+      });
+    }
     case "docker":
       return (await import("@ai-hero/sandcastle/sandboxes/docker")).docker();
     case "podman":

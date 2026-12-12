@@ -1,0 +1,139 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createSandbox } from "@ai-hero/sandcastle";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { antigravityRefusal, buildSandbox, findAgy, readyCommands } from "../src/agents.ts";
+import { antigravityTokenFile } from "../src/home.ts";
+
+const hasBwrap = spawnSync("bwrap", ["--version"], { stdio: "ignore" }).status === 0;
+const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+describe("the Antigravity sandbox's pieces on the host", () => {
+  let dir: string;
+  const saved = { home: process.env.ISENGARD_HOME, path: process.env.PATH };
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "isengard-agysb-"));
+    process.env.ISENGARD_HOME = join(dir, "home");
+    process.env.PATH = join(dir, "bin");
+    mkdirSync(join(dir, "bin"), { recursive: true });
+  });
+  afterEach(() => {
+    process.env.ISENGARD_HOME = saved.home;
+    if (saved.home === undefined) delete process.env.ISENGARD_HOME;
+    process.env.PATH = saved.path;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("puts the link before the project's setup commands, and only for Antigravity", () => {
+    const commands = readyCommands("antigravity", ["npm ci"]).map((c) => c.command);
+    expect(commands).toHaveLength(2);
+    expect(commands[0]).toContain(`ln -sf '${antigravityTokenFile()}' ~/.gemini/antigravity-cli/antigravity-oauth-token`);
+    expect(commands[1]).toBe("npm ci");
+    expect(readyCommands("claude-code", ["npm ci"]).map((c) => c.command)).toEqual(["npm ci"]);
+  });
+
+  it("names `isengard login antigravity` when agy or the sign-in is missing", () => {
+    expect(findAgy()).toBeUndefined();
+    expect(antigravityRefusal()).toMatch(/agy.*not found.*isengard login antigravity/s);
+    writeFileSync(join(dir, "bin", "agy"), "#!/bin/sh\n");
+    chmodSync(join(dir, "bin", "agy"), 0o755);
+    expect(antigravityRefusal()).toMatch(/no sign-in.*isengard login antigravity/s);
+    mkdirSync(join(antigravityTokenFile(), ".."), { recursive: true });
+    writeFileSync(antigravityTokenFile(), "dummy");
+    expect(antigravityRefusal()).toBeUndefined();
+  });
+});
+
+describe.skipIf(!hasBwrap)("a real bwrap sandbox with a stand-in agy and a dummy token file", () => {
+  let dir: string;
+  const saved = { home: process.env.ISENGARD_HOME, path: process.env.PATH, token: process.env.CLAUDE_CODE_OAUTH_TOKEN, key: process.env.ANTHROPIC_API_KEY };
+  const restore = (name: string, value: string | undefined) => {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  };
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "isengard-agysb-"));
+    process.env.ISENGARD_HOME = join(dir, "home");
+    mkdirSync(join(antigravityTokenFile(), ".."), { recursive: true });
+    writeFileSync(antigravityTokenFile(), "dummy-token");
+    writeFileSync(join(process.env.ISENGARD_HOME, "other-secret"), "secret");
+    mkdirSync(join(dir, "bin"));
+    writeFileSync(join(dir, "bin", "agy"), "#!/bin/sh\necho stand-in agy\n");
+    chmodSync(join(dir, "bin", "agy"), 0o755);
+    process.env.PATH = `${join(dir, "bin")}:${saved.path}`;
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = "host-claude-token";
+    process.env.ANTHROPIC_API_KEY = "host-api-key";
+    const repo = join(dir, "repo");
+    mkdirSync(join(repo, ".sandcastle"), { recursive: true });
+    git(repo, "init", "-b", "main");
+    git(repo, "config", "user.email", "t@example.com");
+    git(repo, "config", "user.name", "Test");
+    writeFileSync(join(repo, ".sandcastle", ".env"), "CLAUDE_CODE_OAUTH_TOKEN=from-env-file\nANTHROPIC_API_KEY=from-env-file\n");
+    writeFileSync(join(repo, "README.md"), "x\n");
+    writeFileSync(join(repo, ".gitignore"), ".sandcastle/\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-m", "init");
+  });
+  afterEach(() => {
+    restore("ISENGARD_HOME", saved.home);
+    restore("PATH", saved.path);
+    restore("CLAUDE_CODE_OAUTH_TOKEN", saved.token);
+    restore("ANTHROPIC_API_KEY", saved.key);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function inSandbox(provider: "antigravity" | "claude-code", setup: string[], commands: string[]) {
+    const sandbox = await createSandbox({
+      branch: "sandcastle/t/01",
+      baseBranch: "main",
+      sandbox: await buildSandbox("bwrap", provider),
+      cwd: join(dir, "repo"),
+      hooks: { sandbox: { onSandboxReady: readyCommands(provider, setup) } },
+    });
+    try {
+      const out: string[] = [];
+      for (const command of commands) out.push((await sandbox.exec(command)).stdout.trim());
+      return out;
+    } finally {
+      await sandbox.close();
+    }
+  }
+
+  it("links the read-only token file before setup, blanks the Claude credentials, and runs agy", async () => {
+    const token = antigravityTokenFile();
+    const link = "~/.gemini/antigravity-cli/antigravity-oauth-token";
+    const [seenBySetup, content, write, remove, home, claude, agy] = await inSandbox(
+      "antigravity",
+      [`cat ${link} > "$HOME/seen-by-setup"`],
+      [
+        `cat "$HOME/seen-by-setup"`,
+        `cat ${link}`,
+        `(echo changed >> '${token}') 2>&1 || echo write-refused`,
+        `(rm -f '${token}') 2>&1; test -e '${token}' && echo still-there`,
+        `ls '${join(dir, "home")}' 2>&1; ls '${join(token, "..")}'`,
+        `echo "[$CLAUDE_CODE_OAUTH_TOKEN][$ANTHROPIC_API_KEY]"`,
+        `${findAgy()}`,
+      ],
+    );
+    expect(seenBySetup).toBe("dummy-token");
+    expect(content).toBe("dummy-token");
+    expect(write).toContain("write-refused");
+    expect(remove).toContain("still-there");
+    expect(home).not.toContain("other-secret");
+    expect(claude).toBe("[][]");
+    expect(agy).toBe("stand-in agy");
+  });
+
+  it("gives a Claude Code sandbox no token mount and keeps its credentials", async () => {
+    const [token, claude] = await inSandbox(
+      "claude-code",
+      [],
+      [`test -e '${antigravityTokenFile()}' && echo mounted || echo absent`, `echo "[$CLAUDE_CODE_OAUTH_TOKEN]"`],
+    );
+    expect(token).toBe("absent");
+    expect(claude).toBe("[from-env-file]");
+  });
+});

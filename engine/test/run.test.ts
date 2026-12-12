@@ -760,3 +760,70 @@ describe("isengard run and tickets done on the remote base", () => {
     expect(result.results.map((r) => r.ticket.id)).toEqual(["f/01"]);
   });
 });
+
+describe("a project whose primary provider is Antigravity", () => {
+  const configure = () => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(
+      join(dir, ".isengard/config.json"),
+      JSON.stringify({ sandbox: "bwrap", providers: [{ name: "antigravity", agents: { reviewer: { model: "reviewer-model" } } }, { name: "claude-code" }] }),
+    );
+  };
+  const records = () =>
+    readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+
+  it("runs the implementer and the reviewer on Antigravity with its models, and records them", async () => {
+    configure();
+    const { publisher } = fakePublisher();
+    const models: string[] = [];
+    await run({
+      cwd: dir,
+      dryRun: false,
+      log: () => {},
+      warn: () => {},
+      agent: (role, settings) => {
+        models.push(`${role}:${settings.provider}:${settings.model}`);
+        return fakeAgent(role === "reviewer" ? "true" : setStatus("done"), undefined, "antigravity");
+      },
+      sandbox: noSandbox(),
+      publisher,
+      providerRefusal: () => undefined,
+    });
+    expect(models).toEqual(["implementer:antigravity:claude-sonnet-5-5-medium", "reviewer:antigravity:reviewer-model"]);
+    const runs = records().filter((r) => r.kind === "run");
+    expect(runs.map((r) => [r.role, r.provider, r.model])).toEqual([
+      ["implementer", "antigravity", "claude-sonnet-5-5-medium"],
+      ["reviewer", "antigravity", "reviewer-model"],
+    ]);
+  });
+
+  it("stops before the ticket starts, with the fix, when agy or the sign-in is missing", async () => {
+    configure();
+    const sandboxes: string[] = [];
+    await expect(
+      run({
+        cwd: dir,
+        dryRun: false,
+        log: () => {},
+        warn: () => {},
+        agent: () => {
+          sandboxes.push("agent");
+          return fakeAgent("true");
+        },
+        sandbox: noSandbox(),
+        providerRefusal: (provider) => `${provider} is not signed in. Run \`isengard login antigravity\`.`,
+      }),
+    ).rejects.toThrow(/isengard login antigravity/);
+    expect(sandboxes).toEqual([]);
+    expect(existsSync(join(dir, ".isengard/runs.jsonl"))).toBe(false);
+    expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+  });
+
+  it("does not check Antigravity for a project on Claude Code", async () => {
+    const result = await runWith(setStatus("done"));
+    expect(result.result.results.map((r) => r.outcome)).toEqual(["done"]);
+  });
+});
