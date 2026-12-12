@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { loadConfig } from "./config.ts";
+import { resumeProvider } from "./choice.ts";
 import { checkProvider, ownInterrupts, preflight, removeIfEmpty, runTicket, type Outcome, type RunOptions, type RunResult } from "./session.ts";
 import { runningSession, StatusWriter } from "./status.ts";
 import { branchExists, parseStatus, planTicket, resumeFor } from "./tickets.ts";
@@ -70,7 +71,8 @@ export async function plan(options: PlanOptions): Promise<PlanResult> {
     const refusal = planRefusal(cwd, feature, ticket.branch);
     if (refusal) throw new Error(refusal);
   }
-  checkProvider(options, config.providers[0]!);
+  const provider = ticket.resume ? resumeProvider(config.providers, ticket.resume).provider : config.providers[0]!;
+  checkProvider(options, provider);
   if (options.checkout === undefined) preflight(cwd, config.baseBranch);
 
   const interrupts = ownInterrupts({ ...options, dryRun: false }, log, true);
@@ -83,7 +85,7 @@ export async function plan(options: PlanOptions): Promise<PlanResult> {
     log(`\n=== Planning ${feature} on ${ticket.branch}`);
     status.startTicket(ticket, PLAN_PIPELINE);
     try {
-      result = { feature, ...(await runTicket(runOptions, ticket, config, session, status, setupIssues, config.providers[0]!)) };
+      result = { feature, ...(await runTicket(runOptions, ticket, config, session, status, setupIssues, provider)) };
     } catch (error) {
       warn(`Planning ${feature} failed: ${(error as Error).message}`);
       removeIfEmpty(cwd, ticket.branch, config.baseBranch);

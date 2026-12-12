@@ -24,6 +24,7 @@ import {
 } from "./records.ts";
 import { runRetro } from "./retro.ts";
 import { buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
+import { resumeProvider } from "./choice.ts";
 import { checkProvider, ownInterrupts } from "./session.ts";
 import { runningSession, StatusWriter, type WatchSection } from "./status.ts";
 import { listTickets, normalizeId, openQuestionOnBranch, planTicket, resumeFor, statusOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
@@ -265,6 +266,8 @@ function restoreBranch(cwd: string, branch: string, commit: string): void {
 interface MergerResume {
   question: number;
   agentSession?: string;
+  /** The provider that asked, when its record says. */
+  provider?: string;
   /** The status the ticket has on `origin`'s copy of the branch, to put back. */
   originStatus: string;
 }
@@ -296,7 +299,8 @@ async function runMerger(params: {
   const config = loadConfig(cwd);
   const merger = loadRoles(options.rolesDir)["merger"]!;
   const roleHash = hashRoleText(merger.text);
-  const provider = config.providers[0]!;
+  const resumed = resume ? resumeProvider(config.providers, resume) : undefined;
+  const provider = resumed?.provider ?? config.providers[0]!;
   const settings = config.providerAgents[provider]?.["merger"] ?? config.agents["merger"] ?? merger.defaults;
   const attribution = (() => {
     try {
@@ -351,7 +355,8 @@ async function runMerger(params: {
           `Answering set the ticket's status to its ready status; put its status line back to \`${resume.originStatus}\`, which is what it is on \`origin\`. If you still cannot go on, abandon the merge with \`git merge --abort\` and ask a new Question.`,
         ].join("\n\n");
         let unresumable: string | undefined;
-        if (!agent.sessionStorage) unresumable = `${agent.name} cannot resume a session`;
+        if (resumed?.staleReason) unresumable = resumed.staleReason;
+        else if (!agent.sessionStorage) unresumable = `${agent.name} cannot resume a session`;
         else if (!resume.agentSession) unresumable = "no agent session was captured for the run that asked";
         if (!unresumable) {
           try {
@@ -499,6 +504,7 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
   }
   const asker = resumeFor(cwd, cwd, ticket);
   const resuming = asker?.role === "merger" ? asker : undefined;
+  if (resuming) checkProvider(options, resumeProvider(config.providers, resuming).provider);
   const ownWatch = options.startedBy === "watch" && options.watch !== undefined;
   const why = refusal(cwd, ticket, pr, options.head, options.checked === true, resuming !== undefined, ownWatch);
   if (why || !pr) throw new Error(why);
@@ -595,7 +601,7 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
           baseCommit,
           before,
           session,
-          resume: resuming ? { question: resuming.question, agentSession: resuming.agentSession, originStatus } : undefined,
+          resume: resuming ? { question: resuming.question, agentSession: resuming.agentSession, provider: resuming.provider, originStatus } : undefined,
           signal: interrupts.options.signal,
           log,
           warn,

@@ -174,6 +174,8 @@ Lines written by 0.1.0 have no `kind`. Each one describes a run and carries its 
 3. works out the ready tickets from that worktree, counting a blocker done when it is `done` on `origin/<baseBranch>`, so merging a blocker's pull request on the host makes its dependent ticket start at the next check;
 4. runs the ready tickets one at a time as ordinary sessions, in the order `isengard run` uses. Ticket branches are ordinary branches of the repository, cut from `origin/<baseBranch>`.
 
+The watch never asks which provider a ticket runs on: new tickets go to the primary provider, and a ticket resumed after a Question goes back to the provider that asked (see "Choosing a provider").
+
 The developer's checkout is never touched: it may be on any branch with any changes. Records, logs and the live status go in the project folder, as `isengard run` writes them. A check that finds nothing ready costs only the fetch.
 
 While the watch is alive the live status has a `watch` section: `pid`, `startedAt`, `lastCheckAt`, `nextCheckAt`, `intervalMinutes` and `fetchFailure` (`reason` and `since`, or `null`), `startedToday`, `maxTicketsPerDay` and `skipped` (each skipped ticket and its reason). It stays between sessions, when the session part says none is running, and is removed when the watch exits. A second `isengard watch`, or one started while a session is running, refuses to start.
@@ -197,6 +199,7 @@ The first Ctrl-C stops the watch after the current ticket (at once when it is id
     isengard run --dry-run         # list the ready tickets and their branches, change nothing
     isengard run                   # work through the ready tickets
     isengard run --max-tickets 2   # stop after two tickets
+    isengard run --provider alternate   # choose each ticket's provider without asking (see "Choosing a provider")
     isengard run <feature>/<NN>    # run just that ticket, when it is ready (see below)
     isengard plan <feature>        # split a spec into tickets in a pull request (see "Planning")
     isengard answer <ticket> "<text>"   # answer a Question (see above)
@@ -204,6 +207,22 @@ The first Ctrl-C stops the watch after the current ticket (at once when it is id
     isengard tickets [--json]      # list every ticket with its readiness and why (see "Tickets")
     isengard stop [--now]          # stop the session or watch alive in the project (see "Stopping")
     isengard merge <feature>/<NN> [--head <sha>]   # merge a ticket's pull request (see "Merge")
+
+### Choosing a provider
+
+With two or more `providers` listed, a ticket runs on one of them, chosen by you, for its whole life: its implementer, reviewer and their retros. After readiness is worked out and before anything starts, `isengard run` on a terminal prints each provider's quota (as `isengard quota` does) and the tickets the session will take, each with a suggested provider, and asks. The suggestion alternates through the listed providers, starting with the provider the latest ticket in the records did not use (the provider of the most recent run record of a ticket; plans and merges don't count), or the primary when there are no records. For one ticket that is the provider the last ticket did not use.
+
+Press Enter to accept the list. Type a ticket's number to move that ticket to the next listed provider (with two, the other one); the list is shown again. Anything else is explained and asked again. Nothing is written until you accept.
+
+- `--provider <name>` puts every ticket on that provider; `--provider alternate` takes the suggestion. A name that is not listed is refused with the listed names (exit code 2).
+- With no terminal on standard input and output, no `--provider`, and a ticket that needs a choice, it starts nothing, exits with code 2 and names `--provider`.
+- With one provider nothing is asked; `--provider` with its name or `alternate` is accepted.
+- `--dry-run` prints the suggestion and asks nothing.
+- A ticket resumed after a Question is never part of the choice. It continues on the provider of the run that asked (from `isengard run`, `isengard answer`, the watch, and a merger's Question alike). When that provider is no longer listed it starts fresh on the primary, without resuming the old session, and its run record's `startReason` says the provider that asked is no longer listed.
+- The planner and the merger use the primary. `isengard watch` uses the primary for new tickets and never asks.
+- A run that reaches its provider's limit fails like any run; nothing switches provider.
+
+Run records keep their format: `provider` and `model` say where each run went.
 
 ### Running one ticket
 
@@ -309,7 +328,7 @@ A read-only view of every feature and ticket in `.scratch/`, including tickets t
 
 The text output lists the specs waiting to be planned in a group of their own at the top.
 
-The JSON has `schemaVersion` (2), `base`, `source` (`local` or `origin`) and `features`. Each feature has `slug`, `specPath` (relative to the project, or `null`), `specStatus` (the spec's `Status:` line, empty when it has none, or `null` with no spec), `plan`, `planBranch` (the branch a planning session uses, whether or not it exists) and `tickets`. Features without a spec list their tickets as before. `plan` says where the spec stands in planning, worked out from the same checkout and base as the tickets: `ready` (status `ready-for-planner`, no `issues/` folder, no plan branch), `waiting-for-answer` (the plan branch has an open Question on the spec), `answered` (its Question was answered, so `isengard answer` continues it), `awaiting-review` (the plan branch has commits and no open Question), `planned` (the spec's status is `planned`), or `null` when the spec isn't waiting to be planned. Version 1 had no `specStatus` or `plan`. `branch` and `planBranch` are additions, so the version stays 2. Each ticket has `id` (`<feature>/<NN>`), `path`, `title`, `branch` (the branch a session uses for the ticket, whether or not it exists), `status` (its `Status:` line), `blockedBy` (ticket ids, `<feature>/<NN>`), `ready`, `state` and `reason` (`null` when ready). `state` is one of:
+The JSON has `schemaVersion` (3), `base`, `source` (`local` or `origin`), `providers` (the listed provider names, the primary first; the one provider when there is no list) and `features`. Each feature has `slug`, `specPath` (relative to the project, or `null`), `specStatus` (the spec's `Status:` line, empty when it has none, or `null` with no spec), `plan`, `planBranch` (the branch a planning session uses, whether or not it exists) and `tickets`. Features without a spec list their tickets as before. `plan` says where the spec stands in planning, worked out from the same checkout and base as the tickets: `ready` (status `ready-for-planner`, no `issues/` folder, no plan branch), `waiting-for-answer` (the plan branch has an open Question on the spec), `answered` (its Question was answered, so `isengard answer` continues it), `awaiting-review` (the plan branch has commits and no open Question), `planned` (the spec's status is `planned`), or `null` when the spec isn't waiting to be planned. Version 1 had no `specStatus` or `plan`. `branch` and `planBranch` are additions, so the version stays 2. Each ticket has `id` (`<feature>/<NN>`), `path`, `title`, `branch` (the branch a session uses for the ticket, whether or not it exists), `status` (its `Status:` line), `blockedBy` (ticket ids, `<feature>/<NN>`), `ready`, `state`, `reason` (`null` when ready) and `provider`: for a `ready` ticket, the provider `isengard run` suggests for it (the same alternation, in the order a session takes the ready tickets, so nothing needs working out again); for an `answered` ticket, the provider it resumes on (the one that asked, or the primary when that one is no longer listed); `null` otherwise. With one provider, every ready or answered ticket shows that one. Version 2 had no `providers` or `provider`. `state` is one of:
 
 - `ready`: a session would run it.
 - `answered`: its Question was answered, so a session resumes it (`ready` is true, `reason` is `null`).

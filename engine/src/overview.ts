@@ -1,5 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { resumeProvider, suggest, ticketsNeedingChoice } from "./choice.ts";
+import { latestTicketProvider } from "./records.ts";
 import { loadConfig, type Config } from "./config.ts";
 import { git } from "./git.ts";
 import { watchSkip } from "./session.ts";
@@ -7,7 +9,7 @@ import { runningSession } from "./status.ts";
 import { findReadyTickets, listTickets, parseOpenQuestion, parseStatus, planTicket, resumeFor, type Ticket } from "./tickets.ts";
 import { BASE_WORKTREE } from "./watch.ts";
 
-export const TICKETS_SCHEMA_VERSION = 2;
+export const TICKETS_SCHEMA_VERSION = 3;
 
 export const TICKET_STATES = [
   "ready",
@@ -32,6 +34,8 @@ export interface TicketEntry {
   ready: boolean;
   state: TicketState;
   reason: string | null;
+  /** The provider a ready ticket is suggested to run on, or an answered ticket resumes on; null otherwise. */
+  provider: string | null;
 }
 
 export const PLAN_STATES = ["ready", "waiting-for-answer", "answered", "awaiting-review", "planned"] as const;
@@ -53,6 +57,8 @@ export interface TicketsOverview {
   schemaVersion: number;
   base: string;
   source: "local" | "origin";
+  /** The project's providers, the primary first. */
+  providers: string[];
   features: FeatureEntry[];
 }
 
@@ -119,6 +125,10 @@ export function tickets(options: { cwd: string }): TicketsOverview {
     skip: watching ? watchSkip(cwd, checkout, baseRef) : undefined,
   });
 
+  const providers = config.providers;
+  const suggestions = new Map<string, string>();
+  const unresumed = ticketsNeedingChoice(found.ready);
+  suggest(providers, latestTicketProvider(cwd), unresumed.length).forEach((p, i) => suggestions.set(unresumed[i]!.id, p));
   const entry = (t: Ticket, state: TicketState, reason: string | null, ready = false): TicketEntry => ({
     id: t.id,
     path: t.path,
@@ -129,6 +139,7 @@ export function tickets(options: { cwd: string }): TicketsOverview {
     ready,
     state,
     reason,
+    provider: t.resume ? resumeProvider(providers, t.resume).provider : ready ? suggestions.get(t.id) ?? null : null,
   });
   const entries = new Map<string, TicketEntry>();
   for (const t of found.ready) {
@@ -146,6 +157,7 @@ export function tickets(options: { cwd: string }): TicketsOverview {
     schemaVersion: TICKETS_SCHEMA_VERSION,
     base: config.baseBranch,
     source: watching ? "origin" : "local",
+    providers: [...providers],
     features: slugs.map((slug) => {
       const specFile = join(scratch, slug, "spec.md");
       const specStatus = existsSync(specFile) ? parseStatus(readFileSync(specFile, "utf8")) : null;

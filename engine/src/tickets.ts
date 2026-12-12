@@ -20,7 +20,7 @@ export interface Ticket {
   /** Set on the stand-in ticket of a planning session: its path is the spec's and its id is `<feature>/plan`. */
   plan?: true;
   /** Set on a ready ticket whose Question was answered: where its pipeline picks up again. */
-  resume?: { role: string; question: number; agentSession?: string; answer: string };
+  resume?: { role: string; question: number; agentSession?: string; answer: string; provider?: string };
 }
 
 export interface Skipped {
@@ -189,7 +189,7 @@ export function resumeFor(projectDir: string, checkout: string, ticket: Ticket):
   const answered = parseAnsweredQuestion(text, ticket.plan ? "ready-for-planner" : "ready-for-agent");
   const asked = lastAskedRun(projectDir, ticket.id);
   if (!answered || !asked) return undefined;
-  return { role: asked.role, question: answered.number, agentSession: asked.agentSession, answer: answered.answer };
+  return { role: asked.role, question: answered.number, agentSession: asked.agentSession, answer: answered.answer, provider: asked.provider };
 }
 
 export interface ReadinessSource {
