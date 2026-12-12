@@ -42,6 +42,7 @@ Where the Question text at the end of this role says "ticket", read "spec": you 
 - Change the spec beyond its status line and its `## Questions` section.
 - Read anything outside the project.
 - Guess where the spec is silent; ask a Question instead.
+- Reorder steps the spec gives in order, such as numbered steps or a sequence of events. Keep its order in the tickets, and note any awkward consequence under the ticket's `## Comments` for the reviewer to judge.
 - Push, open a pull request or switch branches. Isengard does that after you finish.
 
 ## Done when
