@@ -25,7 +25,7 @@ Follow the project's guidance. The ticket and the feature spec are given below. 
   - adding a side effect to an existing flow (cleanup, a deletion, an extra fetch): search for the state it removes or alters, to find tests that inspect that state afterwards. In those tests, capture the values they need before the action that changes them.
   - adding a file: search for tests that scan every file in the project or package (for forbidden text such as private paths, or for a required form), and run them early, since they cover the new file without naming it.
 - When your change reads files or output that another tool writes, copy that tool's real output into your test fixtures instead of writing them by hand, and run the change once against real output before you finish. Hand-made fixtures drift from what the tool really writes, so tests pass while the real thing breaks. If no real output is available where you work, say so in the ticket's comments so that a human checks it.
-- Put multi-line or quote-heavy snippets in a script file instead of a one-liner.
+- Put multi-line or quote-heavy shell snippets in a script file instead of a one-liner. To change source files, use the edit tool, or a heredoc with a quoted delimiter (`<<'EOF'`) that writes the text verbatim, never code held in string literals of another language, where escapes get mangled. A scripted replacement that matches nothing changes nothing and reports no error, so check that each one applied, for example by searching for the new text.
 - Read long files in line ranges, after a search finds the part you need, instead of printing whole files; long output gets cut short.
 - Run the project's checks and tests and fix any failures before you commit.
 
