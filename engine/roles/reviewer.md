@@ -27,6 +27,7 @@ Check that the changes:
 
 Also:
 
+- Read the whole diff line by line, looking for repeated, leftover or stray lines; harmless ones pass every check, so only reading finds them.
 - Re-run a failing test several times before deciding it is flaky, and ask whether the flake is real behaviour.
 - Run the changed behaviour once against real data or real output where you can, not only the tests.
 - Check each assumption the change makes about the outside world (package names, paths, another tool's output, browser or sandbox limits) against the real thing.
