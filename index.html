@@ -146,6 +146,12 @@
   .actions button, .tactions button { font: inherit; font-size: 12px; margin: 2px 4px 2px 0; cursor: pointer; }
   .actions button:disabled, .tactions button:disabled { opacity: .5; cursor: not-allowed; }
   .actions .why { font-size: 11px; }
+  dialog.choice { border: 3px solid var(--ink); border-radius: 4px; padding: 12px 14px; max-width: 560px; font-size: 13px; }
+  dialog.choice::backdrop { background: rgba(0,0,0,.4); }
+  dialog.choice h3 { margin: 0 0 8px; font-size: 14px; }
+  dialog.choice ul { margin: 4px 0 8px; padding-left: 18px; }
+  dialog.choice label { display: block; margin: 2px 0; }
+  dialog.choice .buttons { margin-top: 10px; display: flex; gap: 8px; justify-content: flex-end; }
   .reply.bad { color: #a00; }
   .linkbtn { font: inherit; font-size: 12px; background: none; border: 0; color: #0645ad; text-decoration: underline; cursor: pointer; padding: 0; }
   #pane { position: fixed; inset: 5% 10%; z-index: 50; background: #fff; border: 3px solid var(--ink); display: flex; flex-direction: column; box-shadow: 8px 8px 0 rgba(0,0,0,.4); }
@@ -660,21 +666,75 @@ function confirmText(p, action, ticket, d, feature) {
   if (action === "watch") { const l = limitsOf(p); return `Start a watch in ${p.name}?\n\nIt checks every ${l.intervalMinutes} minutes and starts at most ${l.maxTicketsPerDay} tickets a day.\n\nAgents will start and spend tokens.`; }
   return null;
 }
+// ---- the provider choice: with two or more providers, Run and Run ready tickets ask in a dialog (quotas, tickets, suggested split) ----
+const providersOfList = (d) => (Array.isArray(d?.providers) && d.providers.length >= 2 && (d.listVersion ?? 0) >= 3 ? d.providers : null);
+const DEMO_QUOTA = { quotas: [
+  { provider: "claude-code", limits: [{ label: "5-hour window", remaining: 0.18, resetsAt: new Date(Date.now() + 90 * 60e3).toISOString(), readAt: new Date().toISOString() }] },
+  { provider: "antigravity", limits: [], unknown: "no figure read yet" },
+] };
+async function fetchQuota(p) {
+  if (p.demoPlace) return { quota: DEMO_QUOTA, reason: null };
+  try { const r = await fetch(`/quota?project=${encodeURIComponent(p.name)}`); const b = await r.json(); return { quota: b.quota ?? null, reason: b.reason ?? b.error ?? null }; } catch (err) { return { quota: null, reason: String(err) }; }
+}
+const quotaHtml = ({ quota, reason }) => {
+  if (!quota) return `<p class="muted">Quotas unknown: ${esc(reason ?? "not available")}</p>`;
+  return `<ul>${quota.quotas.map((q) => `<li><b>${esc(q.provider)}</b>${q.unknown !== undefined ? ` · unknown: ${esc(q.unknown)}${q.lastSeenAt ? ` (last seen ${esc(q.lastSeenAt)})` : ""}` : (q.limits ?? []).map((l) => `<br>${esc(l.label)}: ${l.remaining === null ? "unknown" : `${Math.round(l.remaining * 100)}% left`}, ${l.resetsAt ? `resets ${esc(l.resetsAt)}` : "reset unknown"}${l.readAt ? `, read ${esc(l.readAt)}` : ""}`).join("")}</li>`).join("")}</ul>`;
+};
+// Resolves to the provider chosen, or null when cancelled.
+async function askProvider(p, action, ticket, d, providers) {
+  const quota = await fetchQuota(p);
+  const all = (d?.features ?? []).flatMap((f) => f.tickets);
+  const listed = action === "run-ticket" ? all.filter((t) => t.id === ticket) : all.filter((t) => t.ready);
+  const resuming = listed.filter((t) => t.state === "answered");
+  const choosing = listed.filter((t) => t.state !== "answered");
+  const suggested = (t) => t.provider ?? providers[0];
+  const dlg = document.createElement("dialog");
+  dlg.className = "choice";
+  const options = action === "run-ticket"
+    ? providers.map((n) => `<label><input type="radio" name="provider" value="${esc(n)}"${n === suggested(choosing[0] ?? {}) ? " checked" : ""}> ${esc(n)}${n === suggested(choosing[0] ?? {}) ? " (suggested)" : ""}</label>`).join("")
+    : `<label><input type="radio" name="provider" value="alternate" checked> alternate (the suggested split)</label>` + providers.map((n) => `<label><input type="radio" name="provider" value="${esc(n)}"> every ticket on ${esc(n)}</label>`).join("");
+  const rows = (t, who) => `<li>${esc(t.id)} · <span data-for="${esc(t.id)}" data-suggested="${esc(who)}">${esc(who)}</span></li>`;
+  dlg.innerHTML = `<form method="dialog"><h3>${action === "run-ticket" ? `Run ${esc(ticket)} in ${esc(p.name)}` : `Run the ready tickets in ${esc(p.name)}`}</h3>
+    ${quotaHtml(quota)}
+    ${choosing.length ? `<b>Tickets</b><ul>${choosing.map((t) => rows(t, suggested(t))).join("")}</ul>` : `<p class="muted">(the ready tickets are worked out by Isengard when it starts)</p>`}
+    ${resuming.length ? `<b>Resuming after a Question</b> <span class="muted">(stay on the provider that asked)</span><ul>${resuming.map((t) => `<li>${esc(t.id)} · ${esc(t.provider ?? providers[0])}</li>`).join("")}</ul>` : ""}
+    <b>Provider</b>${options}
+    <p class="muted">Agents will start and spend tokens.</p>
+    <div class="buttons"><button value="cancel">Cancel</button><button value="run" data-run>Run</button></div></form>`;
+  document.body.append(dlg);
+  dlg.addEventListener("change", () => {
+    const v = dlg.querySelector("input[name=provider]:checked")?.value;
+    for (const el of dlg.querySelectorAll("[data-for]")) el.textContent = v && v !== "alternate" ? v : el.dataset.suggested;
+  });
+  return new Promise((resolve) => {
+    dlg.addEventListener("close", () => { const v = dlg.returnValue === "run" ? dlg.querySelector("input[name=provider]:checked")?.value ?? null : null; dlg.remove(); resolve(v); });
+    dlg.showModal();
+  });
+}
 addEventListener("click", async (e) => {
   const btn = e.target.closest?.("[data-act]");
   if (!btn || btn.disabled) return;
   const { act: action, project: name, ticket, feature, head, draft } = btn.dataset;
   const p = (demo ? [...demoProjects(), ...state.projects] : state.projects).find((x) => x.name === name);
   if (!p) return;
-  const sure = confirmText(p, action, ticket, p.demoPlace ? demoTicketList(p) : ticketLists.get(name)?.data, feature);
-  if (sure && !confirm(sure)) return;
+  const list = p.demoPlace ? demoTicketList(p) : ticketLists.get(name)?.data;
+  const providers = action === "run" || action === "run-ticket" ? providersOfList(list) : null;
+  let provider = null;
+  if (providers) {
+    btn.disabled = true;
+    try { provider = await askProvider(p, action, ticket, list, providers); } finally { btn.disabled = false; }
+    if (!provider) return;
+  } else {
+    const sure = confirmText(p, action, ticket, list, feature);
+    if (sure && !confirm(sure)) return;
+  }
   const checked = action === "merge" && draft === "1";
   if (checked && !confirm(`${ticket} is a draft: its ticket leaves a check to you. Did you do it? Merging marks the ticket done, takes the pull request out of draft and merges it.`)) return;
   if (p.demoPlace) { actionReplies.set(name, { ok: true, text: `demo: ${action}${ticket ? ` ${ticket}` : ""}${feature ? ` ${feature}` : ""} would have been sent; nothing ran` }); draw(); return; }
   btn.disabled = true;
   if (action === "merge") { actionReplies.set(name, { ok: true, text: `Merging ${ticket}…` }); draw(); }
   try {
-    const res = await fetch("/action", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: name, action, ...(ticket ? { ticket } : {}), ...(feature ? { feature } : {}), ...(action === "merge" && head ? { head } : {}), ...(checked ? { checked: true } : {}) }) });
+    const res = await fetch("/action", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: name, action, ...(ticket ? { ticket } : {}), ...(feature ? { feature } : {}), ...(action === "merge" && head ? { head } : {}), ...(checked ? { checked: true } : {}), ...(provider ? { provider } : {}) }) });
     const body = await res.json();
     actionReplies.set(name, res.ok ? { ok: true, text: body.output || (body.started ? `Started; output in ${body.log}` : "Done.") } : { ok: false, text: body.error || "Isengard failed." });
   } catch (err) { actionReplies.set(name, { ok: false, text: String(err) }); }
@@ -932,8 +992,8 @@ function demoTickets(feat) {
 function demoTicketList(p) {
   const feat = p.tickets[0]?.id.split("/")[0] ?? "demo";
   const rec = (n) => p.tickets.find((t) => t.id === `${feat}/0${n}`) ?? null;
-  const row = (n, state, reason, status = "ready-for-agent", blockedBy = []) => ({ id: `${feat}/0${n}`, path: `.scratch/${feat}/issues/0${n}-demo.md`, title: `0${n}: Demo step ${n}`, status, blockedBy, ready: state === "ready" || state === "answered", state, reason, record: rec(n) });
-  return { source: "isengard", note: null, base: "main", features: [
+  const row = (n, state, reason, status = "ready-for-agent", blockedBy = []) => ({ id: `${feat}/0${n}`, path: `.scratch/${feat}/issues/0${n}-demo.md`, title: `0${n}: Demo step ${n}`, status, blockedBy, ready: state === "ready" || state === "answered", state, reason, provider: state === "ready" ? (n % 2 ? "claude-code" : "antigravity") : state === "answered" ? "claude-code" : null, record: rec(n) });
+  return { source: "isengard", listVersion: 3, providers: ["claude-code", "antigravity"], note: null, base: "main", features: [
     { slug: `${feat}-next`, specPath: `.scratch/${feat}-next/spec.md`, specStatus: "ready-for-planner", plan: "ready", planRun: null, tickets: [] },
     { slug: `${feat}-asked`, specPath: `.scratch/${feat}-asked/spec.md`, specStatus: "needs-info", plan: "waiting-for-answer", planRun: null, tickets: [] },
     { slug: feat, specPath: `.scratch/${feat}/spec.md`, specStatus: "planned", plan: "planned", planRun: { id: `${feat}/plan`, outcome: "done", attempts: 1, pullRequest: "https://github.com/example/demo/pull/9", tokens: { total: 52000, output: 3600, input: 8, cacheRead: 40000, cacheWrite: 8400 }, retroTokens: { total: null }, question: null, answered: null, runs: [

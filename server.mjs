@@ -452,6 +452,8 @@ const runAttached = (bin, args, cwd, timeoutMs = 30_000) => new Promise((resolve
   child.on("error", (e) => finish({ code: null, out, err: e.message }));
   child.on("close", (code) => finish({ code, out, err }));
 });
+// The project's providers from a tickets list (schema 3 or newer), or [] when the list is older: no choice is offered then.
+const providersOf = (list) => (list?.schemaVersion >= 3 && Array.isArray(list.providers) ? list.providers.filter((x) => typeof x === "string") : []);
 const knownProject = async (name) => typeof name === "string" && name !== "" && (await safeReaddir(ROOT)).includes(name);
 
 async function ticketList(url, res) {
@@ -491,13 +493,29 @@ async function ticketList(url, res) {
     if (!f) features.push((f = { ...newFeature(slug), planRun: records.get(`${slug}/plan`) ?? null }));
     f.tickets.push(mergeTicket(null, t));
   }
-  reply(res, 200, { project: name, source: "isengard", isengardVersion: version, listVersion: list.schemaVersion ?? 1, needs: TICKETS_NEEDS, note: null, base: list.base ?? null, ticketsSource: list.source ?? null, features });
+  reply(res, 200, { project: name, source: "isengard", isengardVersion: version, listVersion: list.schemaVersion ?? 1, providers: providersOf(list), needs: TICKETS_NEEDS, note: null, base: list.base ?? null, ticketsSource: list.source ?? null, features });
+}
+// GET /quota: the project's own `isengard quota --json`, or the reason it can't be had (no Isengard, one too old, a failure).
+async function quotaReport(url, res) {
+  const name = url.searchParams.get("project");
+  if (!(await knownProject(name))) return reply(res, 404, { error: `unknown project ${name}` });
+  const none = (reason) => reply(res, 200, { project: name, quota: null, reason });
+  const bin = join(ROOT, name, "node_modules", ".bin", "isengard");
+  try { await stat(bin); } catch { return none("no Isengard installed (node_modules/.bin/isengard)"); }
+  const r = await runAttached(bin, ["quota", "--json"], join(ROOT, name));
+  let quota;
+  try { quota = JSON.parse(r.out); if (!Array.isArray(quota?.quotas)) throw new Error("no quotas"); } catch {
+    const said = (r.err || r.out).trim();
+    const version = await installedVersion(name);
+    return none(/Usage:/.test(said) || !said ? `this Isengard (${version ?? "unknown version"}) is too old to report quotas` : `isengard quota failed: ${said.slice(0, 300)}`);
+  }
+  reply(res, 200, { project: name, quota, reason: null });
 }
 // A feature as /tickets shows it. Version 1 of `isengard tickets --json` has no spec status or plan state: they stay null.
 const newFeature = (slug) => ({ slug, specPath: null, specStatus: null, plan: null, planBranch: null, planRun: null, tickets: [] });
 const mergeTicket = (t, rec) => ({
   id: t?.id ?? rec.id, path: t?.path ?? rec?.ticketPath ?? null, title: t?.title ?? null, branch: t?.branch ?? rec?.branch ?? null, status: t?.status ?? null,
-  blockedBy: t?.blockedBy ?? [], ready: t?.ready ?? null, state: t?.state ?? null, reason: t?.reason ?? null, record: rec,
+  blockedBy: t?.blockedBy ?? [], ready: t?.ready ?? null, state: t?.state ?? null, reason: t?.reason ?? null, provider: t?.provider ?? null, record: rec,
 });
 
 async function serveFile(url, res) {
@@ -582,8 +600,8 @@ const FEATURE_SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 // Merge also takes a plan's pull request, as <feature>/plan.
 const MERGE_TICKET = /^[A-Za-z0-9][A-Za-z0-9._-]*\/(\d+|plan)$/;
 const COMMIT_ID = /^[0-9a-fA-F]{7,64}$/;
-const actionArgs = (action, ticket, feature, head, checked) => ({
-  run: ["run"], "run-ticket": ["run", ticket], plan: ["plan", feature], watch: ["watch"], stop: ["stop"], "stop-now": ["stop", "--now"], retry: ["retry", ticket],
+const actionArgs = (action, ticket, feature, head, checked, provider) => ({
+  run: ["run", ...(provider ? ["--provider", provider] : [])], "run-ticket": ["run", ticket, ...(provider ? ["--provider", provider] : [])], plan: ["plan", feature], watch: ["watch"], stop: ["stop"], "stop-now": ["stop", "--now"], retry: ["retry", ticket],
   merge: ["merge", ticket, ...(head ? ["--head", head] : []), ...(checked ? ["--checked"] : [])],
 })[action];
 
@@ -616,7 +634,7 @@ async function runAction(req, res) {
   if (refused) return reply(res, 403, { error: refused });
   let input;
   try { input = JSON.parse(await readBody(req)); } catch { return reply(res, 400, { error: "the request body must be JSON" }); }
-  const { project, action, ticket, feature, head, checked } = input ?? {};
+  const { project, action, ticket, feature, head, checked, provider } = input ?? {};
   if (typeof action !== "string" || !Object.hasOwn(ACTION_NEEDS, action)) return reply(res, 400, { error: `action must be one of ${Object.keys(ACTION_NEEDS).join(", ")}` });
   if ((action === "run-ticket" || action === "retry") && (typeof ticket !== "string" || !TICKET_ID.test(ticket))) return reply(res, 400, { error: `${action} needs a ticket as <feature>/<NN>` });
   if (action === "merge") {
@@ -624,6 +642,7 @@ async function runAction(req, res) {
     if (head !== undefined && (typeof head !== "string" || !COMMIT_ID.test(head))) return reply(res, 400, { error: "head must be a commit id" });
     if (checked !== undefined && typeof checked !== "boolean") return reply(res, 400, { error: "checked must be true or false" });
   }
+  if (provider !== undefined && (typeof provider !== "string" || !(action === "run" || action === "run-ticket"))) return reply(res, 400, { error: "provider is only for run and run-ticket, as a name" });
   if (action === "plan" && (typeof feature !== "string" || !FEATURE_SLUG.test(feature))) return reply(res, 400, { error: "plan needs a feature" });
   if (!(await knownProject(project))) return reply(res, 404, { error: `unknown project ${project}` });
   const bin = join(ROOT, project, "node_modules", ".bin", "isengard");
@@ -640,7 +659,15 @@ async function runAction(req, res) {
     try { f = JSON.parse(listed.out).features.find((x) => x.slug === feature); } catch { return reply(res, 409, { error: `isengard tickets failed: ${(listed.err || listed.out).trim().slice(0, 300) || `exit ${listed.code}`}` }); }
     if (f?.plan !== "ready") return reply(res, 409, { error: !f ? `${project} has no feature ${feature}` : f.plan ? `${feature} is not ready to plan (${f.plan})` : `${feature} is not waiting to be planned (its spec is ${f.specStatus ?? "not marked ready-for-planner"})` });
   }
-  const args = actionArgs(action, ticket, feature, head, checked === true);
+  if (provider !== undefined) {
+    // The project's own Isengard says which providers it lists; with fewer than two (or an older list) there is no choice to pass.
+    const listed = await runAttached(bin, ["tickets", "--json"], join(ROOT, project));
+    let providers = [];
+    try { providers = providersOf(JSON.parse(listed.out)); } catch {}
+    if (providers.length < 2) return reply(res, 400, { error: `${project} offers no choice of provider` });
+    if (provider !== "alternate" && !providers.includes(provider)) return reply(res, 400, { error: `provider must be one of ${providers.join(", ")} or alternate` });
+  }
+  const args = actionArgs(action, ticket, feature, head, checked === true, provider);
   if (DETACHED.has(action)) return startDetached(res, project, action, bin, args, action === "merge" ? MERGE_WAIT_MS : EARLY_EXIT_MS);
   const r = await runAttached(bin, args, join(ROOT, project));
   if (r.code === 0) return reply(res, 200, { ok: true, output: r.out.trim() });
@@ -652,6 +679,7 @@ createServer(async (req, res) => {
   if (req.method === "POST" && req.url === "/answer") { await answerQuestion(req, res); return; }
   if (req.method === "POST" && req.url === "/action") { await runAction(req, res); return; }
   if (req.method === "GET" && req.url.startsWith("/tickets?")) { await ticketList(new URL(req.url, "http://localhost"), res); return; }
+  if (req.method === "GET" && req.url.startsWith("/quota?")) { await quotaReport(new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/pulls?")) { await pullList(new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/ideas?")) { await ideaList(new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/file?")) { await serveFile(new URL(req.url, "http://localhost"), res); return; }

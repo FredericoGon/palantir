@@ -274,3 +274,72 @@ test("a merge that runs the merger goes on in the background after the wait", as
   assert.equal(r.body.started, true);
   assert.match(r.body.log, /-merge\.log$/);
 });
+
+// ---- the provider choice (schema 3 tickets list) ----
+const listWith = (extra) => JSON.stringify({ schemaVersion: 3, base: "main", source: "local", features: [], ...extra });
+async function makeChoiceProject(name, list, quota) {
+  const dir = await makeProject(name, { version: "0.11.0" });
+  const cli = join(dir, "node_modules", "@fredericogon", "isengard", "dist", "cli.js");
+  const body = await readFile(cli, "utf8");
+  const stub = `if (args[0] === "tickets") { process.stdout.write(${JSON.stringify(list)}); process.exit(0); }
+if (args[0] === "quota") { ${quota ? `process.stdout.write(${JSON.stringify(quota)}); process.exit(0);` : `console.error("Usage: isengard ..."); process.exit(2);`} }
+`;
+  await writeFile(cli, body.replace(`if (args[0] === "tickets")`, stub + `if (false)`));
+  return dir;
+}
+
+test("a listed provider, or alternate, is passed on as --provider", async () => {
+  await makeChoiceProject("two", listWith({ providers: ["claude-code", "antigravity"] }));
+  for (const [body, args] of [
+    [{ action: "run", provider: "antigravity" }, ["run", "--provider", "antigravity"]],
+    [{ action: "run", provider: "alternate" }, ["run", "--provider", "alternate"]],
+    [{ action: "run-ticket", ticket: "feat/02", provider: "claude-code" }, ["run", "feat/02", "--provider", "claude-code"]],
+  ]) {
+    const r = await post({ project: "two", ...body });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual((await calls("two")).at(-1).args, args);
+  }
+});
+
+test("a provider not in the project's list is refused", async () => {
+  await makeChoiceProject("two-b", listWith({ providers: ["claude-code", "antigravity"] }));
+  const r = await post({ project: "two-b", action: "run", provider: "gpt" });
+  assert.equal(r.status, 400);
+  assert.ok(!(await calls("two-b")).some((c) => c.args[0] === "run"));
+  assert.equal((await post({ project: "two-b", action: "watch", provider: "claude-code" })).status, 400);
+  assert.equal((await post({ project: "two-b", action: "run", provider: 3 })).status, 400);
+});
+
+test("with one provider, or a list older than schema 3, a provider is refused and none is passed", async () => {
+  await makeChoiceProject("one", listWith({ providers: ["claude-code"] }));
+  await makeChoiceProject("old-list", JSON.stringify({ schemaVersion: 2, features: [] }));
+  for (const name of ["one", "old-list"]) {
+    assert.equal((await post({ project: name, action: "run", provider: "claude-code" })).status, 400);
+    assert.equal((await post({ project: name, action: "run" })).status, 200);
+    assert.deepEqual((await calls(name)).filter((c) => c.args[0] === "run").map((c) => c.args), [["run"]]);
+  }
+});
+
+test("/tickets carries the providers and each ticket's provider", async () => {
+  const list = listWith({ providers: ["claude-code", "antigravity"], features: [{ slug: "feat", tickets: [{ id: "feat/01", ready: true, state: "ready", provider: "antigravity" }, { id: "feat/02", ready: true, state: "answered", provider: "claude-code" }] }] });
+  await makeChoiceProject("listed", list);
+  const body = await (await fetch(`http://127.0.0.1:${port}/tickets?project=listed`)).json();
+  assert.deepEqual(body.providers, ["claude-code", "antigravity"]);
+  assert.equal(body.listVersion, 3);
+  assert.deepEqual(body.features[0].tickets.map((t) => t.provider), ["antigravity", "claude-code"]);
+});
+
+test("/quota returns isengard quota --json, or a reason", async () => {
+  const quota = JSON.stringify({ schemaVersion: 1, quotas: [{ provider: "claude-code", limits: [] , unknown: "none yet" }] });
+  await makeChoiceProject("quota-ok", listWith({ providers: ["claude-code", "antigravity"] }), quota);
+  await makeChoiceProject("quota-old", listWith({ providers: [] }), null);
+  const get = async (name) => (await fetch(`http://127.0.0.1:${port}/quota?project=${name}`)).json();
+  const ok = await get("quota-ok");
+  assert.equal(ok.reason, null);
+  assert.equal(ok.quota.quotas[0].provider, "claude-code");
+  const old = await get("quota-old");
+  assert.equal(old.quota, null);
+  assert.match(old.reason, /too old/);
+  assert.match((await get("bare")).reason, /no Isengard/);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/quota?project=nope`)).status, 404);
+});
