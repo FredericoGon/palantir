@@ -72,6 +72,14 @@ It makes a sign-in just for Isengard, kept under `~/.isengard/antigravity/` (or 
 
 `isengard login antigravity --remove` deletes that folder. It does not run `agy logout`; revoke access in your Google account's settings.
 
+### The Antigravity sandbox
+
+An Antigravity ticket, plan and merge run in `bwrap` with one extra read-only mount: the token file. When the sandbox is ready, and before the project's `setup` commands, Isengard links it to `~/.gemini/antigravity-cli/antigravity-oauth-token` inside. The agent can read the file but not change or delete it, and cannot see the rest of Isengard's home; Isengard does not renew it. `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` are blanked in that sandbox even when `.sandcastle/.env` sets them, and a sandbox for any other provider never gets the token.
+
+`bwrap` leaves any `PATH` folder inside your home out of the sandbox, which is where `agy` usually is (`~/.local/bin`). So Isengard also mounts the real file of `agy` read-only, at its host path, and runs it by that path.
+
+A missing `agy` or sign-in stops a run, plan or merge before anything starts, naming `isengard login antigravity`.
+
 Limits from Antigravity's terms:
 
 - Use only your own account; never share or pool one plan between people.
