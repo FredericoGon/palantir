@@ -29,6 +29,23 @@ The project's settings live in the committed file `.isengard/config.json`. Every
 
 `agents` changes a role's agent settings (`provider`, `model`, `effort`, `tools`, `mcpServers`), never its instructions. `sandbox` is one of `bwrap`, `docker`, `podman`, `seatbelt`, `no-sandbox`. `retro` (a boolean, default `true`) turns the retro on or off (see below). `watch` (both values optional, positive integers, the defaults shown) configures `isengard watch` (see below). Put no secrets in the file. Run records and the live status go to `.isengard/`, which ignores its own contents (see below).
 
+### Providers
+
+The optional `providers` key lists the providers the project uses; the first is the primary:
+
+    "providers": [
+      { "name": "claude-code" },
+      { "name": "antigravity", "agents": { "reviewer": { "model": "gemini-4-carbon-high" } } }
+    ]
+
+- It is a non-empty list. Each entry has a `name` (one of `claude-code`, `codex`, `copilot`, `cursor`, `opencode`, `pi`, `antigravity`; no repeats) and an optional `agents` object of per-role settings, `model` and `effort` only. Unknown keys are refused.
+- Without `providers`, configuration works as before, including a role's own `provider`. With it, the top-level `agents` settings belong to the primary, an entry's own `agents` win over them, and `agents.<role>.provider` is refused, because the list decides it.
+- A project's model for one provider never reaches another. Claude Code's defaults come from the role files. Antigravity's are `claude-sonnet-5-5-medium` for the implementer and reviewer and `claude-opus-5-5-medium` for the planner and merger; accounts differ in the models they have, so change them in the entry's `agents`.
+- For any other provider (`codex`, `copilot`, `cursor`, `opencode`, `pi`), every role needs a `model` in that entry's `agents`; a missing one is a configuration error naming the role and the entry.
+- `effort` is refused for Antigravity: the level is part of its model names.
+- `antigravity` anywhere in the configuration requires `"sandbox": "bwrap"` (the default). Other sandboxes would give the agent the whole machine or let it out of the project.
+- `tools` and `mcpServers` stay Claude Code only.
+
 ### Commit line
 
 Isengard starts each Claude Code agent with `--settings` carrying `Co-Authored-By: Claude <noreply@anthropic.com>` as the commit line, so commits credit Claude without naming the model. To change it, set your own preference in `.claude/settings.json` on the base branch: `"attribution": {"commit": "..."}` (an empty string hides the line), `"attribution": false`, or the older boolean `includeCoAuthoredBy`. Isengard then leaves its flag out and Claude Code follows your file. Other providers are unaffected.

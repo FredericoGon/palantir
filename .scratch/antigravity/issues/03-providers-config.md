@@ -21,11 +21,16 @@ The engine README's "Config" section documents `providers`, the primary, the per
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A config with no `providers` loads exactly as before (existing `project-config.test.ts` tests pass untouched)
-- [ ] `providers` loads with the primary first and each provider's merged settings per role; the entry's `agents` win over top-level `agents` for the primary
-- [ ] Antigravity's roles default to the models above; a project's model for one provider never reaches the other
-- [ ] Refused, each with its reason: an empty list, an unknown or repeated name, an unknown key, `agents.<role>.provider` alongside `providers`, `effort` for Antigravity, a non-Claude, non-Antigravity role with no model, and `antigravity` with any sandbox other than `bwrap`
-- [ ] The engine README documents the key and its rules
-- [ ] Covered by tests in `engine/test/project-config.test.ts`; `npm run typecheck` and `npm test` pass in `engine/`
+- [x] A config with no `providers` loads exactly as before (existing `project-config.test.ts` tests pass untouched)
+- [x] `providers` loads with the primary first and each provider's merged settings per role; the entry's `agents` win over top-level `agents` for the primary
+- [x] Antigravity's roles default to the models above; a project's model for one provider never reaches the other
+- [x] Refused, each with its reason: an empty list, an unknown or repeated name, an unknown key, `agents.<role>.provider` alongside `providers`, `effort` for Antigravity, a non-Claude, non-Antigravity role with no model, and `antigravity` with any sandbox other than `bwrap`
+- [x] The engine README documents the key and its rules
+- [x] Covered by tests in `engine/test/project-config.test.ts`; `npm run typecheck` and `npm test` pass in `engine/`
+
+## Comments
+
+- `Config` gains `providers` (primary first) and `providerAgents` (provider, then role). Without `providers`, the list is the provider of the first pipeline role, and `providerAgents` holds `config.agents` plus the planner and merger.
+- With `providers`, a model for a provider whose defaults are absent (codex etc.) may also come from the top-level `agents` if that provider is the primary.
