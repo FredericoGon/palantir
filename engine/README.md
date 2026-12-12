@@ -41,7 +41,7 @@ The optional `providers` key lists the providers the project uses; the first is 
 - It is a non-empty list. Each entry has a `name` (one of `claude-code`, `codex`, `copilot`, `cursor`, `opencode`, `pi`, `antigravity`; no repeats) and an optional `agents` object of per-role settings, `model` and `effort` only. Unknown keys are refused.
 - Without `providers`, configuration works as before, including a role's own `provider`. With it, the top-level `agents` settings belong to the primary, an entry's own `agents` win over them, and `agents.<role>.provider` is refused, because the list decides it.
 - A project's model for one provider never reaches another. Claude Code's defaults come from the role files. Antigravity's are `claude-sonnet-5-5-medium` for the implementer and reviewer and `claude-opus-5-5-medium` for the planner and merger; accounts differ in the models they have, so change them in the entry's `agents`.
-- For any other provider (`codex`, `copilot`, `cursor`, `opencode`, `pi`), every role needs a `model` in that entry's `agents`; a missing one is a configuration error naming the role and the entry.
+- For any other provider (`codex`, `copilot`, `cursor`, `opencode`, `pi`), every pipeline role needs a `model` in that entry's `agents`, and so do the planner and the merger when it is the primary (they always run on the primary); a missing one is a configuration error naming the role and the entry.
 - `effort` is refused for Antigravity: the level is part of its model names.
 - `antigravity` anywhere in the configuration requires `"sandbox": "bwrap"` (the default). Other sandboxes would give the agent the whole machine or let it out of the project.
 - `tools` and `mcpServers` stay Claude Code only.

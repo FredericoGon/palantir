@@ -34,3 +34,5 @@ The engine README's "Config" section documents `providers`, the primary, the per
 
 - `Config` gains `providers` (primary first) and `providerAgents` (provider, then role). Without `providers`, the list is the provider of the first pipeline role, and `providerAgents` holds `config.agents` plus the planner and merger.
 - With `providers`, a model for a provider whose defaults are absent (codex etc.) may also come from the top-level `agents` if that provider is the primary.
+- Fixed in review: only the primary needs settings (and so models) for the planner and the merger, because they always run on it; a second provider is asked only for the pipeline's roles.
+- Fixed in review: each loaded configuration gets its own `providers` and `providerAgents`; they were shared through the defaults, so one load's providers showed up in the next (the watch loads the configuration again and again in one process).

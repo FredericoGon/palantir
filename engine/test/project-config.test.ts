@@ -262,8 +262,11 @@ describe("project config: providers", () => {
     const agy = config.providerAgents["antigravity"]!;
     expect(agy.reviewer).toEqual({ provider: "antigravity", model: "gemini-4-carbon-high" });
     expect(agy.implementer).toEqual({ provider: "antigravity", model: "claude-sonnet-5-5-medium" });
-    expect(agy.planner!.model).toBe("claude-opus-5-5-medium");
-    expect(agy.merger!.model).toBe("claude-opus-5-5-medium");
+    expect(agy.planner).toBeUndefined();
+    const primary = load({ providers: [{ name: "antigravity" }] }).providerAgents["antigravity"]!;
+    expect(primary.planner!.model).toBe("claude-opus-5-5-medium");
+    expect(primary.merger!.model).toBe("claude-opus-5-5-medium");
+    expect(agy.merger).toBeUndefined();
   });
 
   it("lets an entry's agents win over the top-level ones for the primary", () => {
@@ -284,8 +287,19 @@ describe("project config: providers", () => {
   });
 
   it("takes a model for another provider from its entry", () => {
-    const config = load({ providers: [{ name: "claude-code" }, { name: "codex", agents: { implementer: { model: "gpt-5" }, reviewer: { model: "gpt-5" }, planner: { model: "gpt-5" }, merger: { model: "gpt-5" } } }] });
+    const config = load({ providers: [{ name: "claude-code" }, { name: "codex", agents: { implementer: { model: "gpt-5" }, reviewer: { model: "gpt-5" } } }] });
     expect(config.providerAgents["codex"]!.implementer).toEqual({ provider: "codex", model: "gpt-5" });
+    expect(config.providerAgents["codex"]!.planner).toBeUndefined();
+    expect(config.providerAgents["claude-code"]!.planner!.model).toBe("opus");
+  });
+
+  it("keeps no settings from an earlier load", () => {
+    load({ providers: [{ name: "claude-code" }, { name: "antigravity" }] });
+    expect(Object.keys(load({}).providerAgents)).toEqual(["claude-code"]);
+  });
+
+  it("needs planner and merger models only from the primary", () => {
+    expect(() => load({ providers: [{ name: "codex", agents: { implementer: { model: "m" }, reviewer: { model: "m" } } }] })).toThrow(/role "planner"/);
   });
 
   const cases: [string, unknown, RegExp][] = [

@@ -165,7 +165,7 @@ function providerSettings(roles: Record<string, Role>, entry: ProviderEntry, ind
 export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: string[]): Config {
   const roles = loadRoles(rolesDir);
   const file = join(projectDir, CONFIG_PATH);
-  const config: Config = { ...DEFAULTS, pipeline: [...DEFAULTS.pipeline], agents: {}, setup: [], copyToWorktree: [], watch: { ...DEFAULTS.watch } };
+  const config: Config = { ...DEFAULTS, pipeline: [...DEFAULTS.pipeline], agents: {}, providers: [...DEFAULTS.providers], providerAgents: {}, setup: [], copyToWorktree: [], watch: { ...DEFAULTS.watch } };
   let raw: unknown = {};
   if (existsSync(file)) {
     try {
@@ -252,11 +252,12 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
     return config;
   }
   for (const role of Object.keys(agentChanges)) mergeTop(role, agentChanges[role]);
-  const roleNames = new Set([...config.pipeline, ...["planner", "merger"].filter((r) => r in roles)]);
+  // The planner and the merger run on the primary only, so only the primary needs settings for them.
+  const primaryOnly = ["planner", "merger"].filter((r) => r in roles && !config.pipeline.includes(r));
   config.providers = entries.map((e) => e.name);
   entries.forEach((entry, index) => {
     const settings: Record<string, AgentSettings> = {};
-    const names = new Set(roleNames);
+    const names = new Set([...config.pipeline, ...(index === 0 ? primaryOnly : [])]);
     if (index === 0) for (const role of Object.keys(agentChanges)) names.add(role);
     for (const role of Object.keys(entry.agents)) names.add(role);
     for (const role of names) settings[role] = providerSettings(roles, entry, index, role, agentChanges[role]);
