@@ -1,3 +1,4 @@
+import { withQuotaRecording } from "./quota.ts";
 import { createSandbox, type AgentProvider, type SandboxProvider } from "@ai-hero/sandcastle";
 import { buildAgent, hasAttributionPreference, buildSandbox, withRunTotals, withSessionId } from "./agents.ts";
 import { randomUUID } from "node:crypto";
@@ -411,7 +412,7 @@ export async function runTicket(
         runCount++;
         const baseAgent = agentFor(role);
         const stream = withSessionId(baseAgent);
-        const { agent, tokens } = withRunTotals(stream.agent);
+        const { agent, tokens } = withRunTotals(withQuotaRecording(stream.agent));
         const startedAt = new Date().toISOString();
         live.setRole(role, "working");
         let commits: string[] = [];

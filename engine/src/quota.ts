@@ -1,0 +1,169 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { AgentProvider } from "@ai-hero/sandcastle";
+import { loadConfig } from "./config.ts";
+import { antigravityEnv, antigravityHome, antigravityTokenFile, isengardHome } from "./home.ts";
+
+/** One limit of a provider. `remaining` is the part left, from 0 to 1, or null when unknown; times are ISO. */
+export interface Limit {
+  label: string;
+  remaining: number | null;
+  resetsAt: string | null;
+  readAt: string | null;
+}
+
+/** What is left on one provider. When `unknown` is set, no limit could be read and it says why. */
+export interface ProviderQuota {
+  provider: string;
+  limits: Limit[];
+  unknown?: string;
+  /** For an unknown figure: when the last one was seen, if ever. */
+  lastSeenAt?: string;
+}
+
+export interface QuotaReport {
+  schemaVersion: 1;
+  quotas: ProviderQuota[];
+}
+
+const CLAUDE_CODE = "claude-code";
+const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
+const fraction = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : null);
+const iso = (ms: number) => new Date(ms).toISOString();
+
+/** Where the last Claude Code limit event is kept. */
+export const claudeCodeQuotaFile = () => join(isengardHome(), "quota", "claude-code.json");
+
+/**
+ * Wraps the Claude Code agent to keep the last `rate_limit_event` line of its stream, with the time it was seen,
+ * in Isengard's home. Other providers are returned untouched. A failed write never affects the run.
+ */
+export function withQuotaRecording(agent: AgentProvider, now: () => Date = () => new Date()): AgentProvider {
+  if (agent.name !== CLAUDE_CODE) return agent;
+  return {
+    ...agent,
+    parseStreamLine: (line) => {
+      if (line.startsWith("{") && line.includes("rate_limit_event")) {
+        try {
+          const obj = JSON.parse(line);
+          if (obj?.type === "rate_limit_event" && isRecord(obj.rate_limit_info)) {
+            const file = claudeCodeQuotaFile();
+            mkdirSync(dirname(file), { recursive: true });
+            writeFileSync(file, `${JSON.stringify({ seenAt: now().toISOString(), info: obj.rate_limit_info })}\n`);
+          }
+        } catch {
+          // The figure is only informational.
+        }
+      }
+      return agent.parseStreamLine(line);
+    },
+  };
+}
+
+const WINDOW_LABELS: Record<string, string> = { five_hour: "5-hour", seven_day: "7-day" };
+
+function claudeCodeQuota(): ProviderQuota {
+  const file = claudeCodeQuotaFile();
+  if (!existsSync(file)) return { provider: CLAUDE_CODE, limits: [], unknown: "no Claude Code limit event has been seen yet; one is recorded during any Claude Code run" };
+  let saved: unknown;
+  try {
+    saved = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return { provider: CLAUDE_CODE, limits: [], unknown: `${file} could not be read` };
+  }
+  const seenAt = isRecord(saved) && typeof saved.seenAt === "string" ? saved.seenAt : null;
+  const info = isRecord(saved) && isRecord(saved.info) ? saved.info : {};
+  const limit = (label: string, entry: Record<string, unknown>): Limit => {
+    const utilization = fraction(entry.utilization);
+    const resets = typeof entry.resetsAt === "number" && Number.isFinite(entry.resetsAt) ? iso(entry.resetsAt * 1000) : null;
+    return { label, remaining: utilization === null ? null : Math.round((1 - utilization) * 10000) / 10000, resetsAt: resets, readAt: seenAt };
+  };
+  const limits: Limit[] = [];
+  const windows = isRecord(info.unifiedWindows) ? info.unifiedWindows : {};
+  for (const [key, label] of Object.entries(WINDOW_LABELS)) {
+    if (isRecord(windows[key])) limits.push(limit(label, windows[key]));
+  }
+  if (limits.length === 0 && typeof info.rateLimitType === "string") {
+    limits.push(limit(WINDOW_LABELS[info.rateLimitType] ?? info.rateLimitType.replaceAll("_", " "), info));
+  }
+  if (limits.length === 0) {
+    return { provider: CLAUDE_CODE, limits: [], unknown: "the last limit event had no limits Isengard recognises", ...(seenAt ? { lastSeenAt: seenAt } : {}) };
+  }
+  return { provider: CLAUDE_CODE, limits };
+}
+
+const SIGN_IN = "run `isengard login antigravity`";
+
+function antigravityQuota(now: Date): ProviderQuota {
+  const unknown = (reason: string): ProviderQuota => ({ provider: "antigravity", limits: [], unknown: reason });
+  if (!existsSync(antigravityTokenFile())) return unknown(`not signed in: ${SIGN_IN}`);
+  const result = spawnSync("agy", ["usage", "--json"], { cwd: antigravityHome(), env: antigravityEnv(), encoding: "utf8", timeout: 30_000 });
+  if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return unknown("agy was not found on your PATH");
+  if (result.error) return unknown(`agy usage failed: ${result.error.message}`);
+  if (result.status !== 0) {
+    const detail = `${result.stderr ?? ""}`.trim().split("\n")[0] ?? "";
+    return unknown(`agy usage failed (exit ${result.status ?? "none"})${detail ? `: ${detail}` : ""}; if you are not signed in, ${SIGN_IN}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(result.stdout);
+  } catch {
+    return unknown("agy usage printed output Isengard could not read");
+  }
+  const groups = isRecord(parsed) && isRecord(parsed.command) && isRecord(parsed.command.data) ? parsed.command.data.groups : undefined;
+  if (!Array.isArray(groups)) return unknown("agy usage had no groups of limits");
+  const readAt = now.toISOString();
+  const limits: Limit[] = [];
+  for (const group of groups) {
+    if (!isRecord(group) || !Array.isArray(group.buckets)) continue;
+    for (const bucket of group.buckets) {
+      if (!isRecord(bucket)) continue;
+      const name = typeof bucket.name === "string" ? bucket.name : typeof bucket.window === "string" ? bucket.window : "limit";
+      limits.push({
+        label: typeof group.name === "string" ? `${group.name}: ${name}` : name,
+        remaining: fraction(bucket.remaining_fraction),
+        resetsAt: typeof bucket.reset_time === "string" && bucket.reset_time !== "" ? bucket.reset_time : null,
+        readAt,
+      });
+    }
+  }
+  return limits.length === 0 ? unknown("agy usage had no limits") : { provider: "antigravity", limits };
+}
+
+/** What is left on each of the given providers. Never throws: a quota that can't be read is unknown with its reason. */
+export function readQuotas(providers: readonly string[], now: Date = new Date()): QuotaReport {
+  const quotas = providers.map((provider): ProviderQuota => {
+    try {
+      if (provider === CLAUDE_CODE) return claudeCodeQuota();
+      if (provider === "antigravity") return antigravityQuota(now);
+      return { provider, limits: [], unknown: "Isengard cannot read this provider's limits" };
+    } catch (error) {
+      return { provider, limits: [], unknown: `the limits could not be read: ${(error as Error).message}` };
+    }
+  });
+  return { schemaVersion: 1, quotas };
+}
+
+/** The quotas of the project's listed providers (the one provider when there is no list). */
+export function projectQuotas(cwd: string, now: Date = new Date()): QuotaReport {
+  return readQuotas(loadConfig(cwd).providers, now);
+}
+
+/** A short text form, small enough to print above a question. */
+export function formatQuotas(report: QuotaReport): string {
+  const lines: string[] = [];
+  for (const q of report.quotas) {
+    lines.push(q.provider);
+    if (q.unknown !== undefined) {
+      lines.push(`  unknown: ${q.unknown}${q.lastSeenAt ? ` (last figure seen ${q.lastSeenAt})` : ""}`);
+      continue;
+    }
+    for (const l of q.limits) {
+      const left = l.remaining === null ? "unknown" : `${Math.round(l.remaining * 100)}% left`;
+      const reset = l.resetsAt === null ? "reset unknown" : `resets ${l.resetsAt}`;
+      lines.push(`  ${l.label}: ${left}, ${reset}${l.readAt ? `, read ${l.readAt}` : ""}`);
+    }
+  }
+  return lines.join("\n");
+}

@@ -1,0 +1,182 @@
+import { spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { AgentProvider } from "@ai-hero/sandcastle";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { withQuotaRecording } from "../src/quota.ts";
+
+const cli = join(import.meta.dirname, "../src/cli.ts");
+const FIXTURES = join(import.meta.dirname, "fixtures/antigravity");
+let dir: string;
+let bin: string;
+let home: string;
+let project: string;
+
+const token = () => join(home, "antigravity", ".gemini", "antigravity-cli", "antigravity-oauth-token");
+function signIn() {
+  mkdirSync(dirname(token()), { recursive: true });
+  writeFileSync(token(), "dummy");
+}
+/** A stand-in `agy` whose `usage --json` prints a file, or exits with a code. */
+function fakeAgy(body: string) {
+  writeFileSync(join(bin, "agy"), `#!/bin/sh\n${body}\n`);
+  chmodSync(join(bin, "agy"), 0o755);
+}
+const claudeFile = () => join(home, "quota", "claude-code.json");
+const limitLine = () => readFileSync(join(FIXTURES, "claude-code-limit-event.jsonl"), "utf8").trim().split("\n")[0]!;
+
+const quota = (args: string[] = [], path = `${bin}:${process.env.PATH}`) =>
+  spawnSync(process.execPath, [cli, "quota", ...args], { cwd: project, encoding: "utf8", env: { ...process.env, ISENGARD_HOME: home, PATH: path } });
+const json = (args: string[] = []) => JSON.parse(quota(["--json", ...args]).stdout);
+
+const config = (providers: unknown) => {
+  mkdirSync(join(project, ".isengard"), { recursive: true });
+  writeFileSync(join(project, ".isengard", "config.json"), JSON.stringify({ sandbox: "bwrap", providers }));
+};
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "isengard-quota-"));
+  bin = join(dir, "bin");
+  home = join(dir, "home");
+  project = join(dir, "project");
+  mkdirSync(bin);
+  mkdirSync(project);
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("isengard quota: Antigravity", () => {
+  it("gives one limit per bucket of each group from the real usage.json", () => {
+    config([{ name: "antigravity" }]);
+    signIn();
+    fakeAgy(`[ "$1 $2" = "usage --json" ] || exit 1\ncat "${FIXTURES}/usage.json"`);
+    const report = json();
+    expect(report.schemaVersion).toBe(1);
+    const [agy] = report.quotas;
+    expect(agy.provider).toBe("antigravity");
+    expect(agy.limits.map((l: { label: string }) => l.label)).toEqual([
+      "Gemini Models: Weekly Limit Remaining",
+      "Gemini Models: Five Hour Limit Remaining",
+      "Claude and GPT models: Weekly Limit Remaining",
+      "Claude and GPT models: Five Hour Limit Remaining",
+    ]);
+    expect(agy.limits[0].remaining).toBeCloseTo(0.9383756518363953);
+    expect(agy.limits[0].resetsAt).toBe("2026-12-13T11:19:22Z");
+    expect(agy.limits[3].remaining).toBe(1);
+    expect(agy.limits[3].resetsAt).toBeNull();
+    expect(typeof agy.limits[3].readAt).toBe("string");
+  });
+
+  it("prints text with the reset unknown for a bucket without reset_time", () => {
+    config([{ name: "antigravity" }]);
+    signIn();
+    fakeAgy(`cat "${FIXTURES}/usage.json"`);
+    const out = quota();
+    expect(out.status).toBe(0);
+    expect(out.stdout).toContain("Gemini Models: Weekly Limit Remaining: 94% left, resets 2026-12-13T11:19:22Z");
+    expect(out.stdout).toMatch(/Five Hour Limit Remaining: 100% left, reset unknown/);
+  });
+
+  it("is unknown and names the login command without a sign-in, exit 0", () => {
+    config([{ name: "antigravity" }]);
+    fakeAgy(`cat "${FIXTURES}/usage.json"`);
+    const out = quota();
+    expect(out.status).toBe(0);
+    expect(out.stdout).toContain("isengard login antigravity");
+    expect(json().quotas[0].unknown).toContain("isengard login antigravity");
+  });
+
+  it("is unknown when agy is missing, exit 0", () => {
+    config([{ name: "antigravity" }]);
+    signIn();
+    const out = quota([], "/nonexistent");
+    expect(out.status).toBe(0);
+    expect(out.stdout).toContain("agy was not found");
+  });
+
+  it("is unknown with the reason when agy usage fails, exit 0", () => {
+    config([{ name: "antigravity" }]);
+    signIn();
+    fakeAgy(`echo "token expired" >&2\nexit 3`);
+    const out = quota();
+    expect(out.status).toBe(0);
+    expect(json().quotas[0].unknown).toContain("token expired");
+  });
+});
+
+describe("isengard quota: Claude Code", () => {
+  it("is unknown when no limit event was seen", () => {
+    config([{ name: "claude-code" }]);
+    const out = quota();
+    expect(out.status).toBe(0);
+    expect(json().quotas[0]).toMatchObject({ provider: "claude-code", limits: [] });
+    expect(json().quotas[0].unknown).toContain("no Claude Code limit event");
+  });
+
+  it("reads the five-hour and seven-day windows from a limit event saved by the stream wrapper", () => {
+    config([{ name: "claude-code" }]);
+    const seen: string[] = [];
+    const base = { name: "claude-code", parseStreamLine: (line: string) => (seen.push(line), []) } as unknown as AgentProvider;
+    process.env.ISENGARD_HOME = home;
+    const wrapped = withQuotaRecording(base, () => new Date("2026-12-12T10:00:00Z"));
+    wrapped.parseStreamLine(limitLine());
+    expect(seen).toEqual([limitLine()]);
+    const [cc] = json().quotas;
+    expect(cc.limits).toEqual([
+      { label: "5-hour", remaining: 0.34, resetsAt: new Date(1797031800 * 1000).toISOString(), readAt: "2026-12-12T10:00:00.000Z" },
+      { label: "7-day", remaining: 0.72, resetsAt: new Date(1797544800 * 1000).toISOString(), readAt: "2026-12-12T10:00:00.000Z" },
+    ]);
+  });
+
+  it("keeps the last event, and ignores other lines and other providers", () => {
+    process.env.ISENGARD_HOME = home;
+    const base = { name: "claude-code", parseStreamLine: () => [] } as unknown as AgentProvider;
+    const wrapped = withQuotaRecording(base);
+    wrapped.parseStreamLine('{"type":"assistant"}');
+    wrapped.parseStreamLine("not json rate_limit_event");
+    expect(existsSync(claudeFile())).toBe(false);
+    const other = { name: "antigravity", parseStreamLine: () => [] } as unknown as AgentProvider;
+    expect(withQuotaRecording(other)).toBe(other);
+  });
+
+  it("shows a missing percentage as unknown, with the time it was seen", () => {
+    config([{ name: "claude-code" }]);
+    mkdirSync(dirname(claudeFile()), { recursive: true });
+    writeFileSync(
+      claudeFile(),
+      JSON.stringify({ seenAt: "2026-12-12T09:00:00.000Z", info: { status: "allowed", rateLimitType: "five_hour", resetsAt: 1797031800, somethingNew: 1 } }),
+    );
+    const [cc] = json().quotas;
+    expect(cc.limits).toEqual([{ label: "5-hour", remaining: null, resetsAt: new Date(1797031800 * 1000).toISOString(), readAt: "2026-12-12T09:00:00.000Z" }]);
+    expect(quota().stdout).toContain("5-hour: unknown");
+    expect(quota().stdout).toContain("read 2026-12-12T09:00:00.000Z");
+  });
+
+  it("is unknown with the time of the last figure when the event has no limits", () => {
+    config([{ name: "claude-code" }]);
+    mkdirSync(dirname(claudeFile()), { recursive: true });
+    writeFileSync(claudeFile(), JSON.stringify({ seenAt: "2026-12-12T09:00:00.000Z", info: { status: "allowed" } }));
+    const [cc] = json().quotas;
+    expect(cc.unknown).toBeDefined();
+    expect(cc.lastSeenAt).toBe("2026-12-12T09:00:00.000Z");
+  });
+});
+
+describe("isengard quota: command", () => {
+  it("lists every listed provider, unknown for others never fails", () => {
+    config([{ name: "claude-code" }, { name: "antigravity" }]);
+    const out = quota();
+    expect(out.status).toBe(0);
+    expect(json().quotas.map((q: { provider: string }) => q.provider)).toEqual(["claude-code", "antigravity"]);
+  });
+
+  it("shows the one provider when there is no list", () => {
+    expect(json().quotas.map((q: { provider: string }) => q.provider)).toEqual(["claude-code"]);
+  });
+
+  it("refuses unknown arguments", () => {
+    const out = quota(["--nope"]);
+    expect(out.status).toBe(2);
+    expect(out.stderr).toContain("Usage: isengard quota [--json]");
+  });
+});

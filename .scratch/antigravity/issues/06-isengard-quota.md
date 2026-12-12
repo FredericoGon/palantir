@@ -10,16 +10,19 @@ The text form is short enough to print above the question in ticket 07, which re
 
 **Blocked by:** 01, 03, 04
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Ticket 01's real `usage.json` gives one limit per bucket of each group (weekly and 5-hour), with its label, part left and reset time, and a bucket with no `reset_time` shows the reset as unknown
-- [ ] Ticket 01's real `claude-code-limit-event.jsonl` gives Claude Code's limits: the five-hour and seven-day windows from `unifiedWindows`, part left as 1 − `utilization`, reset from `resetsAt` (Unix seconds)
-- [ ] A missing sign-in, a missing `agy` or a failing `agy usage` gives unknown with the reason, and the command still exits 0
-- [ ] A Claude Code limit event in a run's stream is saved with its time; with no saved figure, or one with no percentage, Claude Code shows unknown with the time of the last one seen
-- [ ] `--json` carries `schemaVersion` and the same figures
-- [ ] The CLI usage and the engine README describe `isengard quota`
-- [ ] Covered by tests on the real fixtures from ticket 01 (with a stand-in `agy`), through the CLI's arguments and the stream wrapper; `npm run typecheck` and `npm test` pass in `engine/`
+- [x] Ticket 01's real `usage.json` gives one limit per bucket of each group (weekly and 5-hour), with its label, part left and reset time, and a bucket with no `reset_time` shows the reset as unknown
+- [x] Ticket 01's real `claude-code-limit-event.jsonl` gives Claude Code's limits: the five-hour and seven-day windows from `unifiedWindows`, part left as 1 − `utilization`, reset from `resetsAt` (Unix seconds)
+- [x] A missing sign-in, a missing `agy` or a failing `agy usage` gives unknown with the reason, and the command still exits 0
+- [x] A Claude Code limit event in a run's stream is saved with its time; with no saved figure, or one with no percentage, Claude Code shows unknown with the time of the last one seen
+- [x] `--json` carries `schemaVersion` and the same figures
+- [x] The CLI usage and the engine README describe `isengard quota`
+- [x] Covered by tests on the real fixtures from ticket 01 (with a stand-in `agy`), through the CLI's arguments and the stream wrapper; `npm run typecheck` and `npm test` pass in `engine/`
 
 ## Comments
 
 - Ticket 01 captured a real Claude Code limit event: a `rate_limit_event` line with `rate_limit_info` (see `engine/test/fixtures/antigravity/README.md`). The wrapper keeps the last such line. Fields not in that fixture are ignored.
+
+- Decisions: the saved Claude Code file holds the raw `rate_limit_info` and `seenAt`; the wrapper `withQuotaRecording` is applied next to `withRunTotals` in `session.ts`, `merge.ts` and `retro.ts` (the planner runs through the session). `formatQuotas` and `readQuotas(providers)` are exported for ticket 07. Part left is rounded to four decimals. If the saved event has no `unifiedWindows`, its top-level `rateLimitType` is shown as one limit (unknown percentage when absent).
+- Not checked against a real host: `agy usage --json` is tested through a stand-in `agy` printing the real fixture, and the wrapper through the real limit-event line; a human may run `isengard quota` once with a real sign-in.

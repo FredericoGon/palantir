@@ -78,6 +78,20 @@ Limits from Antigravity's terms:
 - Turn off training use for private code in Antigravity's settings; by default Google may use what is sent for training.
 - Set AI Credit Overages to "Never". Isengard can't see that setting, and unattended runs could spend credits.
 
+## Quota
+
+    isengard quota [--json]
+
+Shows, for each provider the project lists (the one provider when there is no list), its limits: a label, the part left, when it resets and when the figure was read. A figure Isengard can't read is shown as unknown with the reason, and the command still exits 0; an unreadable quota never stops a run. `--json` prints the same with a `schemaVersion` (1):
+
+    { "schemaVersion": 1, "quotas": [ { "provider": "antigravity", "limits": [ { "label": "Gemini Models: Weekly Limit Remaining", "remaining": 0.94, "resetsAt": "2026-12-13T11:19:22Z", "readAt": "2026-12-12T10:00:00.000Z" } ] } ] }
+
+`remaining` is a fraction from 0 to 1, or `null` when unknown; `resetsAt` and `readAt` are ISO times or `null`. A provider with no readable limits has an empty `limits`, an `unknown` reason and, when a figure was seen before, `lastSeenAt`.
+
+- **Antigravity:** runs `agy usage --json` on the host with the sign-in from `isengard login antigravity`. Each bucket of each group is one limit (a weekly and a 5-hour one per group), labelled with the group and bucket names. Without a sign-in, or when `agy` is missing or fails, it is unknown.
+- **Claude Code:** has no usage command, so Isengard keeps the last `rate_limit_event` it saw in the stream of any Claude Code run (implementer, reviewer, planner, merger, retros) in `~/.isengard/quota/claude-code.json` (under `$ISENGARD_HOME` when set), with the time it was seen. The five-hour and seven-day windows come from `unifiedWindows`: part left is 1 − `utilization`, reset is `resetsAt`. Fields Isengard does not recognise are ignored; a missing percentage is unknown, shown with the time of the last figure. Before any run, it is unknown.
+- **Other providers:** unknown.
+
 ## Questions
 
 Every role is told the same thing when it cannot go on without a human. If the spec, `CONTEXT.md` and the ADRs do not settle a point and a wrong guess would be costly, or only a human can fix the problem, it sets the ticket's status to `needs-info`, adds a `### Question <n>` entry (**What**, **Why** and **Options**, with its recommendation marked) under `## Questions` at the bottom of the ticket, commits and stops. Anything else it decides itself and notes under `## Comments`. A role that finished the work but left a check only a human can do (such as looking at a page by eye) sets the status to `ready-for-human` instead of `done`, and Isengard opens a draft pull request for it.

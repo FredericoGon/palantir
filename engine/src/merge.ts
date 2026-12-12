@@ -1,3 +1,4 @@
+import { withQuotaRecording } from "./quota.ts";
 import { createSandbox, type AgentProvider, type SandboxProvider } from "@ai-hero/sandcastle";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -303,7 +304,7 @@ async function runMerger(params: {
   })();
   const baseAgent = options.agent ? options.agent("merger", settings) : buildAgent("merger", settings, attribution);
   const stream = withSessionId(baseAgent);
-  const { agent, tokens } = withRunTotals(stream.agent);
+  const { agent, tokens } = withRunTotals(withQuotaRecording(stream.agent));
   const startedAt = new Date().toISOString();
   const name = `merger-${ticket.feature}-${ticket.number}`;
   let commits: string[] = [];
