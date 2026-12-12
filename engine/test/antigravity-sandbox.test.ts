@@ -95,8 +95,14 @@ describe.skipIf(!hasBwrap)("a real bwrap sandbox with a stand-in agy and a dummy
     });
     try {
       const out: string[] = [];
-      for (const command of commands) out.push((await sandbox.exec(command)).stdout.trim());
-      return out;
+      const report: string[] = [];
+      for (const command of commands) {
+        const result = await sandbox.exec(command);
+        out.push(result.stdout.trim());
+        report.push(`$ ${command}\nexit ${result.exitCode}\nstdout: ${result.stdout.trim()}\nstderr: ${result.stderr.trim()}`);
+      }
+      // A failure shows every command's exit code and output, not just the first value that was wrong.
+      return { out, report: `What the sandbox printed:\n\n${report.join("\n\n")}` };
     } finally {
       await sandbox.close();
     }
@@ -105,7 +111,7 @@ describe.skipIf(!hasBwrap)("a real bwrap sandbox with a stand-in agy and a dummy
   it("links the read-only token file before setup, blanks the Claude credentials, and runs agy", async () => {
     const token = antigravityTokenFile();
     const link = "~/.gemini/antigravity-cli/antigravity-oauth-token";
-    const [seenBySetup, content, write, remove, home, claude, agy] = await inSandbox(
+    const { out, report } = await inSandbox(
       "antigravity",
       [`cat ${link} > "$HOME/seen-by-setup"`],
       [
@@ -118,22 +124,36 @@ describe.skipIf(!hasBwrap)("a real bwrap sandbox with a stand-in agy and a dummy
         `${findAgy()}`,
       ],
     );
-    expect(seenBySetup).toBe("dummy-token");
-    expect(content).toBe("dummy-token");
-    expect(write).toContain("write-refused");
-    expect(remove).toContain("still-there");
-    expect(home).not.toContain("other-secret");
-    expect(claude).toBe("[][]");
-    expect(agy).toBe("stand-in agy");
+    const [seenBySetup, content, write, remove, home, claude, agy] = out;
+    expect(
+      {
+        seenBySetup,
+        content,
+        writeRefused: write.includes("write-refused"),
+        stillThere: remove.includes("still-there"),
+        homeShowsOtherSecret: home.includes("other-secret"),
+        claude,
+        agy,
+      },
+      report,
+    ).toEqual({
+      seenBySetup: "dummy-token",
+      content: "dummy-token",
+      writeRefused: true,
+      stillThere: true,
+      homeShowsOtherSecret: false,
+      claude: "[][]",
+      agy: "stand-in agy",
+    });
   });
 
   it("gives a Claude Code sandbox no token mount and keeps its credentials", async () => {
-    const [token, claude] = await inSandbox(
+    const { out, report } = await inSandbox(
       "claude-code",
       [],
       [`test -e '${antigravityTokenFile()}' && echo mounted || echo absent`, `echo "[$CLAUDE_CODE_OAUTH_TOKEN]"`],
     );
-    expect(token).toBe("absent");
-    expect(claude).toBe("[from-env-file]");
+    const [token, claude] = out;
+    expect({ token, claude }, report).toEqual({ token: "absent", claude: "[from-env-file]" });
   });
 });
