@@ -19,10 +19,11 @@ Follow the project's guidance. The ticket and the feature spec are given below. 
 
 - Work test-first where there is a place to test: write a failing test for the behaviour, make it pass, then tidy up.
 - Keep the change as small as the ticket allows.
-- Before changing existing code, search the tests for what your change touches, and update the tests you find in the same step:
+- Before changing existing code or adding a file, search the tests for what your change touches, and update the tests you find in the same step:
   - adding a member to a set (a new file of a kind, a new option, a new entry in a list): search for the set's existing members, to find tests that list or loop over the whole set;
   - changing a function: search for its name, to find tests that copy or evaluate its source and break when it gains new dependencies;
   - adding a side effect to an existing flow (cleanup, a deletion, an extra fetch): search for the state it removes or alters, to find tests that inspect that state afterwards. In those tests, capture the values they need before the action that changes them.
+  - adding a file: search for tests that scan every file in the project or package (for forbidden text such as private paths, or for a required form), and run them early, since they cover the new file without naming it.
 - When your change reads files or output that another tool writes, copy that tool's real output into your test fixtures instead of writing them by hand, and run the change once against real output before you finish. Hand-made fixtures drift from what the tool really writes, so tests pass while the real thing breaks. If no real output is available where you work, say so in the ticket's comments so that a human checks it.
 - Put multi-line or quote-heavy snippets in a script file instead of a one-liner.
 - Read long files in line ranges, after a search finds the part you need, instead of printing whole files; long output gets cut short.
