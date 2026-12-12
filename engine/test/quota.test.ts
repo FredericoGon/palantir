@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { withQuotaRecording } from "../src/quota.ts";
+import { readQuotas, withQuotaRecording } from "../src/quota.ts";
 
 const cli = join(import.meta.dirname, "../src/cli.ts");
 const FIXTURES = join(import.meta.dirname, "fixtures/antigravity");
@@ -121,7 +121,8 @@ describe("isengard quota: Claude Code", () => {
     const wrapped = withQuotaRecording(base, () => new Date("2026-12-12T10:00:00Z"));
     wrapped.parseStreamLine(limitLine());
     expect(seen).toEqual([limitLine()]);
-    const [cc] = json().quotas;
+    // A fixed "now" before the fixture's reset times, which are real dates that pass.
+    const [cc] = readQuotas(["claude-code"], new Date("2026-12-11T20:00:00Z")).quotas;
     expect(cc.limits).toEqual([
       { label: "5-hour", remaining: 0.34, resetsAt: new Date(1797031800 * 1000).toISOString(), readAt: "2026-12-12T10:00:00.000Z" },
       { label: "7-day", remaining: 0.72, resetsAt: new Date(1797544800 * 1000).toISOString(), readAt: "2026-12-12T10:00:00.000Z" },
@@ -141,15 +142,28 @@ describe("isengard quota: Claude Code", () => {
 
   it("shows a missing percentage as unknown, with the time it was seen", () => {
     config([{ name: "claude-code" }]);
+    process.env.ISENGARD_HOME = home;
     mkdirSync(dirname(claudeFile()), { recursive: true });
     writeFileSync(
       claudeFile(),
       JSON.stringify({ seenAt: "2026-12-12T09:00:00.000Z", info: { status: "allowed", rateLimitType: "five_hour", resetsAt: 1797031800, somethingNew: 1 } }),
     );
-    const [cc] = json().quotas;
+    const [cc] = readQuotas(["claude-code"], new Date("2026-12-11T20:00:00Z")).quotas;
     expect(cc.limits).toEqual([{ label: "5-hour", remaining: null, resetsAt: new Date(1797031800 * 1000).toISOString(), readAt: "2026-12-12T09:00:00.000Z" }]);
     expect(quota().stdout).toContain("5-hour: unknown");
     expect(quota().stdout).toContain("read 2026-12-12T09:00:00.000Z");
+  });
+
+  it("shows a limit whose reset has passed as unknown, saying it reset since it was seen", () => {
+    process.env.ISENGARD_HOME = home;
+    const base = { name: "claude-code", parseStreamLine: () => [] } as unknown as AgentProvider;
+    withQuotaRecording(base, () => new Date("2026-12-11T20:00:00Z")).parseStreamLine(limitLine());
+    // Between the 5-hour reset (2026-12-11T23:30Z) and the 7-day one (2026-12-17T22:00Z).
+    const [cc] = readQuotas(["claude-code"], new Date("2026-12-12T08:00:00Z")).quotas;
+    expect(cc.limits[0]).toEqual({ label: "5-hour", remaining: null, resetsAt: "2026-12-11T23:30:00.000Z", readAt: "2026-12-11T20:00:00.000Z", note: "reset since this figure was seen" });
+    expect(cc.limits[1]!.remaining).toBe(0.72);
+    // Today's clock is past the 5-hour reset, so the command says so.
+    expect(quota().stdout).toContain("5-hour: unknown (reset since this figure was seen)");
   });
 
   it("is unknown with the time of the last figure when the event has no limits", () => {

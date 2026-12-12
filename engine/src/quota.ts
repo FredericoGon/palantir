@@ -11,6 +11,8 @@ export interface Limit {
   remaining: number | null;
   resetsAt: string | null;
   readAt: string | null;
+  /** Why `remaining` is unknown although a figure was seen, when there is a reason worth saying. */
+  note?: string;
 }
 
 /** What is left on one provider. When `unknown` is set, no limit could be read and it says why. */
@@ -63,7 +65,7 @@ export function withQuotaRecording(agent: AgentProvider, now: () => Date = () =>
 
 const WINDOW_LABELS: Record<string, string> = { five_hour: "5-hour", seven_day: "7-day" };
 
-function claudeCodeQuota(): ProviderQuota {
+function claudeCodeQuota(now: Date): ProviderQuota {
   const file = claudeCodeQuotaFile();
   if (!existsSync(file)) return { provider: CLAUDE_CODE, limits: [], unknown: "no Claude Code limit event has been seen yet; one is recorded during any Claude Code run" };
   let saved: unknown;
@@ -77,6 +79,10 @@ function claudeCodeQuota(): ProviderQuota {
   const limit = (label: string, entry: Record<string, unknown>): Limit => {
     const utilization = fraction(entry.utilization);
     const resets = typeof entry.resetsAt === "number" && Number.isFinite(entry.resetsAt) ? iso(entry.resetsAt * 1000) : null;
+    // A figure from before its limit reset says nothing about now, and the developer may have used Claude Code since.
+    if (resets !== null && Date.parse(resets) <= now.getTime()) {
+      return { label, remaining: null, resetsAt: resets, readAt: seenAt, note: "reset since this figure was seen" };
+    }
     return { label, remaining: utilization === null ? null : Math.round((1 - utilization) * 10000) / 10000, resetsAt: resets, readAt: seenAt };
   };
   const limits: Limit[] = [];
@@ -135,7 +141,7 @@ function antigravityQuota(now: Date): ProviderQuota {
 export function readQuotas(providers: readonly string[], now: Date = new Date()): QuotaReport {
   const quotas = providers.map((provider): ProviderQuota => {
     try {
-      if (provider === CLAUDE_CODE) return claudeCodeQuota();
+      if (provider === CLAUDE_CODE) return claudeCodeQuota(now);
       if (provider === "antigravity") return antigravityQuota(now);
       return { provider, limits: [], unknown: "Isengard cannot read this provider's limits" };
     } catch (error) {
@@ -160,7 +166,7 @@ export function formatQuotas(report: QuotaReport): string {
       continue;
     }
     for (const l of q.limits) {
-      const left = l.remaining === null ? "unknown" : `${Math.round(l.remaining * 100)}% left`;
+      const left = l.remaining === null ? `unknown${l.note ? ` (${l.note})` : ""}` : `${Math.round(l.remaining * 100)}% left`;
       const reset = l.resetsAt === null ? "reset unknown" : `resets ${l.resetsAt}`;
       lines.push(`  ${l.label}: ${left}, ${reset}${l.readAt ? `, read ${l.readAt}` : ""}`);
     }
