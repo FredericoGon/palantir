@@ -718,7 +718,10 @@ addEventListener("click", async (e) => {
   const p = (demo ? [...demoProjects(), ...state.projects] : state.projects).find((x) => x.name === name);
   if (!p) return;
   const list = p.demoPlace ? demoTicketList(p) : ticketLists.get(name)?.data;
-  const providers = action === "run" || action === "run-ticket" ? providersOfList(list) : null;
+  const all = (list?.features ?? []).flatMap((f) => f.tickets);
+  const taken = action === "run-ticket" ? all.filter((t) => t.id === ticket) : action === "run" ? all.filter((t) => t.ready) : [];
+  // A ticket resuming after a Question is not offered a choice: when every ticket to run is one, the buttons ask as before.
+  const providers = (action === "run" || action === "run-ticket") && !(taken.length && taken.every((t) => t.state === "answered")) ? providersOfList(list) : null;
   let provider = null;
   if (providers) {
     btn.disabled = true;
