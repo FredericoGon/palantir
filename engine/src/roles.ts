@@ -20,7 +20,7 @@ export function buildAnswerPrompt(ticket: Ticket, question: number): string {
   return `A human answered Question ${question} in \`${ticket.path}\`, on branch \`${ticket.branch}\`. Read the answer under that Question in the ticket, then continue the ticket from where you stopped. Note your decisions under \`## Comments\`, and mark the ticket done when you are finished. If you still cannot go on, ask a new Question.`;
 }
 
-export const PROVIDERS = ["claude-code", "codex", "copilot", "cursor", "opencode", "pi"] as const;
+export const PROVIDERS = ["claude-code", "codex", "copilot", "cursor", "opencode", "pi", "antigravity"] as const;
 export type ProviderName = (typeof PROVIDERS)[number];
 
 /** The agent settings a project may change for a role. Instructions are deliberately not among them (ADR 0002). */

@@ -209,6 +209,7 @@ describe("project config: mistakes are caught before anything runs", () => {
     ["a wrong type for tools", { agents: { reviewer: { tools: "Read" } } }, /"agents.reviewer.tools" must be a list/],
     ["a wrong type for MCP servers", { agents: { reviewer: { mcpServers: [] } } }, /"agents.reviewer.mcpServers" must be an object/],
     ["an unknown provider", { agents: { reviewer: { provider: "gpt" } } }, /"agents.reviewer.provider" must be one of/],
+    ["antigravity as a role's own provider", { agents: { reviewer: { provider: "antigravity", model: "m" } } }, /"agents.reviewer.provider" cannot be "antigravity".*"providers"/],
     ["tools on a provider that cannot take them", { agents: { reviewer: { provider: "codex", tools: ["x"] } } }, /only supported with the claude-code provider/],
     ["setup that is not a list", { setup: "npm i" }, /"setup" must be a list/],
     ["copyToWorktree that is not a list", { copyToWorktree: [1] }, /"copyToWorktree" must be a list/],

@@ -67,6 +67,9 @@ function mergeAgent(roles: Record<string, Role>, role: string, value: unknown): 
         if (typeof setting !== "string" || !(PROVIDERS as readonly string[]).includes(setting)) {
           fail(`"${where}.provider" must be one of: ${PROVIDERS.join(", ")}`);
         }
+        if (setting === "antigravity") {
+          fail(`"${where}.provider" cannot be "antigravity": it is chosen with the "providers" list, because a ticket runs on one provider`);
+        }
         merged.provider = setting as AgentSettings["provider"];
         break;
       case "model":

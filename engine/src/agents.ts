@@ -8,6 +8,7 @@ import {
   type AgentProvider,
   type SandboxProvider,
 } from "@ai-hero/sandcastle";
+import { antigravity } from "./antigravity.ts";
 import type { SandboxName } from "./config.ts";
 import { UNKNOWN_TOKENS, type Tokens } from "./records.ts";
 import type { AgentSettings } from "./roles.ts";
@@ -66,6 +67,8 @@ export function buildAgent(_role: string, settings: AgentSettings, projectHasAtt
       return opencode(model, { variant: effort });
     case "pi":
       return pi(model, { thinking: effort as never });
+    case "antigravity":
+      return antigravity(model);
   }
 }
 
