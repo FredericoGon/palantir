@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PROVIDERS, loadRoles, roleList, type AgentSettings, type Role } from "./roles.ts";
+import { ANTIGRAVITY_DEFAULT_MODELS } from "./antigravity.ts";
+import { PROVIDERS, loadRoles, roleList, type AgentSettings, type ProviderName, type Role } from "./roles.ts";
 
 export const SANDBOXES = ["bwrap", "docker", "podman", "seatbelt", "no-sandbox"] as const;
 export type SandboxName = (typeof SANDBOXES)[number];
@@ -15,6 +16,10 @@ export interface Config {
   pipeline: string[];
   /** Every pipeline role's agent settings: the role's defaults with the project's changes merged over them. */
   agents: Record<string, AgentSettings>;
+  /** The providers the project uses, the primary first. Without a `providers` key, the one provider the pipeline's roles use. */
+  providers: ProviderName[];
+  /** Every listed provider's merged agent settings by role, for the pipeline's roles, the planner and the merger. */
+  providerAgents: Record<string, Record<string, AgentSettings>>;
   sandbox: SandboxName;
   /** Commands run inside the sandbox once it is ready, before any role runs. */
   setup: string[];
@@ -33,6 +38,8 @@ const DEFAULTS: Config = {
   branchPattern: "sandcastle/{feature}/{name}",
   pipeline: ["implementer", "reviewer"],
   agents: {},
+  providers: ["claude-code"],
+  providerAgents: {},
   sandbox: "bwrap",
   setup: [],
   copyToWorktree: [],
@@ -57,13 +64,16 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function mergeAgent(roles: Record<string, Role>, role: string, value: unknown): AgentSettings {
-  const where = `agents.${role}`;
+function mergeAgent(roles: Record<string, Role>, role: string, value: unknown, withList = false): AgentSettings {
+  return mergeInto({ ...roles[role]!.defaults }, `agents.${role}`, value, withList);
+}
+
+function mergeInto(merged: AgentSettings, where: string, value: unknown, withList: boolean): AgentSettings {
   if (!isObject(value)) return fail(`"${where}" must be an object`);
-  const merged: AgentSettings = { ...roles[role]!.defaults };
   for (const [key, setting] of Object.entries(value)) {
     switch (key) {
       case "provider":
+        if (withList) fail(`"${where}.provider" cannot be set together with "providers": the list decides the provider`);
         if (typeof setting !== "string" || !(PROVIDERS as readonly string[]).includes(setting)) {
           fail(`"${where}.provider" must be one of: ${PROVIDERS.join(", ")}`);
         }
@@ -94,10 +104,68 @@ function mergeAgent(roles: Record<string, Role>, role: string, value: unknown): 
   return merged;
 }
 
+const PROVIDER_ENTRY_KEYS = ["name", "agents"];
+
+interface ProviderEntry {
+  name: ProviderName;
+  agents: Record<string, unknown>;
+}
+
+function parseProviders(value: unknown, roles: Record<string, Role>): ProviderEntry[] {
+  if (!Array.isArray(value) || value.length === 0) return fail(`"providers" must be a non-empty list of providers`);
+  const entries: ProviderEntry[] = [];
+  value.forEach((item, i) => {
+    const where = `providers[${i}]`;
+    if (!isObject(item)) return fail(`"${where}" must be an object with a "name"`);
+    for (const key of Object.keys(item)) {
+      if (!PROVIDER_ENTRY_KEYS.includes(key)) fail(`unknown key "${where}.${key}"`);
+    }
+    const name = item.name;
+    if (typeof name !== "string" || !(PROVIDERS as readonly string[]).includes(name)) {
+      fail(`"${where}.name" must be one of: ${PROVIDERS.join(", ")}`);
+    }
+    if (entries.some((e) => e.name === name)) fail(`"${where}.name" repeats "${name}": each provider may be listed once`);
+    const agents = item.agents ?? {};
+    if (!isObject(agents)) return fail(`"${where}.agents" must be an object of agent settings by role name`);
+    for (const [role, settings] of Object.entries(agents)) {
+      if (!(role in roles)) fail(`"${where}.agents" names unknown role "${role}". Available roles: ${roleList(roles)}`);
+      if (!isObject(settings)) fail(`"${where}.agents.${role}" must be an object`);
+      for (const key of Object.keys(settings as object)) {
+        if (key !== "model" && key !== "effort") fail(`unknown key "${where}.agents.${role}.${key}"`);
+      }
+    }
+    entries.push({ name: name as ProviderName, agents });
+  });
+  return entries;
+}
+
+/** One provider's settings for one role: the provider's defaults, the project's top-level changes if it is the primary, then its own entry's. */
+function providerSettings(roles: Record<string, Role>, entry: ProviderEntry, index: number, role: string, topLevel: unknown): AgentSettings {
+  const where = `providers[${index}] ("${entry.name}") agents.${role}`;
+  let merged: AgentSettings;
+  if (entry.name === "claude-code") {
+    merged = { ...roles[role]!.defaults };
+  } else if (entry.name === "antigravity") {
+    merged = { provider: "antigravity", model: ANTIGRAVITY_DEFAULT_MODELS[role] ?? "" };
+  } else {
+    merged = { provider: entry.name, model: "" };
+  }
+  if (index === 0 && topLevel !== undefined) merged = mergeInto(merged, `agents.${role}`, topLevel, true);
+  const own = entry.agents[role];
+  if (own !== undefined) merged = mergeInto(merged, where, own, true);
+  if (entry.name === "antigravity" && merged.effort !== undefined) {
+    fail(`"${where}.effort" is not available for antigravity: the level is part of its model names (for example "claude-sonnet-5-5-medium")`);
+  }
+  if (merged.model === "") {
+    fail(`${entry.name} has no default model: set "model" for role "${role}" in providers[${index}].agents.${role}`);
+  }
+  return merged;
+}
+
 export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: string[]): Config {
   const roles = loadRoles(rolesDir);
   const file = join(projectDir, CONFIG_PATH);
-  const config: Config = { ...DEFAULTS, pipeline: [...DEFAULTS.pipeline], agents: {}, setup: [], copyToWorktree: [], watch: { ...DEFAULTS.watch } };
+  const config: Config = { ...DEFAULTS, pipeline: [...DEFAULTS.pipeline], agents: {}, providers: [...DEFAULTS.providers], providerAgents: {}, setup: [], copyToWorktree: [], watch: { ...DEFAULTS.watch } };
   let raw: unknown = {};
   if (existsSync(file)) {
     try {
@@ -108,6 +176,7 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
   }
   if (!isObject(raw)) return fail("expected a JSON object");
   let agentChanges: Record<string, unknown> = {};
+  let providerValue: unknown;
   for (const [key, value] of Object.entries(raw)) {
     switch (key) {
       case "maxTickets":
@@ -124,6 +193,9 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
       case "agents":
         if (!isObject(value)) fail(`"agents" must be an object of agent settings by role name`);
         agentChanges = value as Record<string, unknown>;
+        break;
+      case "providers":
+        providerValue = value;
         break;
       case "sandbox":
         if (typeof value !== "string" || !(SANDBOXES as readonly string[]).includes(value)) {
@@ -163,12 +235,37 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
   for (const role of Object.keys(agentChanges)) {
     if (!(role in roles)) fail(`"agents" names unknown role "${role}". Available roles: ${roleList(roles)}`);
   }
-  for (const role of config.pipeline) {
-    config.agents[role] = mergeAgent(roles, role, agentChanges[role] ?? {});
+  const withList = providerValue !== undefined;
+  const entries = withList ? parseProviders(providerValue, roles) : [];
+  if (withList && entries.some((e) => e.name === "antigravity") && config.sandbox !== "bwrap") {
+    fail(`antigravity requires "sandbox": "bwrap" (it is "${config.sandbox}"): other sandboxes would give the agent the whole machine or let it out of the project`);
   }
-  for (const role of Object.keys(agentChanges)) {
-    config.agents[role] ??= mergeAgent(roles, role, agentChanges[role]);
+  const mergeTop = (role: string, value: unknown) => mergeAgent(roles, role, value, withList);
+  if (!withList) {
+    for (const role of config.pipeline) config.agents[role] = mergeTop(role, agentChanges[role] ?? {});
+    for (const role of Object.keys(agentChanges)) config.agents[role] ??= mergeTop(role, agentChanges[role]);
+    const provider = config.agents[config.pipeline[0]!]!.provider;
+    config.providers = [provider];
+    const forRoles: Record<string, AgentSettings> = { ...config.agents };
+    for (const role of ["planner", "merger"]) if (role in roles) forRoles[role] ??= mergeTop(role, {});
+    config.providerAgents = { [provider]: forRoles };
+    return config;
   }
+  for (const role of Object.keys(agentChanges)) mergeTop(role, agentChanges[role]);
+  // The planner and the merger run on the primary only, so only the primary needs settings for them.
+  const primaryOnly = ["planner", "merger"].filter((r) => r in roles && !config.pipeline.includes(r));
+  config.providers = entries.map((e) => e.name);
+  entries.forEach((entry, index) => {
+    const settings: Record<string, AgentSettings> = {};
+    const names = new Set([...config.pipeline, ...(index === 0 ? primaryOnly : [])]);
+    if (index === 0) for (const role of Object.keys(agentChanges)) names.add(role);
+    for (const role of Object.keys(entry.agents)) names.add(role);
+    for (const role of names) settings[role] = providerSettings(roles, entry, index, role, agentChanges[role]);
+    config.providerAgents[entry.name] = settings;
+  });
+  const primary = config.providerAgents[config.providers[0]!]!;
+  for (const role of config.pipeline) config.agents[role] = primary[role]!;
+  for (const role of Object.keys(agentChanges)) config.agents[role] ??= primary[role]!;
   return config;
 }
 

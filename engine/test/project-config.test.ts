@@ -6,6 +6,7 @@ import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildAgent, hasAttributionPreference } from "../src/agents.ts";
+import { loadConfig } from "../src/config.ts";
 import type { PullRequestOpener } from "../src/publisher.ts";
 import { loadRoles, type AgentSettings } from "../src/roles.ts";
 import { RECORDS_DIR, RECORDS_FILE } from "../src/records.ts";
@@ -228,4 +229,97 @@ describe("project config: mistakes are caught before anything runs", () => {
       expect(git(dir, "branch", "--list", BRANCH)).toBe("");
     });
   }
+});
+
+describe("project config: providers", () => {
+  const load = (config: unknown) => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify(config));
+    return loadConfig(dir);
+  };
+
+  it("lists the one provider the roles use when there is no providers key", () => {
+    const config = load({});
+    expect(config.providers).toEqual(["claude-code"]);
+    expect(config.providerAgents["claude-code"]!.implementer).toEqual(config.agents.implementer);
+    expect(config.providerAgents["claude-code"]!.planner!.provider).toBe("claude-code");
+    expect(config.providerAgents["claude-code"]!.merger!.provider).toBe("claude-code");
+  });
+
+  it("puts the primary first and merges each provider's settings by role", () => {
+    const config = load({
+      agents: { reviewer: { model: "opus" } },
+      providers: [
+        { name: "claude-code", agents: { implementer: { model: "haiku" } } },
+        { name: "antigravity", agents: { reviewer: { model: "gemini-4-carbon-high" } } },
+      ],
+    });
+    expect(config.providers).toEqual(["claude-code", "antigravity"]);
+    const claude = config.providerAgents["claude-code"]!;
+    expect(claude.reviewer!.model).toBe("opus");
+    expect(claude.implementer!.model).toBe("haiku");
+    expect(config.agents.reviewer).toEqual(claude.reviewer);
+    const agy = config.providerAgents["antigravity"]!;
+    expect(agy.reviewer).toEqual({ provider: "antigravity", model: "gemini-4-carbon-high" });
+    expect(agy.implementer).toEqual({ provider: "antigravity", model: "claude-sonnet-5-5-medium" });
+    expect(agy.planner).toBeUndefined();
+    const primary = load({ providers: [{ name: "antigravity" }] }).providerAgents["antigravity"]!;
+    expect(primary.planner!.model).toBe("claude-opus-5-5-medium");
+    expect(primary.merger!.model).toBe("claude-opus-5-5-medium");
+    expect(agy.merger).toBeUndefined();
+  });
+
+  it("lets an entry's agents win over the top-level ones for the primary", () => {
+    const config = load({
+      agents: { reviewer: { model: "opus", effort: "high" } },
+      providers: [{ name: "claude-code", agents: { reviewer: { model: "haiku" } } }],
+    });
+    expect(config.agents.reviewer).toMatchObject({ model: "haiku", effort: "high" });
+  });
+
+  it("applies the top-level agents to an Antigravity primary, and never to the second provider", () => {
+    const config = load({
+      agents: { reviewer: { model: "gemini-x" } },
+      providers: [{ name: "antigravity" }, { name: "claude-code" }],
+    });
+    expect(config.agents.reviewer).toEqual({ provider: "antigravity", model: "gemini-x" });
+    expect(config.providerAgents["claude-code"]!.reviewer!.model).toBe("sonnet");
+  });
+
+  it("takes a model for another provider from its entry", () => {
+    const config = load({ providers: [{ name: "claude-code" }, { name: "codex", agents: { implementer: { model: "gpt-5" }, reviewer: { model: "gpt-5" } } }] });
+    expect(config.providerAgents["codex"]!.implementer).toEqual({ provider: "codex", model: "gpt-5" });
+    expect(config.providerAgents["codex"]!.planner).toBeUndefined();
+    expect(config.providerAgents["claude-code"]!.planner!.model).toBe("opus");
+  });
+
+  it("keeps no settings from an earlier load", () => {
+    load({ providers: [{ name: "claude-code" }, { name: "antigravity" }] });
+    expect(Object.keys(load({}).providerAgents)).toEqual(["claude-code"]);
+  });
+
+  it("needs planner and merger models only from the primary", () => {
+    expect(() => load({ providers: [{ name: "codex", agents: { implementer: { model: "m" }, reviewer: { model: "m" } } }] })).toThrow(/role "planner"/);
+  });
+
+  const cases: [string, unknown, RegExp][] = [
+    ["an empty list", { providers: [] }, /"providers" must be a non-empty list/],
+    ["an unknown name", { providers: [{ name: "gpt" }] }, /providers\[0\].name" must be one of/],
+    ["a repeated name", { providers: [{ name: "claude-code" }, { name: "claude-code" }] }, /repeats "claude-code"/],
+    ["an unknown entry key", { providers: [{ name: "claude-code", model: "x" }] }, /unknown key "providers\[0\].model"/],
+    ["an unknown setting in an entry", { providers: [{ name: "claude-code", agents: { reviewer: { tools: ["Read"] } } }] }, /unknown key "providers\[0\].agents.reviewer.tools"/],
+    ["a role's provider next to providers", { providers: [{ name: "claude-code" }], agents: { reviewer: { provider: "claude-code" } } }, /"agents.reviewer.provider" cannot be set together with "providers"/],
+    ["effort for antigravity", { providers: [{ name: "antigravity", agents: { reviewer: { effort: "high" } } }] }, /effort" is not available for antigravity.*model names/],
+    ["effort at the top level for an antigravity primary", { providers: [{ name: "antigravity" }], agents: { reviewer: { effort: "high" } } }, /not available for antigravity/],
+    ["a role with no model for codex", { providers: [{ name: "codex", agents: { implementer: { model: "m" } } }] }, /role "reviewer".*providers\[0\].agents.reviewer/],
+    ["antigravity with another sandbox", { sandbox: "docker", providers: [{ name: "claude-code" }, { name: "antigravity" }] }, /antigravity requires "sandbox": "bwrap".*whole machine/],
+  ];
+  for (const [name, config, message] of cases) {
+    it(`rejects ${name}`, () => expect(() => load(config)).toThrow(message));
+  }
+
+  it("accepts antigravity with bwrap, the default sandbox, and with it set", () => {
+    expect(() => load({ providers: [{ name: "antigravity" }] })).not.toThrow();
+    expect(() => load({ sandbox: "bwrap", providers: [{ name: "antigravity" }] })).not.toThrow();
+  });
 });

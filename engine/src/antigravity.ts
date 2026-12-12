@@ -15,6 +15,14 @@ const TOOL_DISPLAY: Record<string, { name: string; field: string; fallbackField?
   invoke_subagent: { name: "Agent", field: "Role", fallbackField: "Prompt" },
 };
 
+/** Antigravity's default model for each role; a project can change them, as accounts differ in the models they have. */
+export const ANTIGRAVITY_DEFAULT_MODELS: Record<string, string> = {
+  implementer: "claude-sonnet-5-5-medium",
+  reviewer: "claude-sonnet-5-5-medium",
+  planner: "claude-opus-5-5-medium",
+  merger: "claude-opus-5-5-medium",
+};
+
 export interface AntigravityOptions {
   /** Environment variables injected by this agent provider. */
   readonly env?: Record<string, string>;
