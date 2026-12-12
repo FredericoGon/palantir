@@ -687,7 +687,10 @@ async function askProvider(p, action, ticket, d, providers) {
   const listed = action === "run-ticket" ? all.filter((t) => t.id === ticket) : all.filter((t) => t.ready);
   const resuming = listed.filter((t) => t.state === "answered");
   const choosing = listed.filter((t) => t.state !== "answered");
-  const suggested = (t) => t.provider ?? providers[0];
+  // Running one ticket alone, the suggestion is where the alternation starts (the provider the latest ticket did not
+  // use), as `isengard run` suggests for a single ticket: the first ready ticket's, not this ticket's place in the split.
+  const start = all.find((t) => t.ready && t.state !== "answered")?.provider ?? providers[0];
+  const suggested = (t) => (action === "run-ticket" ? start : t.provider ?? providers[0]);
   const dlg = document.createElement("dialog");
   dlg.className = "choice";
   const options = action === "run-ticket"

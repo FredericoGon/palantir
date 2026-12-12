@@ -13,7 +13,7 @@ This changes ADR 0009's rule that Palantír has no fields that override configur
 
 **Blocked by:** 07
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] The dialog's providers and suggested split come from `isengard tickets --json` (schema 3), not from records read by the server
 - [x] `/quota` returns `isengard quota --json`, or a reason
@@ -21,7 +21,7 @@ This changes ADR 0009's rule that Palantír has no fields that override configur
 - [x] The dialog shows each ready ticket's suggested `provider` as the list gives it, and a ticket resuming after a Question is not offered a choice
 - [x] The server passes `--provider <name>` or `--provider alternate`, and refuses a provider not in the project's list
 - [x] With one provider, or a tickets list older than schema 3, the buttons work as today and no `--provider` is passed
-- [ ] Checked by eye on `PORT=4399`: the dialog for one ticket and for ready tickets, with known and unknown quotas
+- [x] Checked by eye on `PORT=4399`: the dialog for one ticket and for ready tickets, with known and unknown quotas
 - [x] Covered by tests with the fake Isengard Palantír's tests already use (prior art: `test/action.test.mjs`): the choice is passed on and an unlisted provider is refused; `npm test` passes at the repository root
 
 ## Comments
@@ -32,3 +32,5 @@ This changes ADR 0009's rule that Palantír has no fields that override configur
 - Decisions: the server learns a project's providers by running `isengard tickets --json` before it passes `--provider` (schema 3 or newer, two or more providers); otherwise a `provider` is refused with 400, so nothing reaches an old Isengard. `/tickets` now carries `providers` and each ticket's `provider`. `/quota` replies `{ quota, reason }` with 200 and `quota: null` when Isengard is missing, too old or failing.
 - The dialog is a native `<dialog>` built in `index.html`; the demo projects have two providers and canned quotas (one known, one unknown), so it can be seen on the demo page.
 - Human check left: the by-eye criterion on `PORT=4399` (one-ticket dialog and ready-tickets dialog, with known and unknown quotas). I could not look at a browser here; the page script was only syntax-checked. ADR 0009's "no fields to override" line is not edited; ADR 0012 already records the exception.
+- Checked by eye in review on `PORT=4399` (demo page): the ready-tickets dialog (known and unknown quotas, the resuming ticket kept apart, alternate or one provider for all, the ticket line following the choice) and the one-ticket dialog (suggestion marked); Run sends, Cancel sends nothing; a ticket resuming after a Question gets the old confirm. Real projects (tickets list 2, no providers) keep the old buttons, and `/quota` says their Isengard is too old.
+- Fixed in review: Run on one ticket suggests where the alternation starts (the first ready ticket's provider), as `isengard run` does for a single ticket, not that ticket's place in the split.
