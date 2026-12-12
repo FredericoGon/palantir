@@ -1,3 +1,4 @@
+import { withQuotaRecording } from "./quota.ts";
 import type { AgentProvider, Sandbox } from "@ai-hero/sandcastle";
 import { withRunTotals, withSessionId } from "./agents.ts";
 import { retroPrompt } from "./roles.ts";
@@ -112,7 +113,7 @@ export async function runRetro(params: {
   let problem = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     const session = withSessionId(params.agent);
-    const totals = withRunTotals(session.agent);
+    const totals = withRunTotals(withQuotaRecording(session.agent));
     try {
       const result = await params.sandbox.run({
         agent: totals.agent,
