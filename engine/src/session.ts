@@ -1,4 +1,5 @@
-import { withQuotaRecording } from "./quota.ts";
+import { askProviders, ChoiceError, resumeProvider, suggest, ticketsNeedingChoice, type Terminal } from "./choice.ts";
+import { formatQuotas, readQuotas, withQuotaRecording } from "./quota.ts";
 import { createSandbox, type AgentProvider, type SandboxProvider } from "@ai-hero/sandcastle";
 import { antigravityRefusal, buildAgent, hasAttributionPreference, buildSandbox, readyCommands, withRunTotals, withSessionId } from "./agents.ts";
 import { randomUUID } from "node:crypto";
@@ -7,7 +8,7 @@ import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
 import { asPublisher, ghPublisher, type PullRequestOpener } from "./publisher.ts";
 import { merge } from "./merge.ts";
-import { appendRecord, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, latestAttempts, type StartedBy, type Tokens, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
+import { appendRecord, latestTicketProvider, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, latestAttempts, type StartedBy, type Tokens, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
 import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
@@ -29,6 +30,14 @@ export interface RunOptions {
   /** Why a provider cannot run now, or undefined; replaces the real check of `agy` and the sign-in, for tests. */
   providerRefusal?: (provider: ProviderName) => string | undefined;
   dryRun: boolean;
+  /** `--provider`: a listed provider's name puts every ticket on it; `alternate` takes the suggestion. */
+  provider?: string;
+  /** The provider each ticket (by id) runs on, already chosen; tickets it leaves out take the primary. Resumed tickets ignore it. */
+  providerFor?: Record<string, ProviderName>;
+  /** Asks which provider each ticket runs on; without it, a session with two providers puts the tickets on the primary. */
+  terminal?: Terminal;
+  /** With two providers, no `provider`, no `providerFor` and no `terminal`, refuse (exit 2) instead of using the primary. */
+  requireChoice?: boolean;
   /** Limits how many tickets this session takes; overrides the config's `maxTickets`. */
   maxTickets?: number;
   /** `isengard run <ticket>`: runs just this ticket (`<feature>/<NN>`) when it is ready, and refuses with its reason when not. */
@@ -105,6 +114,9 @@ export async function run(options: RunOptions): Promise<RunResult> {
       );
     }
   }
+  if (options.provider !== undefined && options.provider !== "alternate" && !config.providers.some((p) => p === options.provider)) {
+    throw new ChoiceError(`Unknown provider "${options.provider}". Use one of: ${config.providers.join(", ")}, or alternate.`);
+  }
   if (options.ticket !== undefined) {
     if (options.maxTickets !== undefined) throw new Error("--max-tickets means nothing with a ticket; it runs just that one.");
     const id = normalizeId(options.ticket);
@@ -158,9 +170,18 @@ export async function run(options: RunOptions): Promise<RunResult> {
   if (options.watch) {
     options.watch.skipped = [...skipped, ...skippedForLimit].map((s) => ({ ticket: s.ticket.id, reason: s.reason }));
   }
+  const needing = ticketsNeedingChoice(taken);
+  const suggestion = suggest(config.providers, latestTicketProvider(options.cwd), needing.length);
+  if (options.dryRun && config.providers.length > 1 && needing.length > 0) {
+    log(`Suggested providers:\n${needing.map((t, i) => `  ${t.path} -> ${suggestion[i]}`).join("\n")}`);
+  }
   if (options.dryRun || (options.watch && taken.length === 0)) {
     return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
   }
+  const chosen = await chooseProviders(options, config.providers, needing, suggestion);
+  const providerOf = (ticket: Ticket): { provider: ProviderName; staleReason?: string } =>
+    ticket.resume ? resumeProvider(config.providers, ticket.resume) : { provider: chosen.get(ticket.id) ?? config.providers[0]! };
+  for (const provider of new Set(taken.map((t) => providerOf(t).provider))) checkProvider(options, provider);
 
   // A ticket whose Question the merger asked goes on as a merge, never as the project's pipeline.
   const mergerResumes = taken.filter((t) => t.resume?.role === "merger");
@@ -215,7 +236,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
       status.startTicket(ticket, config.pipeline);
       let result: RunResult["results"][number];
       try {
-        result = { ticket, ...(await runTicket(options, ticket, config, session, status, setupIssues, config.providers[0]!)) };
+        result = { ticket, ...(await runTicket(options, ticket, config, session, status, setupIssues, providerOf(ticket).provider)) };
       } catch (error) {
         warn(`Ticket ${ticket.path} failed: ${(error as Error).message}`);
         removeIfEmpty(options.cwd, ticket.branch, baseRef);
@@ -231,6 +252,36 @@ export async function run(options: RunOptions): Promise<RunResult> {
   const allSkipped = [...skipped, ...skippedForLimit];
   log(summary(results, allSkipped, setupIssues));
   return { ready, results, skipped: allSkipped, setupIssues };
+}
+
+/** Which provider each ticket needing a choice runs on: from `--provider`, the caller's choice, or the question. */
+async function chooseProviders(
+  options: RunOptions,
+  providers: readonly ProviderName[],
+  needing: Ticket[],
+  suggestion: ProviderName[],
+): Promise<Map<string, ProviderName>> {
+  const primary = providers[0]!;
+  const pick = (names: ProviderName[]) => new Map(needing.map((t, i) => [t.id, names[i]!] as const));
+  if (providers.length < 2) return pick(needing.map(() => primary));
+  if (options.providerFor) {
+    const unlisted = Object.values(options.providerFor).find((p) => !providers.includes(p));
+    if (unlisted) throw new ChoiceError(`Unknown provider "${unlisted}". Use one of: ${providers.join(", ")}.`);
+    return pick(needing.map((t) => options.providerFor![t.id] ?? primary));
+  }
+  if (options.provider === "alternate") return pick(suggestion);
+  if (options.provider) return pick(needing.map(() => options.provider as ProviderName));
+  if (needing.length === 0) return new Map();
+  if (options.terminal) {
+    const quotas = formatQuotas(readQuotas(providers));
+    return pick(await askProviders(options.terminal, providers, needing, suggestion, quotas));
+  }
+  if (options.requireChoice) {
+    throw new ChoiceError(
+      `The project lists ${providers.join(" and ")}, and there is no terminal to ask which each ticket runs on. Pass --provider <name> or --provider alternate.`,
+    );
+  }
+  return pick(needing.map(() => primary));
 }
 
 /**
@@ -441,7 +492,8 @@ export async function runTicket(
           if (resuming) {
             const answerPrompt = buildAnswerPrompt(ticket, resume.question);
             let unresumable: string | undefined;
-            if (!agent.sessionStorage) unresumable = `${agent.name} cannot resume a session`;
+            if (resume.provider !== undefined && resume.provider !== provider) unresumable = resumeProvider(config.providers, resume).staleReason ?? `the provider that asked (${resume.provider}) is not ${provider}`;
+            else if (!agent.sessionStorage) unresumable = `${agent.name} cannot resume a session`;
             else if (!resume.agentSession) unresumable = "no agent session was captured for the run that asked";
             if (!unresumable) {
               try {

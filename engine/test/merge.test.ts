@@ -849,6 +849,22 @@ Conflicted files:
     expect(again.outcome).toBe("merged");
   });
 
+  it("starts fresh on the primary, saying why, when the provider that asked is no longer listed", async () => {
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+    await asked(TICKET, fakePublisher().publisher);
+    const file = join(dir, ".isengard/runs.jsonl");
+    writeFileSync(file, readFileSync(file, "utf8").replaceAll('"provider":"claude-code"', '"provider":"antigravity"'));
+    const prompts: string[] = [];
+    await answer({ cwd: dir, ticket: "f/01", text: "Keep both.", ...options(merger(TICKET, prompts), fakePublisher().publisher) });
+    expect(records().filter((r) => r.kind === "run").at(-1)).toMatchObject({
+      role: "merger",
+      provider: "claude-code",
+      start: "fresh",
+      startReason: expect.stringMatching(/provider that asked \(antigravity\) is no longer listed/),
+    });
+  });
+
   it("is resumed by isengard run, and never merges even when the result is clean", async () => {
     pushBranch();
     moveBase("base.txt", "base moved\n");

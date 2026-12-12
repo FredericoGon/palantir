@@ -219,25 +219,56 @@ export function openQuestionRecords(projectDir: string): Map<string, { number: n
   return open;
 }
 
-/** The role and agent session of a ticket's latest run record that asked a Question. */
+/** The role, provider and agent session of a ticket's latest run record that asked a Question. */
 export function lastAskedRun(
   projectDir: string,
   ticketId: string,
-): { role: string; question?: number; agentSession?: string } | undefined {
+): { role: string; question?: number; agentSession?: string; provider?: string } | undefined {
   let text: string;
   try {
     text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
   } catch {
     return undefined;
   }
-  let found: { role: string; question?: number; agentSession?: string } | undefined;
+  let found: { role: string; question?: number; agentSession?: string; provider?: string } | undefined;
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
       const r = JSON.parse(line);
       if (r?.kind === "run" && r.ticket === ticketId && r.outcome === "asked" && typeof r.role === "string") {
-        found = { role: r.role, question: r.question, agentSession: r.agentSession };
+        found = {
+          role: r.role,
+          question: r.question,
+          agentSession: r.agentSession,
+          ...(typeof r.provider === "string" ? { provider: r.provider } : {}),
+        };
       }
+    } catch {
+      // A torn or foreign line says nothing about a run.
+    }
+  }
+  return found;
+}
+
+/**
+ * The provider of the most recent run record of a ticket, plans and merges excluded; undefined with none.
+ * Lines that can't be read are ignored.
+ */
+export function latestTicketProvider(projectDir: string): string | undefined {
+  let text: string;
+  try {
+    text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
+  } catch {
+    return undefined;
+  }
+  let found: string | undefined;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const r = JSON.parse(line);
+      if (r?.kind !== "run" || typeof r.provider !== "string" || typeof r.ticket !== "string") continue;
+      if (r.ticket.endsWith("/plan") || r.role === "planner" || r.role === "merger" || r.role === "merge") continue;
+      found = r.provider;
     } catch {
       // A torn or foreign line says nothing about a run.
     }

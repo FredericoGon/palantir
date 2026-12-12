@@ -7,7 +7,7 @@ import { plan } from "./plan.ts";
 import { formatQuotas, projectQuotas } from "./quota.ts";
 import { formatTickets, tickets } from "./overview.ts";
 import { retry } from "./retry.ts";
-import { run } from "./session.ts";
+import { RunCommandError, runCommand, standardTerminal } from "./run-command.ts";
 import { stop } from "./stop.ts";
 import { watch } from "./watch.ts";
 
@@ -52,18 +52,10 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else if (args[0] === "run") {
-  const maxIndex = args.indexOf("--max-tickets");
-  const maxTickets = maxIndex === -1 ? undefined : Number(args[maxIndex + 1]);
-  if (maxTickets !== undefined && (!Number.isInteger(maxTickets) || maxTickets < 1)) {
-    fail("--max-tickets needs a positive whole number", 2);
-  }
-  const ticket = args.slice(1).find((a, i, rest) => !a.startsWith("--") && rest[i - 1] !== "--max-tickets");
-  const usage = "Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N]  (--max-tickets does not go with a ticket)";
-  if (ticket !== undefined && (maxTickets !== undefined || !/^.+\/\d+$/.test(ticket))) fail(usage, 2);
   try {
-    await run({ cwd: process.cwd(), dryRun: args.includes("--dry-run"), maxTickets, ticket });
+    await runCommand(args.slice(1), process.cwd(), standardTerminal());
   } catch (error) {
-    fail((error as Error).message, 1);
+    fail((error as Error).message, error instanceof RunCommandError ? error.code : 1);
   }
 } else if (args[0] === "merge") {
   const usage = "Usage: isengard merge <feature>/<NN | plan> [--checked] [--head <sha>]";
@@ -144,5 +136,5 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else {
-  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature>\n       isengard merge <feature>/<NN | plan> [--checked] [--head <sha>]\n       isengard tickets [--json]\n       isengard quota [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard login antigravity [--remove]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume]", 2);
+  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature>\n       isengard merge <feature>/<NN | plan> [--checked] [--head <sha>]\n       isengard tickets [--json]\n       isengard quota [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard login antigravity [--remove]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume]", 2);
 }

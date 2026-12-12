@@ -90,7 +90,7 @@ describe("isengard tickets", () => {
     const before = snapshot();
     const overview = tickets({ cwd: dir });
 
-    expect(overview).toMatchObject({ schemaVersion: 2, base: "main", source: "local" });
+    expect(overview).toMatchObject({ schemaVersion: 3, base: "main", source: "local" });
     expect(overview.features.map((f) => [f.slug, f.specPath])).toEqual([["f", ".scratch/f/spec.md"], ["g", null]]);
     expect(states(overview)).toEqual({
       "f/01": ["done", "done"],
@@ -115,6 +115,7 @@ describe("isengard tickets", () => {
       ready: true,
       state: "ready",
       reason: null,
+      provider: "claude-code",
     });
     expect(overview.features[0].tickets.find((t) => t.id === "f/02")!.ready).toBe(false);
     expect(snapshot()).toEqual(before);
@@ -123,7 +124,7 @@ describe("isengard tickets", () => {
   it("gives each ticket's branch and each feature's plan branch, and keeps look-again awaiting review", () => {
     rec({ kind: "ticket", session: "s", ticket: "f/07", outcome: "look-again", ticketBlob: null });
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(2);
+    expect(overview.schemaVersion).toBe(3);
     expect(overview.features.map((f) => f.planBranch)).toEqual(["sandcastle/f/plan", "sandcastle/g/plan"]);
     expect(overview.features[0].tickets.find((t) => t.id === "f/07")!.branch).toBe("sandcastle/f/07-review");
     expect(states(overview)["f/07"]).toEqual([
@@ -215,5 +216,42 @@ describe("isengard tickets", () => {
     ]);
     expect(git(dir, "rev-parse", "origin/main")).toBe(originBefore);
     expect(formatTickets(overview)).toContain("f/09  skipped  Failed one - needs a human after failed");
+  });
+});
+
+describe("isengard tickets: providers", () => {
+  const providerOf = (overview: ReturnType<typeof tickets>) =>
+    Object.fromEntries(overview.features.flatMap((f) => f.tickets.map((t) => [t.id, t.provider])));
+  const list = (...names: string[]) => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ sandbox: "bwrap", providers: names.map((name) => ({ name })) }));
+  };
+
+  it("names the one provider for every ready or answered ticket when there is no list, and null for the others", () => {
+    const overview = tickets({ cwd: dir });
+    expect(overview.providers).toEqual(["claude-code"]);
+    expect(providerOf(overview)).toEqual({
+      "f/01": null, "f/02": null, "f/03": "claude-code", "f/04": null, "f/05": null,
+      "f/06": "claude-code", "f/07": null, "f/08": null, "f/09": "claude-code", "g/01": "claude-code",
+    });
+  });
+
+  it("suggests an alternating split in the order a run takes the tickets, from the provider the last ticket did not use", () => {
+    list("claude-code", "antigravity");
+    expect(tickets({ cwd: dir }).providers).toEqual(["claude-code", "antigravity"]);
+    expect(providerOf(tickets({ cwd: dir }))).toMatchObject({ "f/03": "claude-code", "f/09": "antigravity", "g/01": "claude-code" });
+    rec({ kind: "run", session: "s", ticket: "f/01", role: "implementer", provider: "claude-code", outcome: "committed" });
+    rec({ kind: "run", session: "s", ticket: "f/00", role: "merger", provider: "claude-code", outcome: "committed" });
+    rec({ kind: "run", session: "s", ticket: "f/plan", role: "planner", provider: "claude-code", outcome: "committed" });
+    expect(providerOf(tickets({ cwd: dir }))).toMatchObject({ "f/03": "antigravity", "f/09": "claude-code", "g/01": "antigravity" });
+  });
+
+  it("gives an answered ticket the provider that asked, or the primary when that one is no longer listed", () => {
+    list("claude-code", "antigravity");
+    rec({ kind: "run", session: "s", ticket: "f/06", role: "implementer", provider: "antigravity", outcome: "asked", question: 1 });
+    const overview = tickets({ cwd: dir });
+    expect(providerOf(overview)).toMatchObject({ "f/06": "antigravity", "f/03": "claude-code" });
+    list("claude-code");
+    expect(providerOf(tickets({ cwd: dir }))).toMatchObject({ "f/06": "claude-code" });
   });
 });
