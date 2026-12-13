@@ -360,11 +360,12 @@ describe("where findings go", () => {
     failedCommands: [],
   };
   const empty = retroText({ findings: [], failedCommands: [] });
+  const commitLesson = `echo "Use npm test." >> CLAUDE.md && git add -A && git commit -qm "Add lesson"`;
   const files = (folder: string) => (existsSync(join(home, folder)) ? readdirSync(join(home, folder)).sort() : []);
 
   it("writes role lessons and setup issues as one file each under Isengard's home", async () => {
     await runWith({
-      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(ROLE_RETRO))],
+      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(ROLE_RETRO), commitLesson)],
       reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", empty)],
     });
     const started: string = runRecord("implementer").startedAt;
@@ -399,7 +400,7 @@ describe("where findings go", () => {
 
   it("never writes anything from Isengard's home into the project or the branch", async () => {
     await runWith({
-      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(ROLE_RETRO))],
+      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(ROLE_RETRO), commitLesson)],
       reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", empty)],
     });
     expect(git(dir, "ls-tree", "-r", "--name-only", BRANCH)).not.toMatch(/lessons|setup-issues/);
@@ -408,10 +409,22 @@ describe("where findings go", () => {
 
   it("keeps a project lesson out of the inbox when the branch stays", async () => {
     await runWith({
-      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(ROLE_RETRO))],
+      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(ROLE_RETRO), commitLesson)],
       reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", empty)],
     });
     expect(files("lessons/inbox")).toHaveLength(1);
+  });
+
+  it("sends a project lesson the retro only reported to the inbox, though the branch stays", async () => {
+    await runWith({
+      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(ROLE_RETRO))],
+      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", empty)],
+    });
+    expect(git(dir, "branch", "--list", BRANCH)).not.toBe("");
+    const inbox = files("lessons/inbox");
+    expect(inbox).toHaveLength(2);
+    const lesson = inbox.map((f) => readFileSync(join(home, "lessons/inbox", f), "utf8")).find((t) => t.includes("kind: project-lesson"));
+    expect(lesson).toContain("# Tests run with vitest");
   });
 
   it("sends a project lesson to the inbox, marked project-lesson, when the branch is removed", async () => {

@@ -82,7 +82,7 @@ The place on a human's own machine where role lessons wait to be reviewed. Never
 A step a human starts that gathers role lessons from the lesson inbox, rewords them generically and proposes one change to Isengard's role descriptions for the human to approve.
 
 **Project lesson**:
-A lesson that only holds for one project, such as a quirk of its build. The retro writes it into the project's own guidance on the ticket branch, so it is reviewed in the ticket's pull request.
+A lesson that only holds for one project, such as a quirk of its build. The retro writes it into the project's own guidance on the ticket branch, so it is reviewed in the ticket's pull request. When the ticket limits which files may change, the retro only reports it, and it goes to the lesson inbox instead.
 
 **Role lesson**:
 A lesson that holds for a role in any project, including that the role's description should say more about something. It goes to the lesson inbox, and a lesson review may turn it into a change to that role's description.
