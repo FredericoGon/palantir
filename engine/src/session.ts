@@ -541,7 +541,9 @@ export async function runTicket(
           });
           const source = { role, project, ticket: ticket.id, session, startedAt };
           for (const finding of output?.findings ?? []) {
-            if (finding.kind === "project-lesson") {
+            // A project lesson the retro committed is reviewed in the pull request. One it only reported
+            // (such as when the ticket limits which files may change) would be lost, so it goes to the inbox.
+            if (finding.kind === "project-lesson" && retro.commits.length > 0) {
               projectLessons.push({ finding, source });
               continue;
             }

@@ -11,6 +11,7 @@ Your work on this ticket has ended. Look back at your own run in this session, t
 ## What each finding is
 
 - `project-lesson`: holds only for this project, such as a quirk of its build or tests. Write it into the project's own guidance file it belongs in (such as `CLAUDE.md`, `AGENTS.md`, `CONTEXT.md` or the README), or into `docs/agents/lessons.md` when no file fits. Commit those edits in one commit.
+  If the ticket limits which files may change, and the guidance file is not one of them, do not edit the project: report the lesson in your findings only, and Isengard keeps it in the human's lesson inbox.
 - `role-lesson`: would help someone in your role in any project, including that your role description should say more about something. Do not write it into the project.
 - `setup-issue`: only a human can fix it on their machine or in the project's Isengard setup, such as a missing tool, a credential or sandbox access. Do not write it into the project.
 
