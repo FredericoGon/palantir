@@ -14,6 +14,10 @@ Default vocabulary, recorded as a `Status:` line in each ticket: `needs-triage`,
 
 Single-context: one `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
+### Working on this repo
+
+Privacy rules for this public repo, running Isengard here, and reviewing agents' pull requests. Read it before you commit, push or review. See `docs/agents/working-on-palantir.md`.
+
 ## Coding standards
 
 The project's standards are in `engine/docs/coding-standards.md`, which links to the kit pages. Read it before you write code.
