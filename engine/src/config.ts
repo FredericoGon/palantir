@@ -32,6 +32,8 @@ export interface Config {
 }
 
 export const CONFIG_PATH = ".isengard/config.json";
+/** Optional per-machine settings, gitignored: each top-level key replaces the same key of the committed file. */
+export const LOCAL_CONFIG_PATH = ".isengard/config.local.json";
 
 const DEFAULTS: Config = {
   baseBranch: "main",
@@ -162,19 +164,22 @@ function providerSettings(roles: Record<string, Role>, entry: ProviderEntry, ind
   return merged;
 }
 
+function readConfigFile(file: string, label: string): Record<string, unknown> {
+  if (!existsSync(file)) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    throw new ConfigError(`${label}: not valid JSON (${(error as Error).message})`);
+  }
+  if (!isObject(parsed)) throw new ConfigError(`${label}: expected a JSON object`);
+  return parsed;
+}
+
 export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: string[]): Config {
   const roles = loadRoles(rolesDir);
-  const file = join(projectDir, CONFIG_PATH);
   const config: Config = { ...DEFAULTS, pipeline: [...DEFAULTS.pipeline], agents: {}, providers: [...DEFAULTS.providers], providerAgents: {}, setup: [], copyToWorktree: [], watch: { ...DEFAULTS.watch } };
-  let raw: unknown = {};
-  if (existsSync(file)) {
-    try {
-      raw = JSON.parse(readFileSync(file, "utf8"));
-    } catch (error) {
-      throw new ConfigError(`${CONFIG_PATH}: not valid JSON (${(error as Error).message})`);
-    }
-  }
-  if (!isObject(raw)) return fail("expected a JSON object");
+  const raw = { ...readConfigFile(join(projectDir, CONFIG_PATH), CONFIG_PATH), ...readConfigFile(join(projectDir, LOCAL_CONFIG_PATH), LOCAL_CONFIG_PATH) };
   let agentChanges: Record<string, unknown> = {};
   let providerValue: unknown;
   for (const [key, value] of Object.entries(raw)) {

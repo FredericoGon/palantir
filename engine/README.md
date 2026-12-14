@@ -29,6 +29,10 @@ The project's settings live in the committed file `.isengard/config.json`. Every
 
 `agents` changes a role's agent settings (`provider`, `model`, `effort`, `tools`, `mcpServers`), never its instructions. `sandbox` is one of `bwrap`, `docker`, `podman`, `seatbelt`, `no-sandbox`. `retro` (a boolean, default `true`) turns the retro on or off (see below). `watch` (both values optional, positive integers, the defaults shown) configures `isengard watch` (see below). Put no secrets in the file. Run records and the live status go to `.isengard/`, which ignores its own contents (see below).
 
+### Per-machine settings
+
+An optional `.isengard/config.local.json` holds settings for one machine, for example a work Mac that runs `seatbelt` with Claude Code only, while another machine runs `bwrap` with Antigravity too. It has the same keys as `config.json`; each top-level key in it replaces the same key in `config.json` as a whole (`providers` and `agents` are not merged entry by entry). The merged result is validated as one configuration, and errors name the file they came from when it is not valid JSON. Add `.isengard/config.local.json` to the project's `.gitignore`, so it is never committed.
+
 ### Providers
 
 The optional `providers` key lists the providers the project uses; the first is the primary:
