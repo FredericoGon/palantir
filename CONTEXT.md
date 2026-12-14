@@ -104,7 +104,11 @@ _Avoid_: log
 Isengard's account of how a ticket's pipeline ended in a session: its outcome and its pull request, if one was opened. Written once the pipeline ends, after the ticket's run records.
 
 **Session**:
-One `isengard run`: the ready tickets it found, the ones it skipped and why, and the tickets it works through in turn.
+One stretch of Isengard working in a project, from start to end: an `isengard run` with the ready tickets it found, the ones it skipped and why, and the tickets it works through in turn; or the planning of one feature, or the merging of one pull request. A project has at most one session at a time.
+
+**Claim**:
+A session's or a watch's hold on its project, taken before it does anything else and given up when it ends, so that no other can start meanwhile. A watch holds one claim for as long as it is alive, and its sessions work under it. A claim is stale when the process that took it is gone; the next session or watch takes it over.
+_Avoid_: lock, reservation
 
 **Watch**:
 A long-running `isengard watch` in one project that fetches the remote every few minutes and runs each ticket that has become ready, one at a time, as ordinary sessions. It works from its own checkout of the remote base branch, never the developer's. It never retries on its own a ticket whose last attempt failed, committed nothing or stopped, until the ticket changes on the remote or a human runs `isengard retry`, and it starts at most a set number of tickets a day.
