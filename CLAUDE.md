@@ -13,3 +13,11 @@ Default vocabulary, recorded as a `Status:` line in each ticket: `needs-triage`,
 ### Domain docs
 
 Single-context: one `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+## Coding standards
+
+The project's standards are in `engine/docs/coding-standards.md`, which links to the kit pages. Read it before you write code.
+
+Run `npm run check` in `engine/` before you finish, and fix every failure it reports.
+
+Never loosen the standard to make a check pass: do not edit `.numenor/`, grow a baseline, add an ignore or relax a rule. Do not run `numenor approve-loosening`; only a human decides to loosen.

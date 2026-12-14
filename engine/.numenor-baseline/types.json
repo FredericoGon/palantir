@@ -1,0 +1,81 @@
+{
+  "files": {
+    "src/agents.ts": {
+      "TS2379": 2
+    },
+    "src/answer.ts": {
+      "TS2379": 3
+    },
+    "src/cli.ts": {
+      "TS2322": 3,
+      "TS2345": 3,
+      "TS2379": 1,
+      "TS2532": 2
+    },
+    "src/merge.ts": {
+      "TS2379": 8,
+      "TS2412": 1,
+      "TS2532": 2
+    },
+    "src/overview.ts": {
+      "TS2379": 1
+    },
+    "src/retro.ts": {
+      "TS2379": 1
+    },
+    "src/run-command.ts": {
+      "TS2379": 1
+    },
+    "src/session.ts": {
+      "TS2322": 1,
+      "TS2345": 2,
+      "TS2375": 1,
+      "TS2379": 7
+    },
+    "src/tickets.ts": {
+      "TS2375": 1,
+      "TS2379": 1,
+      "TS2532": 11
+    },
+    "src/watch.ts": {
+      "TS2379": 1
+    },
+    "test/antigravity-sandbox.test.ts": {
+      "TS18048": 3
+    },
+    "test/merge.test.ts": {
+      "TS2532": 9
+    },
+    "test/plan.test.ts": {
+      "TS2532": 4
+    },
+    "test/questions.test.ts": {
+      "TS2345": 1,
+      "TS2379": 1,
+      "TS2532": 7
+    },
+    "test/quota.test.ts": {
+      "TS18048": 4
+    },
+    "test/retro.test.ts": {
+      "TS18048": 5,
+      "TS2345": 3,
+      "TS2375": 2,
+      "TS2379": 1,
+      "TS2532": 4
+    },
+    "test/role-files.test.ts": {
+      "TS2532": 3
+    },
+    "test/run.test.ts": {
+      "TS2379": 1,
+      "TS2532": 1
+    },
+    "test/tickets.test.ts": {
+      "TS2532": 3
+    },
+    "test/watch.test.ts": {
+      "TS2532": 11
+    }
+  }
+}

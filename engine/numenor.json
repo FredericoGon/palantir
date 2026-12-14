@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "language": "typescript",
+  "pattern": "hexagonal",
+  "baseBranch": "main",
+  "legacyModules": [
+    "src/agents.ts",
+    "src/answer.ts",
+    "src/antigravity.ts",
+    "src/choice.ts",
+    "src/cli.ts",
+    "src/config.ts",
+    "src/git.ts",
+    "src/home.ts",
+    "src/login.ts",
+    "src/merge.ts",
+    "src/overview.ts",
+    "src/plan.ts",
+    "src/publisher.ts",
+    "src/quota.ts",
+    "src/records.ts",
+    "src/retro.ts",
+    "src/retry.ts",
+    "src/roles.ts",
+    "src/run-command.ts",
+    "src/session.ts",
+    "src/status.ts",
+    "src/stop.ts",
+    "src/tickets.ts",
+    "src/watch.ts"
+  ]
+}
