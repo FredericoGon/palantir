@@ -1,0 +1,5 @@
+.env
+logs/
+worktrees/
+ca-certs/*
+!ca-certs/.gitkeep
