@@ -34,12 +34,20 @@
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "prepublishOnly": "npm run typecheck && npm test"
+    "prepublishOnly": "npm run typecheck && npm test",
+    "check": "numenor check"
   },
   "devDependencies": {
+    "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
+    "@eslint/js": "10.0.1",
     "@fredericogon/numenor": "0.3.1",
     "@types/node": "^26.6.11",
+    "dependency-cruiser": "18.9.1",
+    "eslint": "10.17.0",
+    "eslint-config-prettier": "10.2.0",
+    "prettier": "3.10.2",
     "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0",
     "vitest": "^5.1.2"
   },
   "dependencies": {
