@@ -58,9 +58,10 @@ describe("installed package", () => {
     }
     for (const f of files.filter((f) => f.endsWith(".js") || f === "package.json")) {
       let text = readFileSync(join(engineDir, f), "utf8");
-      // The package's name, repository and links point at the maintainer's account and repo by design.
+      // The package's name, repository and links point at the maintainer's account and repo by design,
+      // and so do dev dependencies on the maintainer's own tools (they are never installed for users).
       if (f === "package.json")
-        text = JSON.stringify({ ...JSON.parse(text), name: undefined, repository: undefined, homepage: undefined, bugs: undefined });
+        text = JSON.stringify({ ...JSON.parse(text), name: undefined, repository: undefined, homepage: undefined, bugs: undefined, devDependencies: undefined });
       expect(text).not.toMatch(/fredericogon|\/home\/|palantir/i);
     }
   });
