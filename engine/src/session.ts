@@ -5,6 +5,7 @@ import { antigravityRefusal, buildAgent, hasAttributionPreference, buildSandbox,
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { loadConfig, type Config } from "./config.ts";
+import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
 import { git, gitOk } from "./git.ts";
 import { asPublisher, ghPublisher, type PullRequestOpener } from "./publisher.ts";
 import { merge } from "./merge.ts";
@@ -452,7 +453,7 @@ export async function runTicket(
   let question: TicketRecord["question"];
   try {
     const sigintBefore = new Set(process.listeners("SIGINT"));
-    const sandbox = await createSandbox({
+    const created = await createSandbox({
       branch: ticket.branch,
       baseBranch,
       sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider)),
@@ -462,6 +463,7 @@ export async function runTicket(
         : undefined,
       copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
     });
+    const sandbox = withOwnCommitList(created, warn);
     // A watch owns Ctrl-C (the first stops after the ticket, the second aborts it), but Sandcastle's own handler
     // exits the process at once; the sandbox is closed below as the abort unwinds.
     if (options.signal) {
@@ -529,6 +531,10 @@ export async function runTicket(
           runOutcome = commits.length > 0 ? "committed" : "no-commits";
           asked = openQuestionOnBranch(cwd, ticket.branch, ticket);
           if (asked) runOutcome = "asked";
+        } catch (error) {
+          // The branch may hold commits, so it is treated as if it does: it must not be removed.
+          anyCommits ||= error instanceof UnreadableCommitsError;
+          throw error;
         } finally {
           const { record: retro, output } = await runRetro({
             enabled: config.retro,

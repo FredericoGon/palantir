@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withRunTotals, withSessionId } from "./agents.ts";
+import { withOwnCommitList } from "./adapters/commits.ts";
 import { loadConfig } from "./config.ts";
 import { git, gitOk } from "./git.ts";
 import { writeFinding } from "./home.ts";
@@ -326,7 +327,7 @@ async function runMerger(params: {
   let startReason: string | undefined;
   try {
     const sigintBefore = new Set(process.listeners("SIGINT"));
-    sandbox = await createSandbox({
+    const created = await createSandbox({
       branch: ticket.branch,
       baseBranch,
       sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider)),
@@ -336,6 +337,7 @@ async function runMerger(params: {
         : undefined,
       copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
     });
+    sandbox = withOwnCommitList(created, warn);
     // Isengard owns Ctrl-C here; Sandcastle's own handler would exit the process at once.
     for (const listener of process.listeners("SIGINT")) {
       if (!sigintBefore.has(listener)) process.off("SIGINT", listener);
