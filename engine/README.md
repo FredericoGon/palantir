@@ -31,7 +31,9 @@ The project's settings live in the committed file `.isengard/config.json`. Every
 
 ### Per-machine settings
 
-An optional `.isengard/config.local.json` holds settings for one machine, for example a work Mac that runs `seatbelt` with Claude Code only, while another machine runs `bwrap` with Antigravity too. It has the same keys as `config.json`; each top-level key in it replaces the same key in `config.json` as a whole (`providers` and `agents` are not merged entry by entry). The merged result is validated as one configuration, and errors name the file they came from when it is not valid JSON. Add `.isengard/config.local.json` to the project's `.gitignore`, so it is never committed.
+An optional `.isengard/config.local.json` holds settings for one machine, for example a Mac that runs `docker` with Claude Code only, while another machine runs `bwrap` with Antigravity too. It has the same keys as `config.json`; each top-level key in it replaces the same key in `config.json` as a whole (`providers` and `agents` are not merged entry by entry). The merged result is validated as one configuration, and errors name the file they came from when it is not valid JSON. Add `.isengard/config.local.json` to the project's `.gitignore`, so it is never committed.
+
+To set up the Docker sandbox, follow the guide: https://github.com/FredericoGon/palantir/blob/main/docs/agents/docker-sandbox.md
 
 ### Providers
 
