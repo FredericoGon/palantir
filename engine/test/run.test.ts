@@ -285,6 +285,29 @@ describe("isengard run", () => {
     expect(git(dir, "--git-dir", remote, "branch", "--list", BRANCH)).toBe("");
   });
 
+  // Docker can leave a directory where Sandcastle mounts the file `.git/commondir`. Every git command in the main
+  // repository then fails, and Sandcastle reports that as a run without commits.
+  it("finds the agent's commits when .git/commondir became a directory, and removes it", async () => {
+    const { requests, result, logs } = await runWith(`${setStatus("done")} && mkdir "${dir}/.git/commondir"`);
+    expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(requests.map((r) => r.branch)).toEqual([BRANCH]);
+    expect(existsSync(join(dir, ".git/commondir"))).toBe(false);
+    expect(logs.join("\n")).toContain("commondir");
+  });
+
+  it("still reports no commits when .git/commondir became a directory and the agent committed nothing", async () => {
+    const { result } = await runWith(`mkdir "${dir}/.git/commondir"`);
+    expect(result.results.map((r) => r.outcome)).toEqual(["no-commits"]);
+    expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+  });
+
+  it("fails and keeps the branch when the run's commits cannot be read", async () => {
+    const { requests, result } = await runWith(`${setStatus("done")} && echo broken > .git`);
+    expect(result.results.map((r) => [r.outcome, r.error])).toEqual([["failed", expect.stringContaining("Could not read the commits")]]);
+    expect(requests).toEqual([]);
+    expect(git(dir, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+  });
+
   it("reports a failing agent and requests nothing", async () => {
     const { requests, result } = await runWith("exit 1");
     expect(result.results.map((r) => r.outcome)).toEqual(["failed"]);

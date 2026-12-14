@@ -514,6 +514,14 @@ Conflicted files:
     expect(comments[0].body).toContain("Add a lesson");
   });
 
+  it("reads the merger's commits when .git/commondir became a directory", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    await go(fakePublisher().publisher, withAgent(fakeMerger({ shell: `${MERGE}; mkdir "${dir}/.git/commondir"` }, NO_FINDINGS)));
+    expect(records()).toContainEqual(expect.objectContaining({ kind: "run", role: "merger", outcome: "committed" }));
+    expect(existsSync(join(dir, ".git/commondir"))).toBe(false);
+  });
+
   it("fails the run when the result lacks the base commit, leaving both branches where they were", async () => {
     pushBranch();
     moveBase("base.txt", "base moved\n");

@@ -22,12 +22,10 @@ A project that is private and only ever runs on such machines may put the same k
 3. Build the image from the project root: `docker build --build-arg AGENT_UID=$(id -u) --build-arg AGENT_GID=$(id -g) -t sandcastle:<project> .sandcastle`. The user ID must be your own: Isengard refuses an image built with another one (`UID mismatch: image ... was built with UID 1000, but the expected UID is 502`). The name is `sandcastle:` plus the project's folder name, and the build context is `.sandcastle/`, so `COPY` paths are relative to it. The image is about 2 GB and the first build is slow.
 4. Check it: `docker run --rm --entrypoint npm sandcastle:<project> ping` prints `PONG`.
 
-## Checking a run
-
-Always check `git log <base>..<branch>` before trusting a `no-commits` result. See "Known problem: commondir" below.
-
 ## Known problem: commondir
 
-Sandcastle (0.15) creates a file `.git/commondir` (containing `.`) in the repository and mounts it read-only into the container. A git error `failed to read .git/commondir: Is a directory` means that something left a directory at that path. A run that then fails in its post-run git step is recorded as `no-commits` although the branch and the commit exist.
+Sandcastle keeps a file `.git/commondir` in the repository and mounts it read-only into the container. Sometimes an empty directory is left at that path instead, and every Git command in the main repository then fails with `failed to read .git/commondir: Is a directory`. The likely cause is Docker, which creates a directory when it does not find the file it should mount, but this has not been reproduced with a real container.
 
-Tracked in https://github.com/FredericoGon/palantir/issues/120. Not yet reproduced: a throwaway repository with that file present or absent, mounted into a Colima container, left a file or nothing, never a directory. Until the cause is found, look at `git log <base>..<branch>` before trusting `no-commits`, and if `.git/commondir` is a directory in the main repository, remove it (`rmdir .git/commondir`) and re-run.
+Isengard handles it: before and after each run it removes the directory when it is empty, and says so in the log. It also reads the run's commits itself, so the run is no longer recorded as `no-commits` when the agent did commit. If the commits cannot be read at all, the ticket ends as `failed` and its branch is kept.
+
+With Isengard 0.13.0 or older, check `git log <base>..<branch>` before trusting a `no-commits` result. If Isengard does not start because of this error, remove the directory (`rmdir .git/commondir`) and run again.
