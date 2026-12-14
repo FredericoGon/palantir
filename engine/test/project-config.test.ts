@@ -323,3 +323,40 @@ describe("project config: providers", () => {
     expect(() => load({ sandbox: "bwrap", providers: [{ name: "antigravity" }] })).not.toThrow();
   });
 });
+
+describe("project config: per-machine local file", () => {
+  const write = (name: string, content: string) => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(join(dir, ".isengard", name), content);
+  };
+
+  it("lets each top-level key of the local file replace the committed one", () => {
+    write("config.json", JSON.stringify({ baseBranch: "trunk", setup: ["npm install"], sandbox: "bwrap", providers: [{ name: "claude-code" }, { name: "antigravity" }] }));
+    write("config.local.json", JSON.stringify({ sandbox: "seatbelt", providers: [{ name: "claude-code" }] }));
+    const config = loadConfig(dir);
+    expect(config.sandbox).toBe("seatbelt");
+    expect(config.providers).toEqual(["claude-code"]);
+    expect(config.baseBranch).toBe("trunk");
+    expect(config.setup).toEqual(["npm install"]);
+  });
+
+  it("works with no committed file, and with no local file", () => {
+    write("config.local.json", JSON.stringify({ sandbox: "seatbelt" }));
+    expect(loadConfig(dir).sandbox).toBe("seatbelt");
+    rmSync(join(dir, ".isengard/config.local.json"));
+    expect(loadConfig(dir).sandbox).toBe("bwrap");
+  });
+
+  it("checks the merged result: antigravity still needs bwrap", () => {
+    write("config.json", JSON.stringify({ providers: [{ name: "antigravity" }] }));
+    write("config.local.json", JSON.stringify({ sandbox: "seatbelt" }));
+    expect(() => loadConfig(dir)).toThrow(/antigravity requires/);
+  });
+
+  it("names the local file when it is not valid", () => {
+    write("config.local.json", "{");
+    expect(() => loadConfig(dir)).toThrow(/config\.local\.json: not valid JSON/);
+    write("config.local.json", "[]");
+    expect(() => loadConfig(dir)).toThrow(/config\.local\.json: expected a JSON object/);
+  });
+});
