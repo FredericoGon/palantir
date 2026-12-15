@@ -28,3 +28,4 @@
 - `watch` checks its options and reads the configuration before claiming.
 - `runningSession` is gone from `status.ts`; the refusal's `<what>` still reads the live status through `readStatus`, as the spec says.
 - `test/hold-claim.ts` is the helper existing tests use to hold a claim; the eslint suppressions for `watch.ts`, `merge.ts`, `plan.ts` and `answer.ts` only shrank.
+- Review, with the developer's leave to fix and merge: added tests that `answer` holds one claim through the resumed session, and that a merge resumed by a run or a watch doesn't give up their claim. Tried with real processes: a watch against every other command, `stop`, a killed watch and two watches started together.

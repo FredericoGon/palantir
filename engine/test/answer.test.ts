@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { answer } from "../src/answer.ts";
 import { run } from "../src/session.ts";
 import { holdClaim } from "./hold-claim.ts";
+import { claimHolder } from "../src/adapters/project-claim.ts";
 
 let dir: string;
 let scratch: string;
@@ -173,6 +174,28 @@ describe("isengard answer", () => {
       expect(runs.at(-2)).toMatchObject({ ticket: "f/01", role: "implementer", start: "resumed", agentSession: SESSION });
       expect(runs.some((r) => r.ticket === "f/02")).toBe(false);
       expect(records().filter((r) => r.kind === "ticket").at(-1)).toMatchObject({ ticket: "f/01", outcome: "done", pullRequest: "https://example.test/pull/9" });
+    });
+
+    it("holds one claim from before the answer until the resumed session has ended", async () => {
+      await runAsking();
+      const held: (string | undefined)[] = [];
+      const options = resumeOptions();
+      await answer({
+        ...options,
+        ticket: "f/01",
+        text: "Use memory.",
+        log: (line) => {
+          if (line.startsWith("Answered question")) held.push(claimHolder(dir)?.command);
+        },
+        publisher: {
+          openPullRequest: () => {
+            held.push(claimHolder(dir)?.command);
+            return Promise.resolve("https://example.test/pull/9");
+          },
+        },
+      });
+      expect(held).toEqual(["answer", "answer"]);
+      expect(claimHolder(dir)).toBeUndefined();
     });
 
     it("records only, starting nothing, with --no-resume", async () => {

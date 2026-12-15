@@ -15,6 +15,7 @@ import { tickets } from "../src/overview.ts";
 import { retry } from "../src/retry.ts";
 import { watchSkip } from "../src/session.ts";
 import { holdClaim } from "./hold-claim.ts";
+import { claimHolder } from "../src/adapters/project-claim.ts";
 
 let dir: string;
 let remote: string;
@@ -879,7 +880,13 @@ Conflicted files:
     await answer({ cwd: dir, ticket: "f/01", text: "Go on.", noResume: true, ...options(merger(TICKET), fakePublisher().publisher) });
     const second = fakePublisher();
     const clean = scripted(() => "git merge --no-edit $BASE >/dev/null");
-    await run({ cwd: dir, dryRun: false, ...options(clean, second.publisher) });
+    const held: (string | undefined)[] = [];
+    const log = () => {
+      held.push(claimHolder(dir)?.command);
+    };
+    await run({ cwd: dir, dryRun: false, ...options(clean, second.publisher), log });
+    expect(new Set(held)).toEqual(new Set(["run"]));
+    expect(claimHolder(dir)).toBeUndefined();
     expect(second.merges).toEqual([]);
     expect(second.comments).toHaveLength(1);
     expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "look-again", startedBy: "run" });
@@ -893,7 +900,13 @@ Conflicted files:
     await asked(TICKET, fakePublisher().publisher);
     await answer({ cwd: dir, ticket: "f/01", text: "Keep both.", noResume: true, ...options(merger(TICKET), fakePublisher().publisher) });
     const second = fakePublisher();
-    await watch({ cwd: dir, maxChecks: 1, intervalMinutes: 1, ...options(merger(TICKET), second.publisher) });
+    let heldAfterMerge: string | undefined;
+    const sleep = () => {
+      heldAfterMerge = claimHolder(dir)?.command;
+      return Promise.resolve();
+    };
+    await watch({ cwd: dir, maxChecks: 2, sleep, intervalMinutes: 1, ...options(merger(TICKET), second.publisher) });
+    expect(heldAfterMerge).toBe("watch");
     expect(second.merges).toEqual([]);
     expect(second.comments).toHaveLength(1);
     expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "look-again", startedBy: "watch" });
