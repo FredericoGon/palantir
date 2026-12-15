@@ -360,3 +360,23 @@ describe("project config: per-machine local file", () => {
     expect(() => loadConfig(dir)).toThrow(/config\.local\.json: expected a JSON object/);
   });
 });
+
+describe("project config: minQuotaPercent", () => {
+  const write = (content: unknown) => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify(content));
+  };
+
+  it("defaults to 10 and accepts 0, 100 and values in between", () => {
+    expect(loadConfig(dir).minQuotaPercent).toBe(10);
+    for (const value of [0, 1, 10, 25.5, 100]) {
+      write({ minQuotaPercent: value });
+      expect(loadConfig(dir).minQuotaPercent).toBe(value);
+    }
+  });
+
+  it.each([-1, -0.1, 100.1, 101, "10", true, null, {}])("refuses %j with a clear message", (value) => {
+    write({ minQuotaPercent: value });
+    expect(() => loadConfig(dir)).toThrow(/"minQuotaPercent" must be a number from 0 to 100/);
+  });
+});

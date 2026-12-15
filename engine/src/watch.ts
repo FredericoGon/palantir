@@ -6,9 +6,10 @@ import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
 import type { PullRequestOpener } from "./publisher.ts";
 import { RECORDS_DIR, ensureRecordsDir, watchStartsOnDay } from "./records.ts";
-import type { AgentSettings } from "./roles.ts";
+import type { AgentSettings, ProviderName } from "./roles.ts";
 import { run, type RunResult } from "./session.ts";
 import { claimProject } from "./adapters/project-claim.ts";
+import type { QuotaReader } from "./adapters/run-failure.ts";
 import { setWatchSection, type WatchSection } from "./status.ts";
 
 /** The watch's own checkout of the remote base branch, inside the project's Isengard folder. */
@@ -29,6 +30,10 @@ export interface WatchOptions {
   statusRefreshMs?: number;
   /** The clock the watch reads the local day from; for tests. */
   now?: () => Date;
+  /** Reads a provider's quota before a ticket starts or on a limit failure; for tests. */
+  readQuota?: QuotaReader;
+  /** Replaces the real provider readiness check (`agy` and sign-in); for tests. */
+  providerRefusal?: (provider: ProviderName) => string | undefined;
   log?: (line: string) => void;
   warn?: (line: string) => void;
   /** Overrides, for tests: the agent a role runs with, the sandbox and the publisher. */
@@ -227,6 +232,8 @@ async function watchHeld(options: WatchOptions, config: Config): Promise<WatchRe
         watch: section,
         startedBy: "watch",
         now,
+        ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+        ...(options.providerRefusal ? { providerRefusal: options.providerRefusal } : {}),
         cap: { remaining: Math.max(0, maxTicketsPerDay - section.startedToday), reason: `daily cap of ${maxTicketsPerDay} reached` },
         shouldStop: () => stopping,
         signal: abort.signal,

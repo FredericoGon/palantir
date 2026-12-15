@@ -3,7 +3,7 @@ import { ChoiceError, type Terminal } from "./choice.ts";
 import { run, type RunOptions } from "./session.ts";
 
 export const RUN_USAGE =
-  "Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate]  (--max-tickets does not go with a ticket)";
+  "Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate] [--ignore-quota]  (--max-tickets does not go with a ticket)";
 
 /** A usage error or a refusal: the command line exits with `code`. */
 export class RunCommandError extends Error {
@@ -46,10 +46,12 @@ export async function runCommand(
   let maxTickets: number | undefined;
   let provider: string | undefined;
   let dryRun = false;
+  let ignoreQuota = false;
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     if (a === "--dry-run") dryRun = true;
+    else if (a === "--ignore-quota") ignoreQuota = true;
     else if (a === "--max-tickets") {
       maxTickets = Number(args[++i]);
       if (!Number.isInteger(maxTickets) || maxTickets < 1) throw new RunCommandError("--max-tickets needs a positive whole number", 2);
@@ -63,7 +65,17 @@ export async function runCommand(
     throw new RunCommandError(RUN_USAGE, 2);
   }
   try {
-    await run({ cwd, dryRun, maxTickets, ticket, provider, terminal, requireChoice: terminal === undefined, ...overrides });
+    await run({
+      cwd,
+      dryRun,
+      ...(ignoreQuota ? { ignoreQuota: true } : {}),
+      maxTickets,
+      ticket,
+      provider,
+      terminal,
+      requireChoice: terminal === undefined,
+      ...overrides,
+    });
   } catch (error) {
     throw new RunCommandError((error as Error).message, error instanceof ChoiceError ? 2 : 1);
   }

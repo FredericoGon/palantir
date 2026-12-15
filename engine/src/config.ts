@@ -27,6 +27,8 @@ export interface Config {
   copyToWorktree: string[];
   /** Whether each run ends with a retro. */
   retro: boolean;
+  /** Minimum remaining quota percentage required before starting a run (0 to 100; 0 turns the check off). */
+  minQuotaPercent: number;
   /** The settings of `isengard watch`; the flags override them. */
   watch: { intervalMinutes: number; maxTicketsPerDay: number };
 }
@@ -46,6 +48,7 @@ const DEFAULTS: Config = {
   setup: [],
   copyToWorktree: [],
   retro: true,
+  minQuotaPercent: 10,
   watch: { intervalMinutes: 5, maxTicketsPerDay: 10 },
 };
 
@@ -215,6 +218,12 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
       case "retro":
         if (typeof value !== "boolean") fail(`"retro" must be a boolean`);
         config.retro = value as boolean;
+        break;
+      case "minQuotaPercent":
+        if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) {
+          fail(`"minQuotaPercent" must be a number from 0 to 100`);
+        }
+        config.minQuotaPercent = value as number;
         break;
       case "watch":
         if (!isObject(value)) fail(`"watch" must be an object`);

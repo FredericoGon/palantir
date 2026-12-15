@@ -1,11 +1,12 @@
 import { askProviders, ChoiceError, resumeProvider, suggest, ticketsNeedingChoice, type Terminal } from "./choice.ts";
-import { formatQuotas, readQuotas, withQuotaRecording } from "./quota.ts";
+import { formatQuotas, readQuotas, withQuotaRecording, type QuotaReport } from "./quota.ts";
 import { createSandbox, type AgentProvider, type SandboxProvider } from "@ai-hero/sandcastle";
 import { antigravityRefusal, buildAgent, hasAttributionPreference, buildSandbox, readyCommands, withRunTotals, withSessionId } from "./agents.ts";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { loadConfig, type Config } from "./config.ts";
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
+import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { git, gitOk } from "./git.ts";
 import { asPublisher, ghPublisher, type PullRequestOpener } from "./publisher.ts";
@@ -34,6 +35,8 @@ export interface RunOptions {
   /** Why a provider cannot run now, or undefined; replaces the real check of `agy` and the sign-in, for tests. */
   providerRefusal?: (provider: ProviderName) => string | undefined;
   dryRun: boolean;
+  /** `--ignore-quota`: skip the quota check before starting runs, including limits just hit. */
+  ignoreQuota?: boolean;
   /** `--provider`: a listed provider's name puts every ticket on it; `alternate` takes the suggestion. */
   provider?: string;
   /** The provider each ticket (by id) runs on, already chosen; tickets it leaves out take the primary. Resumed tickets ignore it. */
@@ -60,7 +63,7 @@ export interface RunOptions {
   startedBy?: StartedBy;
   /** The clock the ticket records' start time is read from; for tests. */
   now?: () => Date;
-  /** Reads a provider's quota when a limit failure has no reset time; for tests. */
+  /** Reads a provider's quota before a run and when a limit failure has no reset time; for tests. */
   readQuota?: QuotaReader;
   /** Seconds without output before Sandcastle ends an agent; for tests. */
   idleTimeoutSeconds?: number;
@@ -181,9 +184,10 @@ async function runClaimed(
   const skippedForLimit = ready
     .slice(limit)
     .map((ticket) => ({ ticket, reason: `maximum of ${limit} tickets per session reached` }));
-  if (options.cap) {
-    skippedForLimit.push(...taken.slice(options.cap.remaining).map((ticket) => ({ ticket, reason: options.cap!.reason })));
-    taken = taken.slice(0, options.cap.remaining);
+  let capRemaining = options.cap?.remaining;
+  if (options.cap && options.cap.remaining <= 0) {
+    skippedForLimit.push(...taken.map((ticket) => ({ ticket, reason: options.cap!.reason })));
+    taken = [];
   }
   // A watch's daily cap holds tickets back: say so, and list only the tickets it can still start as ready.
   const capped = new Set(options.cap ? skippedForLimit.filter((s) => s.reason === options.cap!.reason).map((s) => s.ticket) : []);
@@ -222,6 +226,14 @@ async function runClaimed(
   options = interrupts.options;
   for (const ticket of mergerResumes) {
     if (options.shouldStop?.() || options.signal?.aborted) break;
+    if (options.cap && capRemaining !== undefined && capRemaining <= 0) {
+      const reason = options.cap.reason;
+      log(`Skipping ${ticket.path}: ${reason}`);
+      skippedForLimit.push({ ticket, reason });
+      if (options.watch) options.watch.skipped.push({ ticket: ticket.id, reason });
+      continue;
+    }
+    if (capRemaining !== undefined) capRemaining--;
     if (options.watch) options.watch.startedToday++;
     try {
       await merge({
@@ -252,8 +264,18 @@ async function runClaimed(
     return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
   }
 
+  const single = options.ticket !== undefined ? taken.at(0) : undefined;
+  if (single !== undefined) {
+    const lowReason = quotaSkipReason(options, config, single, providerOf(single).provider);
+    if (lowReason) {
+      interrupts.release();
+      throw new Error(lowReason);
+    }
+  }
+
   const session = randomUUID();
   const results: RunResult["results"] = [];
+  const skippedInLoop: { ticket: Ticket; reason: string }[] = [];
   const setupIssues: RunResult["setupIssues"] = [];
   const status = new StatusWriter(
     options.cwd,
@@ -266,12 +288,31 @@ async function runClaimed(
   try {
     for (const ticket of taken) {
       if (options.shouldStop?.()) break;
+      if (options.cap && capRemaining !== undefined && capRemaining <= 0) {
+        const reason = options.cap.reason;
+        log(`Skipping ${ticket.path}: ${reason}`);
+        skippedInLoop.push({ ticket, reason });
+        if (options.watch) options.watch.skipped.push({ ticket: ticket.id, reason });
+        status.skipTicket(ticket, reason);
+        continue;
+      }
+      const provider = providerOf(ticket).provider;
+      const lowReason =
+        options.ticket === undefined ? quotaSkipReason(options, config, ticket, provider, session) : undefined;
+      if (lowReason !== undefined) {
+        log(`Skipping ${ticket.path}: ${lowReason}`);
+        skippedInLoop.push({ ticket, reason: lowReason });
+        if (options.watch) options.watch.skipped.push({ ticket: ticket.id, reason: lowReason });
+        status.skipTicket(ticket, lowReason);
+        continue;
+      }
       log(`\n=== ${ticket.path} on ${ticket.branch}`);
+      if (capRemaining !== undefined) capRemaining--;
       if (options.watch) options.watch.startedToday++;
       status.startTicket(ticket, config.pipeline);
       let result: RunResult["results"][number];
       try {
-        result = { ticket, ...(await runTicket(options, ticket, config, session, status, setupIssues, providerOf(ticket).provider)) };
+        result = { ticket, ...(await runTicket(options, ticket, config, session, status, setupIssues, provider)) };
       } catch (error) {
         warn(`Ticket ${ticket.path} failed: ${(error as Error).message}`);
         removeIfEmpty(options.cwd, ticket.branch, baseRef);
@@ -284,9 +325,40 @@ async function runClaimed(
     interrupts.release();
     status.end();
   }
-  const allSkipped = [...skipped, ...skippedForLimit];
+  const allSkipped = [...skipped, ...skippedForLimit, ...skippedInLoop];
   log(summary(results, allSkipped, setupIssues));
   return { ready, results, skipped: allSkipped, setupIssues };
+}
+
+function modelForFirstRole(config: Config, ticket: Ticket, provider: ProviderName): string | null {
+  const firstRole =
+    ticket.resume && config.pipeline.includes(ticket.resume.role) ? ticket.resume.role : config.pipeline.at(0);
+  if (!firstRole) return null;
+  const providerRoles = new Map(Object.entries(config.providerAgents)).get(provider);
+  const settings =
+    (providerRoles ? new Map(Object.entries(providerRoles)).get(firstRole) : undefined) ??
+    new Map(Object.entries(config.agents)).get(firstRole);
+  return settings ? settings.model : null;
+}
+
+function quotaSkipReason(
+  options: RunOptions,
+  config: Config,
+  ticket: Ticket,
+  provider: ProviderName,
+  currentSession?: string,
+): string | undefined {
+  const result = checkQuotaBeforeRun({
+    cwd: options.cwd,
+    provider,
+    model: modelForFirstRole(config, ticket, provider),
+    minQuotaPercent: config.minQuotaPercent,
+    ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
+    now: options.now ? options.now() : new Date(),
+    ...(currentSession !== undefined ? { currentSession } : {}),
+    ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+  });
+  return result.ok ? undefined : result.low.reason;
 }
 
 /** `chooseProviders`, ended by Ctrl-C or `isengard stop` while it asks: undefined then, and nothing has started. */
@@ -333,7 +405,17 @@ async function chooseProviders(
   if (options.provider) return pick(needing.map(() => options.provider as ProviderName));
   if (needing.length === 0) return new Map();
   if (options.terminal) {
-    const quotas = formatQuotas(readQuotas(providers));
+    const now = options.now?.() ?? new Date();
+    const reader = options.readQuota;
+    const report: QuotaReport = reader
+      ? {
+          schemaVersion: 1,
+          quotas: providers.map(
+            (p) => reader(p, now) ?? { provider: p, limits: [], unknown: "no quota reading" },
+          ),
+        }
+      : readQuotas(providers, now);
+    const quotas = formatQuotas(report);
     return pick(await askProviders(options.terminal, providers, needing, suggestion, quotas));
   }
   if (options.requireChoice) {
@@ -541,7 +623,7 @@ export async function runTicket(
         const baseAgent = agentFor(role);
         const stream = withSessionId(baseAgent);
         const signals = withFailureSignals(stream.agent);
-        const { agent, tokens } = withRunTotals(withQuotaRecording(signals.agent));
+        const { agent, tokens } = withRunTotals(withQuotaRecording(signals.agent, clock));
         const startedAt = clock().toISOString();
         live.setRole(role, "working");
         let commits: string[] = [];

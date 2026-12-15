@@ -8,6 +8,8 @@ import { antigravityEnv, antigravityHome, antigravityTokenFile, isengardHome } f
 /** One limit of a provider. `remaining` is the part left, from 0 to 1, or null when unknown; times are ISO. */
 export interface Limit {
   label: string;
+  /** Which group of models this limit applies to, when the provider groups its limits. */
+  group?: string;
   remaining: number | null;
   resetsAt: string | null;
   readAt: string | null;
@@ -123,11 +125,13 @@ function antigravityQuota(now: Date): ProviderQuota {
   const limits: Limit[] = [];
   for (const group of groups) {
     if (!isRecord(group) || !Array.isArray(group.buckets)) continue;
+    const groupName = typeof group.name === "string" && group.name !== "" ? group.name : undefined;
     for (const bucket of group.buckets) {
       if (!isRecord(bucket)) continue;
       const name = typeof bucket.name === "string" ? bucket.name : typeof bucket.window === "string" ? bucket.window : "limit";
       limits.push({
-        label: typeof group.name === "string" ? `${group.name}: ${name}` : name,
+        label: groupName ? `${groupName}: ${name}` : name,
+        ...(groupName ? { group: groupName } : {}),
         remaining: fraction(bucket.remaining_fraction),
         resetsAt: typeof bucket.reset_time === "string" && bucket.reset_time !== "" ? bucket.reset_time : null,
         readAt,

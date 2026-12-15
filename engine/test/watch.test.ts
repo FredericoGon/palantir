@@ -500,9 +500,10 @@ describe("isengard watch", () => {
       expect(seen[1].startedToday).toBe(1);
       expect(seen[2].startedToday).toBe(1);
       expect(seen[2].skipped).not.toContainEqual(cap);
-      // the terminal says why too, and lists a capped ticket as ready only once it can start (the next day)
+      // the terminal says why too, and omits a capped ticket from Ready tickets once the daily cap is already reached
       expect(watchLogs).toContain(`Skipping ${T2}: daily cap of 1 reached`);
-      expect(watchLogs.filter((l) => l.startsWith("Ready tickets:") && l.includes(T2))).toHaveLength(1);
+      expect(watchLogs.filter((l) => l.startsWith("Ready tickets:") && l.includes(T2))).toHaveLength(2);
+      expect(watchLogs.filter((l) => l === "No ready tickets.")).toHaveLength(2);
     });
   });
 });
