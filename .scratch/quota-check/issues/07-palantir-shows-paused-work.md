@@ -11,6 +11,7 @@ Reading Antigravity's quota takes about 3 seconds, and Palantír now waits 2 sec
 - [ ] A paused ticket and a paused plan have their own chip, different from failed and from awaiting review
 - [ ] Their line reads "Limit reached, resets 20:57" when a run hit the limit, or "Quota low, resets 20:57" when the role never started, and follows the same rules for time and date as ticket 06
 - [ ] Run and Plan are offered for paused work in the same place as for work that hasn't started
+- [ ] With two providers, Palantír does not ask which one to use for a paused ticket. It says which provider the ticket continues on, as it does for an answered one
 - [ ] Run, Plan and Merge show Isengard's reason when the quota is too low, also when that refusal takes 4 seconds to arrive
 - [ ] Starting normally still gives the developer visible feedback while the page waits
 - [ ] There is no button to ignore the quota
