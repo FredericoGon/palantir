@@ -2,7 +2,16 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { branchFor, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
-import { lastAskedRun, lastTicketOutcomes } from "./records.ts";
+import { lastAnswerRecord, lastAskedRun, lastTicketOutcomes, pausedTicketRecords, type PausedTicketRecord } from "./records.ts";
+
+export interface TicketPauseInfo {
+  readonly role: string;
+  readonly provider: string;
+  readonly limit: string | null;
+  readonly resetsAt: string | null;
+  /** Set when the pause happened while resuming after an answer to this Question. */
+  readonly question?: number;
+}
 
 export interface Ticket {
   feature: string;
@@ -21,6 +30,8 @@ export interface Ticket {
   plan?: true;
   /** Set on a ready ticket whose Question was answered: where its pipeline picks up again. */
   resume?: { role: string; question: number; agentSession?: string; answer: string; provider?: string };
+  /** Set on a paused ticket whose branch still exists: where its pipeline continues from. */
+  pause?: TicketPauseInfo;
 }
 
 export interface Skipped {
@@ -179,6 +190,37 @@ export function branchExists(projectDir: string, branch: string): boolean {
   }
 }
 
+function branchExistsOffline(projectDir: string, branch: string): boolean {
+  return (
+    gitOk(projectDir, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`) ||
+    gitOk(projectDir, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`)
+  );
+}
+
+function resumeForPausedAnswer(
+  projectDir: string,
+  checkout: string,
+  ticket: Ticket,
+  pauseRecord: PausedTicketRecord,
+): Ticket["resume"] {
+  if (pauseRecord.question === undefined) return undefined;
+  const fromBranch = resumeFor(projectDir, checkout, ticket);
+  if (fromBranch?.question === pauseRecord.question) {
+    return { ...fromBranch, role: pauseRecord.role, provider: pauseRecord.provider };
+  }
+  const asked = lastAskedRun(projectDir, ticket.id);
+  const answered = lastAnswerRecord(projectDir, ticket.id, pauseRecord.question);
+  return {
+    role: pauseRecord.role,
+    question: pauseRecord.question,
+    ...(asked?.question === pauseRecord.question && asked.agentSession !== undefined
+      ? { agentSession: asked.agentSession }
+      : {}),
+    answer: answered?.text ?? "",
+    provider: pauseRecord.provider,
+  };
+}
+
 export function resumeFor(projectDir: string, checkout: string, ticket: Ticket): Ticket["resume"] {
   let text: string;
   try {
@@ -199,6 +241,8 @@ export interface ReadinessSource {
   baseRef?: string;
   /** Why a ticket that is otherwise ready is left out (a watch's skips), or undefined to take it. */
   skip?: (ticket: Ticket) => string | undefined;
+  /** When true, inspect local refs only and make no network calls (used by `isengard tickets`). */
+  offline?: boolean;
 }
 
 /** `<feature>/<n>` with the number padded the way ticket ids are. */
@@ -214,6 +258,8 @@ export function findReadyTickets(projectDir: string, config: Config, source: Rea
   const all = listTickets(checkout, config);
   const result: Readiness = { ready: [], skipped: [], blocked: [], warnings: [] };
   const outcomes = lastTicketOutcomes(projectDir);
+  const paused = pausedTicketRecords(projectDir);
+  const hasBranch = source.offline ? branchExistsOffline : branchExists;
   for (const ticket of all) {
     if (ticket.status !== "ready-for-agent") continue;
     let blocked = false;
@@ -238,7 +284,20 @@ export function findReadyTickets(projectDir: string, config: Config, source: Rea
       result.skipped.push({ ticket, reason: skipReason });
       continue;
     }
-    if (branchExists(checkout, ticket.branch)) {
+    if (hasBranch(checkout, ticket.branch)) {
+      const pauseRecord = paused.get(ticket.id);
+      if (pauseRecord && config.pipeline.includes(pauseRecord.role)) {
+        const pause: TicketPauseInfo = {
+          role: pauseRecord.role,
+          provider: pauseRecord.provider,
+          limit: pauseRecord.limit,
+          resetsAt: pauseRecord.resetsAt,
+          ...(pauseRecord.question !== undefined ? { question: pauseRecord.question } : {}),
+        };
+        const resume = resumeForPausedAnswer(projectDir, checkout, ticket, pauseRecord);
+        result.ready.push({ ...ticket, pause, ...(resume ? { resume } : {}) });
+        continue;
+      }
       const resume = resumeFor(projectDir, checkout, ticket);
       if (resume) {
         result.ready.push({ ...ticket, resume });

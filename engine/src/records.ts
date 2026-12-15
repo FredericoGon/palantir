@@ -27,9 +27,40 @@ export type TicketOutcome =
   | "no-commits"
   | "failed"
   | "asked"
+  | "paused"
   | "merged"
   | "look-again"
   | "not-merged";
+
+/** The low limit that paused a ticket before a later role started. */
+export interface RecordedLowLimit {
+  readonly limit: string;
+  readonly remaining: number;
+  readonly remainingPercent: number;
+  readonly minQuotaPercent: number;
+  /** ISO timestamp when the limit resets, omitted when unknown. */
+  readonly resetsAt?: string;
+  readonly reason: string;
+}
+
+/** Where a paused ticket continues from, recorded on a `paused` ticket record. */
+export interface TicketPause {
+  readonly role: string;
+  readonly provider: string;
+  /** The Question number when the pause happened while resuming after an answer. */
+  readonly question?: number;
+}
+
+/** A ticket's active pause state, derived from its latest ticket record. */
+export interface PausedTicketRecord {
+  readonly role: string;
+  readonly provider: string;
+  readonly limit: string | null;
+  readonly resetsAt: string | null;
+  readonly question?: number;
+  readonly failure?: RunFailure;
+  readonly lowLimit?: RecordedLowLimit;
+}
 
 export type StartedBy = "run" | "answer" | "watch" | "plan" | "merge";
 
@@ -100,8 +131,12 @@ export interface TicketRecord {
   startedBy: StartedBy;
   endedAt: string;
   outcome: TicketOutcome;
-  /** Why the ticket failed, when its outcome is `failed`. */
+  /** Why the ticket failed or paused, when a run failed. */
   failure?: RunFailure;
+  /** The low limit that paused the ticket, when the role never started. */
+  lowLimit?: RecordedLowLimit;
+  /** Where a paused ticket continues from, when the outcome is `paused`. */
+  pause?: TicketPause;
   pullRequest: string | null;
   /** The Question the pipeline stopped on, when the outcome is `asked`. */
   question?: { number: number; text: string; role: string };
@@ -341,4 +376,132 @@ export function watchStartsOnDay(projectDir: string, now: Date): number {
     }
   }
   return count;
+}
+
+const isJsonObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+function parseRecordedLowLimit(raw: unknown): RecordedLowLimit | undefined {
+  if (!isJsonObject(raw)) return undefined;
+  if (
+    typeof raw.limit !== "string" ||
+    typeof raw.remaining !== "number" ||
+    typeof raw.remainingPercent !== "number" ||
+    typeof raw.minQuotaPercent !== "number" ||
+    typeof raw.reason !== "string"
+  ) {
+    return undefined;
+  }
+  return {
+    limit: raw.limit,
+    remaining: raw.remaining,
+    remainingPercent: raw.remainingPercent,
+    minQuotaPercent: raw.minQuotaPercent,
+    ...(typeof raw.resetsAt === "string" ? { resetsAt: raw.resetsAt } : {}),
+    reason: raw.reason,
+  };
+}
+
+function parseRunFailure(raw: unknown): RunFailure | undefined {
+  if (!isJsonObject(raw)) return undefined;
+  if (typeof raw.kind !== "string" || typeof raw.message !== "string") return undefined;
+  if (
+    raw.kind !== "limit-reached" &&
+    raw.kind !== "went-silent" &&
+    raw.kind !== "did-not-start" &&
+    raw.kind !== "stopped" &&
+    raw.kind !== "other"
+  ) {
+    return undefined;
+  }
+  return {
+    kind: raw.kind,
+    message: raw.message,
+    ...(typeof raw.limit === "string" ? { limit: raw.limit } : {}),
+    ...(typeof raw.resetsAt === "string" ? { resetsAt: raw.resetsAt } : {}),
+  };
+}
+
+function pauseMetadata(
+  failure: RunFailure | undefined,
+  lowLimit: RecordedLowLimit | undefined,
+): Pick<PausedTicketRecord, "limit" | "resetsAt" | "failure" | "lowLimit"> {
+  return {
+    limit: lowLimit?.limit ?? failure?.limit ?? null,
+    resetsAt: lowLimit?.resetsAt ?? failure?.resetsAt ?? null,
+    ...(failure ? { failure } : {}),
+    ...(lowLimit ? { lowLimit } : {}),
+  };
+}
+
+function parsePausedTicketRecord(record: Record<string, unknown>): PausedTicketRecord | undefined {
+  const pause = isJsonObject(record.pause) ? record.pause : undefined;
+  if (!pause || typeof pause.role !== "string" || typeof pause.provider !== "string") return undefined;
+  const meta = pauseMetadata(parseRunFailure(record.failure), parseRecordedLowLimit(record.lowLimit));
+  return {
+    role: pause.role,
+    provider: pause.provider,
+    ...meta,
+    ...(typeof pause.question === "number" ? { question: pause.question } : {}),
+  };
+}
+
+/**
+ * Each ticket whose latest ticket record has outcome `paused`, by ticket id.
+ * Any newer ticket record with another outcome clears the pause. Lines that can't be read are ignored.
+ */
+export function pausedTicketRecords(projectDir: string): Map<string, PausedTicketRecord> {
+  const paused = new Map<string, PausedTicketRecord>();
+  let text: string;
+  try {
+    text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
+  } catch {
+    return paused;
+  }
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (!isJsonObject(parsed) || parsed.kind !== "ticket" || typeof parsed.ticket !== "string") continue;
+      if (parsed.outcome === "paused") {
+        const entry = parsePausedTicketRecord(parsed);
+        if (entry) paused.set(parsed.ticket, entry);
+        else paused.delete(parsed.ticket);
+      } else {
+        paused.delete(parsed.ticket);
+      }
+    } catch {
+      // A torn or foreign line says nothing about a paused ticket.
+    }
+  }
+  return paused;
+}
+
+/** The latest `answer` record text for a ticket and Question number, or undefined when none is recorded. */
+export function lastAnswerRecord(projectDir: string, ticketId: string, question: number): { text: string } | undefined {
+  let text: string;
+  try {
+    text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
+  } catch {
+    return undefined;
+  }
+  let found: { text: string } | undefined;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (
+        isJsonObject(parsed) &&
+        parsed.kind === "answer" &&
+        parsed.ticket === ticketId &&
+        parsed.question === question &&
+        typeof parsed.text === "string"
+      ) {
+        found = { text: parsed.text };
+      }
+    } catch {
+      // A torn or foreign line says nothing about an answer.
+    }
+  }
+  return found;
 }

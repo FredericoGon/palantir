@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { resumeProvider, suggest, ticketsNeedingChoice } from "./choice.ts";
+import { formatLocalDateTime } from "./core/quota.ts";
 import { latestTicketProvider } from "./records.ts";
 import { loadConfig, type Config } from "./config.ts";
 import { git } from "./git.ts";
@@ -9,19 +10,26 @@ import { claimHolder } from "./adapters/project-claim.ts";
 import { findReadyTickets, listTickets, parseOpenQuestion, parseStatus, planTicket, resumeFor, type Ticket } from "./tickets.ts";
 import { BASE_WORKTREE } from "./watch.ts";
 
-export const TICKETS_SCHEMA_VERSION = 3;
+export const TICKETS_SCHEMA_VERSION = 4;
 
 export const TICKET_STATES = [
   "ready",
   "blocked",
   "waiting-for-answer",
   "answered",
+  "paused",
   "awaiting-review",
   "done",
   "not-for-agent",
   "skipped",
 ] as const;
 export type TicketState = (typeof TICKET_STATES)[number];
+
+export interface PausedEntry {
+  role: string;
+  limit: string | null;
+  resetsAt: string | null;
+}
 
 export interface TicketEntry {
   id: string;
@@ -34,8 +42,10 @@ export interface TicketEntry {
   ready: boolean;
   state: TicketState;
   reason: string | null;
-  /** The provider a ready ticket is suggested to run on, or an answered ticket resumes on; null otherwise. */
+  /** The provider a ready ticket is suggested to run on, or an answered or paused ticket continues on; null otherwise. */
   provider: string | null;
+  /** Where a paused ticket continues from and what it waits for; null when not paused. */
+  paused: PausedEntry | null;
 }
 
 export const PLAN_STATES = ["ready", "waiting-for-answer", "answered", "awaiting-review", "planned"] as const;
@@ -123,6 +133,7 @@ export function tickets(options: { cwd: string }): TicketsOverview {
     checkout,
     baseRef,
     skip: watching ? watchSkip(cwd, checkout, baseRef) : undefined,
+    offline: true,
   });
 
   const providers = config.providers;
@@ -139,11 +150,20 @@ export function tickets(options: { cwd: string }): TicketsOverview {
     ready,
     state,
     reason,
-    provider: t.resume ? resumeProvider(providers, t.resume).provider : ready ? suggestions.get(t.id) ?? null : null,
+    provider: t.pause
+      ? resumeProvider(providers, t.pause).provider
+      : t.resume
+        ? resumeProvider(providers, t.resume).provider
+        : ready
+          ? suggestions.get(t.id) ?? null
+          : null,
+    paused: t.pause ? { role: t.pause.role, limit: t.pause.limit, resetsAt: t.pause.resetsAt } : null,
   });
   const entries = new Map<string, TicketEntry>();
   for (const t of found.ready) {
-    entries.set(t.id, t.resume ? entry(t, "answered", null, true) : entry(t, "ready", null, true));
+    if (t.pause) entries.set(t.id, entry(t, "paused", null, true));
+    else if (t.resume) entries.set(t.id, entry(t, "answered", null, true));
+    else entries.set(t.id, entry(t, "ready", null, true));
   }
   for (const s of found.blocked) entries.set(s.ticket.id, entry(s.ticket, "blocked", s.reason));
   for (const s of found.skipped) entries.set(s.ticket.id, entry(s.ticket, s.kind ?? "skipped", s.reason));
@@ -181,6 +201,13 @@ export function tickets(options: { cwd: string }): TicketsOverview {
   };
 }
 
+function formatPaused(p: PausedEntry): string {
+  const parts = [`at ${p.role}`];
+  if (p.limit) parts.push(p.limit);
+  parts.push(p.resetsAt ? `resets ${formatLocalDateTime(p.resetsAt)}` : "reset time unknown");
+  return parts.join(", ");
+}
+
 export function formatTickets(overview: TicketsOverview): string {
   const lines = [`Base ${overview.base} (${overview.source})`];
   const waiting = overview.features.filter((f) => f.plan !== null && f.plan !== "planned");
@@ -192,7 +219,8 @@ export function formatTickets(overview: TicketsOverview): string {
     lines.push("", `${feature.slug}${feature.specPath ? ` (${feature.specPath})` : ""}`);
     if (feature.tickets.length === 0) lines.push("  no tickets");
     for (const t of feature.tickets) {
-      lines.push(`  ${t.id}  ${t.state}  ${t.title}${t.reason && t.reason !== t.state ? ` - ${t.reason}` : ""}`);
+      const detail = t.paused ? formatPaused(t.paused) : t.reason && t.reason !== t.state ? t.reason : null;
+      lines.push(`  ${t.id}  ${t.state}  ${t.title}${detail ? ` - ${detail}` : ""}`);
     }
   }
   if (overview.features.length === 0) lines.push("", "No features in .scratch/.");

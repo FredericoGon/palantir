@@ -4,9 +4,9 @@ import type { Ticket } from "./tickets.ts";
 /** A refusal over the choice of provider; the command line exits with code 2. */
 export class ChoiceError extends Error {}
 
-/** The tickets a session must ask about: the ones it takes, minus those resumed after a Question. */
+/** The tickets a session must ask about: the ones it takes, minus those resumed after a Question or continued from a pause. */
 export function ticketsNeedingChoice(taken: readonly Ticket[]): Ticket[] {
-  return taken.filter((t) => t.resume === undefined);
+  return taken.filter((t) => t.resume === undefined && t.pause === undefined);
 }
 
 /**

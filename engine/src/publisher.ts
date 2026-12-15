@@ -81,11 +81,16 @@ export const ghPublisher: Publisher = {
   },
 
   async findOpenPullRequest({ cwd, branch }) {
-    const out = execFileSync(
-      "gh",
-      ["pr", "list", "--state", "open", "--head", branch, "--json", "number,url,headRefOid,isDraft,statusCheckRollup"],
-      { cwd, encoding: "utf8" },
-    );
+    let out: string;
+    try {
+      out = execFileSync(
+        "gh",
+        ["pr", "list", "--state", "open", "--head", branch, "--json", "number,url,headRefOid,isDraft,statusCheckRollup"],
+        { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+    } catch (error) {
+      throw new Error(reasonOf(error), { cause: error });
+    }
     const found = (JSON.parse(out) as { number: number; url: string; headRefOid: string; isDraft: boolean; statusCheckRollup?: RollupItem[] }[])[0];
     if (!found) return null;
     return {
