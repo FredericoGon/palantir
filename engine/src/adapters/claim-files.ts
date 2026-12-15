@@ -3,6 +3,7 @@ import {
   linkSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   unlinkSync,
@@ -67,7 +68,7 @@ function lockTaken(lock: string): boolean {
   }
 }
 
-/** The claim as one file in the project's Isengard folder. Files appear whole through a hard link, never in place. */
+/** The claim as one file in the project's Isengard folder. Files appear whole through a hard link or a rename, never in place. */
 export function claimFileStore(projectDir: string): ClaimStore {
   const dir = join(projectDir, RECORDS_DIR);
   const file = join(dir, CLAIM_FILE);
@@ -109,12 +110,9 @@ export function claimFileStore(projectDir: string): ClaimStore {
         if (!lockTaken(lock)) return "changed";
         try {
           if (read()?.raw !== expectedRaw) return "changed";
-          rmSync(file, { force: true });
-          linkSync(temp, file);
+          // In one step, so that no moment without a claim lets another process create its own.
+          renameSync(temp, file);
           return "replaced";
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "EEXIST") return "changed";
-          throw error;
         } finally {
           rmSync(lock, { recursive: true, force: true });
         }
