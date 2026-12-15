@@ -473,7 +473,7 @@ describe("run records", () => {
     expect(rest).toEqual([]);
     expect(reviewer).toMatchObject({ kind: "run", role: "reviewer", outcome: "no-commits", commits: [] });
     expect(ticket).toMatchObject({
-      schemaVersion: 7,
+      schemaVersion: 8,
       kind: "ticket",
       ticket: "f/01",
       ticketPath: TICKET,
@@ -482,7 +482,7 @@ describe("run records", () => {
       pullRequest: "https://example.test/pull/1",
     });
     expect(r).toMatchObject({
-      schemaVersion: 7,
+      schemaVersion: 8,
       kind: "run",
       project: expect.any(String),
       ticket: "f/01",

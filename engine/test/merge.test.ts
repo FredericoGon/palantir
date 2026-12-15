@@ -134,7 +134,7 @@ describe("isengard merge", () => {
       outcome: "merged",
       pullRequest: "https://example.test/pull/7",
     });
-    expect(RECORD_SCHEMA_VERSION).toBe(7);
+    expect(RECORD_SCHEMA_VERSION).toBe(8);
   });
 
   it("brings an old local branch to origin's while the developer's checkout is on another branch with changes", async () => {
