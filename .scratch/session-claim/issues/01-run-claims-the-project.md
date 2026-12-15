@@ -6,18 +6,28 @@ The other commands don't claim yet; that is ticket 02. Until then they keep thei
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] With two ready tickets and a session at work on the first, a second `isengard run` is refused with the session message in the spec, exits 1 and starts nothing, and each ticket runs once
-- [ ] The refusal names the ticket at work, or says `no ticket started yet` while the first run waits for a provider choice
-- [ ] When several processes claim at the same moment, exactly one gets the project, both with no claim there and over the same stale claim
+- [x] With two ready tickets and a session at work on the first, a second `isengard run` is refused with the session message in the spec, exits 1 and starts nothing, and each ticket runs once
+- [x] The refusal names the ticket at work, or says `no ticket started yet` while the first run waits for a provider choice
+- [x] When several processes claim at the same moment, exactly one gets the project, both with no claim there and over the same stale claim
 - [ ] A claim is stale in exactly the cases the spec lists, and the process start time is stable on Linux and macOS as the spec asks
-- [ ] After a holder is killed, the next `isengard run` prints the takeover line and runs
-- [ ] The claim is gone after a run that finished, had nothing ready, was refused for another reason, failed or was interrupted
-- [ ] A process never removes another's claim, and a second run in the same process is refused unless it was handed the claim
-- [ ] `isengard run --dry-run` refuses while the project is held, and never takes, removes or reports a claim
-- [ ] `isengard stop` and Ctrl-C each end a run waiting at the provider question; it starts nothing and leaves no claim
-- [ ] From the first ticket on, `isengard stop`, `isengard stop --now` and Ctrl-C work as before
-- [ ] The claim's rules are in the engine's `core` layer and its file and process access in `adapters`, with tests at the levels the spec names
-- [ ] The engine README describes the claim, the refusal, taking over after a crash, and stopping a waiting run
-- [ ] `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`
+- [x] After a holder is killed, the next `isengard run` prints the takeover line and runs
+- [x] The claim is gone after a run that finished, had nothing ready, was refused for another reason, failed or was interrupted
+- [x] A process never removes another's claim, and a second run in the same process is refused unless it was handed the claim
+- [x] `isengard run --dry-run` refuses while the project is held, and never takes, removes or reports a claim
+- [x] `isengard stop` and Ctrl-C each end a run waiting at the provider question; it starts nothing and leaves no claim
+- [x] From the first ticket on, `isengard stop`, `isengard stop --now` and Ctrl-C work as before
+- [x] The claim's rules are in the engine's `core` layer and its file and process access in `adapters`, with tests at the levels the spec names
+- [x] The engine README describes the claim, the refusal, taking over after a crash, and stopping a waiting run
+- [x] `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`
+
+## Comments
+
+- The claim's rules are in `src/core/claim.ts`; the file store and process check in `src/adapters/claim-files.ts`; `src/adapters/project-claim.ts` joins them to the live status for the refusal text and takes care of release on exit, SIGTERM and SIGHUP.
+- The process start time is `boot_id:starttime-ticks` from `/proc` on Linux and `ps -o lstart=` with `LC_ALL=C TZ=UTC` on macOS. **Not run on macOS here**: a human should check `processStart` there.
+- Takeover is done under a short `claim.lock` directory so only a lock holder removes a stale claim; a lock older than 10 s is treated as left behind.
+- `run` gains `RunOptions.claim` (a handle passed by a holder). A watch's own sessions pass `watch` and skip claiming, as the watch doesn't claim until ticket 02. The resume that `answer` starts claims through `run` itself.
+- A run stopped at the provider question returns an empty result and logs "Stopped before any ticket started."; it exits 0.
+- A `status.json` showing a running session now also refuses `isengard run`, as the ticket asks.
+- `numenor baseline --shrink` removed one stale lint entry (the old watch message's template literal).

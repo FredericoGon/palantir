@@ -125,7 +125,7 @@ It fails, writing nothing, when the ticket has no branch here, when it has no op
 
 By default the command then resumes the ticket straight away. It starts a session for that one ticket, which resumes it from the role that asked, as `isengard run` would. The answer is still only recorded, with a line saying why, when:
 
-- a session is already running in the project (per `.isengard/status.json`): the next `isengard run` will pick the ticket up, so two sessions never work in one checkout;
+- a session is already running in the project (the project is claimed, see "One session at a time"): the next `isengard run` will pick the ticket up, so two sessions never work in one checkout;
 - the session's preconditions fail (the base branch is not checked out, or tracked files have changes): the line says what to fix, and `isengard run` picks the ticket up afterwards;
 - you pass `--no-resume`.
 
@@ -256,6 +256,20 @@ The role asks as it does on a ticket: it sets the spec's status to `needs-info` 
 
 It writes the answer under the open Question in the spec on the plan branch, sets the spec's status to `ready-for-planner`, commits `Answer question <n> on <feature>/plan` and appends an `answer` record for `<feature>/plan`, working in a temporary worktree as it does for a ticket. Then it continues the plan from the role that asked, resuming that run's agent session where the provider can (otherwise the role starts fresh with a prompt pointing at the answer), and opens the pull request when the pipeline ends. `--no-resume`, `--file` and standard input work as for tickets. The answer stays in the spec. It refuses, writing nothing, when the feature has no plan branch or no open Question, and, unless `--no-resume` is given, while a session or watch is running in the project. A plan is resumed only by `isengard answer`: a watch never plans, and `isengard plan` refuses while the plan branch exists, so an answer recorded with `--no-resume` is not resumed later.
 
+### One session at a time
+
+`isengard run` claims the project before it does anything else (after reading its arguments and the configuration) and gives the claim up when it ends: after a finished run, one with nothing ready, a refusal, a failure or Ctrl-C. The claim is the file `.isengard/claim.json`, separate from the live status; it holds the process id, when that process started, the command and when the claim was taken. Of several `isengard run` commands started at the same moment, exactly one gets the project.
+
+A second `isengard run` while the project is held starts nothing, exits 1 and says who holds it:
+
+    A session is running in this project (pid 4242, isengard run, since 2026-12-15 09:00, working on f/01). Wait for it or run `isengard stop`.
+
+It says `no ticket started yet` instead of `working on <ticket>` while the first run is still waiting for a provider choice. A watch is named as `A watch is running in this project (pid …, since …). Stop it with `isengard stop` first.` `isengard run --dry-run` refuses the same way, but never takes, removes or reports a claim.
+
+After a crash or a reboot nothing needs clearing by hand. A claim is stale when its process is gone, or when that process id now belongs to a process that started at another time. The next `isengard run` replaces it and prints `The last session (pid <n>, isengard <command>) ended without finishing; carrying on.` A claim does not go stale with the age of the live status: a paused session or a sleeping computer keeps its claim. Until the other commands claim as well, they still check the live status.
+
+A run waiting at the provider question holds the project. `isengard stop`, or Ctrl-C in its terminal, ends it: it starts nothing and leaves no claim.
+
 ### Stopping
 
 The first Ctrl-C in an `isengard run` session stops it after the current ticket and says so. A second Ctrl-C stops it at once, and the ticket at work ends as a failed session does: if it had committed nothing, its uncommitted changes are discarded and its branch and worktree removed, so it can run again. This is how a watch behaves too.
@@ -265,7 +279,7 @@ From another shell in the project's folder:
     isengard stop          # one SIGINT: stop after the current ticket
     isengard stop --now    # two SIGINTs: stop at once
 
-`isengard stop` reads the live status and signals the watch's process if a watch is alive, otherwise the running session's. It prints what it signalled and returns without waiting for the process to end. With nothing alive, or a process that is gone, it says "Nothing is running in this project." and exits 0.
+`isengard stop` signals the watch's process if a watch is alive, otherwise the running session's, found from the live status or, for a run that has not started a ticket, from its claim. It prints what it signalled and returns without waiting for the process to end. With nothing alive, or a process that is gone, it says "Nothing is running in this project." and exits 0.
 
 Never type a bare `npx isengard`: if the command isn't installed in the project, npx downloads and runs an unrelated npm package that happens to be called `isengard`. Use `npx --no isengard …` (which fails instead of downloading) or a package script.
 

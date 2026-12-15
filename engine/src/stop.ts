@@ -1,3 +1,4 @@
+import { claimHolder } from "./adapters/project-claim.ts";
 import { runningSession } from "./status.ts";
 
 export interface StopOptions {
@@ -21,9 +22,16 @@ export interface StopResult {
 export async function stop(options: StopOptions): Promise<StopResult> {
   const log = options.log ?? console.log;
   const alive = runningSession(options.cwd);
-  const target = alive?.watch ? "watch" : alive?.state === "running" ? "session" : null;
-  const pid = alive?.watch ? alive.watch.pid : alive?.pid;
-  if (!alive || !target || pid === undefined) {
+  // A run that has not started a ticket has no live status, only its claim.
+  const holder = alive?.watch || alive?.state === "running" ? undefined : claimHolder(options.cwd);
+  const target =
+    alive?.watch || holder?.command === "watch"
+      ? "watch"
+      : alive?.state === "running" || holder
+        ? "session"
+        : null;
+  const pid = alive?.watch ? alive.watch.pid : (holder?.pid ?? alive?.pid);
+  if (!target || pid === undefined) {
     log("Nothing is running in this project.");
     return { pid: null, target: null };
   }
