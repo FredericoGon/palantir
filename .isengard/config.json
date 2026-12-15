@@ -1,5 +1,15 @@
 {
   "baseBranch": "main",
+  "providers": [
+    { "name": "claude-code" },
+    {
+      "name": "antigravity",
+      "agents": {
+        "implementer": { "model": "gemini-4-neon-high" },
+        "reviewer": { "model": "gemini-4-neon-high" }
+      }
+    }
+  ],
   "setup": [
     "npm install"
   ]
