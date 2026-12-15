@@ -10,3 +10,8 @@ process.env.ISENGARD_HOME = mkdtempSync(join(tmpdir(), "isengard-home-"));
 const gitConfig = join(mkdtempSync(join(tmpdir(), "isengard-git-")), "config");
 writeFileSync(gitConfig, "");
 process.env.GIT_CONFIG_GLOBAL = gitConfig;
+
+// Nor the rest of the real home: with no sandbox, the commands Isengard runs when a sandbox is ready run on the host,
+// and the one for Antigravity replaces the sign-in file in the home folder with a link. Inside an agent's sandbox,
+// that cut off the agent's own sign-in.
+process.env.HOME = mkdtempSync(join(tmpdir(), "isengard-user-home-"));
