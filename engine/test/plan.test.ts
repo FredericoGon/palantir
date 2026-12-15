@@ -40,7 +40,7 @@ const PLANNER = [
   "mkdir -p .scratch/f/issues",
   `printf '# 01: First\\n\\n**What to build:** a\\n\\n**Blocked by:** None (can start immediately)\\n\\n**Status:** ready-for-agent\\n' > .scratch/f/issues/01-first.md`,
   `printf '# 02: Second\\n\\n**What to build:** b\\n\\n**Blocked by:** 01\\n\\n**Status:** ready-for-agent\\n' > .scratch/f/issues/02-second.md`,
-  `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** planned/' ${SPEC}`,
+  `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** planned/' ${SPEC}`,
   `git add -A && git commit -qm "f: tickets"`,
 ].join(" && ");
 
@@ -184,7 +184,7 @@ describe("isengard plan", () => {
   });
 
   it("leaves the spec needs-info and opens no pull request when the planner asks", async () => {
-    const asks = `printf '\\n## Questions\\n\\n### Question 1\\n\\n**What**: x\\n' >> ${SPEC} && sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${SPEC} && git add -A && git commit -qm ask`;
+    const asks = `printf '\\n## Questions\\n\\n### Question 1\\n\\n**What**: x\\n' >> ${SPEC} && perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${SPEC} && git add -A && git commit -qm ask`;
     const { requests, promise } = go(asks);
     const result = await promise;
     expect(result).toMatchObject({ outcome: "asked", question: { number: 1, role: "planner" } });
@@ -192,7 +192,7 @@ describe("isengard plan", () => {
     expect(git(dir, "show", `${BRANCH}:${SPEC}`)).toContain("needs-info");
   });
 
-    const ASKS = `printf '\\n## Questions\\n\\n### Question 1\\n\\n**What**: x\\n' >> ${SPEC} && sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${SPEC} && git add -A && git commit -qm ask`;
+    const ASKS = `printf '\\n## Questions\\n\\n### Question 1\\n\\n**What**: x\\n' >> ${SPEC} && perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${SPEC} && git add -A && git commit -qm ask`;
     const answerIt = (extra: Partial<Parameters<typeof answer>[0]> = {}, seen: string[] = [], roles: string[] = []) => {
       const { requests, publisher } = fakePublisher();
       const promise = answer({

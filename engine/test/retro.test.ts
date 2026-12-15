@@ -102,7 +102,7 @@ function fakeAgent(steps: Step[], calls: Call[], opts: { resumable?: boolean } =
 }
 
 const setStatus = (status: string) =>
-  `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** ${status}/' ${TICKET} && git add -A && git commit -qm work`;
+  `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** ${status}/' ${TICKET} && git add -A && git commit -qm work`;
 
 const workStep = (session: string, shell: string, usage = { in: 10, out: 20, read: 30, write: 40 }): Step => ({
   shell,

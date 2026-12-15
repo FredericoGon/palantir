@@ -51,7 +51,9 @@ describe("installed package", () => {
 
   it("ships only built files, with no project or account details", () => {
     const listing = sh(engineDir, "npm", "pack", "--dry-run", "--json", "--ignore-scripts");
-    const files: string[] = JSON.parse(listing)["@fredericogon/isengard"].files.map((f: { path: string }) => f.path);
+    // npm 11 prints a list of packages, npm 12 an object keyed by package name.
+    const packs = Object.values(JSON.parse(listing) as Record<string, { files: { path: string }[] }>);
+    const files = (packs.at(0)?.files ?? []).map((f) => f.path);
     expect(files.every((f) => f === "package.json" || f.startsWith("dist/") || f.startsWith("roles/") || /^(readme|license)/i.test(f))).toBe(true);
     for (const f of ["implementer", "merger", "planner", "reviewer", "shared/guidance", "shared/question", "shared/retro", "shared/spec-checklist"]) {
       expect(files).toContain(`roles/${f}.md`);

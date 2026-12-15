@@ -77,9 +77,9 @@ const fakeAgent = (script: string, name: string): AgentProvider => ({
   parseStreamLine: () => [],
 });
 const finish = (file: string) =>
-  `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${file} && git add -A && git commit -qm work`;
+  `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${file} && git add -A && git commit -qm work`;
 const ask = (file: string) =>
-  `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${file} && printf '\\n## Questions\\n\\n### Question 1\\n\\n**What:** which?\\n' >> ${file} && git add -A && git commit -qm ask`;
+  `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${file} && printf '\\n## Questions\\n\\n### Question 1\\n\\n**What:** which?\\n' >> ${file} && git add -A && git commit -qm ask`;
 const publisher: PullRequestOpener = {
   async openPullRequest(request) {
     git(request.cwd, "push", "-u", "origin", request.branch);
@@ -217,7 +217,7 @@ describe("run(): a ticket resumed after a Question", () => {
     const wt = mkdtempSync(join(tmpdir(), "isengard-choice-wt-"));
     git(dir, "worktree", "add", wt, BRANCH1);
     try {
-      execFileSync("sh", ["-c", `printf '\\n**Answer** (2026-12-09):\\nThis one.\\n' >> ${T1}; sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** ready-for-agent/' ${T1}; git add -A; git commit -qm answer`], { cwd: wt });
+      execFileSync("sh", ["-c", `printf '\\n**Answer** (2026-12-09):\\nThis one.\\n' >> ${T1}; perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** ready-for-agent/' ${T1}; git add -A; git commit -qm answer`], { cwd: wt });
     } finally {
       git(dir, "worktree", "remove", "--force", wt);
     }

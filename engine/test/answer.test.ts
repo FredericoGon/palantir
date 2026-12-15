@@ -32,7 +32,7 @@ const LINES = [
   }),
 ];
 const QUESTION_TEXT = "**What:** Which storage?\n\n**Options:**\n1. Memory (recommended)\n2. Disk";
-const ask = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET} && printf '\\n## Questions\\n\\n### Question 1\\n\\n%s\\n' '${QUESTION_TEXT}' >> ${TICKET} && git add -A && git commit -qm "Ask question 1"`;
+const ask = `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET} && printf '\\n## Questions\\n\\n### Question 1\\n\\n%s\\n' '${QUESTION_TEXT}' >> ${TICKET} && git add -A && git commit -qm "Ask question 1"`;
 
 function fakeAgent(shell: string): AgentProvider {
   const stream = join(scratch, "stream");
@@ -143,7 +143,7 @@ describe("isengard answer", () => {
   });
 
   describe("resuming", () => {
-    const finish = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm finish`;
+    const finish = `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm finish`;
     const resumeOptions = () => ({
       cwd: dir,
       log: (line: string) => lines.push(line),

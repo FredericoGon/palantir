@@ -173,7 +173,7 @@ const fakeAgent = (script: string): AgentProvider => ({
   parseStreamLine: () => [],
 });
 const finish =
-  "sed -i 's/^\\*\\*Status:\\*\\* ready-for-agent/**Status:** done/' .scratch/f/issues/*.md && git add -A && git commit -qm work";
+  "perl -pi -e 's/^\\*\\*Status:\\*\\* ready-for-agent/**Status:** done/' .scratch/f/issues/*.md && git add -A && git commit -qm work";
 const publisher = { openPullRequest: () => Promise.resolve("https://example.test/pull/1") };
 const opts = (log: string[], extra: Partial<RunOptions> = {}): RunOptions => ({
   cwd: dir,

@@ -38,7 +38,7 @@ const ticketText = (title: string, blockedBy = "None", status = "ready-for-agent
   `# ${title}\n\n**Blocked by:** ${blockedBy}\n\n**Status:** ${status}\n`;
 
 const markDone = (path: string) =>
-  `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${path} && git add -A && git commit -qm work`;
+  `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${path} && git add -A && git commit -qm work`;
 
 const writeConfig = (config: unknown) => {
   mkdirSync(join(dir, ".isengard"), { recursive: true });
@@ -576,7 +576,7 @@ describe("isengard run: ticket resumed after an answer", () => {
     });
     const { requests, publisher } = fakePublisher();
     const askQuestion = [
-      `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${T1}`,
+      `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${T1}`,
       `printf '\\n## Questions\\n\\n### Question 1\\n\\n- **What**: Pick A or B.\\n- **Why**: Ambiguous.\\n- **Options**: A or B.\\n' >> ${T1}`,
       `git add -A && git commit -qm "ask question"`,
     ].join(" && ");
@@ -704,7 +704,7 @@ describe("isengard watch: daily cap with quota-skipped ticket", () => {
     });
     const { requests, publisher } = fakePublisher();
     const askQuestion = [
-      `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${T1}`,
+      `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${T1}`,
       `printf '\\n## Questions\\n\\n### Question 1\\n\\n- **What**: Pick A or B.\\n- **Why**: Ambiguous.\\n- **Options**: A or B.\\n' >> ${T1}`,
       `git add -A && git commit -qm "ask question"`,
     ].join(" && ");

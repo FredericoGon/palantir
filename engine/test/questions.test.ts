@@ -50,8 +50,8 @@ const QUESTION_TEXT = [
 ].join("\n");
 
 const askShell = (number = 1) =>
-  `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET} && printf '\\n## Questions\\n\\n### Question ${number}\\n\\n%s\\n' '${QUESTION_TEXT}' >> ${TICKET} && git add -A && git commit -qm "Ask question ${number}"`;
-const doneShell = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm work`;
+  `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET} && printf '\\n## Questions\\n\\n### Question ${number}\\n\\n%s\\n' '${QUESTION_TEXT}' >> ${TICKET} && git add -A && git commit -qm "Ask question ${number}"`;
+const doneShell = `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm work`;
 
 const seenRuns: { role: string; prompt: string; resumeSession?: string }[] = [];
 
@@ -188,7 +188,7 @@ describe("a Question", () => {
   });
 
   it("is not asked when the Question already has an answer", async () => {
-    const answered = `${askShell()}; printf '\\n**Answer** (2026-12-09):\\nMemory.\\n' >> ${TICKET}; sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET}; git add -A; git commit -qm answered`;
+    const answered = `${askShell()}; printf '\\n**Answer** (2026-12-09):\\nMemory.\\n' >> ${TICKET}; perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET}; git add -A; git commit -qm answered`;
     const { result } = await runWith(answered);
     expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
   });
@@ -196,7 +196,7 @@ describe("a Question", () => {
 
 describe("a pipeline that stops without finishing or asking", () => {
   it("is blocked with no pull request and its branch kept, the summary lists it, and the next run says why it skips it", async () => {
-    const stopped = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** in-progress/' ${TICKET} && git add -A && git commit -qm stopped`;
+    const stopped = `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** in-progress/' ${TICKET} && git add -A && git commit -qm stopped`;
     const { requests, result, logs } = await runWith(stopped);
     expect(result.results.map((r) => r.outcome)).toEqual(["blocked"]);
     expect(requests).toEqual([]);
@@ -220,7 +220,7 @@ describe("a pipeline that stops without finishing or asking", () => {
 });
 
 describe("a ticket left ready-for-human for a human check", () => {
-  const humanCheck = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** ready-for-human/' ${TICKET} && git add -A && git commit -qm "work, check by eye left"`;
+  const humanCheck = `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** ready-for-human/' ${TICKET} && git add -A && git commit -qm "work, check by eye left"`;
 
   it("opens a draft pull request saying a human check remains", async () => {
     const { requests, result, logs } = await runWith(humanCheck);
@@ -259,7 +259,7 @@ describe("the run records", () => {
   });
 });
 
-const ANSWER = `printf '\\n**Answer** (2026-12-09):\\nMemory.\\n' >> ${TICKET}; sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** ready-for-agent/' ${TICKET}; git add -A; git commit -qm "Answer question 1"`;
+const ANSWER = `printf '\\n**Answer** (2026-12-09):\\nMemory.\\n' >> ${TICKET}; perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** ready-for-agent/' ${TICKET}; git add -A; git commit -qm "Answer question 1"`;
 
 /** Commits an answer on the ticket branch directly, without touching the checkout. */
 function answerOnBranch() {
@@ -282,7 +282,7 @@ describe("an answered ticket", () => {
     answerOnBranch();
     seenRuns.length = 0;
 
-    const second = await runWith("exit 1", `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm finish`);
+    const second = await runWith("exit 1", `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm finish`);
     expect(second.result.results.map((r) => r.outcome)).toEqual(["done"]);
     expect(second.requests).toHaveLength(1);
     expect(seenRuns.map((r) => r.role)).not.toContain("implementer");
@@ -298,7 +298,7 @@ describe("an answered ticket", () => {
     await runWith(askShell());
     answerOnBranch();
     seenRuns.length = 0;
-    const finish = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm finish`;
+    const finish = `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm finish`;
     const { result } = await runWith(finish, "true", (agent) => ({ ...agent, sessionStorage: undefined }));
     expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
     expect(seenRuns[0].resumeSession).toBeUndefined();

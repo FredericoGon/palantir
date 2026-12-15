@@ -805,7 +805,7 @@ describe("the merger's Questions", () => {
   }
 
   const asking = (path: string) =>
-    `git merge --no-commit --no-edit $BASE >/dev/null || true; git merge --abort; sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${path}; printf '\\n## Questions\\n\\n### Question 1\\n\\n**What:** Which side?\\n' >> ${path}; git add -A; git commit -qm 'Ask question 1'`;
+    `git merge --no-commit --no-edit $BASE >/dev/null || true; git merge --abort; perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${path}; printf '\\n## Questions\\n\\n### Question 1\\n\\n**What:** Which side?\\n' >> ${path}; git add -A; git commit -qm 'Ask question 1'`;
   const finishing = `git merge --no-commit --no-edit $BASE >/dev/null || true; echo resolved > work.txt; git add work.txt; git commit -qm 'Merge base
 
 Conflicted files:

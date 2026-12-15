@@ -28,7 +28,7 @@ const fakeAgent = (script: string): AgentProvider => ({
   parseStreamLine: () => [],
 });
 
-const markDone = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm work`;
+const markDone = `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm work`;
 
 const publisher: PullRequestOpener = { openPullRequest: async () => "https://example.test/pull/1" };
 

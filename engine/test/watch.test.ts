@@ -30,7 +30,7 @@ const B2 = "sandcastle/f/02-b";
 const ticket = (title: string, blockedBy: string, status = "ready-for-agent") =>
   `# ${title}\n\n**Blocked by:** ${blockedBy}\n\n**Status:** ${status}\n`;
 
-const DONE = `sed -i 's/^\\*\\*Status:\\*\\* ready-for-agent/**Status:** done/' .scratch/f/issues/*.md && git add -A && git commit -qm work`;
+const DONE = `perl -pi -e 's/^\\*\\*Status:\\*\\* ready-for-agent/**Status:** done/' .scratch/f/issues/*.md && git add -A && git commit -qm work`;
 
 function fakeAgent(script: string, prompts?: string[]): AgentProvider {
   return {
@@ -319,8 +319,8 @@ describe("isengard watch", () => {
         result: "I need a decision.",
       }),
     ];
-    const ASK = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${T1} && printf '\\n## Questions\\n\\n### Question 1\\n\\n**What:** Which?\\n' >> ${T1} && git add -A && git commit -qm ask`;
-    const FINISH = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${T1} && git add -A && git commit -qm finish`;
+    const ASK = `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${T1} && printf '\\n## Questions\\n\\n### Question 1\\n\\n**What:** Which?\\n' >> ${T1} && git add -A && git commit -qm ask`;
+    const FINISH = `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${T1} && git add -A && git commit -qm finish`;
 
     function resumable(shell: string): AgentProvider {
       const stream = join(dir, "..", `stream-${process.pid}`);

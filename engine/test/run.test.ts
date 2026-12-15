@@ -35,7 +35,7 @@ function fakeAgent(script: string, seen?: { prompts: string[] }, name = "fake"):
 }
 
 const setStatus = (status: string) =>
-  `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** ${status}/' ${TICKET} && git add -A && git commit -qm "work"`;
+  `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** ${status}/' ${TICKET} && git add -A && git commit -qm "work"`;
 
 function fakePublisher() {
   const requests: PullRequestRequest[] = [];
@@ -174,7 +174,7 @@ describe("Ctrl-C in isengard run", () => {
     git(dir, "add", "-A");
     git(dir, "commit", "-m", "second ticket");
   };
-  const DONE_ALL = "sed -i 's/^\\*\\*Status:\\*\\* ready-for-agent/**Status:** done/' .scratch/f/issues/*.md && git add -A && git commit -qm work";
+  const DONE_ALL = "perl -pi -e 's/^\\*\\*Status:\\*\\* ready-for-agent/**Status:** done/' .scratch/f/issues/*.md && git add -A && git commit -qm work";
 
   it("stops after the current ticket on the first SIGINT", async () => {
     second();
@@ -619,7 +619,7 @@ describe("the pipeline", () => {
       setStatus("ready-for-human"),
       undefined,
       undefined,
-      `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm fix`,
+      `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm fix`,
     );
     expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
   });
