@@ -264,7 +264,7 @@ A second `isengard run` while the project is held starts nothing, exits 1 and sa
 
     A session is running in this project (pid 4242, isengard run, since 2026-12-15 09:00, working on f/01). Wait for it or run `isengard stop`.
 
-It says `no ticket started yet` instead of `working on <ticket>` while the first run is still waiting for a provider choice. A watch is named as `A watch is running in this project (pid …, since …). Stop it with `isengard stop` first.` `isengard run --dry-run` refuses the same way, but never takes, removes or reports a claim.
+It says `no ticket started yet` instead of `working on <ticket>` while the first run is still waiting for a provider choice. A watch is named as ``A watch is running in this project (pid …, since …). Stop it with `isengard stop` first.`` `isengard run --dry-run` refuses the same way, but never takes, removes or reports a claim.
 
 After a crash or a reboot nothing needs clearing by hand. A claim is stale when its process is gone, or when that process id now belongs to a process that started at another time. The next `isengard run` replaces it and prints `The last session (pid <n>, isengard <command>) ended without finishing; carrying on.` A claim does not go stale with the age of the live status: a paused session or a sleeping computer keeps its claim. Until the other commands claim as well, they still check the live status.
 

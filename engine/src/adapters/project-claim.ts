@@ -94,15 +94,22 @@ export function claimProject(
   };
   const onTerm = onSignal(143);
   const onHup = onSignal(129);
+  const onInterrupt = onSignal(130);
+  const onInt = () => {
+    // Only until something else handles Ctrl-C, such as the provider question or the session's own stop.
+    if (process.listenerCount("SIGINT") === 1) onInterrupt();
+  };
   process.on("exit", onExit);
   process.on("SIGTERM", onTerm);
   process.on("SIGHUP", onHup);
+  process.on("SIGINT", onInt);
   return {
     claim: handle.claim,
     release: () => {
       process.off("exit", onExit);
       process.off("SIGTERM", onTerm);
       process.off("SIGHUP", onHup);
+      process.off("SIGINT", onInt);
       handle.release();
     },
   };

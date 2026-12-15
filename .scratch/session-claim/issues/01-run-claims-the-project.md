@@ -6,12 +6,12 @@ The other commands don't claim yet; that is ticket 02. Until then they keep thei
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] With two ready tickets and a session at work on the first, a second `isengard run` is refused with the session message in the spec, exits 1 and starts nothing, and each ticket runs once
 - [x] The refusal names the ticket at work, or says `no ticket started yet` while the first run waits for a provider choice
 - [x] When several processes claim at the same moment, exactly one gets the project, both with no claim there and over the same stale claim
-- [ ] A claim is stale in exactly the cases the spec lists, and the process start time is stable on Linux and macOS as the spec asks
+- [x] A claim is stale in exactly the cases the spec lists, and the process start time is stable on Linux as the spec asks (the check on macOS moved to ticket 03)
 - [x] After a holder is killed, the next `isengard run` prints the takeover line and runs
 - [x] The claim is gone after a run that finished, had nothing ready, was refused for another reason, failed or was interrupted
 - [x] A process never removes another's claim, and a second run in the same process is refused unless it was handed the claim
@@ -31,3 +31,4 @@ The other commands don't claim yet; that is ticket 02. Until then they keep thei
 - A run stopped at the provider question returns an empty result and logs "Stopped before any ticket started."; it exits 0.
 - A `status.json` showing a running session now also refuses `isengard run`, as the ticket asks.
 - `numenor baseline --shrink` removed one stale lint entry (the old watch message's template literal).
+- Review, with the developer's leave to fix and merge: Ctrl-C while the run is still starting up now gives the claim up instead of leaving it behind; `isengard stop --now` no longer fails when the first signal already ended the run; and the claim creates `.isengard/` with its ignore file. The macOS check needs a Mac, so it became ticket 03 and has **not** been done.

@@ -18,6 +18,7 @@ import {
   type ProcessState,
   type StoredClaim,
 } from "../core/claim.ts";
+import { ensureRecordsDir, RECORDS_DIR } from "../records.ts";
 
 export const CLAIM_FILE = "claim.json";
 const LOCK_DIR = "claim.lock";
@@ -68,13 +69,13 @@ function lockTaken(lock: string): boolean {
 
 /** The claim as one file in the project's Isengard folder. Files appear whole through a hard link, never in place. */
 export function claimFileStore(projectDir: string): ClaimStore {
-  const dir = join(projectDir, ".isengard");
+  const dir = join(projectDir, RECORDS_DIR);
   const file = join(dir, CLAIM_FILE);
   const lock = join(dir, LOCK_DIR);
   let counter = 0;
 
   const stage = (claim: Claim): string => {
-    mkdirSync(dir, { recursive: true });
+    ensureRecordsDir(projectDir);
     const temp = join(dir, `${CLAIM_FILE}.${String(process.pid)}.${String(counter++)}.tmp`);
     writeFileSync(temp, `${JSON.stringify(claim)}\n`);
     return temp;

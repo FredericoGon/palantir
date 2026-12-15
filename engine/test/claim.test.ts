@@ -90,6 +90,18 @@ describe("the claim's process check", () => {
 });
 
 describe("the claim file", () => {
+  it("is hidden from git, also when it is the first thing in the project's Isengard folder", () => {
+    git(dir, "init", "-b", "main");
+    claimFileStore(dir).create({
+      schemaVersion: CLAIM_SCHEMA_VERSION,
+      pid: 1,
+      processStart: null,
+      command: "run",
+      claimedAt: "t",
+    });
+    expect(git(dir, "status", "--porcelain")).toBe("");
+  });
+
   it("holds only a version, pid, start time, command and time", () => {
     const store = claimFileStore(dir);
     const claim: Claim = {
@@ -269,6 +281,44 @@ describe("isengard run and the claim", () => {
     await run(opts(log, { dryRun: true }));
     expect(readFileSync(claimPath(), "utf8")).toBe(stale);
     expect(log.join("\n")).not.toContain("The last session");
+  });
+});
+
+describe("ending a run that has not started a ticket", () => {
+  beforeEach(projectWithTwoTickets);
+
+  it("ends at a Ctrl-C sent while it is still starting up, with no ticket started and no claim left", async () => {
+    const fetching = join(dir, "fetching");
+    const uploadPack = join(dir, "slow-upload-pack");
+    writeFileSync(
+      uploadPack,
+      `#!/bin/sh\ntouch ${fetching}\nsleep 2\nexec git-upload-pack "$@"\n`,
+      { mode: 0o755 },
+    );
+    git(dir, "config", "remote.origin.uploadpack", uploadPack);
+    git(dir, "push", "-q", "origin", "main");
+    const cli = join(import.meta.dirname, "../src/cli.ts");
+    const child = spawn(process.execPath, [cli, "run"], { cwd: dir, stdio: "ignore" });
+    children.push(child);
+    const exited = new Promise((r) => child.once("exit", r));
+    for (let i = 0; i < 100 && !existsSync(fetching); i++)
+      await new Promise((r) => setTimeout(r, 50));
+    expect(existsSync(claimPath())).toBe(true);
+    child.kill("SIGINT");
+    expect(await exited).toBe(130);
+    expect(existsSync(claimPath())).toBe(false);
+    expect(git(dir, "branch", "--list", "sandcastle/*")).toBe("");
+  }, 30_000);
+
+  it("with `isengard stop --now` is no error when the first signal already ended it", async () => {
+    const go = join(dir, "go");
+    const holder = claimer(go);
+    writeFileSync(go, "");
+    expect(await holder.result).toBe("won");
+    await expect(stop({ cwd: dir, now: true, log: noop })).resolves.toEqual({
+      pid: holder.child.pid,
+      target: "session",
+    });
   });
 });
 

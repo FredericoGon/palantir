@@ -206,6 +206,9 @@ async function runClaimed(
     ticket.resume ? resumeProvider(config.providers, ticket.resume) : { provider: chosen.get(ticket.id) ?? config.providers[0]! };
   for (const provider of new Set(taken.map((t) => providerOf(t).provider))) checkProvider(options, provider);
 
+  // Starting up blocks on git, which holds signals back. Let one sent meanwhile end the run before a ticket starts.
+  await new Promise((resolve) => setImmediate(resolve));
+
   // A ticket whose Question the merger asked goes on as a merge, never as the project's pipeline.
   const mergerResumes = taken.filter((t) => t.resume?.role === "merger");
   taken = taken.filter((t) => t.resume?.role !== "merger");
