@@ -9,6 +9,7 @@ import { ROLES_DIR, buildPrompt, loadRoles } from "../src/roles.ts";
 import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
 import { sumUsage } from "../src/records.ts";
 import { run } from "../src/session.ts";
+import { holdClaim } from "./hold-claim.ts";
 
 let dir: string;
 let remote: string;
@@ -151,11 +152,7 @@ describe("isengard run <ticket>", () => {
   });
 
   it("refuses while a watch is alive", async () => {
-    mkdirSync(join(dir, ".isengard"), { recursive: true });
-    writeFileSync(
-      join(dir, ".isengard/status.json"),
-      JSON.stringify({ schemaVersion: 1, session: "s", pid: process.pid, startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), tickets: [], skipped: [], watch: { pid: process.pid, startedAt: new Date().toISOString(), intervalMinutes: 5, maxTicketsPerDay: 10, startedToday: 0, skipped: [] } }),
-    );
+    holdClaim(dir, "watch");
     await expect(go("f/01").promise).rejects.toThrow(/A watch is running/);
   });
 

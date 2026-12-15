@@ -7,7 +7,8 @@ import { git, gitOk } from "./git.ts";
 import { asPublisher, type PullRequestOpener } from "./publisher.ts";
 import type { AgentSettings } from "./roles.ts";
 import { preflight, run } from "./session.ts";
-import { runningSession } from "./status.ts";
+import { claimHolder, tryClaimProject } from "./adapters/project-claim.ts";
+import type { ClaimHandle } from "./core/claim.ts";
 import { appendRecord, openQuestionRecords, RECORD_SCHEMA_VERSION } from "./records.ts";
 import { merge } from "./merge.ts";
 import { plan } from "./plan.ts";
@@ -37,6 +38,20 @@ export interface AnswerResult {
   commit: string;
   /** Whether a session was started to resume the ticket. */
   resumed: boolean;
+}
+
+/** Whether the session that resumes the ticket can start now; when not, what to tell the developer. */
+function checkResumable(cwd: string, baseBranch: string, role: string, onSpec: boolean): { resume: boolean; hold?: string } {
+  try {
+    // The merger works on its own branch from `origin`'s base: the developer's checkout may be anywhere.
+    if (role !== "merger") preflight(cwd, baseBranch);
+    return { resume: true };
+  } catch (error) {
+    return {
+      resume: false,
+      hold: `The answer is recorded but nothing was started: ${(error as Error).message}${onSpec ? "" : " Then run `isengard run` to pick the ticket up."}`,
+    };
+  }
 }
 
 /**
@@ -70,11 +85,21 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
   }
   const asked = openQuestionRecords(cwd).get(questionId);
   if (!asked) throw new Error(`${subject} has no open Question.`);
-  const alive = runningSession(cwd);
-  if (onSpec && alive && !options.noResume) {
-    throw new Error(`A session is running in this project (pid ${(alive.watch ?? alive).pid}), and a plan resumes only on its own. Wait for it, then answer again.`);
+  // The resume is settled before the answer is recorded: this process holds the project from here on, or it does not.
+  let held: ClaimHandle | undefined;
+  let heldByOther: string | undefined;
+  if (!options.noResume) {
+    const claimed = tryClaimProject(cwd, "answer", log);
+    if (claimed.taken) held = claimed.handle;
+    else if (onSpec) throw new Error(claimed.refusal);
+    else {
+      heldByOther =
+        claimHolder(cwd)?.command === "watch"
+          ? `A watch is running in this project; it will resume ${id} at its next check.`
+          : "A session is running in this project, so nothing was started. The next `isengard run` will pick the ticket up.";
+    }
   }
-
+  try {
   let commit: string;
   let number: number;
   let resume = false;
@@ -101,18 +126,8 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
     commit = git(worktree, "rev-parse", "HEAD");
     number = open.number;
     if (options.noResume) hold = undefined;
-    else if (!onSpec && runningSession(cwd)?.watch) {
-      hold = `A watch is running in this project; it will resume ${id} at its next check.`;
-    } else if (!onSpec && runningSession(cwd)) hold = "A session is running in this project, so nothing was started. The next `isengard run` will pick the ticket up.";
-    else {
-      try {
-        // The merger works on its own branch from `origin`'s base: the developer's checkout may be anywhere.
-        if (asked.role !== "merger") preflight(cwd, config.baseBranch);
-        resume = true;
-      } catch (error) {
-        hold = `The answer is recorded but nothing was started: ${(error as Error).message}${onSpec ? "" : " Then run `isengard run` to pick the ticket up."}`;
-      }
-    }
+    else if (heldByOther) hold = heldByOther;
+    else ({ resume, hold } = checkResumable(cwd, config.baseBranch, asked.role, onSpec));
     appendRecord(cwd, {
       schemaVersion: RECORD_SCHEMA_VERSION,
       kind: "answer",
@@ -135,6 +150,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
       cwd,
       ticket: questionId,
       startedBy: "answer",
+      claim: held,
       log,
       warn: options.warn,
       agent: options.agent,
@@ -147,6 +163,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
       feature: id,
       resume: true,
       startedBy: "answer",
+      claim: held,
       log,
       warn: options.warn,
       agent: options.agent,
@@ -159,6 +176,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
       dryRun: false,
       only: id,
       startedBy: "answer",
+      claim: held,
       log,
       warn: options.warn,
       agent: options.agent,
@@ -167,4 +185,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
     });
   }
   return { ticket: questionId, question: number, branch: ticket.branch, commit, resumed: resume };
+  } finally {
+    held?.release();
+  }
 }

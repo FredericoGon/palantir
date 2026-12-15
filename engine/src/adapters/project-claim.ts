@@ -6,7 +6,7 @@ import {
   type ClaimCommand,
   type ClaimHandle,
 } from "../core/claim.ts";
-import { runningSession } from "../status.ts";
+import { readStatus } from "../status.ts";
 import { claimFileStore, realProcesses } from "./claim-files.ts";
 
 /** The local date and time, as a refusal says when a session started. */
@@ -16,41 +16,13 @@ function localTime(iso: string): string {
   return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** Why the project is held: the claim's holder, or else a session or watch only the live status shows. */
+/** Why the project is held: the live claim's holder, or undefined when it is free. */
 function heldBy(cwd: string): string | undefined {
   const holder = liveHolder(claimFileStore(cwd), realProcesses);
-  const status = runningSession(cwd);
-  if (holder) return describe(holder, status);
-  if (status?.watch) {
-    return refusal(
-      {
-        schemaVersion: 1,
-        pid: status.watch.pid,
-        processStart: null,
-        command: "watch",
-        claimedAt: status.watch.startedAt,
-      },
-      "",
-      localTime(status.watch.startedAt),
-    );
-  }
-  if (status?.state === "running") {
-    return refusal(
-      {
-        schemaVersion: 1,
-        pid: status.pid,
-        processStart: null,
-        command: "run",
-        claimedAt: status.startedAt,
-      },
-      `working on ${status.current?.ticket ?? "a ticket"}`,
-      localTime(status.startedAt),
-    );
-  }
-  return undefined;
+  return holder ? describe(holder, readStatus(cwd)) : undefined;
 }
 
-function describe(holder: Claim, status: ReturnType<typeof runningSession>): string {
+function describe(holder: Claim, status: ReturnType<typeof readStatus>): string {
   const working =
     status?.pid === holder.pid && status.state === "running" ? status.current?.ticket : undefined;
   return refusal(
@@ -75,15 +47,21 @@ export function claimProject(
   command: ClaimCommand,
   log: (line: string) => void,
 ): ClaimHandle {
+  const result = tryClaimProject(cwd, command, log);
+  if (!result.taken) throw new Error(result.refusal);
+  return result.handle;
+}
+
+/** `claimProject`, but a project that is held gives back the refusal instead of throwing it. */
+export function tryClaimProject(
+  cwd: string,
+  command: ClaimCommand,
+  log: (line: string) => void,
+): { taken: true; handle: ClaimHandle } | { taken: false; refusal: string } {
   const store = claimFileStore(cwd);
   const result = takeClaim(store, realProcesses, command, () => new Date());
-  if (!result.taken) throw new Error(describe(result.holder, runningSession(cwd)));
+  if (!result.taken) return { taken: false, refusal: describe(result.holder, readStatus(cwd)) };
   const handle = result.handle;
-  const other = runningSession(cwd);
-  if (other && (other.watch || other.state === "running")) {
-    handle.release();
-    throw new Error(heldBy(cwd) ?? "A session is running in this project.");
-  }
   if (result.takeover) log(result.takeover);
   const onExit = () => {
     handle.release();
@@ -104,13 +82,16 @@ export function claimProject(
   process.on("SIGHUP", onHup);
   process.on("SIGINT", onInt);
   return {
-    claim: handle.claim,
-    release: () => {
-      process.off("exit", onExit);
-      process.off("SIGTERM", onTerm);
-      process.off("SIGHUP", onHup);
-      process.off("SIGINT", onInt);
-      handle.release();
+    taken: true,
+    handle: {
+      claim: handle.claim,
+      release: () => {
+        process.off("exit", onExit);
+        process.off("SIGTERM", onTerm);
+        process.off("SIGHUP", onHup);
+        process.off("SIGINT", onInt);
+        handle.release();
+      },
     },
   };
 }
@@ -118,4 +99,24 @@ export function claimProject(
 /** The pid of the live claim's holder, for `isengard stop`. */
 export function claimHolder(cwd: string): Claim | undefined {
   return liveHolder(claimFileStore(cwd), realProcesses);
+}
+
+/**
+ * Runs `work` under the project's claim: the one the caller already holds (`alreadyHeld`), or else a claim taken here and given up
+ * afterwards, however `work` ends.
+ */
+export async function underClaim<T>(
+  cwd: string,
+  command: ClaimCommand,
+  log: (line: string) => void,
+  alreadyHeld: boolean,
+  work: () => Promise<T>,
+): Promise<T> {
+  if (alreadyHeld) return work();
+  const own = claimProject(cwd, command, log);
+  try {
+    return await work();
+  } finally {
+    own.release();
+  }
 }

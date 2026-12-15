@@ -12,8 +12,9 @@ import { setWatchSection } from "../src/status.ts";
 import { ConfigError, loadConfig } from "../src/config.ts";
 import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
 import { retry } from "../src/retry.ts";
-import { runningSession } from "../src/status.ts";
+import { claimHolder } from "../src/adapters/project-claim.ts";
 import { watch, type WatchOptions } from "../src/watch.ts";
+import { holdClaim } from "./hold-claim.ts";
 
 let dir: string;
 let remote: string;
@@ -171,7 +172,7 @@ describe("isengard watch", () => {
           const status = readStatus();
           let second = "started";
           await watch(options("true")).catch((e) => (second = (e as Error).message));
-          seen.push({ status, ms, alive: runningSession(dir) !== null, second });
+          seen.push({ status, ms, alive: claimHolder(dir) !== undefined, second });
         },
       }),
     );
@@ -179,7 +180,7 @@ describe("isengard watch", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0].ms).toBe(120_000);
     expect(seen[0].alive).toBe(true);
-    expect(seen[0].second).toContain(`A watch is already running in this project (pid ${process.pid})`);
+    expect(seen[0].second).toContain(`A watch is running in this project (pid ${process.pid}, since`);
     expect(seen[0].status).toMatchObject({
       schemaVersion: 2,
       state: "ended",
@@ -188,12 +189,11 @@ describe("isengard watch", () => {
     expect(seen[0].status.watch.lastCheckAt).toMatch(/^\d{4}-/);
     expect(seen[0].status.watch.nextCheckAt).toMatch(/^\d{4}-/);
     expect(readStatus().watch).toBeUndefined();
-    expect(runningSession(dir)).toBeNull();
+    expect(claimHolder(dir)).toBeUndefined();
   });
 
   it("refuses to start while a session is running in the project", async () => {
-    mkdirSync(join(dir, ".isengard"), { recursive: true });
-    writeFileSync(join(dir, ".isengard/status.json"), JSON.stringify({ schemaVersion: 2, state: "running", pid: process.pid }));
+    holdClaim(dir, "run");
     const { options } = setup();
     await expect(watch(options("true"))).rejects.toThrow(/A session is running/);
   });
@@ -342,11 +342,13 @@ describe("isengard watch", () => {
       };
     }
 
-    const aliveWatch = (pid = process.pid) =>
+    const aliveWatch = (pid = process.pid) => {
+      holdClaim(dir, "watch", pid);
       setWatchSection(dir, {
         pid, startedAt: new Date().toISOString(), lastCheckAt: null, nextCheckAt: null, intervalMinutes: 5, fetchFailure: null,
         startedToday: 0, maxTicketsPerDay: 10, skipped: [],
       });
+    };
 
     it("refuses `run`, dry runs included, and answer defers; the watch then resumes the ticket from the role that asked", async () => {
       const { requests, options } = setup();
@@ -368,6 +370,7 @@ describe("isengard watch", () => {
       expect(all().at(-1)).toMatchObject({ kind: "answer", resumed: false });
 
       setWatchSection(dir, null);
+      rmSync(join(dir, ".isengard/claim.json"));
       const { options: again } = setup((r) => requests.push(r));
       const second = await watch(again(FINISH, { agent: (role) => resumable(role === "implementer" ? FINISH : "true") }));
       expect(second.sessions[0].results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/01", "done"]]);
@@ -448,7 +451,7 @@ describe("isengard watch", () => {
           maxChecks: 2,
           sleep: async () => {
             expect(skipped().map((s: any) => s.ticket)).toEqual(["f/01"]);
-            expect(runningSession(dir)).not.toBeNull();
+            expect(claimHolder(dir)).toBeDefined();
             retried.push(retry({ cwd: dir, ticket: "f/1", log: (l) => logs.push(l) }).ticket);
           },
         }),

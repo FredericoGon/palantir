@@ -7,6 +7,8 @@ import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { answer } from "../src/answer.ts";
 import { run } from "../src/session.ts";
+import { holdClaim } from "./hold-claim.ts";
+import { claimHolder } from "../src/adapters/project-claim.ts";
 
 let dir: string;
 let scratch: string;
@@ -174,6 +176,28 @@ describe("isengard answer", () => {
       expect(records().filter((r) => r.kind === "ticket").at(-1)).toMatchObject({ ticket: "f/01", outcome: "done", pullRequest: "https://example.test/pull/9" });
     });
 
+    it("holds one claim from before the answer until the resumed session has ended", async () => {
+      await runAsking();
+      const held: (string | undefined)[] = [];
+      const options = resumeOptions();
+      await answer({
+        ...options,
+        ticket: "f/01",
+        text: "Use memory.",
+        log: (line) => {
+          if (line.startsWith("Answered question")) held.push(claimHolder(dir)?.command);
+        },
+        publisher: {
+          openPullRequest: () => {
+            held.push(claimHolder(dir)?.command);
+            return Promise.resolve("https://example.test/pull/9");
+          },
+        },
+      });
+      expect(held).toEqual(["answer", "answer"]);
+      expect(claimHolder(dir)).toBeUndefined();
+    });
+
     it("records only, starting nothing, with --no-resume", async () => {
       await runAsking();
       const count = records().filter((r) => r.kind === "run").length;
@@ -185,10 +209,7 @@ describe("isengard answer", () => {
 
     it("records only and says the next run will pick it up when a session is running", async () => {
       await runAsking();
-      writeFileSync(
-        join(dir, ".isengard/status.json"),
-        JSON.stringify({ schemaVersion: 1, state: "running", pid: process.pid }),
-      );
+      holdClaim(dir, "run");
       const result = await answer({ ...resumeOptions(), ticket: "f/01", text: "x" });
       expect(result.resumed).toBe(false);
       expect(lines.join("\n")).toMatch(/session is running.*next `isengard run` will pick the ticket up/);

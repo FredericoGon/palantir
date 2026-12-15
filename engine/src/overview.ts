@@ -5,7 +5,7 @@ import { latestTicketProvider } from "./records.ts";
 import { loadConfig, type Config } from "./config.ts";
 import { git } from "./git.ts";
 import { watchSkip } from "./session.ts";
-import { runningSession } from "./status.ts";
+import { claimHolder } from "./adapters/project-claim.ts";
 import { findReadyTickets, listTickets, parseOpenQuestion, parseStatus, planTicket, resumeFor, type Ticket } from "./tickets.ts";
 import { BASE_WORKTREE } from "./watch.ts";
 
@@ -116,7 +116,7 @@ export function tickets(options: { cwd: string }): TicketsOverview {
   const { cwd } = options;
   const config = loadConfig(cwd);
   const baseWorktree = join(cwd, BASE_WORKTREE);
-  const watching = runningSession(cwd)?.watch !== undefined && existsSync(baseWorktree);
+  const watching = claimHolder(cwd)?.command === "watch" && existsSync(baseWorktree);
   const checkout = watching ? baseWorktree : cwd;
   const baseRef = watching ? `origin/${config.baseBranch}` : config.baseBranch;
   const found = findReadyTickets(cwd, config, {
