@@ -136,5 +136,5 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else {
-  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature>\n       isengard merge <feature>/<NN | plan> [--checked] [--head <sha>]\n       isengard tickets [--json]\n       isengard quota [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard login antigravity [--remove]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume]", 2);
+  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate] [--ignore-quota]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature>\n       isengard merge <feature>/<NN | plan> [--checked] [--head <sha>]\n       isengard tickets [--json]\n       isengard quota [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard login antigravity [--remove]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume]", 2);
 }

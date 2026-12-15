@@ -24,10 +24,11 @@ The project's settings live in the committed file `.isengard/config.json`. Every
       "copyToWorktree": ["node_modules"],
       "maxTickets": 3,
       "retro": true,
+      "minQuotaPercent": 10,
       "watch": { "intervalMinutes": 5, "maxTicketsPerDay": 10 }
     }
 
-`agents` changes a role's agent settings (`provider`, `model`, `effort`, `tools`, `mcpServers`), never its instructions. `sandbox` is one of `bwrap`, `docker`, `podman`, `seatbelt`, `no-sandbox`. `retro` (a boolean, default `true`) turns the retro on or off (see below). `watch` (both values optional, positive integers, the defaults shown) configures `isengard watch` (see below). Put no secrets in the file. Run records and the live status go to `.isengard/`, which ignores its own contents (see below).
+`agents` changes a role's agent settings (`provider`, `model`, `effort`, `tools`, `mcpServers`), never its instructions. `sandbox` is one of `bwrap`, `docker`, `podman`, `seatbelt`, `no-sandbox`. `retro` (a boolean, default `true`) turns the retro on or off (see below). `minQuotaPercent` (a number from 0 to 100, default `10`) sets the minimum remaining quota percentage required before starting a ticket; `0` turns the check off (see "Quota"). `watch` (both values optional, positive integers, the defaults shown) configures `isengard watch` (see below). Put no secrets in the file. Run records and the live status go to `.isengard/`, which ignores its own contents (see below).
 
 ### Per-machine settings
 
@@ -98,13 +99,26 @@ Limits from Antigravity's terms:
 
 Shows, for each provider the project lists (the one provider when there is no list), its limits: a label, the part left, when it resets and when the figure was read. A figure Isengard can't read is shown as unknown with the reason, and the command still exits 0; an unreadable quota never stops a run. `--json` prints the same with a `schemaVersion` (1):
 
-    { "schemaVersion": 1, "quotas": [ { "provider": "antigravity", "limits": [ { "label": "Gemini Models: Weekly Limit Remaining", "remaining": 0.94, "resetsAt": "2026-12-13T11:19:22Z", "readAt": "2026-12-12T10:00:00.000Z" } ] } ] }
+    { "schemaVersion": 1, "quotas": [ { "provider": "antigravity", "limits": [ { "label": "Gemini Models: Weekly Limit Remaining", "group": "Gemini Models", "remaining": 0.94, "resetsAt": "2026-12-13T11:19:22Z", "readAt": "2026-12-12T10:00:00.000Z" } ] } ] }
 
 `remaining` is a fraction from 0 to 1, or `null` when unknown; `resetsAt` and `readAt` are ISO times or `null`. A provider with no readable limits has an empty `limits`, an `unknown` reason and, when a figure was seen before, `lastSeenAt`.
 
-- **Antigravity:** runs `agy usage --json` on the host with the sign-in from `isengard login antigravity`. Each bucket of each group is one limit (a weekly and a 5-hour one per group), labelled with the group and bucket names. Without a sign-in, or when `agy` is missing or fails, it is unknown.
+- **Antigravity:** runs `agy usage --json` on the host with the sign-in from `isengard login antigravity`. Each bucket of each group is one limit (a weekly and a 5-hour one per group), labelled with the group and bucket names and carrying `group` as its own field in `--json`. Without a sign-in, or when `agy` is missing or fails, it is unknown.
 - **Claude Code:** has no usage command, so Isengard keeps the last `rate_limit_event` it saw in the stream of any Claude Code run (implementer, reviewer, planner, merger, retros) in `~/.isengard/quota/claude-code.json` (under `$ISENGARD_HOME` when set), with the time it was seen. The five-hour and seven-day windows come from `unifiedWindows`: part left is 1 − `utilization`, reset is `resetsAt`. Fields Isengard does not recognise are ignored; a missing percentage is unknown, shown with the time of the last figure. A limit whose reset time has passed since the figure was seen is unknown too, with a `note` saying so: it may be full again, or you may have used Claude Code since. Before any run, it is unknown.
 - **Other providers:** unknown.
+
+### Checking the quota before a ticket
+
+Before a ticket's first role starts (or the role that asked, when resuming after an answer), `isengard run` reads what is left on the limits that apply to that role's model and provider:
+
+- **Claude Code:** all reported limits count.
+- **Antigravity:** only the limits of the model's group (`gemini-*` in the Gemini group; `claude-*` and `gpt-*` in the Claude and GPT group). A model with no known group is never held back.
+- A limit is low when it has strictly less than `minQuotaPercent` left (default `10`; exactly the minimum is enough; `0` turns the check off). Unknown figures, unreadable providers and figures from before their last reset never hold a ticket back. When several limits are low, the one that resets last is reported, and the reset time is unknown if any of them has none.
+- A limit a previous run hit (recorded as `limit-reached` in `.isengard/runs.jsonl`) counts as used up (`0%`) until it resets, also for later commands, or until the current session ends when it has no reset time. A newer reading of that limit takes precedence.
+
+When a limit is low, `isengard run` skips the ticket with `<provider>'s <limit> is at <n>% (minimum <m>%), resets <time>` (in local date and time, or `reset time unknown`), leaves no branch, worktree or record (keeping an answered Question on the branch), shows it in the summary and live status, and moves on to check each remaining ticket. A skipped ticket is not replaced when `maxTickets` is set. `isengard run <feature>/<NN>` refuses with the reason and exits 1. Pass `--ignore-quota` to start anyway, including after a run has just hit a limit. `isengard run --dry-run` does not read the quota.
+
+In `isengard watch`, a ticket skipped for its quota does not count towards `watch.maxTicketsPerDay` and starts at the first check at which its quota is no longer low.
 
 ## Questions
 
@@ -214,6 +228,7 @@ The first Ctrl-C stops the watch after the current ticket (at once when it is id
     isengard run                   # work through the ready tickets
     isengard run --max-tickets 2   # stop after two tickets
     isengard run --provider alternate   # choose each ticket's provider without asking (see "Choosing a provider")
+    isengard run --ignore-quota    # start even when the provider's quota is below minQuotaPercent
     isengard run <feature>/<NN>    # run just that ticket, when it is ready (see below)
     isengard plan <feature>        # split a spec into tickets in a pull request (see "Planning")
     isengard answer <ticket> "<text>"   # answer a Question (see above)

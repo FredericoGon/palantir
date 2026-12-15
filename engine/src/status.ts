@@ -104,6 +104,13 @@ export class StatusWriter {
     this.write();
   }
 
+  skipTicket(ticket: Ticket, reason: string): void {
+    this.status.queue = this.status.queue.filter((q) => q.ticket !== ticket.id);
+    this.status.skipped.push({ ...ref(ticket), reason });
+    this.status.skipped.sort((a, b) => a.path.localeCompare(b.path));
+    this.write();
+  }
+
   setRole(role: string, state: RoleProgress): void {
     const current = this.status.current;
     if (!current) return;

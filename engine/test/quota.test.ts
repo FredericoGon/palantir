@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readQuotas, withQuotaRecording } from "../src/quota.ts";
+import { checkQuota } from "../src/core/quota.ts";
+import { readQuotas, withQuotaRecording, type ProviderQuota, type QuotaReport } from "../src/quota.ts";
 
 const cli = join(import.meta.dirname, "../src/cli.ts");
 const FIXTURES = join(import.meta.dirname, "fixtures/antigravity");
@@ -65,6 +66,22 @@ describe("isengard quota: Antigravity", () => {
     expect(agy.limits[3].remaining).toBe(1);
     expect(agy.limits[3].resetsAt).toBeNull();
     expect(typeof agy.limits[3].readAt).toBe("string");
+
+    // Feed the real usage.json reading straight into checkQuota: Gemini Weekly is 93.8%, Claude Weekly is 97.6%.
+    const typed: ProviderQuota | undefined = (report as QuotaReport).quotas.at(0);
+    expect(typed?.limits.map((l) => l.group)).toEqual([
+      "Gemini Models",
+      "Gemini Models",
+      "Claude and GPT models",
+      "Claude and GPT models",
+    ]);
+    const beforeReset = new Date("2026-12-12T10:00:00.000Z");
+    const geminiCheck = checkQuota({ provider: "antigravity", model: "gemini-4-neon-high", minQuotaPercent: 95, now: beforeReset, quota: typed });
+    expect(geminiCheck.ok).toBe(false);
+    if (!geminiCheck.ok) expect(geminiCheck.low.limit).toBe("Gemini Models: Weekly Limit Remaining");
+    expect(
+      checkQuota({ provider: "antigravity", model: "claude-sonnet-5-5-medium", minQuotaPercent: 95, now: beforeReset, quota: typed }),
+    ).toEqual({ ok: true });
   });
 
   it("prints text with the reset unknown for a bucket without reset_time", () => {
