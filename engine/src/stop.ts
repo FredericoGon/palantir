@@ -1,3 +1,4 @@
+import { claimHolder } from "./adapters/project-claim.ts";
 import { runningSession } from "./status.ts";
 
 export interface StopOptions {
@@ -21,9 +22,16 @@ export interface StopResult {
 export async function stop(options: StopOptions): Promise<StopResult> {
   const log = options.log ?? console.log;
   const alive = runningSession(options.cwd);
-  const target = alive?.watch ? "watch" : alive?.state === "running" ? "session" : null;
-  const pid = alive?.watch ? alive.watch.pid : alive?.pid;
-  if (!alive || !target || pid === undefined) {
+  // A run that has not started a ticket has no live status, only its claim.
+  const holder = alive?.watch || alive?.state === "running" ? undefined : claimHolder(options.cwd);
+  const target =
+    alive?.watch || holder?.command === "watch"
+      ? "watch"
+      : alive?.state === "running" || holder
+        ? "session"
+        : null;
+  const pid = alive?.watch ? alive.watch.pid : (holder?.pid ?? alive?.pid);
+  if (!target || pid === undefined) {
     log("Nothing is running in this project.");
     return { pid: null, target: null };
   }
@@ -31,7 +39,12 @@ export async function stop(options: StopOptions): Promise<StopResult> {
   for (let i = 0; i < times; i++) {
     // Signals sent back to back can coalesce into one, so give the target time to take each.
     if (i > 0) await new Promise((resolve) => setTimeout(resolve, 300));
-    process.kill(pid, "SIGINT");
+    try {
+      process.kill(pid, "SIGINT");
+    } catch (error) {
+      // The first signal already ended it, as it does a run that has not started a ticket.
+      if (i === 0 || (error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    }
   }
   log(
     options.now

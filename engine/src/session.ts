@@ -13,7 +13,9 @@ import { appendRecord, latestTicketProvider, sumUsage, UNKNOWN_TOKENS, RECORD_SC
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
 import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
-import { runningSession, StatusWriter, type WatchSection } from "./status.ts";
+import { StatusWriter, type WatchSection } from "./status.ts";
+import { claimProject, refuseIfHeld } from "./adapters/project-claim.ts";
+import type { ClaimHandle } from "./core/claim.ts";
 import { tickets } from "./overview.ts";
 import { findReadyTickets, normalizeId, openQuestionOnBranch, planPullRequestBody, resumeFor, statusOnBranch, ticketsOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
@@ -51,6 +53,8 @@ export interface RunOptions {
   baseRef?: string;
   /** Set by a watch: the live status keeps this `watch` section, and a session with nothing to run writes nothing. */
   watch?: WatchSection;
+  /** The claim the caller already holds for this session; without it, and without `watch`, the session takes its own. */
+  claim?: ClaimHandle;
   /** What started the session, as its ticket records say; `run` when absent. */
   startedBy?: StartedBy;
   /** The clock the ticket records' start time is read from; for tests. */
@@ -107,17 +111,31 @@ export async function run(options: RunOptions): Promise<RunResult> {
   const config = loadConfig(options.cwd, options.rolesDir);
   const checkout = options.checkout ?? options.cwd;
   const baseRef = options.baseRef ?? config.baseBranch;
-  if (!options.watch) {
-    const alive = runningSession(options.cwd);
-    if (alive?.watch) {
-      throw new Error(
-        `A watch is running in this project (pid ${alive.watch.pid}). Stop it with Ctrl-C in its terminal first.`,
-      );
-    }
-  }
   if (options.provider !== undefined && options.provider !== "alternate" && !config.providers.some((p) => p === options.provider)) {
     throw new ChoiceError(`Unknown provider "${options.provider}". Use one of: ${config.providers.join(", ")}, or alternate.`);
   }
+  if (options.watch === undefined && options.claim === undefined) {
+    if (options.dryRun) refuseIfHeld(options.cwd);
+    else {
+      const held = claimProject(options.cwd, "run", log);
+      try {
+        return await runClaimed({ ...options, claim: held }, config, log, warn, checkout, baseRef);
+      } finally {
+        held.release();
+      }
+    }
+  }
+  return runClaimed(options, config, log, warn, checkout, baseRef);
+}
+
+async function runClaimed(
+  options: RunOptions,
+  config: Config,
+  log: (line: string) => void,
+  warn: (line: string) => void,
+  checkout: string,
+  baseRef: string,
+): Promise<RunResult> {
   if (options.ticket !== undefined) {
     if (options.maxTickets !== undefined) throw new Error("--max-tickets means nothing with a ticket; it runs just that one.");
     const id = normalizeId(options.ticket);
@@ -179,10 +197,17 @@ export async function run(options: RunOptions): Promise<RunResult> {
   if (options.dryRun || (options.watch && taken.length === 0)) {
     return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
   }
-  const chosen = await chooseProviders(options, config.providers, needing, suggestion);
+  const chosen = await chooseWhileStoppable(options, config.providers, needing, suggestion);
+  if (chosen === undefined) {
+    log("Stopped before any ticket started.");
+    return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
+  }
   const providerOf = (ticket: Ticket): { provider: ProviderName; staleReason?: string } =>
     ticket.resume ? resumeProvider(config.providers, ticket.resume) : { provider: chosen.get(ticket.id) ?? config.providers[0]! };
   for (const provider of new Set(taken.map((t) => providerOf(t).provider))) checkProvider(options, provider);
+
+  // Starting up blocks on git, which holds signals back. Let one sent meanwhile end the run before a ticket starts.
+  await new Promise((resolve) => setImmediate(resolve));
 
   // A ticket whose Question the merger asked goes on as a merge, never as the project's pipeline.
   const mergerResumes = taken.filter((t) => t.resume?.role === "merger");
@@ -253,6 +278,31 @@ export async function run(options: RunOptions): Promise<RunResult> {
   const allSkipped = [...skipped, ...skippedForLimit];
   log(summary(results, allSkipped, setupIssues));
   return { ready, results, skipped: allSkipped, setupIssues };
+}
+
+/** `chooseProviders`, ended by Ctrl-C or `isengard stop` while it asks: undefined then, and nothing has started. */
+async function chooseWhileStoppable(
+  options: RunOptions,
+  providers: readonly ProviderName[],
+  needing: Ticket[],
+  suggestion: ProviderName[],
+): Promise<Map<string, ProviderName> | undefined> {
+  if (!options.terminal || options.signal !== undefined || options.shouldStop !== undefined) {
+    return chooseProviders(options, providers, needing, suggestion);
+  }
+  let onSigint: (() => void) | undefined;
+  const stopped = new Promise<undefined>((resolve) => {
+    onSigint = () => {
+      resolve(undefined);
+    };
+    process.on("SIGINT", onSigint);
+  });
+  try {
+    return await Promise.race([chooseProviders(options, providers, needing, suggestion), stopped]);
+  } finally {
+    if (onSigint) process.off("SIGINT", onSigint);
+    options.terminal.close?.();
+  }
 }
 
 /** Which provider each ticket needing a choice runs on: from `--provider`, the caller's choice, or the question. */

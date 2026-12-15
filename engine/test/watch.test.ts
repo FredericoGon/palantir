@@ -356,7 +356,7 @@ describe("isengard watch", () => {
       aliveWatch();
       for (const dryRun of [true, false]) {
         await expect(run({ cwd: dir, dryRun, log: () => {} })).rejects.toThrow(
-          `A watch is running in this project (pid ${process.pid}). Stop it with Ctrl-C in its terminal first.`,
+          `A watch is running in this project (pid ${process.pid}, since`,
         );
       }
       const lines: string[] = [];

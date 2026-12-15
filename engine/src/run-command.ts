@@ -17,16 +17,22 @@ export class RunCommandError extends Error {
 /** The terminal on standard input and output, or undefined when either is not one. */
 export function standardTerminal(): Terminal | undefined {
   if (!process.stdin.isTTY || !process.stdout.isTTY) return undefined;
+  let waiting: ReturnType<typeof createInterface> | undefined;
   return {
     print: (line) => console.log(line),
     ask: async (prompt) => {
       const rl = createInterface({ input: process.stdin, output: process.stdout });
+      waiting = rl;
+      // Readline takes Ctrl-C itself in a terminal; pass it on as the signal it is.
+      rl.on("SIGINT", () => process.emit("SIGINT"));
       try {
         return await rl.question(prompt);
       } finally {
         rl.close();
+        waiting = undefined;
       }
     },
+    close: () => waiting?.close(),
   };
 }
 

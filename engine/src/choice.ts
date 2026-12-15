@@ -63,6 +63,8 @@ export interface Terminal {
   print: (line: string) => void;
   /** Shows the prompt and returns the line typed. */
   ask: (prompt: string) => Promise<string>;
+  /** Gives up a question still waiting for a line, so that the process can end. */
+  close?: () => void;
 }
 
 /** Asks which provider each ticket runs on, starting from the suggestion, until the human accepts. */
