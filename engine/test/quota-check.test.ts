@@ -218,7 +218,7 @@ describe("isengard run: skipping when quota is low", () => {
       publisher,
     });
 
-    expect(checked).toEqual(["claude-code", "antigravity"]);
+    expect(checked).toEqual(["claude-code", "antigravity", "antigravity"]);
     expect(result.skipped.map((s) => s.ticket.id)).toEqual(["f/01"]);
     expect(result.results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/02", "done"]]);
     expect(requests.map((r) => r.branch)).toEqual([B2]);
@@ -242,7 +242,7 @@ describe("isengard run: re-reading quota, single ticket, and multiple low limits
       now: () => NOW,
       readQuota: () => {
         reads++;
-        return reads === 1 ? claudeQuota(0.5) : claudeQuota(0.03);
+        return reads <= 2 ? claudeQuota(0.5) : claudeQuota(0.03);
       },
       log: noop,
       warn: noop,
@@ -251,7 +251,7 @@ describe("isengard run: re-reading quota, single ticket, and multiple low limits
       publisher,
     });
 
-    expect(reads).toBe(2);
+    expect(reads).toBe(3);
     expect(result.results.map((r) => r.ticket.id)).toEqual(["f/01"]);
     expect(requests.map((r) => r.branch)).toEqual([B1]);
     expect(result.skipped.map((s) => [s.ticket.id, s.reason])).toEqual([
@@ -612,7 +612,9 @@ describe("isengard run: ticket resumed after an answer", () => {
     expect(skippedResume.skipped.map((s) => [s.ticket.id, s.reason])).toEqual([
       ["f/01", expect.stringContaining("Gemini Models: Five Hour Limit Remaining is at 4%")],
     ]);
-    expect(skippedResume.results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/02", "done"]]);
+    expect(skippedResume.results.map((r) => [r.ticket.id, r.outcome])).toEqual([
+      ["f/02", "paused"],
+    ]);
     expect(git(dir, "rev-parse", B1)).toBe(headWithAnswer);
     expect(git(dir, "show", `${B1}:${T1}`)).toContain("Pick A.");
     const addedRecords = readFileSync(join(dir, RECORDS_DIR, RECORDS_FILE), "utf8").slice(
@@ -632,7 +634,7 @@ describe("isengard run: ticket resumed after an answer", () => {
     });
     expect(rolesRun).toEqual(["reviewer"]);
     expect(resumed.results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/01", "done"]]);
-    expect(requests.map((r) => r.branch)).toEqual([B2, B1]);
+    expect(requests.map((r) => r.branch)).toEqual([B1]);
   });
 });
 
@@ -747,7 +749,7 @@ describe("isengard watch: daily cap with quota-skipped ticket", () => {
     });
 
     expect(result.sessions[0]?.results.map((r) => [r.ticket.id, r.outcome])).toEqual([
-      ["f/02", "done"],
+      ["f/02", "paused"],
     ]);
     expect(snap).toEqual({
       startedToday: 1,
@@ -758,6 +760,6 @@ describe("isengard watch: daily cap with quota-skipped ticket", () => {
         },
       ],
     });
-    expect(requests.map((r) => r.branch)).toEqual([B2]);
+    expect(requests).toEqual([]);
   });
 });

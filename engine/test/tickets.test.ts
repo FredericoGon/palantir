@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { formatLocalDateTime } from "../src/core/quota.ts";
 import { formatTickets, tickets } from "../src/overview.ts";
 import { appendRecord, RECORD_SCHEMA_VERSION } from "../src/records.ts";
 import { setWatchSection } from "../src/status.ts";
@@ -91,7 +92,7 @@ describe("isengard tickets", () => {
     const before = snapshot();
     const overview = tickets({ cwd: dir });
 
-    expect(overview).toMatchObject({ schemaVersion: 3, base: "main", source: "local" });
+    expect(overview).toMatchObject({ schemaVersion: 4, base: "main", source: "local" });
     expect(overview.features.map((f) => [f.slug, f.specPath])).toEqual([["f", ".scratch/f/spec.md"], ["g", null]]);
     expect(states(overview)).toEqual({
       "f/01": ["done", "done"],
@@ -117,6 +118,7 @@ describe("isengard tickets", () => {
       state: "ready",
       reason: null,
       provider: "claude-code",
+      paused: null,
     });
     expect(overview.features[0].tickets.find((t) => t.id === "f/02")!.ready).toBe(false);
     expect(snapshot()).toEqual(before);
@@ -125,7 +127,7 @@ describe("isengard tickets", () => {
   it("gives each ticket's branch and each feature's plan branch, and keeps look-again awaiting review", () => {
     rec({ kind: "ticket", session: "s", ticket: "f/07", outcome: "look-again", ticketBlob: null });
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(3);
+    expect(overview.schemaVersion).toBe(4);
     expect(overview.features.map((f) => f.planBranch)).toEqual(["sandcastle/f/plan", "sandcastle/g/plan"]);
     expect(overview.features[0].tickets.find((t) => t.id === "f/07")!.branch).toBe("sandcastle/f/07-review");
     expect(states(overview)["f/07"]).toEqual([
@@ -255,5 +257,84 @@ describe("isengard tickets: providers", () => {
     expect(providerOf(overview)).toMatchObject({ "f/06": "antigravity", "f/03": "claude-code" });
     list("claude-code");
     expect(providerOf(tickets({ cwd: dir }))).toMatchObject({ "f/06": "claude-code" });
+  });
+});
+
+describe("isengard tickets: paused tickets", () => {
+  const RESET = "2026-12-15T18:30:00.000Z";
+
+  it("shows a paused ticket with role, limit, reset time and provider, with schemaVersion 4 and no network calls", () => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(
+      join(dir, ".isengard/config.json"),
+      JSON.stringify({ sandbox: "bwrap", providers: [{ name: "claude-code" }, { name: "antigravity" }] }),
+    );
+    rec({
+      kind: "ticket",
+      session: "s",
+      ticket: "f/07",
+      outcome: "paused",
+      pause: { role: "reviewer", provider: "antigravity" },
+      lowLimit: {
+        limit: "Gemini Models: Five Hour Limit Remaining",
+        remaining: 0.04,
+        remainingPercent: 4,
+        minQuotaPercent: 10,
+        resetsAt: RESET,
+        reason: `antigravity's Gemini Models: Five Hour Limit Remaining is at 4% (minimum 10%), resets ${formatLocalDateTime(RESET)}`,
+      },
+      ticketBlob: null,
+    });
+    // Point origin at an unreachable URL to verify `tickets` makes no network calls.
+    git(dir, "remote", "set-url", "origin", "https://127.0.0.1:1/unreachable.git");
+
+    const overview = tickets({ cwd: dir });
+    expect(overview.schemaVersion).toBe(4);
+    const f07 = overview.features[0]?.tickets.find((t) => t.id === "f/07");
+    expect(f07).toMatchObject({
+      id: "f/07",
+      ready: true,
+      state: "paused",
+      reason: null,
+      provider: "antigravity",
+      paused: {
+        role: "reviewer",
+        limit: "Gemini Models: Five Hour Limit Remaining",
+        resetsAt: RESET,
+      },
+    });
+    expect(formatTickets(overview)).toContain(
+      `  f/07  paused  In review - at reviewer, Gemini Models: Five Hour Limit Remaining, resets ${formatLocalDateTime(RESET)}`,
+    );
+
+    // When the paused provider is no longer listed, falls back to the primary provider.
+    writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ sandbox: "bwrap", providers: [{ name: "claude-code" }] }));
+    expect(tickets({ cwd: dir }).features[0]?.tickets.find((t) => t.id === "f/07")?.provider).toBe("claude-code");
+  });
+
+  it("reads limit and reset time from a limit-reached failure, handles unknown reset time, and falls back to ready when the branch is gone", () => {
+    rec({
+      kind: "ticket",
+      session: "s",
+      ticket: "f/07",
+      outcome: "paused",
+      pause: { role: "reviewer", provider: "claude-code" },
+      failure: { kind: "limit-reached", message: "rate limited", limit: "5-hour" },
+      ticketBlob: null,
+    });
+
+    const overview = tickets({ cwd: dir });
+    const f07 = overview.features[0]?.tickets.find((t) => t.id === "f/07");
+    expect(f07).toMatchObject({
+      state: "paused",
+      ready: true,
+      paused: { role: "reviewer", limit: "5-hour", resetsAt: null },
+    });
+    expect(formatTickets(overview)).toContain("  f/07  paused  In review - at reviewer, 5-hour, reset time unknown");
+
+    // Once the branch is deleted, the ticket is ready to start over from the first role.
+    git(dir, "branch", "-D", "sandcastle/f/07-review");
+    const afterDelete = tickets({ cwd: dir }).features[0]?.tickets.find((t) => t.id === "f/07");
+    expect(afterDelete).toMatchObject({ state: "ready", ready: true, paused: null });
   });
 });

@@ -8,10 +8,11 @@ import { loadConfig, type Config } from "./config.ts";
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
+import { formatLocalDateTime, type LowLimit } from "./core/quota.ts";
 import { git, gitOk } from "./git.ts";
-import { asPublisher, ghPublisher, type PullRequestOpener } from "./publisher.ts";
+import { asPublisher, ghPublisher, type OpenPullRequest, type PullRequestOpener } from "./publisher.ts";
 import { merge } from "./merge.ts";
-import { appendRecord, latestTicketProvider, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, latestAttempts, type StartedBy, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
+import { appendRecord, latestTicketProvider, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, latestAttempts, type RecordedLowLimit, type StartedBy, type TicketPause, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
 import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
@@ -21,7 +22,7 @@ import type { ClaimHandle } from "./core/claim.ts";
 import { tickets } from "./overview.ts";
 import { findReadyTickets, normalizeId, openQuestionOnBranch, planPullRequestBody, resumeFor, statusOnBranch, ticketsOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
-export type Outcome = "done" | "ready-for-human" | "blocked" | "no-commits" | "failed" | "asked";
+export type Outcome = "done" | "ready-for-human" | "blocked" | "no-commits" | "failed" | "asked" | "paused";
 
 /** Throws why a provider cannot run now, before any sandbox starts or run record is written. */
 export function checkProvider(options: { providerRefusal?: (provider: ProviderName) => string | undefined }, provider: ProviderName): void {
@@ -92,6 +93,9 @@ export interface RunResult {
     outcome: Outcome;
     pullRequest?: string;
     question?: TicketRecord["question"];
+    pause?: TicketPause;
+    lowLimit?: RecordedLowLimit;
+    failure?: RunFailure;
     /** The ticket's status on its branch, when its pipeline stopped without finishing or asking. */
     status?: string;
     error?: string;
@@ -174,7 +178,30 @@ async function runClaimed(
     },
   });
   const { skipped, blocked, warnings } = found;
-  const ready = options.only === undefined ? found.ready : found.ready.filter((t) => t.id === options.only);
+  const candidateReady = options.only === undefined ? found.ready : found.ready.filter((t) => t.id === options.only);
+  const ready: Ticket[] = [];
+  for (const ticket of candidateReady) {
+    if (!options.dryRun && ticket.pause !== undefined) {
+      try {
+        const pr = await openPullRequestOn(options, ticket.branch);
+        if (pr !== null) {
+          skipped.push({
+            ticket,
+            kind: "awaiting-review",
+            reason: `branch ${ticket.branch} has an open pull request (${pr.url}), awaiting review`,
+          });
+          continue;
+        }
+      } catch (error) {
+        skipped.push({
+          ticket,
+          reason: `could not check for an open pull request on ${ticket.branch}: ${(error as Error).message}`,
+        });
+        continue;
+      }
+    }
+    ready.push(ticket);
+  }
 
   for (const message of warnings) warn(`Warning: ${message}`);
   for (const { ticket, reason } of skipped) log(`Skipping ${ticket.path}: ${reason}`);
@@ -212,7 +239,11 @@ async function runClaimed(
     return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
   }
   const providerOf = (ticket: Ticket): { provider: ProviderName; staleReason?: string } =>
-    ticket.resume ? resumeProvider(config.providers, ticket.resume) : { provider: chosen.get(ticket.id) ?? config.providers[0]! };
+    ticket.pause
+      ? resumeProvider(config.providers, ticket.pause)
+      : ticket.resume
+        ? resumeProvider(config.providers, ticket.resume)
+        : { provider: chosen.get(ticket.id) ?? config.providers[0]! };
   for (const provider of new Set(taken.map((t) => providerOf(t).provider))) checkProvider(options, provider);
 
   // Starting up blocks on git, which holds signals back. Let one sent meanwhile end the run before a ticket starts.
@@ -309,7 +340,7 @@ async function runClaimed(
       log(`\n=== ${ticket.path} on ${ticket.branch}`);
       if (capRemaining !== undefined) capRemaining--;
       if (options.watch) options.watch.startedToday++;
-      status.startTicket(ticket, config.pipeline);
+      status.startTicket(ticket, rolesFor(config, ticket));
       let result: RunResult["results"][number];
       try {
         result = { ticket, ...(await runTicket(options, ticket, config, session, status, setupIssues, provider)) };
@@ -330,9 +361,86 @@ async function runClaimed(
   return { ready, results, skipped: allSkipped, setupIssues };
 }
 
+function startingRole(config: Config, ticket: Ticket): string | undefined {
+  if (ticket.pause && config.pipeline.includes(ticket.pause.role)) return ticket.pause.role;
+  if (ticket.resume && config.pipeline.includes(ticket.resume.role)) return ticket.resume.role;
+  return config.pipeline.at(0);
+}
+
+function rolesFor(config: Config, ticket: Ticket): string[] {
+  const first = startingRole(config, ticket);
+  return first ? config.pipeline.slice(config.pipeline.indexOf(first)) : config.pipeline;
+}
+
+function toRecordedLowLimit(low: LowLimit): RecordedLowLimit {
+  return {
+    limit: low.limit,
+    remaining: low.remaining,
+    remainingPercent: low.remainingPercent,
+    minQuotaPercent: low.minQuotaPercent,
+    ...(low.resetsAt !== null ? { resetsAt: low.resetsAt } : {}),
+    reason: low.reason,
+  };
+}
+
+function formatPausedDetail(lowLimit: RecordedLowLimit | undefined, failure: RunFailure | undefined): string {
+  if (lowLimit) return lowLimit.reason;
+  const limitPart = failure?.limit ? ` (${failure.limit})` : "";
+  const resetPart = failure?.resetsAt ? `resets ${formatLocalDateTime(failure.resetsAt)}` : "reset time unknown";
+  return `limit reached${limitPart}, ${resetPart}`;
+}
+
+function laterRoleLowLimit(params: {
+  options: RunOptions;
+  config: Config;
+  ticket: Ticket;
+  provider: ProviderName;
+  model: string | null;
+  runCount: number;
+  session: string;
+  now: Date;
+}): RecordedLowLimit | undefined {
+  if (params.ticket.plan || params.runCount === 0) return undefined;
+  const quotaCheck = checkQuotaBeforeRun({
+    cwd: params.options.cwd,
+    provider: params.provider,
+    model: params.model,
+    minQuotaPercent: params.config.minQuotaPercent,
+    ...(params.options.ignoreQuota ? { ignoreQuota: true } : {}),
+    now: params.now,
+    currentSession: params.session,
+    ...(params.options.readQuota ? { readQuota: params.options.readQuota } : {}),
+  });
+  return quotaCheck.ok ? undefined : toRecordedLowLimit(quotaCheck.low);
+}
+
+function pauseForLimitFailure(
+  ticket: Ticket,
+  role: string,
+  provider: ProviderName,
+  runCount: number,
+  runFailure: RunFailure,
+): TicketPause | undefined {
+  if (ticket.plan || runFailure.kind !== "limit-reached") return undefined;
+  if (runCount === 1 && ticket.resume === undefined && ticket.pause === undefined) return undefined;
+  const question = runCount === 1 ? (ticket.resume?.question ?? ticket.pause?.question) : undefined;
+  return { role, provider, ...(question !== undefined ? { question } : {}) };
+}
+
+function rethrowUnless(keep: boolean, error: unknown): void {
+  if (!keep) throw error;
+}
+
+async function openPullRequestOn(options: RunOptions, branch: string): Promise<OpenPullRequest | null> {
+  if (options.publisher === undefined) {
+    return ghPublisher.findOpenPullRequest({ cwd: options.cwd, branch });
+  }
+  const full = asPublisher(options.publisher);
+  return full ? full.findOpenPullRequest({ cwd: options.cwd, branch }) : null;
+}
+
 function modelForFirstRole(config: Config, ticket: Ticket, provider: ProviderName): string | null {
-  const firstRole =
-    ticket.resume && config.pipeline.includes(ticket.resume.role) ? ticket.resume.role : config.pipeline.at(0);
+  const firstRole = startingRole(config, ticket);
   if (!firstRole) return null;
   const providerRoles = new Map(Object.entries(config.providerAgents)).get(provider);
   const settings =
@@ -464,7 +572,7 @@ export function watchSkip(projectDir: string, checkout: string, baseRef: string)
     // A merge that ended not-merged leaves finished work awaiting review, except when it was resuming the merger's
     // Question: the answer is still there, so without this every check would start the merger again.
     const failedResume = last.outcome === "not-merged" && resumeFor(projectDir, checkout, ticket)?.role === "merger";
-    if (!failedResume && !["failed", "no-commits", "blocked"].includes(last.outcome)) return undefined;
+    if (!failedResume && !["failed", "no-commits", "blocked", "paused"].includes(last.outcome)) return undefined;
     if (ticketBlob(checkout, baseRef, ticket) !== last.ticketBlob) return undefined;
     return `needs a human after ${last.outcome}; change the ticket or run \`isengard retry ${ticket.id}\``;
   };
@@ -498,6 +606,15 @@ function summary(results: RunResult["results"], skipped: RunResult["skipped"], s
     results.flatMap((r) => (r.question ? [`${r.ticket.path}: ${firstLine(r.question.text)}`] : [])),
   );
   section(
+    "Paused",
+    results
+      .filter((r) => r.outcome === "paused")
+      .map(
+        (r) =>
+          `${r.ticket.path}: at ${r.pause?.role ?? "unknown"}, ${formatPausedDetail(r.lowLimit, r.failure)} (branch ${r.ticket.branch})`,
+      ),
+  );
+  section(
     "Skipped",
     [
       ...skipped.map((s) => `${s.ticket.path}: ${s.reason}`),
@@ -519,6 +636,19 @@ function summary(results: RunResult["results"], skipped: RunResult["skipped"], s
   return lines.join("\n");
 }
 
+/** Removes any git worktree checked out on `branch` (discarding uncommitted edits) while keeping the branch itself. */
+function removeBranchWorktrees(cwd: string, branch: string): void {
+  let listing = "";
+  try { listing = git(cwd, "worktree", "list", "--porcelain"); } catch {}
+  for (const block of listing.split("\n\n")) {
+    const path = block.match(/^worktree (.+)$/m)?.[1];
+    if (path && block.split("\n").includes(`branch refs/heads/${branch}`)) {
+      gitOk(cwd, "worktree", "remove", "--force", path);
+    }
+  }
+  gitOk(cwd, "worktree", "prune");
+}
+
 /**
  * Deletes a ticket branch that holds no work, with the Sandcastle worktree still using it. Sandcastle keeps a
  * worktree that has uncommitted changes (a run stopped at once mid-edit), and git won't delete a branch a worktree
@@ -526,13 +656,7 @@ function summary(results: RunResult["results"], skipped: RunResult["skipped"], s
  * discarded, as it is when a run ends with no commits.
  */
 function dropEmptyBranch(cwd: string, branch: string): boolean {
-  let listing = "";
-  try { listing = git(cwd, "worktree", "list", "--porcelain"); } catch {}
-  for (const block of listing.split("\n\n")) {
-    const path = block.match(/^worktree (.+)$/m)?.[1];
-    if (path && block.includes(`\nbranch refs/heads/${branch}`)) gitOk(cwd, "worktree", "remove", "--force", path);
-  }
-  gitOk(cwd, "worktree", "prune");
+  removeBranchWorktrees(cwd, branch);
   return gitOk(cwd, "branch", "-D", branch);
 }
 
@@ -550,7 +674,15 @@ export async function runTicket(
   live: StatusWriter,
   setupIssues: RunResult["setupIssues"],
   provider: ProviderName = config.providers[0]!,
-): Promise<{ outcome: Outcome; pullRequest?: string; question?: TicketRecord["question"]; status?: string }> {
+): Promise<{
+  outcome: Outcome;
+  pullRequest?: string;
+  question?: TicketRecord["question"];
+  pause?: TicketPause;
+  lowLimit?: RecordedLowLimit;
+  failure?: RunFailure;
+  status?: string;
+}> {
   const log = options.log ?? console.log;
   const cwd = options.cwd;
   const { pipeline } = config;
@@ -570,12 +702,13 @@ export async function runTicket(
     options.agent ? options.agent(role, settingsFor(role)) : buildAgent(role, settingsFor(role), projectHasAttribution());
   const project = basename(cwd);
   const resume = ticket.resume;
+  const pause = ticket.pause;
   const clock = () => options.now?.() ?? new Date();
   const startedAt = clock().toISOString();
   const blob = ticketBlob(checkout, baseBranch, ticket);
   let runCount = 0;
   let lastCommits = 0;
-  let anyCommits = resume !== undefined;
+  let anyCommits = resume !== undefined || pause !== undefined;
   const projectLessons: { finding: Finding; source: FindingSource }[] = [];
   const warn = options.warn ?? console.warn;
   const record = (r: Omit<RunRecord, "schemaVersion" | "kind" | "session" | "project" | "ticket" | "ticketPath" | "branch">) =>
@@ -589,11 +722,14 @@ export async function runTicket(
       branch: ticket.branch,
       ...r,
     });
-  const roles = resume && pipeline.includes(resume.role) ? pipeline.slice(pipeline.indexOf(resume.role)) : pipeline;
+  const roles = rolesFor(config, ticket);
   let outcome: Outcome = "failed";
   let pullRequest: string | undefined;
   let question: TicketRecord["question"];
   let ticketFailure: RunFailure | undefined;
+  let pausedAt: TicketPause | undefined;
+  let pausedLowLimit: RecordedLowLimit | undefined;
+  let pausedFailure: RunFailure | undefined;
   let failureEndedAt: Date | undefined;
   const idle = options.idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds: options.idleTimeoutSeconds } : {};
   try {
@@ -619,6 +755,21 @@ export async function runTicket(
     try {
       for (const role of roles) {
         if (runCount > 0 && lastCommits === 0) break;
+        const lowLimit = laterRoleLowLimit({
+          options,
+          config,
+          ticket,
+          provider,
+          model: settingsFor(role).model,
+          runCount,
+          session,
+          now: clock(),
+        });
+        if (lowLimit) {
+          pausedAt = { role, provider };
+          pausedLowLimit = lowLimit;
+          break;
+        }
         runCount++;
         const baseAgent = agentFor(role);
         const stream = withSessionId(baseAgent);
@@ -700,8 +851,10 @@ export async function runTicket(
             signals: signals.signals(),
             ...(options.readQuota ? { readQuota: options.readQuota } : {}),
           });
-          ticketFailure = runFailure;
-          throw error;
+          pausedAt = pauseForLimitFailure(ticket, role, provider, runCount, runFailure);
+          pausedFailure = pausedAt ? runFailure : undefined;
+          ticketFailure = pausedAt ? undefined : runFailure;
+          rethrowUnless(pausedAt !== undefined, error);
         } finally {
           const { record: retro, output } = await runRetro({
             enabled: config.retro,
@@ -751,6 +904,7 @@ export async function runTicket(
             retro,
           });
         }
+        if (pausedAt) break;
         lastCommits = commits.length;
         if (commits.length > 0) anyCommits = true;
         if (asked) {
@@ -761,6 +915,19 @@ export async function runTicket(
       }
     } finally {
       await sandbox.close();
+    }
+
+    if (pausedAt) {
+      removeBranchWorktrees(cwd, ticket.branch);
+      const detail = formatPausedDetail(pausedLowLimit, pausedFailure);
+      log(`${ticket.path} paused at ${pausedAt.role}: ${detail}; nothing pushed, branch ${ticket.branch} kept.`);
+      outcome = "paused";
+      return {
+        outcome,
+        pause: pausedAt,
+        ...(pausedLowLimit ? { lowLimit: pausedLowLimit } : {}),
+        ...(pausedFailure ? { failure: pausedFailure } : {}),
+      };
     }
 
     if (question) {
@@ -877,6 +1044,9 @@ export async function runTicket(
       endedAt: clock().toISOString(),
       outcome,
       ...(outcome === "failed" && ticketFailure ? { failure: ticketFailure } : {}),
+      ...(outcome === "paused" && pausedFailure ? { failure: pausedFailure } : {}),
+      ...(outcome === "paused" && pausedLowLimit ? { lowLimit: pausedLowLimit } : {}),
+      ...(outcome === "paused" && pausedAt ? { pause: pausedAt } : {}),
       pullRequest: pullRequest ?? null,
       ...(question ? { question } : {}),
     });
