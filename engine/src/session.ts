@@ -636,23 +636,25 @@ function summary(results: RunResult["results"], skipped: RunResult["skipped"], s
   return lines.join("\n");
 }
 
-/**
- * Deletes a ticket branch that holds no work, with the Sandcastle worktree still using it. Sandcastle keeps a
- * worktree that has uncommitted changes (a run stopped at once mid-edit), and git won't delete a branch a worktree
- * uses, so without this the branch stays and the ticket looks awaiting review for good. Uncommitted work in it is
- * discarded, as it is when a run ends with no commits.
- */
 /** Removes any git worktree checked out on `branch` (discarding uncommitted edits) while keeping the branch itself. */
 function removeBranchWorktrees(cwd: string, branch: string): void {
   let listing = "";
   try { listing = git(cwd, "worktree", "list", "--porcelain"); } catch {}
   for (const block of listing.split("\n\n")) {
     const path = block.match(/^worktree (.+)$/m)?.[1];
-    if (path && block.includes(`\nbranch refs/heads/${branch}`)) gitOk(cwd, "worktree", "remove", "--force", path);
+    if (path && block.split("\n").includes(`branch refs/heads/${branch}`)) {
+      gitOk(cwd, "worktree", "remove", "--force", path);
+    }
   }
   gitOk(cwd, "worktree", "prune");
 }
 
+/**
+ * Deletes a ticket branch that holds no work, with the Sandcastle worktree still using it. Sandcastle keeps a
+ * worktree that has uncommitted changes (a run stopped at once mid-edit), and git won't delete a branch a worktree
+ * uses, so without this the branch stays and the ticket looks awaiting review for good. Uncommitted work in it is
+ * discarded, as it is when a run ends with no commits.
+ */
 function dropEmptyBranch(cwd: string, branch: string): boolean {
   removeBranchWorktrees(cwd, branch);
   return gitOk(cwd, "branch", "-D", branch);
