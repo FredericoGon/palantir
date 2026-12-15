@@ -1,7 +1,10 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { FailureKind, RunFailure } from "./core/failure.ts";
 
-export const RECORD_SCHEMA_VERSION = 7;
+export type { FailureKind, RunFailure };
+
+export const RECORD_SCHEMA_VERSION = 8;
 export const RECORDS_DIR = ".isengard";
 export const RECORDS_FILE = "runs.jsonl";
 
@@ -65,6 +68,8 @@ export interface RunRecord {
   startedAt: string;
   endedAt: string;
   outcome: RunOutcome;
+  /** Why the run failed, when its outcome is `failed`. */
+  failure?: RunFailure;
   /** The number of the Question the run asked, when its outcome is `asked`. */
   question?: number;
   start: RunStart;
@@ -95,6 +100,8 @@ export interface TicketRecord {
   startedBy: StartedBy;
   endedAt: string;
   outcome: TicketOutcome;
+  /** Why the ticket failed, when its outcome is `failed`. */
+  failure?: RunFailure;
   pullRequest: string | null;
   /** The Question the pipeline stopped on, when the outcome is `asked`. */
   question?: { number: number; text: string; role: string };

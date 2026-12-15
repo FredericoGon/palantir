@@ -6,10 +6,11 @@ import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { loadConfig, type Config } from "./config.ts";
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
+import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { git, gitOk } from "./git.ts";
 import { asPublisher, ghPublisher, type PullRequestOpener } from "./publisher.ts";
 import { merge } from "./merge.ts";
-import { appendRecord, latestTicketProvider, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, latestAttempts, type StartedBy, type Tokens, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
+import { appendRecord, latestTicketProvider, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, latestAttempts, type StartedBy, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
 import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
@@ -59,6 +60,10 @@ export interface RunOptions {
   startedBy?: StartedBy;
   /** The clock the ticket records' start time is read from; for tests. */
   now?: () => Date;
+  /** Reads a provider's quota when a limit failure has no reset time; for tests. */
+  readQuota?: QuotaReader;
+  /** Seconds without output before Sandcastle ends an agent; for tests. */
+  idleTimeoutSeconds?: number;
   /** A watch's daily cap: how many more tickets may start, and why the rest do not. */
   cap?: { remaining: number; reason: string };
   /** Checked between tickets: the session takes no further ticket once it returns true. */
@@ -231,6 +236,9 @@ async function runClaimed(
         warn,
         agent: options.agent,
         providerRefusal: options.providerRefusal,
+        ...(options.now ? { now: options.now } : {}),
+        ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+        ...(options.idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds: options.idleTimeoutSeconds } : {}),
         rolesDir: options.rolesDir,
         sandbox: options.sandbox,
         publisher: asPublisher(options.publisher),
@@ -480,7 +488,8 @@ export async function runTicket(
     options.agent ? options.agent(role, settingsFor(role)) : buildAgent(role, settingsFor(role), projectHasAttribution());
   const project = basename(cwd);
   const resume = ticket.resume;
-  const startedAt = (options.now?.() ?? new Date()).toISOString();
+  const clock = () => options.now?.() ?? new Date();
+  const startedAt = clock().toISOString();
   const blob = ticketBlob(checkout, baseBranch, ticket);
   let runCount = 0;
   let lastCommits = 0;
@@ -502,6 +511,9 @@ export async function runTicket(
   let outcome: Outcome = "failed";
   let pullRequest: string | undefined;
   let question: TicketRecord["question"];
+  let ticketFailure: RunFailure | undefined;
+  let failureEndedAt: Date | undefined;
+  const idle = options.idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds: options.idleTimeoutSeconds } : {};
   try {
     const sigintBefore = new Set(process.listeners("SIGINT"));
     const created = await createSandbox({
@@ -528,8 +540,9 @@ export async function runTicket(
         runCount++;
         const baseAgent = agentFor(role);
         const stream = withSessionId(baseAgent);
-        const { agent, tokens } = withRunTotals(withQuotaRecording(stream.agent));
-        const startedAt = new Date().toISOString();
+        const signals = withFailureSignals(stream.agent);
+        const { agent, tokens } = withRunTotals(withQuotaRecording(signals.agent));
+        const startedAt = clock().toISOString();
         live.setRole(role, "working");
         let commits: string[] = [];
         let runTokens: Tokens = { ...UNKNOWN_TOKENS };
@@ -538,6 +551,9 @@ export async function runTicket(
         let asked: OpenQuestion | undefined;
         let start: RunStart = "new";
         let startReason: string | undefined;
+        let runStarted = false;
+        let runFailure: RunFailure | undefined;
+        let runEndedAt: Date | undefined;
         try {
           const name = `${role}-${ticket.feature}-${ticket.number}`;
           const resuming = resume !== undefined && runCount === 1;
@@ -550,7 +566,8 @@ export async function runTicket(
             else if (!resume.agentSession) unresumable = "no agent session was captured for the run that asked";
             if (!unresumable) {
               try {
-                result = await sandbox.run({ agent, prompt: answerPrompt, name, resumeSession: resume.agentSession, signal: options.signal });
+                runStarted = true;
+                result = await sandbox.run({ agent, prompt: answerPrompt, name, resumeSession: resume.agentSession, signal: options.signal, ...idle });
                 start = "resumed";
               } catch (error) {
                 if (!/resumeSession/.test((error as Error).message)) throw error;
@@ -561,19 +578,24 @@ export async function runTicket(
               start = "fresh";
               startReason = unresumable;
               const ticketText = git(cwd, "show", `${ticket.branch}:${ticket.path}`);
+              runStarted = true;
               result = await sandbox.run({
                 agent,
                 prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText }, options.rolesDir)}\n\n${answerPrompt}`,
                 name,
                 signal: options.signal,
+                ...idle,
               });
             }
           } else {
+            const prompt = buildPrompt(role, { projectDir: checkout, ticket, baseBranch }, options.rolesDir);
+            runStarted = true;
             result = await sandbox.run({
               agent,
-              prompt: buildPrompt(role, { projectDir: checkout, ticket, baseBranch }, options.rolesDir),
+              prompt,
               name,
               signal: options.signal,
+              ...idle,
             });
           }
           sessionId = result.iterations.at(-1)?.sessionId;
@@ -585,6 +607,18 @@ export async function runTicket(
         } catch (error) {
           // The branch may hold commits, so it is treated as if it does: it must not be removed.
           anyCommits ||= error instanceof UnreadableCommitsError;
+          runEndedAt = clock();
+          runFailure = resolveRunFailure({
+            error,
+            provider: agent.name,
+            model: settingsFor(role).model,
+            aborted: options.signal?.aborted === true,
+            started: runStarted,
+            endedAt: runEndedAt,
+            signals: signals.signals(),
+            ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+          });
+          ticketFailure = runFailure;
           throw error;
         } finally {
           const { record: retro, output } = await runRetro({
@@ -594,7 +628,12 @@ export async function runTicket(
             sessionId: sessionId || stream.sessionId(),
             name: `${role}-${ticket.feature}-${ticket.number}`,
             signal: options.signal,
-            skipReason: asked ? "the run asked a Question; the retro runs when the work ends" : undefined,
+            skipReason:
+              runFailure?.kind === "limit-reached"
+                ? "limit reached"
+                : asked
+                  ? "the run asked a Question; the retro runs when the work ends"
+                  : undefined,
           });
           const source = { role, project, ticket: ticket.id, session, startedAt };
           for (const finding of output?.findings ?? []) {
@@ -618,8 +657,9 @@ export async function runTicket(
             provider: agent.name,
             model: settingsFor(role).model,
             startedAt,
-            endedAt: new Date().toISOString(),
+            endedAt: (runEndedAt ?? clock()).toISOString(),
             outcome: runOutcome,
+            ...(runFailure ? { failure: runFailure } : {}),
             ...(asked ? { question: asked.number } : {}),
             start,
             ...(startReason ? { startReason } : {}),
@@ -691,6 +731,21 @@ export async function runTicket(
     log(`${humanCheck ? "Draft pull request" : "Pull request"} opened: ${pullRequest}`);
     outcome = humanCheck ? "ready-for-human" : "done";
     return { outcome, pullRequest };
+  } catch (error) {
+    if (!ticketFailure) {
+      failureEndedAt = clock();
+      const firstRole = roles.at(0) ?? pipeline.at(0) ?? "";
+      ticketFailure = resolveRunFailure({
+        error,
+        provider: runCount === 0 ? provider : null,
+        model: runCount === 0 ? settingsFor(firstRole).model : null,
+        aborted: options.signal?.aborted === true,
+        started: runCount > 0,
+        endedAt: failureEndedAt,
+        ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+      });
+    }
+    throw error;
   } finally {
     if (!anyCommits) {
       for (const { finding, source } of projectLessons) {
@@ -703,15 +758,17 @@ export async function runTicket(
     }
     if (outcome === "failed" && !anyCommits) dropEmptyBranch(cwd, ticket.branch);
     if (runCount === 0) {
-      const now = new Date().toISOString();
+      const now = (failureEndedAt ?? clock()).toISOString();
+      const firstRole = roles.at(0) ?? pipeline.at(0) ?? "";
       record({
-        role: pipeline[0],
-        roleHash: roleHash(pipeline[0]),
-        provider: agentFor(pipeline[0]).name,
-        model: settingsFor(pipeline[0]!).model,
+        role: firstRole,
+        roleHash: roleHash(firstRole),
+        provider: agentFor(firstRole).name,
+        model: settingsFor(firstRole).model,
         startedAt: now,
         endedAt: now,
         outcome: "failed",
+        ...(ticketFailure ? { failure: ticketFailure } : {}),
         start: "new",
         tokens: { ...UNKNOWN_TOKENS },
         commits: [],
@@ -735,8 +792,9 @@ export async function runTicket(
       startedAt,
       ticketBlob: blob,
       startedBy: options.startedBy ?? "run",
-      endedAt: new Date().toISOString(),
+      endedAt: clock().toISOString(),
       outcome,
+      ...(outcome === "failed" && ticketFailure ? { failure: ticketFailure } : {}),
       pullRequest: pullRequest ?? null,
       ...(question ? { question } : {}),
     });

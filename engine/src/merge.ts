@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withRunTotals, withSessionId } from "./agents.ts";
 import { withOwnCommitList } from "./adapters/commits.ts";
+import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
 import { writeFinding } from "./home.ts";
@@ -16,6 +17,7 @@ import {
   RECORD_SCHEMA_VERSION,
   sumUsage,
   UNKNOWN_TOKENS,
+  type RunFailure,
   type RunOutcome,
   type RunStart,
   type RunRecord,
@@ -59,6 +61,12 @@ export interface MergeOptions {
   agent?: (role: string, settings: AgentSettings) => AgentProvider;
   sandbox?: SandboxProvider;
   rolesDir?: string;
+  /** The clock used for run records and reset durations; for tests. */
+  now?: () => Date;
+  /** Reads a provider's quota when a limit failure has no reset time; for tests. */
+  readQuota?: QuotaReader;
+  /** Seconds without output before Sandcastle ends an agent; for tests. */
+  idleTimeoutSeconds?: number;
 }
 
 export interface MergeResult {
@@ -312,14 +320,20 @@ async function runMerger(params: {
   })();
   const baseAgent = options.agent ? options.agent("merger", settings) : buildAgent("merger", settings, attribution);
   const stream = withSessionId(baseAgent);
-  const { agent, tokens } = withRunTotals(withQuotaRecording(stream.agent));
-  const startedAt = new Date().toISOString();
+  const signals = withFailureSignals(stream.agent);
+  const { agent, tokens } = withRunTotals(withQuotaRecording(signals.agent));
+  const clock = () => options.now?.() ?? new Date();
+  const startedAt = clock().toISOString();
   const name = `merger-${ticket.feature}-${ticket.number}`;
+  const idle = options.idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds: options.idleTimeoutSeconds } : {};
   let commits: string[] = [];
   let runTokens: Tokens = { ...UNKNOWN_TOKENS };
   let runOutcome: RunOutcome = "failed";
   let sessionId: string | undefined;
   let failure: string | undefined;
+  let runFailure: RunFailure | undefined;
+  let endedAt: Date | undefined;
+  let runStarted = false;
   let sandbox: Awaited<ReturnType<typeof createSandbox>> | undefined;
   let retro: Awaited<ReturnType<typeof runRetro>> | undefined;
   let asked: OpenQuestion | undefined;
@@ -362,7 +376,8 @@ async function runMerger(params: {
         else if (!resume.agentSession) unresumable = "no agent session was captured for the run that asked";
         if (!unresumable) {
           try {
-            result = await sandbox.run({ agent, prompt: answerPrompt, name, resumeSession: resume.agentSession, signal });
+            runStarted = true;
+            result = await sandbox.run({ agent, prompt: answerPrompt, name, resumeSession: resume.agentSession, signal, ...idle });
             start = "resumed";
           } catch (error) {
             if (!/resumeSession/.test((error as Error).message)) throw error;
@@ -372,10 +387,12 @@ async function runMerger(params: {
         if (!result) {
           start = "fresh";
           startReason = unresumable;
-          result = await sandbox.run({ agent, prompt: `${prompt}\n\n${answerPrompt}`, name, signal });
+          runStarted = true;
+          result = await sandbox.run({ agent, prompt: `${prompt}\n\n${answerPrompt}`, name, signal, ...idle });
         }
       } else {
-        result = await sandbox.run({ agent, prompt, name, signal });
+        runStarted = true;
+        result = await sandbox.run({ agent, prompt, name, signal, ...idle });
       }
       sessionId = result.iterations.at(-1)?.sessionId;
       commits = result.commits.map((c) => c.sha);
@@ -384,6 +401,17 @@ async function runMerger(params: {
       asked = openQuestionOnBranch(cwd, ticket.branch, ticket);
       if (asked) runOutcome = "asked";
     } catch (error) {
+      endedAt = clock();
+      runFailure = resolveRunFailure({
+        error,
+        provider: agent.name,
+        model: settings.model,
+        aborted: signal?.aborted === true,
+        started: runStarted,
+        endedAt,
+        signals: signals.signals(),
+        ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+      });
       failure = signal?.aborted ? "The merge was stopped; nothing was pushed." : `The merger failed: ${(error as Error).message}`;
     }
     retro = await runRetro({
@@ -393,14 +421,42 @@ async function runMerger(params: {
       sessionId: sessionId || stream.sessionId(),
       name,
       signal,
-      skipReason: failure ? "the run failed" : asked ? "the run asked a Question; the retro runs when the work ends" : undefined,
+      skipReason:
+        runFailure?.kind === "limit-reached"
+          ? "limit reached"
+          : failure
+            ? "the run failed"
+            : asked
+              ? "the run asked a Question; the retro runs when the work ends"
+              : undefined,
     });
   } catch (error) {
+    endedAt ??= clock();
+    runFailure ??= resolveRunFailure({
+      error,
+      provider: agent.name,
+      model: settings.model,
+      aborted: signal?.aborted === true,
+      started: false,
+      endedAt,
+      ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+    });
     failure ??= `The merger could not start: ${(error as Error).message}`;
   } finally {
     try {
       await sandbox?.close();
     } catch (error) {
+      if (!failure) {
+        endedAt ??= clock();
+        runFailure ??= resolveRunFailure({
+          error,
+          provider: agent.name,
+          model: settings.model,
+          aborted: signal?.aborted === true,
+          started: true,
+          endedAt,
+        });
+      }
       failure ??= `Could not close the sandbox: ${(error as Error).message}`;
     }
   }
@@ -424,8 +480,9 @@ async function runMerger(params: {
     provider: agent.name,
     model: settings.model,
     startedAt,
-    endedAt: new Date().toISOString(),
+    endedAt: (endedAt ?? clock()).toISOString(),
     outcome: failure ? "failed" : runOutcome,
+    ...(runFailure ? { failure: runFailure } : {}),
     ...(asked ? { question: asked.number } : {}),
     start,
     ...(startReason ? { startReason } : {}),
