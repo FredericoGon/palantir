@@ -687,3 +687,77 @@ describe("isengard watch: quota check", () => {
     expect(readStatus(dir)?.finished.map((f) => f.ticket)).toEqual(["f/01"]);
   });
 });
+
+describe("isengard watch: daily cap with quota-skipped ticket", () => {
+  it("lets another ready ticket use the daily cap slot in the same watch check when an earlier ticket is skipped for quota", async () => {
+    addTicket(T2, "Second");
+    writeConfig({
+      providers: [
+        {
+          name: "antigravity",
+          agents: {
+            implementer: { model: "claude-sonnet-5-5-medium" },
+            reviewer: { model: "gemini-4-neon-high" },
+          },
+        },
+      ],
+    });
+    const { requests, publisher } = fakePublisher();
+    const askQuestion = [
+      `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${T1}`,
+      `printf '\\n## Questions\\n\\n### Question 1\\n\\n- **What**: Pick A or B.\\n- **Why**: Ambiguous.\\n- **Options**: A or B.\\n' >> ${T1}`,
+      `git add -A && git commit -qm "ask question"`,
+    ].join(" && ");
+
+    await run({
+      cwd: dir,
+      dryRun: false,
+      only: "f/01",
+      providerRefusal: () => undefined,
+      now: () => NOW,
+      readQuota: () => agyQuota(0.9, 0.9),
+      log: noop,
+      warn: noop,
+      agent: (role) =>
+        fakeAgent(role === "implementer" ? markDone(T1) : askQuestion, "antigravity"),
+      sandbox: noSandbox(),
+      publisher,
+    });
+    await answer({ cwd: dir, ticket: "f/01", text: "Pick A.", noResume: true, log: noop });
+
+    let snap: { startedToday: number; skipped: { ticket: string; reason: string }[] } | undefined;
+    const result = await watch({
+      cwd: dir,
+      maxChecks: 2,
+      maxTicketsPerDay: 1,
+      providerRefusal: () => undefined,
+      now: () => new Date(2026, 11, 15, 10, 0),
+      // Gemini (f/01's reviewer resume) is low; Claude (f/02's implementer) has enough left.
+      readQuota: () => agyQuota(0.03, 0.8),
+      sleep: () => {
+        const w = readStatus(dir)?.watch;
+        if (w) snap = { startedToday: w.startedToday, skipped: [...w.skipped] };
+        return Promise.resolve();
+      },
+      log: noop,
+      warn: noop,
+      agent: (role) => fakeAgent(role === "implementer" ? markDone(T2) : "true", "antigravity"),
+      sandbox: noSandbox(),
+      publisher,
+    });
+
+    expect(result.sessions[0]?.results.map((r) => [r.ticket.id, r.outcome])).toEqual([
+      ["f/02", "done"],
+    ]);
+    expect(snap).toEqual({
+      startedToday: 1,
+      skipped: [
+        {
+          ticket: "f/01",
+          reason: `antigravity's Gemini Models: Five Hour Limit Remaining is at 3% (minimum 10%), resets ${formatLocalDateTime(RESET_EARLY)}`,
+        },
+      ],
+    });
+    expect(requests.map((r) => r.branch)).toEqual([B2]);
+  });
+});

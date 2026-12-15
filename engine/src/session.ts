@@ -184,9 +184,10 @@ async function runClaimed(
   const skippedForLimit = ready
     .slice(limit)
     .map((ticket) => ({ ticket, reason: `maximum of ${limit} tickets per session reached` }));
-  if (options.cap) {
-    skippedForLimit.push(...taken.slice(options.cap.remaining).map((ticket) => ({ ticket, reason: options.cap!.reason })));
-    taken = taken.slice(0, options.cap.remaining);
+  let capRemaining = options.cap?.remaining;
+  if (options.cap && options.cap.remaining <= 0) {
+    skippedForLimit.push(...taken.map((ticket) => ({ ticket, reason: options.cap!.reason })));
+    taken = [];
   }
   // A watch's daily cap holds tickets back: say so, and list only the tickets it can still start as ready.
   const capped = new Set(options.cap ? skippedForLimit.filter((s) => s.reason === options.cap!.reason).map((s) => s.ticket) : []);
@@ -225,6 +226,14 @@ async function runClaimed(
   options = interrupts.options;
   for (const ticket of mergerResumes) {
     if (options.shouldStop?.() || options.signal?.aborted) break;
+    if (options.cap && capRemaining !== undefined && capRemaining <= 0) {
+      const reason = options.cap.reason;
+      log(`Skipping ${ticket.path}: ${reason}`);
+      skippedForLimit.push({ ticket, reason });
+      if (options.watch) options.watch.skipped.push({ ticket: ticket.id, reason });
+      continue;
+    }
+    if (capRemaining !== undefined) capRemaining--;
     if (options.watch) options.watch.startedToday++;
     try {
       await merge({
@@ -266,7 +275,7 @@ async function runClaimed(
 
   const session = randomUUID();
   const results: RunResult["results"] = [];
-  const skippedForQuota: { ticket: Ticket; reason: string }[] = [];
+  const skippedInLoop: { ticket: Ticket; reason: string }[] = [];
   const setupIssues: RunResult["setupIssues"] = [];
   const status = new StatusWriter(
     options.cwd,
@@ -279,17 +288,26 @@ async function runClaimed(
   try {
     for (const ticket of taken) {
       if (options.shouldStop?.()) break;
+      if (options.cap && capRemaining !== undefined && capRemaining <= 0) {
+        const reason = options.cap.reason;
+        log(`Skipping ${ticket.path}: ${reason}`);
+        skippedInLoop.push({ ticket, reason });
+        if (options.watch) options.watch.skipped.push({ ticket: ticket.id, reason });
+        status.skipTicket(ticket, reason);
+        continue;
+      }
       const provider = providerOf(ticket).provider;
       const lowReason =
         options.ticket === undefined ? quotaSkipReason(options, config, ticket, provider, session) : undefined;
       if (lowReason !== undefined) {
         log(`Skipping ${ticket.path}: ${lowReason}`);
-        skippedForQuota.push({ ticket, reason: lowReason });
+        skippedInLoop.push({ ticket, reason: lowReason });
         if (options.watch) options.watch.skipped.push({ ticket: ticket.id, reason: lowReason });
         status.skipTicket(ticket, lowReason);
         continue;
       }
       log(`\n=== ${ticket.path} on ${ticket.branch}`);
+      if (capRemaining !== undefined) capRemaining--;
       if (options.watch) options.watch.startedToday++;
       status.startTicket(ticket, config.pipeline);
       let result: RunResult["results"][number];
@@ -307,7 +325,7 @@ async function runClaimed(
     interrupts.release();
     status.end();
   }
-  const allSkipped = [...skipped, ...skippedForLimit, ...skippedForQuota];
+  const allSkipped = [...skipped, ...skippedForLimit, ...skippedInLoop];
   log(summary(results, allSkipped, setupIssues));
   return { ready, results, skipped: allSkipped, setupIssues };
 }
