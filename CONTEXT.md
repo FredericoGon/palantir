@@ -42,6 +42,10 @@ _Avoid_: closed, finished
 Where a ticket stands when the merger had to change code the human has not seen: its updated pull request is open, with a comment saying what was resolved and how, and it waits for the human to accept it once more.
 _Avoid_: re-review, needs approval
 
+**Paused**:
+Where a ticket or a plan stands when its branch already holds work and a limit kept the next role from starting or finishing. The work is kept, and the pipeline continues from that role, on the same provider, once the limit resets. A ticket whose first role never started isn't paused, only skipped.
+_Avoid_: failed, waiting (a ticket waits for an answer to a Question)
+
 ## Agents
 
 **Role**:
@@ -58,6 +62,12 @@ _Avoid_: engine, backend
 
 **Primary provider**:
 The first provider a project lists. It is used whenever there is nobody to ask, as in a watch.
+
+**Limit**:
+One cap a provider sets on how much can be used over a period, such as five hours or a week, with a time when it resets. A provider can have separate limits for different groups of models.
+
+**Quota**:
+What is left on all of a provider's limits. It can be unknown, and an unknown quota never stops a run.
 
 **Planner**:
 The role that splits a spec into tickets, from the spec and the codebase alone. Only a human starts it, one spec at a time, and its tickets reach the base branch only through a pull request the human merges.
@@ -97,7 +107,7 @@ One execution of one role on one ticket, in its own sandbox.
 The ordered roles a ticket goes through, such as implementer then reviewer.
 
 **Run record**:
-Isengard's account of one run: what ran, on which ticket, with which model, how it ended and how many tokens it used.
+Isengard's account of one run: what ran, on which ticket, with which model, how it ended, why it failed if it did, and how many tokens it used.
 _Avoid_: log
 
 **Ticket record**:
@@ -111,7 +121,7 @@ A session's or a watch's hold on its project, taken before it does anything else
 _Avoid_: lock, reservation
 
 **Watch**:
-A long-running `isengard watch` in one project that fetches the remote every few minutes and runs each ticket that has become ready, one at a time, as ordinary sessions. It works from its own checkout of the remote base branch, never the developer's. It never retries on its own a ticket whose last attempt failed, committed nothing or stopped, until the ticket changes on the remote or a human runs `isengard retry`, and it starts at most a set number of tickets a day.
+A long-running `isengard watch` in one project that fetches the remote every few minutes and runs each ticket that has become ready, one at a time, as ordinary sessions. It works from its own checkout of the remote base branch, never the developer's. It continues a paused ticket once the limit resets, and retries a ticket whose first role ran into a limit once. Any other ticket whose last attempt failed, committed nothing or stopped it leaves alone until the ticket changes on the remote or a human runs `isengard retry`. It starts at most a set number of tickets a day.
 _Avoid_: daemon, auto-run
 
 **Live status**:
