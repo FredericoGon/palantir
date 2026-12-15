@@ -20,7 +20,7 @@ const defaultReadQuota: QuotaReader = (provider, now) => readQuotas([provider], 
 
 /**
  * Wraps an agent's stream parser to capture failure signals during a run: structured provider errors,
- * Claude Code's last limit event, and text/lines written by the agent itself (which must never be
+ * Claude Code's last limit event, and text written by the agent itself (which must never be
  * mistaken for a provider limit message).
  */
 export function withFailureSignals(agent: AgentProvider): {
@@ -38,8 +38,8 @@ export function withFailureSignals(agent: AgentProvider): {
       const events = agent.parseStreamLine(line);
       for (const event of events) {
         if (event.type === "error") streamError = event.message;
-        else if (event.type === "text") agentOutputs.push(event.text, line);
-        else if (event.type === "result") agentOutputs.push(event.result, line);
+        else if (event.type === "text") agentOutputs.push(event.text);
+        else if (event.type === "result") agentOutputs.push(event.result);
       }
       return events;
     },

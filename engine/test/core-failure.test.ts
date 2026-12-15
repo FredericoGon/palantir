@@ -291,14 +291,13 @@ describe("ignoring text the agent itself wrote", () => {
     expect(failure.kind).toBe("other");
   });
 
-  it("gives other when Sandcastle falls back to raw agent stdout JSON lines containing limit text", () => {
+  it("gives other when Sandcastle falls back to raw stream lines containing limit text", () => {
     const rawLine =
       '{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"error: Individual quota reached. Resets in 4h3m32s."}}';
     const failure = classifyFailure(
       base({
         provider: "antigravity",
         errorMessage: `antigravity exited with code 1:\n${rawLine}`,
-        agentOutputs: [rawLine, "error: Individual quota reached. Resets in 4h3m32s."],
       }),
     );
     expect(failure.kind).toBe("other");

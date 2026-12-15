@@ -351,6 +351,62 @@ describe("Claude Code refusal and agent-written text", () => {
   });
 });
 
+describe("tool calls and tool results that mention a limit", () => {
+  // With nothing on stderr and no result, Sandcastle's error holds the last raw lines of the stream.
+  const LIMIT_TEXT = "5-hour third-party usage limit reached. Resets in 43m33s.";
+  it.each<[string, () => AgentProvider, Record<string, unknown>]>([
+    [
+      "a Claude Code tool result",
+      () => claudeCode("sonnet"),
+      {
+        type: "user",
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "t-1", content: LIMIT_TEXT }],
+        },
+        session_id: "s-1",
+      },
+    ],
+    [
+      "a Claude Code tool call",
+      () => claudeCode("sonnet"),
+      {
+        type: "assistant",
+        message: {
+          role: "assistant",
+          type: "message",
+          content: [
+            { type: "tool_use", id: "t-1", name: "Bash", input: { command: `echo ${LIMIT_TEXT}` } },
+          ],
+        },
+        session_id: "s-1",
+      },
+    ],
+    [
+      "an Antigravity tool call",
+      () => antigravity("gemini-4-neon"),
+      {
+        event: "step_update",
+        tool_name: "run_command",
+        tool_info: { parameters: { CommandLine: `echo ${LIMIT_TEXT}` } },
+      },
+    ],
+  ])("gives other when an agent dies silently after %s about a limit", async (_, agent, event) => {
+    const init = agent().name === "antigravity" ? agyInit : claudeInit;
+    await runTicketWith(
+      scriptedAgent(agent(), [
+        { stdout: [init, JSON.stringify(event)], exitCode: 1 },
+        { stdout: [claudeRetroOk] },
+      ]),
+      { readQuota: () => undefined },
+    );
+    const [runRec] = readPair();
+    expect(runRec.failure?.message).toContain("usage limit reached");
+    expect(runRec.failure?.kind).toBe("other");
+    expect(runRec.retro.reason).not.toBe("limit reached");
+  });
+});
+
 describe("quota fallback for reset time", () => {
   const agyErr = JSON.stringify({
     event: "result",

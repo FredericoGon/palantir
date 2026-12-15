@@ -45,7 +45,7 @@ export interface FailureInput {
   readonly endedAt: Date;
   /** Structured error event from the provider's stream (`{ type: "error" }`). */
   readonly streamError?: string;
-  /** Text or raw stream lines produced by the agent itself (never treated as provider errors). */
+  /** Text the agent itself wrote (never treated as a provider error). */
   readonly agentOutputs?: readonly string[];
   /** The last `rate_limit_event.rate_limit_info` seen in this run's stream. */
   readonly lastRateLimitEvent?: RateLimitEventInfo;
@@ -163,16 +163,21 @@ function providerErrorText(
     .join("\n");
 }
 
+/**
+ * Whether a line is a raw event of the agent's JSON stream. It can hold a tool call or a tool result
+ * that mentions a limit; a provider's own error comes as `streamError` or as plain text instead.
+ */
+const isStreamLine = (line: string): boolean => line.trimStart().startsWith("{");
+
 function filterOutAgentOutputs(
   detail: string,
   agentOutputs: readonly string[] | undefined,
 ): string {
-  if (!agentOutputs || agentOutputs.length === 0) return detail;
-  const outputs = new Set(agentOutputs.map((entry) => entry.trim()).filter(Boolean));
+  const outputs = new Set((agentOutputs ?? []).map((entry) => entry.trim()).filter(Boolean));
   if (outputs.has(detail.trim())) return "";
   return detail
     .split("\n")
-    .filter((line) => !outputs.has(line.trim()))
+    .filter((line) => !isStreamLine(line) && !outputs.has(line.trim()))
     .join("\n");
 }
 
