@@ -118,6 +118,17 @@ const retroOf = (r) => {
     findings: (Array.isArray(x.findings) ? x.findings : []).map((f) => ({ kind: f?.kind ?? null, summary: f?.summary ?? "" })),
   };
 };
+// Why a run or ticket failed: records before schema version 8 have none.
+const failureOf = (r) => {
+  const f = r?.failure;
+  if (!f || typeof f !== "object" || typeof f.kind !== "string") return null;
+  return {
+    kind: f.kind,
+    message: typeof f.message === "string" ? f.message : "",
+    limit: typeof f.limit === "string" ? f.limit : null,
+    resetsAt: typeof f.resetsAt === "string" ? f.resetsAt : null,
+  };
+};
 
 // A Question is open from its `asked` ticket record until an `answer` record names the same ticket and number.
 async function openQuestions(projectPath, records) {
@@ -158,7 +169,7 @@ const runOutcomeStatus = { committed: "done", "no-commits": "done", failed: "fai
 function buildTickets(records) {
   const byTicket = new Map();
   const entry = (r) => {
-    if (!byTicket.has(r.ticket)) byTicket.set(r.ticket, { id: r.ticket, plan: isPlanId(r.ticket), ticketPath: r.ticketPath ?? null, branch: null, outcome: null, reason: null, startedBy: null, pullRequest: null, attempts: 0, runs: [], lastEnd: "" });
+    if (!byTicket.has(r.ticket)) byTicket.set(r.ticket, { id: r.ticket, plan: isPlanId(r.ticket), ticketPath: r.ticketPath ?? null, branch: null, outcome: null, reason: null, failure: null, startedBy: null, pullRequest: null, attempts: 0, runs: [], lastEnd: "" });
     return byTicket.get(r.ticket);
   };
   for (const r of records) {
@@ -168,7 +179,7 @@ function buildTickets(records) {
     t.branch ??= r.branch ?? null;
     if (r.kind === "ticket") {
       t.attempts++;
-      if (!t.outcomeAt || (r.endedAt ?? "") >= t.outcomeAt) { t.outcome = r.outcome ?? null; t.reason = r.reason ?? null; t.startedBy = r.startedBy ?? null; t.pullRequest = r.pullRequest ?? t.pullRequest; t.outcomeAt = r.endedAt ?? ""; }
+      if (!t.outcomeAt || (r.endedAt ?? "") >= t.outcomeAt) { t.outcome = r.outcome ?? null; t.reason = r.reason ?? null; t.failure = failureOf(r); t.outcomeSession = r.session ?? null; t.startedBy = r.startedBy ?? null; t.pullRequest = r.pullRequest ?? t.pullRequest; t.outcomeAt = r.endedAt ?? ""; }
       continue;
     }
     const v1 = r.kind !== "run";
@@ -183,7 +194,7 @@ function buildTickets(records) {
     }
     const started = Date.parse(r.startedAt), ended = Date.parse(r.endedAt);
     t.runs.push({
-      role: r.role ?? "agent", model: r.model ?? null, outcome: r.outcome ?? null, session: r.session ?? null,
+      role: r.role ?? "agent", model: r.model ?? null, outcome: r.outcome ?? null, failure: v1 ? null : failureOf(r), session: r.session ?? null,
       start: v1 ? null : r.start ?? null, startReason: r.startReason ?? null, question: r.question ?? null,
       roleHash: v1 ? null : r.roleHash ?? null,
       schemaVersion: r.schemaVersion ?? 1, startedAt: r.startedAt ?? null, endedAt: r.endedAt ?? null,
@@ -192,8 +203,13 @@ function buildTickets(records) {
       retro: v1 ? null : retroOf(r),
     });
   }
-  return [...byTicket.values()].sort((a, b) => b.lastEnd.localeCompare(a.lastEnd)).map(({ lastEnd, outcomeAt, lastV1End, ...t }) => {
+  return [...byTicket.values()].sort((a, b) => b.lastEnd.localeCompare(a.lastEnd)).map(({ lastEnd, outcomeAt, outcomeSession, lastV1End, ...t }) => {
     t.runs.sort((a, b) => (a.startedAt ?? "").localeCompare(b.startedAt ?? ""));
+    // A failed merge records `not-merged` on its ticket record and the failure on its merger run record.
+    if ((t.outcome === "failed" || t.outcome === "not-merged") && !t.failure && outcomeSession) {
+      const failedRun = [...t.runs].reverse().find((r) => r.session === outcomeSession && r.outcome === "failed" && r.failure);
+      if (failedRun) t.failure = failedRun.failure;
+    }
     const known = t.runs.filter((r) => r.tokens.total !== null);
     const sum = (k) => (known.length ? known.reduce((n, r) => n + (r.tokens[k] ?? 0), 0) : null);
     t.tokens = { total: sum("total"), output: sum("output"), input: sum("input"), cacheRead: sum("cacheRead"), cacheWrite: sum("cacheWrite") };
@@ -231,6 +247,7 @@ function applyRecord(run, records) {
   run.roleHash = rec.kind === "run" ? rec.roleHash ?? null : null;
   run.tokens = tokenFigures(rec.kind === "run" ? rec.tokens : null);
   run.retro = rec.kind === "run" ? retroOf(rec) : null;
+  run.failure = rec.kind === "run" ? failureOf(rec) : null;
 }
 
 // ---------- Isengard's live status (.isengard/status.json) ----------
