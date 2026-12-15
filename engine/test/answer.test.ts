@@ -7,6 +7,7 @@ import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { answer } from "../src/answer.ts";
 import { run } from "../src/session.ts";
+import { holdClaim } from "./hold-claim.ts";
 
 let dir: string;
 let scratch: string;
@@ -185,10 +186,7 @@ describe("isengard answer", () => {
 
     it("records only and says the next run will pick it up when a session is running", async () => {
       await runAsking();
-      writeFileSync(
-        join(dir, ".isengard/status.json"),
-        JSON.stringify({ schemaVersion: 1, state: "running", pid: process.pid }),
-      );
+      holdClaim(dir, "run");
       const result = await answer({ ...resumeOptions(), ticket: "f/01", text: "x" });
       expect(result.resumed).toBe(false);
       expect(lines.join("\n")).toMatch(/session is running.*next `isengard run` will pick the ticket up/);

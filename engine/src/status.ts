@@ -133,7 +133,8 @@ export class StatusWriter {
   }
 }
 
-function readStatus(projectDir: string): LiveStatus | undefined {
+/** The live status file as written, or undefined when there is none or it cannot be read. */
+export function readStatus(projectDir: string): LiveStatus | undefined {
   try {
     return JSON.parse(readFileSync(join(projectDir, RECORDS_DIR, STATUS_FILE), "utf8"));
   } catch {
@@ -175,21 +176,4 @@ export function setWatchSection(projectDir: string, watch: WatchSection | null):
   if (watch) status.watch = watch;
   else delete status.watch;
   writeStatus(projectDir, status);
-}
-
-/**
- * The live status of a session or a watch that is still alive in the project, or `null` when none is. A watch
- * stays alive between its sessions, when the session part says none is running.
- */
-export function runningSession(projectDir: string): LiveStatus | null {
-  try {
-    const status = readStatus(projectDir);
-    if (!status) return null;
-    const pid = status.state === "running" ? status.pid : status.watch?.pid;
-    if (pid === undefined) return null;
-    process.kill(pid, 0);
-    return status;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM" ? ({ state: "running" } as LiveStatus) : null;
-  }
 }

@@ -7,6 +7,7 @@ import { formatTickets, tickets } from "../src/overview.ts";
 import { appendRecord, RECORD_SCHEMA_VERSION } from "../src/records.ts";
 import { setWatchSection } from "../src/status.ts";
 import { prepareBaseWorktree } from "../src/watch.ts";
+import { holdClaim } from "./hold-claim.ts";
 
 let dir: string;
 let remote: string;
@@ -183,6 +184,7 @@ describe("isengard tickets", () => {
 
   it("reads .isengard/base and origin/<base>, with the watch's skips, while a watch is alive, and fetches nothing", () => {
     prepareBaseWorktree(dir, "origin/main");
+    holdClaim(dir, "watch");
     setWatchSection(dir, {
       pid: process.pid,
       startedAt: new Date().toISOString(),

@@ -12,6 +12,7 @@ import { run } from "../src/session.ts";
 import { tickets } from "../src/overview.ts";
 import { loadRoles, hashRoleText } from "../src/roles.ts";
 import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
+import { holdClaim } from "./hold-claim.ts";
 
 let dir: string;
 let remote: string;
@@ -191,7 +192,6 @@ describe("isengard plan", () => {
     expect(git(dir, "show", `${BRANCH}:${SPEC}`)).toContain("needs-info");
   });
 
-  describe("isengard answer <feature>", () => {
     const ASKS = `printf '\\n## Questions\\n\\n### Question 1\\n\\n**What**: x\\n' >> ${SPEC} && sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${SPEC} && git add -A && git commit -qm ask`;
     const answerIt = (extra: Partial<Parameters<typeof answer>[0]> = {}, seen: string[] = [], roles: string[] = []) => {
       const { requests, publisher } = fakePublisher();
@@ -212,6 +212,7 @@ describe("isengard plan", () => {
       return { requests, promise };
     };
 
+  describe("isengard answer <feature>", () => {
     it("writes the answer into the spec, sets it ready-for-planner and continues from the planner to a pull request", async () => {
       await go(ASKS).promise;
       const seen: string[] = [];
@@ -252,6 +253,37 @@ describe("isengard plan", () => {
     });
   });
 
+  describe("isengard answer <feature> and the claim", () => {
+    it("is refused while the project is held, writing nothing, but --no-resume records the answer", async () => {
+      await go(ASKS).promise;
+      holdClaim(dir, "run");
+      const count = records().length;
+      const tip = git(dir, "rev-parse", BRANCH);
+      await expect(answerIt().promise).rejects.toThrow(/A session is running in this project/);
+      expect(records()).toHaveLength(count);
+      expect(git(dir, "rev-parse", BRANCH)).toBe(tip);
+      expect(await answerIt({ noResume: true }).promise).toMatchObject({ resumed: false });
+      expect(existsSync(join(dir, ".isengard/claim.json"))).toBe(true);
+    });
+
+    it("holds the claim while the plan resumes and gives it up afterwards", async () => {
+      await go(ASKS).promise;
+      const claim = join(dir, ".isengard/claim.json");
+      const during: boolean[] = [];
+      const { publisher } = fakePublisher();
+      await answerIt({
+        publisher: {
+          openPullRequest: async (request) => {
+            during.push(existsSync(claim));
+            return publisher.openPullRequest(request);
+          },
+        },
+      }).promise;
+      expect(during).toEqual([true]);
+      expect(existsSync(claim)).toBe(false);
+    });
+  });
+
   describe("refuses, giving the reason and starting nothing", () => {
     const refuses = async (pattern: RegExp) => {
       const roles: string[] = [];
@@ -289,17 +321,27 @@ describe("isengard plan", () => {
     });
 
     it("when a session is running in the project", async () => {
-      mkdirSync(join(dir, ".isengard"), { recursive: true });
-      const now = new Date().toISOString();
-      writeFileSync(join(dir, ".isengard/status.json"), JSON.stringify({ state: "running", pid: process.pid, startedAt: now, updatedAt: now }));
+      holdClaim(dir, "run");
       await refuses(/A session is running/);
     });
 
     it("when a watch is running in the project", async () => {
-      mkdirSync(join(dir, ".isengard"), { recursive: true });
-      const now = new Date().toISOString();
-      writeFileSync(join(dir, ".isengard/status.json"), JSON.stringify({ state: "ended", pid: 1, startedAt: now, updatedAt: now, watch: { pid: process.pid } }));
+      holdClaim(dir, "watch");
       await refuses(/A watch is running/);
+    });
+
+    it("with the project held first, ahead of the spec's own refusals", async () => {
+      writeFileSync(join(dir, SPEC), "# Spec for f\n\n**Status:** ready-for-agent\n");
+      commitAll("status");
+      holdClaim(dir, "run");
+      await refuses(/A session is running in this project \(pid \d+, isengard run, since .*, no ticket started yet\)/);
+    });
+
+    it("and gives its claim up after it ends, whatever the outcome", async () => {
+      await go(PLANNER).promise;
+      expect(existsSync(join(dir, ".isengard/claim.json"))).toBe(false);
+      await expect(go(PLANNER).promise).rejects.toThrow();
+      expect(existsSync(join(dir, ".isengard/claim.json"))).toBe(false);
     });
 
     it("when the checkout is not on the base branch", async () => {

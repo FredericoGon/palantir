@@ -14,6 +14,7 @@ import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
 import { tickets } from "../src/overview.ts";
 import { retry } from "../src/retry.ts";
 import { watchSkip } from "../src/session.ts";
+import { holdClaim } from "./hold-claim.ts";
 
 let dir: string;
 let remote: string;
@@ -193,14 +194,12 @@ describe("isengard merge", () => {
       question: { number: 1, text: "q", role: "implementer" },
     });
     await expect(go(fakePublisher().publisher)).rejects.toThrow(/open Question/);
+    expect(existsSync(join(dir, ".isengard/claim.json"))).toBe(false);
     rmSync(join(dir, ".isengard"), { recursive: true });
 
-    mkdirSync(join(dir, ".isengard"));
-    writeFileSync(
-      join(dir, ".isengard/status.json"),
-      JSON.stringify({ state: "running", pid: process.pid, queue: [], skipped: [], finished: [], current: null }),
-    );
+    holdClaim(dir, "run");
     await expect(go(fakePublisher().publisher)).rejects.toThrow(/session is running/);
+    expect(existsSync(join(dir, ".isengard/claim.json"))).toBe(true);
     rmSync(join(dir, ".isengard"), { recursive: true });
 
     git(dir, "branch", BRANCH, `origin/${BRANCH}`);

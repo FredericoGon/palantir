@@ -2,13 +2,14 @@ import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { join } from "node:path";
-import { loadConfig } from "./config.ts";
+import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
 import type { PullRequestOpener } from "./publisher.ts";
 import { RECORDS_DIR, ensureRecordsDir, watchStartsOnDay } from "./records.ts";
 import type { AgentSettings } from "./roles.ts";
 import { run, type RunResult } from "./session.ts";
-import { runningSession, setWatchSection, type WatchSection } from "./status.ts";
+import { claimProject } from "./adapters/project-claim.ts";
+import { setWatchSection, type WatchSection } from "./status.ts";
 
 /** The watch's own checkout of the remote base branch, inside the project's Isengard folder. */
 export const BASE_WORKTREE = `${RECORDS_DIR}/base`;
@@ -115,26 +116,28 @@ export function prepareBaseWorktree(cwd: string, ref: string): string {
  * idle); the second ends the current ticket as a failed one and stops.
  */
 export async function watch(options: WatchOptions): Promise<WatchResult> {
-  const log = options.log ?? console.log;
-  const warn = options.warn ?? console.warn;
   const { cwd } = options;
   const config = loadConfig(cwd);
   positive("--interval", options.intervalMinutes);
   positive("--max-tickets-per-day", options.maxTicketsPerDay);
+  // One claim from start to stop, between checks included; the sessions the watch runs work under it.
+  const held = claimProject(cwd, "watch", options.log ?? console.log);
+  try {
+    return await watchHeld(options, config);
+  } finally {
+    held.release();
+  }
+}
+
+async function watchHeld(options: WatchOptions, config: Config): Promise<WatchResult> {
+  const log = options.log ?? console.log;
+  const warn = options.warn ?? console.warn;
+  const { cwd } = options;
   const intervalMinutes = options.intervalMinutes ?? config.watch.intervalMinutes;
   const maxTicketsPerDay = options.maxTicketsPerDay ?? config.watch.maxTicketsPerDay;
   const baseRef = `origin/${config.baseBranch}`;
   const sleep = options.sleep ?? defaultSleep;
   const now = options.now ?? (() => new Date());
-
-  const alive = runningSession(cwd);
-  if (alive) {
-    throw new Error(
-      alive.watch
-        ? `A watch is already running in this project (pid ${alive.watch.pid}).`
-        : `A session is running in this project (pid ${alive.pid}). Wait for it to end, then start the watch.`,
-    );
-  }
 
   const section: WatchSection = {
     pid: process.pid,

@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { loadConfig } from "./config.ts";
+import { loadConfig, type Config } from "./config.ts";
 import { resumeProvider } from "./choice.ts";
 import { checkProvider, ownInterrupts, preflight, removeIfEmpty, runTicket, type Outcome, type RunOptions, type RunResult } from "./session.ts";
-import { runningSession, StatusWriter } from "./status.ts";
+import { underClaim } from "./adapters/project-claim.ts";
+import { StatusWriter } from "./status.ts";
 import { branchExists, parseStatus, planTicket, resumeFor } from "./tickets.ts";
 import type { TicketRecord } from "./records.ts";
 
@@ -27,8 +28,8 @@ export interface PlanResult {
 }
 
 /**
- * Why a feature cannot be planned now, or undefined when it can: its spec must be `ready-for-planner`, it must
- * have no `issues/` folder and no plan branch, and no session may be running in the project.
+ * Why a feature cannot be planned now, or undefined when it can: its spec must be `ready-for-planner`, and it must
+ * have no `issues/` folder and no plan branch. Whether a session holds the project is the claim's business.
  */
 export function planRefusal(cwd: string, feature: string, branch: string): string | undefined {
   const spec = `.scratch/${feature}/spec.md`;
@@ -44,9 +45,6 @@ export function planRefusal(cwd: string, feature: string, branch: string): strin
   if (branchExists(cwd, branch)) {
     return `The plan branch ${branch} already exists, so ${feature} is planned or being planned. Delete it to plan again.`;
   }
-  const alive = runningSession(cwd);
-  if (alive?.watch) return `A watch is running in this project (pid ${alive.watch.pid}). Stop it with Ctrl-C in its terminal first.`;
-  if (alive) return `A session is running in this project (pid ${alive.pid}). Wait for it or run \`isengard stop\`.`;
   return undefined;
 }
 
@@ -57,13 +55,20 @@ export function planRefusal(cwd: string, feature: string, branch: string): strin
  */
 export async function plan(options: PlanOptions): Promise<PlanResult> {
   const log = options.log ?? console.log;
-  const warn = options.warn ?? console.warn;
   const { cwd, feature } = options;
   const config = loadConfig(cwd, options.rolesDir, PLAN_PIPELINE);
+  if (!/^[^/\\]+$/.test(feature) || feature === "." || feature === "..") {
+    throw new Error(`"${feature}" is not a feature name. Usage: isengard plan <feature>`);
+  }
+  return underClaim(cwd, "plan", log, options.claim !== undefined, () => planClaimed(options, config));
+}
+
+async function planClaimed(options: PlanOptions, config: Config): Promise<PlanResult> {
+  const log = options.log ?? console.log;
+  const warn = options.warn ?? console.warn;
+  const { cwd, feature } = options;
   let ticket = planTicket(config, feature);
   if (options.resume) {
-    const alive = runningSession(cwd);
-    if (alive) throw new Error(`A session is running in this project (pid ${alive.pid}), so ${feature}'s plan was not resumed.`);
     const resume = resumeFor(cwd, cwd, ticket);
     if (!resume) throw new Error(`The plan branch ${ticket.branch} has no answered Question to continue from.`);
     ticket = { ...ticket, resume };

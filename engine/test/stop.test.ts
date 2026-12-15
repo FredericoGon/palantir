@@ -4,14 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stop } from "../src/stop.ts";
+import { holdClaim } from "./hold-claim.ts";
 
 let dir: string;
 let child: ChildProcess | undefined;
-
-const writeStatus = (status: object) => {
-  mkdirSync(join(dir, ".isengard"), { recursive: true });
-  writeFileSync(join(dir, ".isengard/status.json"), JSON.stringify(status));
-};
 
 /** A process that appends a line to a file for every SIGINT it gets. */
 async function listener(): Promise<number> {
@@ -48,7 +44,7 @@ afterEach(() => {
 describe("isengard stop", () => {
   it("signals a live session once", async () => {
     const pid = await listener();
-    writeStatus({ state: "running", pid });
+    holdClaim(dir, "run", pid);
     const logs: string[] = [];
     expect(await stop({ cwd: dir, log: (l) => logs.push(l) })).toEqual({ pid, target: "session" });
     expect(await signals(1)).toBe(1);
@@ -57,14 +53,14 @@ describe("isengard stop", () => {
 
   it("signals a live session twice with --now", async () => {
     const pid = await listener();
-    writeStatus({ state: "running", pid });
+    holdClaim(dir, "run", pid);
     await stop({ cwd: dir, now: true, log: () => {} });
     expect(await signals(2)).toBe(2);
   });
 
   it("signals the watch rather than the session when a watch is alive", async () => {
     const pid = await listener();
-    writeStatus({ state: "ended", pid: 2 ** 22 + 7, watch: { pid } });
+    holdClaim(dir, "watch", pid);
     expect(await stop({ cwd: dir, log: () => {} })).toEqual({ pid, target: "watch" });
     expect(await signals(1)).toBe(1);
   });
@@ -76,14 +72,15 @@ describe("isengard stop", () => {
   });
 
   it("counts a gone pid as nothing alive", async () => {
-    writeStatus({ state: "running", pid: 2 ** 22 + 7 });
+    holdClaim(dir, "run", 2 ** 22 + 7);
     const logs: string[] = [];
     expect((await stop({ cwd: dir, log: (l) => logs.push(l) })).pid).toBeNull();
     expect(logs[0]).toContain("Nothing is running");
   });
 
-  it("says nothing is running when the session ended and no watch is alive", async () => {
-    writeStatus({ state: "ended", pid: process.pid });
+  it("finds nothing from a live status alone: only the claim says what is running", async () => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(join(dir, ".isengard/status.json"), JSON.stringify({ state: "running", pid: process.pid }));
     expect((await stop({ cwd: dir, log: () => {} })).pid).toBeNull();
   });
 });

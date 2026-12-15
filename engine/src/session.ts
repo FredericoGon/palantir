@@ -224,6 +224,7 @@ async function runClaimed(
         ticket: ticket.id,
         startedBy: options.startedBy ?? "run",
         watch: options.watch,
+        claim: options.claim,
         signal: options.signal,
         statusRefreshMs: options.statusRefreshMs,
         log,

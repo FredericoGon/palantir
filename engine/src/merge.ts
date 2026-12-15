@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withRunTotals, withSessionId } from "./agents.ts";
 import { withOwnCommitList } from "./adapters/commits.ts";
-import { loadConfig } from "./config.ts";
+import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
 import { writeFinding } from "./home.ts";
 import { ghPublisher, type OpenPullRequest, type Publisher } from "./publisher.ts";
@@ -27,7 +27,9 @@ import { runRetro } from "./retro.ts";
 import { buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { resumeProvider } from "./choice.ts";
 import { checkProvider, ownInterrupts } from "./session.ts";
-import { runningSession, StatusWriter, type WatchSection } from "./status.ts";
+import { underClaim } from "./adapters/project-claim.ts";
+import type { ClaimHandle } from "./core/claim.ts";
+import { StatusWriter, type WatchSection } from "./status.ts";
 import { listTickets, normalizeId, openQuestionOnBranch, planTicket, resumeFor, statusOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
 export interface MergeOptions {
@@ -43,8 +45,10 @@ export interface MergeOptions {
   checked?: boolean;
   /** What started the merge, as its ticket record says; `merge` when absent. `answer`, `run` and `watch` resume a merger's Question. */
   startedBy?: StartedBy;
-  /** Set by a watch handing a ticket over: its section stays in the live status, and its own pid is not a reason to refuse. */
+  /** Set by a watch handing a ticket over: its section stays in the live status, and the merge works under the watch's claim. */
   watch?: WatchSection;
+  /** The claim the caller already holds for this merge; without it, and without `watch`, the merge takes its own. */
+  claim?: ClaimHandle;
   /** Ends the merge as a stopped one when aborted; a caller that has none gets Ctrl-C. */
   signal?: AbortSignal;
   log?: (line: string) => void;
@@ -99,14 +103,10 @@ function refusal(
   head: string | undefined,
   checked: boolean,
   resuming: boolean,
-  ownWatch: boolean,
 ): string | undefined {
   const { branch } = ticket;
   const remoteBranch = `origin/${branch}`;
   if (!pr) return `${ticket.id} has no open pull request for branch ${branch}.`;
-  const alive = runningSession(cwd);
-  if (alive?.watch && !ownWatch) return `A watch is running in this project (pid ${alive.watch.pid}). Stop it with Ctrl-C in its terminal first.`;
-  if (alive && !(ownWatch && alive.state !== "running")) return `A session is running in this project (pid ${alive.pid}). Wait for it or run \`isengard stop\`.`;
   if (openQuestionRecords(cwd).has(ticket.id) || openQuestionOnBranch(cwd, remoteBranch, ticket)) {
     return `${ticket.id} has an open Question. Answer it with \`isengard answer ${ticket.id}\` first.`;
   }
@@ -480,15 +480,21 @@ function isPlainMerge(cwd: string, before: string, baseCommit: string, after: st
  */
 export async function merge(options: MergeOptions): Promise<MergeResult> {
   const log = options.log ?? console.log;
-  const warn = options.warn ?? console.warn;
   const { cwd } = options;
-  const publisher = options.publisher ?? ghPublisher;
   const config = loadConfig(cwd);
-  checkProvider(options, config.providers[0]!);
   const id = normalizeId(options.ticket);
   const planFeature = id.match(/^(.+)\/plan$/)?.[1];
   const ticket = planFeature ? planTicket(config, planFeature) : listTickets(cwd, config).find((t) => t.id === id);
   if (!ticket) throw new Error(`No ticket ${id}. Use <feature>/<NN> or <feature>/plan, as in the records.`);
+  return underClaim(cwd, "merge", log, options.claim !== undefined || options.watch !== undefined, () => mergeClaimed(options, config, ticket));
+}
+
+async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticket): Promise<MergeResult> {
+  const log = options.log ?? console.log;
+  const warn = options.warn ?? console.warn;
+  const { cwd } = options;
+  const publisher = options.publisher ?? ghPublisher;
+  checkProvider(options, config.providers[0]!);
   checkGitVersion(cwd);
 
   const base = config.baseBranch;
@@ -507,8 +513,7 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
   const asker = resumeFor(cwd, cwd, ticket);
   const resuming = asker?.role === "merger" ? asker : undefined;
   if (resuming) checkProvider(options, resumeProvider(config.providers, resuming).provider);
-  const ownWatch = options.startedBy === "watch" && options.watch !== undefined;
-  const why = refusal(cwd, ticket, pr, options.head, options.checked === true, resuming !== undefined, ownWatch);
+  const why = refusal(cwd, ticket, pr, options.head, options.checked === true, resuming !== undefined);
   if (why || !pr) throw new Error(why);
 
   const startedAt = new Date().toISOString();
