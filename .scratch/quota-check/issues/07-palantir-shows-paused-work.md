@@ -4,6 +4,8 @@
 
 Reading Antigravity's quota takes about 3 seconds, and Palantír now waits 2 seconds for a refusal after Run or Plan, so it would report a start that never happened.
 
+When a script or test calls `watch()`, stop it with `maxChecks`; it has no `signal` option and otherwise never ends. Run your own scripts with `timeout 60`, so a hang shows up as an error.
+
 **Blocked by:** 04, 06
 
 **Status:** ready-for-agent
