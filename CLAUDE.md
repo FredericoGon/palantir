@@ -16,7 +16,7 @@ Single-context: one `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/age
 
 ### Working on this repo
 
-Privacy rules for this public repo, running Isengard here, and reviewing agents' pull requests. Read it before you commit, push or review. See `docs/agents/working-on-palantir.md`.
+Privacy rules for this public repo, running Isengard here, and reviewing agents' pull requests. Read it before you commit, push or review. See `docs/agents/working-on-palantir.md`. Project lessons from past runs live in `docs/agents/lessons.md`; read them before writing code or running checks.
 
 ## Coding standards
 
