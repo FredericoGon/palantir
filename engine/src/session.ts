@@ -38,6 +38,8 @@ export interface RunOptions {
   dryRun: boolean;
   /** `--ignore-quota`: skip the quota check before starting runs, including limits just hit. */
   ignoreQuota?: boolean;
+  /** Internal: caller already checked the first role's quota just before handing over; later roles still check. */
+  firstRoleQuotaChecked?: boolean;
   /** `--provider`: a listed provider's name puts every ticket on it; `alternate` takes the suggestion. */
   provider?: string;
   /** The provider each ticket (by id) runs on, already chosen; tickets it leaves out take the primary. Resumed tickets ignore it. */
@@ -264,6 +266,20 @@ async function runClaimed(
       if (options.watch) options.watch.skipped.push({ ticket: ticket.id, reason });
       continue;
     }
+    const mergerProvider = providerOf(ticket).provider;
+    const lowReason = options.firstRoleQuotaChecked
+      ? undefined
+      : quotaSkipReasonForRole(options, config, mergerProvider, "merger");
+    if (lowReason !== undefined) {
+      if (options.ticket !== undefined) {
+        interrupts.release();
+        throw new Error(lowReason);
+      }
+      log(`Skipping ${ticket.path}: ${lowReason}`);
+      skippedForLimit.push({ ticket, reason: lowReason });
+      if (options.watch) options.watch.skipped.push({ ticket: ticket.id, reason: lowReason });
+      continue;
+    }
     if (capRemaining !== undefined) capRemaining--;
     if (options.watch) options.watch.startedToday++;
     try {
@@ -279,6 +295,8 @@ async function runClaimed(
         warn,
         agent: options.agent,
         providerRefusal: options.providerRefusal,
+        ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
+        quotaChecked: true,
         ...(options.now ? { now: options.now } : {}),
         ...(options.readQuota ? { readQuota: options.readQuota } : {}),
         ...(options.idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds: options.idleTimeoutSeconds } : {}),
@@ -296,7 +314,7 @@ async function runClaimed(
   }
 
   const single = options.ticket !== undefined ? taken.at(0) : undefined;
-  if (single !== undefined) {
+  if (single !== undefined && !options.firstRoleQuotaChecked) {
     const lowReason = quotaSkipReason(options, config, single, providerOf(single).provider);
     if (lowReason) {
       interrupts.release();
@@ -329,7 +347,9 @@ async function runClaimed(
       }
       const provider = providerOf(ticket).provider;
       const lowReason =
-        options.ticket === undefined ? quotaSkipReason(options, config, ticket, provider, session) : undefined;
+        options.ticket === undefined && !options.firstRoleQuotaChecked
+          ? quotaSkipReason(options, config, ticket, provider, session)
+          : undefined;
       if (lowReason !== undefined) {
         log(`Skipping ${ticket.path}: ${lowReason}`);
         skippedInLoop.push({ ticket, reason: lowReason });
@@ -361,13 +381,13 @@ async function runClaimed(
   return { ready, results, skipped: allSkipped, setupIssues };
 }
 
-function startingRole(config: Config, ticket: Ticket): string | undefined {
+export function startingRole(config: Config, ticket: Ticket): string | undefined {
   if (ticket.pause && config.pipeline.includes(ticket.pause.role)) return ticket.pause.role;
   if (ticket.resume && config.pipeline.includes(ticket.resume.role)) return ticket.resume.role;
   return config.pipeline.at(0);
 }
 
-function rolesFor(config: Config, ticket: Ticket): string[] {
+export function rolesFor(config: Config, ticket: Ticket): string[] {
   const first = startingRole(config, ticket);
   return first ? config.pipeline.slice(config.pipeline.indexOf(first)) : config.pipeline;
 }
@@ -393,14 +413,13 @@ function formatPausedDetail(lowLimit: RecordedLowLimit | undefined, failure: Run
 function laterRoleLowLimit(params: {
   options: RunOptions;
   config: Config;
-  ticket: Ticket;
   provider: ProviderName;
   model: string | null;
   runCount: number;
   session: string;
   now: Date;
 }): RecordedLowLimit | undefined {
-  if (params.ticket.plan || params.runCount === 0) return undefined;
+  if (params.runCount === 0) return undefined;
   const quotaCheck = checkQuotaBeforeRun({
     cwd: params.options.cwd,
     provider: params.provider,
@@ -421,7 +440,7 @@ function pauseForLimitFailure(
   runCount: number,
   runFailure: RunFailure,
 ): TicketPause | undefined {
-  if (ticket.plan || runFailure.kind !== "limit-reached") return undefined;
+  if (runFailure.kind !== "limit-reached") return undefined;
   if (runCount === 1 && ticket.resume === undefined && ticket.pause === undefined) return undefined;
   const question = runCount === 1 ? (ticket.resume?.question ?? ticket.pause?.question) : undefined;
   return { role, provider, ...(question !== undefined ? { question } : {}) };
@@ -431,7 +450,10 @@ function rethrowUnless(keep: boolean, error: unknown): void {
   if (!keep) throw error;
 }
 
-async function openPullRequestOn(options: RunOptions, branch: string): Promise<OpenPullRequest | null> {
+export async function openPullRequestOn(
+  options: { cwd: string; publisher?: PullRequestOpener },
+  branch: string,
+): Promise<OpenPullRequest | null> {
   if (options.publisher === undefined) {
     return ghPublisher.findOpenPullRequest({ cwd: options.cwd, branch });
   }
@@ -439,14 +461,38 @@ async function openPullRequestOn(options: RunOptions, branch: string): Promise<O
   return full ? full.findOpenPullRequest({ cwd: options.cwd, branch }) : null;
 }
 
-function modelForFirstRole(config: Config, ticket: Ticket, provider: ProviderName): string | null {
-  const firstRole = startingRole(config, ticket);
-  if (!firstRole) return null;
+export function modelForRole(
+  config: Config,
+  provider: ProviderName,
+  role: string,
+  rolesDir?: string,
+): string | null {
   const providerRoles = new Map(Object.entries(config.providerAgents)).get(provider);
   const settings =
-    (providerRoles ? new Map(Object.entries(providerRoles)).get(firstRole) : undefined) ??
-    new Map(Object.entries(config.agents)).get(firstRole);
+    (providerRoles ? new Map(Object.entries(providerRoles)).get(role) : undefined) ??
+    new Map(Object.entries(config.agents)).get(role) ??
+    new Map(Object.entries(loadRoles(rolesDir))).get(role)?.defaults;
   return settings ? settings.model : null;
+}
+
+function quotaSkipReasonForRole(
+  options: RunOptions,
+  config: Config,
+  provider: ProviderName,
+  role: string,
+  currentSession?: string,
+): string | undefined {
+  const result = checkQuotaBeforeRun({
+    cwd: options.cwd,
+    provider,
+    model: modelForRole(config, provider, role, options.rolesDir),
+    minQuotaPercent: config.minQuotaPercent,
+    ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
+    now: options.now ? options.now() : new Date(),
+    ...(currentSession !== undefined ? { currentSession } : {}),
+    ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+  });
+  return result.ok ? undefined : result.low.reason;
 }
 
 function quotaSkipReason(
@@ -456,17 +502,9 @@ function quotaSkipReason(
   provider: ProviderName,
   currentSession?: string,
 ): string | undefined {
-  const result = checkQuotaBeforeRun({
-    cwd: options.cwd,
-    provider,
-    model: modelForFirstRole(config, ticket, provider),
-    minQuotaPercent: config.minQuotaPercent,
-    ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
-    now: options.now ? options.now() : new Date(),
-    ...(currentSession !== undefined ? { currentSession } : {}),
-    ...(options.readQuota ? { readQuota: options.readQuota } : {}),
-  });
-  return result.ok ? undefined : result.low.reason;
+  const firstRole = startingRole(config, ticket);
+  if (!firstRole) return undefined;
+  return quotaSkipReasonForRole(options, config, provider, firstRole, currentSession);
 }
 
 /** `chooseProviders`, ended by Ctrl-C or `isengard stop` while it asks: undefined then, and nothing has started. */
@@ -758,7 +796,6 @@ export async function runTicket(
         const lowLimit = laterRoleLowLimit({
           options,
           config,
-          ticket,
           provider,
           model: settingsFor(role).model,
           runCount,

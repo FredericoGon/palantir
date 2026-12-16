@@ -338,3 +338,75 @@ describe("isengard tickets: paused tickets", () => {
     expect(afterDelete).toMatchObject({ state: "ready", ready: true, paused: null });
   });
 });
+
+describe("isengard tickets: paused plans", () => {
+  const RESET = "2026-12-15T18:30:00.000Z";
+
+  it("shows a paused plan with role, limit and reset time in text and --json, and handles unknown reset time and deleted branch", () => {
+    const spec = (status: string) => `# Spec\n\n**Status:** ${status}\n`;
+    mkdirSync(join(dir, ".scratch/p-low"), { recursive: true });
+    mkdirSync(join(dir, ".scratch/p-fail"), { recursive: true });
+    writeFileSync(join(dir, ".scratch/p-low/spec.md"), spec("ready-for-planner"));
+    writeFileSync(join(dir, ".scratch/p-fail/spec.md"), spec("ready-for-planner"));
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "plan specs");
+    branch("sandcastle/p-low/plan", ".scratch/p-low/spec.md", spec("planned"));
+    branch("sandcastle/p-fail/plan", ".scratch/p-fail/spec.md", spec("planned"));
+    rec({
+      kind: "ticket",
+      session: "s",
+      ticket: "p-low/plan",
+      outcome: "paused",
+      pause: { role: "reviewer", provider: "antigravity" },
+      lowLimit: {
+        limit: "Gemini Models: Five Hour Limit Remaining",
+        remaining: 0.04,
+        remainingPercent: 4,
+        minQuotaPercent: 10,
+        resetsAt: RESET,
+        reason: `antigravity's Gemini Models: Five Hour Limit Remaining is at 4% (minimum 10%), resets ${formatLocalDateTime(RESET)}`,
+      },
+      ticketBlob: null,
+    });
+    rec({
+      kind: "ticket",
+      session: "s",
+      ticket: "p-fail/plan",
+      outcome: "paused",
+      pause: { role: "reviewer", provider: "claude-code" },
+      failure: { kind: "limit-reached", message: "rate limited", limit: "5-hour" },
+      ticketBlob: null,
+    });
+    git(dir, "remote", "set-url", "origin", "https://127.0.0.1:1/unreachable.git");
+
+    const overview = tickets({ cwd: dir });
+    expect(overview.schemaVersion).toBe(4);
+    const pLow = overview.features.find((f) => f.slug === "p-low");
+    const pFail = overview.features.find((f) => f.slug === "p-fail");
+    const fFeature = overview.features.find((f) => f.slug === "f");
+    expect(pLow).toMatchObject({
+      plan: "paused",
+      planPaused: {
+        role: "reviewer",
+        limit: "Gemini Models: Five Hour Limit Remaining",
+        resetsAt: RESET,
+      },
+    });
+    expect(pFail).toMatchObject({
+      plan: "paused",
+      planPaused: { role: "reviewer", limit: "5-hour", resetsAt: null },
+    });
+    expect(fFeature?.planPaused).toBeNull();
+
+    const formatted = formatTickets(overview);
+    expect(formatted).toContain(
+      `  p-low  paused  (.scratch/p-low/spec.md) - at reviewer, Gemini Models: Five Hour Limit Remaining, resets ${formatLocalDateTime(RESET)}`,
+    );
+    expect(formatted).toContain("  p-fail  paused  (.scratch/p-fail/spec.md) - at reviewer, 5-hour, reset time unknown");
+
+    // Once the paused plan branch is deleted, the plan is ready to start over.
+    git(dir, "branch", "-D", "sandcastle/p-low/plan");
+    const afterDelete = tickets({ cwd: dir }).features.find((f) => f.slug === "p-low");
+    expect(afterDelete).toMatchObject({ plan: "ready", planPaused: null });
+  });
+});

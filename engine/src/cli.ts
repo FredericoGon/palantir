@@ -24,25 +24,103 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-async function answerCommand(rest: string[]): Promise<void> {
-  const usage = "Usage: isengard answer <ticket | feature> [<text> | --file <path>] [--no-resume]  (text on standard input when neither is given)";
+function requireOptionValue(rest: string[], index: number, usage: string): string {
+  const value = rest.at(index);
+  if (!value) fail(usage, 2);
+  return value;
+}
+
+function parseAnswerArgs(
+  rest: string[],
+  usage: string,
+): { ticket: string; text?: string; filePath?: string; noResume: boolean; ignoreQuota: boolean } {
   let filePath: string | undefined;
+  let noResume = false;
+  let ignoreQuota = false;
   const positional: string[] = [];
   for (let i = 0; i < rest.length; i++) {
-    if (rest[i] === "--no-resume") continue;
-    if (rest[i] === "--file") {
-      filePath = rest[++i];
-      if (!filePath) fail(usage, 2);
-    } else positional.push(rest[i]);
+    const arg = rest.at(i);
+    if (arg === "--no-resume") noResume = true;
+    else if (arg === "--ignore-quota") ignoreQuota = true;
+    else if (arg === "--file") filePath = requireOptionValue(rest, ++i, usage);
+    else if (arg !== undefined) positional.push(arg);
   }
-  const [ticket, text] = positional;
+  const ticket = positional.at(0);
+  const text = positional.at(1);
   if (!ticket || positional.length > 2 || (filePath && text !== undefined)) fail(usage, 2);
+  return {
+    ticket,
+    ...(text !== undefined ? { text } : {}),
+    ...(filePath !== undefined ? { filePath } : {}),
+    noResume,
+    ignoreQuota,
+  };
+}
+
+async function answerCommand(rest: string[]): Promise<void> {
+  const usage =
+    "Usage: isengard answer <ticket | feature> [<text> | --file <path>] [--no-resume] [--ignore-quota]  (text on standard input when neither is given)";
+  const parsed = parseAnswerArgs(rest, usage);
   let body: string;
-  if (filePath) body = readFileSync(filePath, "utf8");
-  else if (text !== undefined) body = text;
+  if (parsed.filePath) body = readFileSync(parsed.filePath, "utf8");
+  else if (parsed.text !== undefined) body = parsed.text;
   else if (process.stdin.isTTY) fail(usage, 2);
   else body = await readStdin();
-  await answer({ cwd: process.cwd(), ticket, text: body, noResume: rest.includes("--no-resume") });
+  await answer({
+    cwd: process.cwd(),
+    ticket: parsed.ticket,
+    text: body,
+    noResume: parsed.noResume,
+    ...(parsed.ignoreQuota ? { ignoreQuota: true } : {}),
+  });
+}
+
+function parseMergeArgs(
+  rest: string[],
+  usage: string,
+): { ticket: string; head?: string; checked: boolean; ignoreQuota: boolean } {
+  let head: string | undefined;
+  let checked = false;
+  let ignoreQuota = false;
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest.at(i);
+    if (arg === "--head") head = requireOptionValue(rest, ++i, usage);
+    else if (arg === "--checked") checked = true;
+    else if (arg === "--ignore-quota") ignoreQuota = true;
+    else if (arg !== undefined) positional.push(arg);
+  }
+  const ticket = positional.at(0);
+  if (positional.length !== 1 || !ticket || ticket.startsWith("--") || !/^.+\/(\d+|plan)$/.test(ticket)) {
+    fail(usage, 2);
+  }
+  return { ticket, checked, ignoreQuota, ...(head !== undefined ? { head } : {}) };
+}
+
+async function mergeCommand(rest: string[]): Promise<void> {
+  const usage = "Usage: isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--ignore-quota]";
+  const parsed = parseMergeArgs(rest, usage);
+  const result = await merge({
+    cwd: process.cwd(),
+    ticket: parsed.ticket,
+    checked: parsed.checked,
+    ...(parsed.head !== undefined ? { head: parsed.head } : {}),
+    ...(parsed.ignoreQuota ? { ignoreQuota: true } : {}),
+  });
+  if (result.outcome !== "merged") process.exitCode = 1;
+}
+
+async function planCommand(rest: string[]): Promise<void> {
+  const usage = "Usage: isengard plan <feature> [--ignore-quota]";
+  let ignoreQuota = false;
+  const positional: string[] = [];
+  for (const arg of rest) {
+    if (arg === "--ignore-quota") ignoreQuota = true;
+    else positional.push(arg);
+  }
+  const feature = positional.at(0);
+  if (positional.length !== 1 || !feature || feature.startsWith("--")) fail(usage, 2);
+  await plan({ cwd: process.cwd(), feature, ...(ignoreQuota ? { ignoreQuota: true } : {}) });
 }
 
 if (args[0] === "answer") {
@@ -58,29 +136,14 @@ if (args[0] === "answer") {
     fail((error as Error).message, error instanceof RunCommandError ? error.code : 1);
   }
 } else if (args[0] === "merge") {
-  const usage = "Usage: isengard merge <feature>/<NN | plan> [--checked] [--head <sha>]";
-  const rest = args.slice(1);
-  let head: string | undefined;
-  let checked = false;
-  const positional: string[] = [];
-  for (let i = 0; i < rest.length; i++) {
-    if (rest[i] === "--head") {
-      head = rest[++i];
-      if (!head) fail(usage, 2);
-    } else if (rest[i] === "--checked") checked = true;
-    else positional.push(rest[i]);
-  }
-  if (positional.length !== 1 || positional[0].startsWith("--") || !/^.+\/(\d+|plan)$/.test(positional[0])) fail(usage, 2);
   try {
-    const result = await merge({ cwd: process.cwd(), ticket: positional[0], head, checked });
-    if (result.outcome !== "merged") process.exitCode = 1;
+    await mergeCommand(args.slice(1));
   } catch (error) {
     fail((error as Error).message, 1);
   }
 } else if (args[0] === "plan") {
-  if (args.length !== 2 || args[1].startsWith("--")) fail("Usage: isengard plan <feature>", 2);
   try {
-    await plan({ cwd: process.cwd(), feature: args[1] });
+    await planCommand(args.slice(1));
   } catch (error) {
     fail((error as Error).message, 1);
   }
@@ -136,5 +199,5 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else {
-  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate] [--ignore-quota]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature>\n       isengard merge <feature>/<NN | plan> [--checked] [--head <sha>]\n       isengard tickets [--json]\n       isengard quota [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard login antigravity [--remove]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume]", 2);
+  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate] [--ignore-quota]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature> [--ignore-quota]\n       isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--ignore-quota]\n       isengard tickets [--json]\n       isengard quota [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard login antigravity [--remove]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume] [--ignore-quota]", 2);
 }
