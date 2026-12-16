@@ -139,7 +139,7 @@ The next `isengard run` after the reset continues a paused ticket from the role 
 - Commits a human added to the paused branch are kept and included in the pull request.
 - If the branch already has an open pull request, the ticket is left alone as awaiting review; if pull requests cannot be looked up, the ticket is skipped with that reason.
 - If the paused branch has been deleted, the ticket starts over from the first role.
-- `isengard watch` leaves a paused ticket alone until `isengard retry <ticket>` is run.
+- `isengard watch` continues a paused ticket at the first check after its recorded reset time, leaving it alone until `isengard retry <ticket>` when the reset time is unknown (and leaving paused plans and paused tickets with an open pull request alone).
 
 ## Questions
 
@@ -223,7 +223,7 @@ Lines written by 0.1.0 have no `kind`. Each one describes a run and carries its 
 3. works out the ready tickets from that worktree, counting a blocker done when it is `done` on `origin/<baseBranch>`, so merging a blocker's pull request on the host makes its dependent ticket start at the next check;
 4. runs the ready tickets one at a time as ordinary sessions, in the order `isengard run` uses. Ticket branches are ordinary branches of the repository, cut from `origin/<baseBranch>`.
 
-The watch never asks which provider a ticket runs on: new tickets go to the primary provider, and a ticket resumed after a Question goes back to the provider that asked (see "Choosing a provider").
+The watch never asks which provider a ticket runs on: new tickets go to the primary provider, and a ticket resumed after a Question or continued from a pause goes back to its recorded provider (see "Choosing a provider").
 
 The developer's checkout is never touched: it may be on any branch with any changes. Records, logs and the live status go in the project folder, as `isengard run` writes them. A check that finds nothing ready costs only the fetch.
 
@@ -231,13 +231,20 @@ While the watch is alive the live status has a `watch` section: `pid`, `startedA
 
 ### The watch never loops
 
-The watch never starts a ticket again on its own when that ticket's latest ticket record is `failed`, `no-commits` or `blocked`, or `not-merged` when that merge was resuming an answered Question of the merger's (any other `not-merged` ticket simply awaits review). The reason shown is "needs a human after <outcome>; change the ticket or run `isengard retry <ticket>`". The skip lifts when the ticket's file on `origin/<baseBranch>` has a different blob id than the record's `ticketBlob` (clarify the ticket and merge the change), or after:
+The watch takes up work held back by a provider limit once the limit resets, and leaves everything else that needs a human alone. All of these rules come from `.isengard/runs.jsonl`, so they hold across watch restarts:
+
+- **Skipped for low quota:** starts at the first check at which its quota is no longer low.
+- **Paused tickets:** continued from the paused role at the first check after the recorded reset time, and skipped before it with "paused at `<role>`; waiting for reset at `<time>`". Without a known reset time, it waits for a human ("needs a human after paused (reset time unknown); run `isengard retry <ticket>`"). Paused plans are always left alone, and a paused ticket whose branch already has an open pull request is left alone as awaiting review.
+- **First role hit a limit (`limit-reached`):** started again once at the first check after the recorded reset time, and skipped before it with "limit reached; waiting for reset at `<time>`". If that attempt hits a limit too, the ticket waits for a human ("needs a human after limit reached again; change the ticket or run `isengard retry <ticket>`"). A change to the ticket on `origin/<baseBranch>`, or `isengard retry <ticket>`, starts that count again. Without a known reset time, it waits for a human ("needs a human after limit reached (reset time unknown); change the ticket or run `isengard retry <ticket>`").
+- **Any other failure, `no-commits`, `blocked`, or a failed merger resume (`not-merged`):** never retried on its own. The reason shown is "needs a human after `<outcome>`; change the ticket or run `isengard retry <ticket>`" (any other `not-merged` ticket simply awaits review).
+
+The human-wait skip lifts when the ticket's file on `origin/<baseBranch>` has a different blob id than the record's `ticketBlob` (clarify the ticket and merge the change), or after:
 
     isengard retry <ticket>        # e.g. isengard retry watch/02
 
 which appends a `retry` record and changes nothing else. It refuses a ticket it doesn't know, and works whether or not a watch is running; the next check, or the next `isengard run`, may start the ticket. A `blocked` ticket's branch is kept, so after a retry it still shows as skipped for its existing branch until a human deals with that branch. `isengard run` is not affected by these skips.
 
-The daily cap (`watch.maxTicketsPerDay`, default 10, or `--max-tickets-per-day`) counts the ticket sessions the watch started on the developer's local calendar day, resumes after an answer included; sessions started by `isengard run` or `isengard answer` don't count. Once it is reached the watch starts nothing more that day and shows "daily cap of <n> reached" for the tickets that waited; the count starts again on the next local day.
+The daily cap (`watch.maxTicketsPerDay`, default 10, or `--max-tickets-per-day`) counts each ticket the watch starts on the developer's local calendar day when its first run actually starts (not when it is picked or skipped), including resumes after an answer, continuations of paused tickets and retries after a limit; sessions started by `isengard run` or `isengard answer` don't count, and the count is read from the records after a watch restarts. Once it is reached the watch starts nothing more that day and shows "daily cap of `<n>` reached" for the tickets that waited; the count starts again on the next local day.
 
 While a watch is alive, `isengard run` (a dry run too) refuses with "A watch is running in this project (pid <n>, since <time>). Stop it with `isengard stop` first." and starts nothing, between the watch's checks included. `isengard answer` still records the answer on the ticket branch and in the records, starts nothing and prints "A watch is running in this project; it will resume <ticket> at its next check." The watch resumes the ticket at that check, from the role that asked and in the asking run's agent session where the agent can resume, as `isengard run` would. A watch whose process is gone holds nothing: the next command takes over its claim, so a crashed watch blocks neither command.
 

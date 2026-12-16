@@ -947,8 +947,8 @@ describe("paused tickets with a deleted branch or under a watch", () => {
   });
 });
 
-describe("paused tickets under a watch", () => {
-  it("is left alone by a watch until `isengard retry` is run", async () => {
+describe("paused tickets under a watch: known reset time", () => {
+  it("waits before the recorded reset time and continues from the paused role after the reset", async () => {
     const { requests, publisher } = fakePublisher();
     let reads = 0;
 
@@ -959,6 +959,65 @@ describe("paused tickets under a watch", () => {
       readQuota: () => {
         reads++;
         return reads === 1 ? claudeQuota(0.8) : claudeQuota(0.05);
+      },
+      log: noop,
+      warn: noop,
+      agent: () => fakeAgent(markDone(T1)),
+      sandbox: noSandbox(),
+      publisher,
+    });
+
+    let watchRuns = 0;
+    const beforeReset = await watch({
+      cwd: dir,
+      maxChecks: 1,
+      now: () => NOW,
+      readQuota: () => claudeQuota(0.9, "2026-12-16T00:00:00.000Z", NOW.toISOString()),
+      log: noop,
+      warn: noop,
+      agent: () => {
+        watchRuns++;
+        return fakeAgent("true");
+      },
+      sandbox: noSandbox(),
+      publisher,
+    });
+    expect(watchRuns).toBe(0);
+    expect(beforeReset.sessions).toEqual([]);
+
+    const rolesRun: string[] = [];
+    const afterReset = await watch({
+      cwd: dir,
+      maxChecks: 1,
+      now: () => AFTER_RESET,
+      readQuota: () => claudeQuota(0.9, "2026-12-16T00:00:00.000Z", AFTER_RESET.toISOString()),
+      log: noop,
+      warn: noop,
+      agent: (role) => {
+        rolesRun.push(role);
+        return fakeAgent("true");
+      },
+      sandbox: noSandbox(),
+      publisher,
+    });
+    expect(rolesRun).toEqual(["reviewer"]);
+    expect(afterReset.sessions[0]?.results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(requests.map((r) => r.branch)).toEqual([B1]);
+  });
+});
+
+describe("paused tickets under a watch: unknown reset time", () => {
+  it("leaves a paused ticket with no known reset time alone until `isengard retry` is run", async () => {
+    const { requests, publisher } = fakePublisher();
+    let reads = 0;
+
+    await run({
+      cwd: dir,
+      dryRun: false,
+      now: () => NOW,
+      readQuota: () => {
+        reads++;
+        return reads === 1 ? claudeQuota(0.8) : claudeQuota(0.05, null);
       },
       log: noop,
       warn: noop,

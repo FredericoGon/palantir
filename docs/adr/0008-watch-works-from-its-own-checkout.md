@@ -1,5 +1,7 @@
 # A watch runs ready tickets from its own checkout of the remote, one at a time, and never retries on its own
 
+> Changed in part by [ADR 0014](0014-low-quota-pauses-work.md): a watch continues a paused ticket after the reset and retries a first role that hit a limit once.
+
 `isengard watch`, started in one project, runs until it is stopped. Every few minutes (5 by default) it fetches the remote and works out which tickets are ready, counting a blocker done when it is `done` on `origin/<base>`, which is what "its pull request has been merged" means. It runs each ready ticket as an ordinary session, one at a time, cutting ticket branches from `origin/<base>`. It works from a worktree of the project at `.isengard/base/` that it owns and resets to `origin/<base>` after each fetch, so the developer's checkout is never touched and may be on any branch with any changes. Records, logs and the live status go where `isengard run` writes them. Pushes and pull requests follow Isengard's usual rules (ADR 0003).
 
 An unattended loop must not burn tokens on its own. The watch never starts a ticket again whose last attempt failed, committed nothing or stopped; that block lifts when the ticket's file changes on `origin/<base>` or when a human runs `isengard retry <ticket>`. It starts at most a set number of tickets a day (10 by default, resumes after an answer included). A fetch that fails starts nothing and is retried at the next check. Questions wait for an answer while the watch carries on with other tickets.

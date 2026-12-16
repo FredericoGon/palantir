@@ -8,11 +8,13 @@ import { loadConfig, type Config } from "./config.ts";
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
+import { readWatchTicketStates } from "./adapters/watch-history.ts";
 import { formatLocalDateTime, type LowLimit } from "./core/quota.ts";
+import { decideWatchSkip } from "./core/watch.ts";
 import { git, gitOk } from "./git.ts";
 import { asPublisher, ghPublisher, type OpenPullRequest, type PullRequestOpener } from "./publisher.ts";
 import { merge } from "./merge.ts";
-import { appendRecord, latestTicketProvider, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, latestAttempts, type RecordedLowLimit, type StartedBy, type TicketPause, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
+import { appendRecord, latestTicketProvider, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type RecordedLowLimit, type StartedBy, type TicketPause, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
 import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
@@ -168,7 +170,9 @@ async function runClaimed(
       warn(`Warning: cannot fetch ${config.baseBranch} from origin (${(error as Error).message}); carrying on with what is known.`);
     }
   }
-  const watching = options.watch ? watchSkip(options.cwd, checkout, baseRef) : undefined;
+  const watching = options.watch
+    ? watchSkip(options.cwd, checkout, baseRef, options.now ? options.now() : new Date())
+    : undefined;
   const found = findReadyTickets(options.cwd, config, {
     checkout,
     baseRef,
@@ -563,18 +567,31 @@ export function ownInterrupts(options: RunOptions, log: (line: string) => void, 
   };
 }
 
-/** The watch's skip: a ticket whose last attempt needs a human, until it is changed or retried. */
-export function watchSkip(projectDir: string, checkout: string, baseRef: string): (ticket: Ticket) => string | undefined {
-  const attempts = latestAttempts(projectDir);
+/** The watch's skip: leaves alone tickets waiting for a reset time or a human. */
+export function watchSkip(
+  projectDir: string,
+  checkout: string,
+  baseRef: string,
+  now: Date = new Date(),
+): (ticket: Ticket) => string | undefined {
+  const states = readWatchTicketStates(projectDir);
   return (ticket) => {
-    const last = attempts.get(ticket.id);
-    if (!last || last.retried) return undefined;
-    // A merge that ended not-merged leaves finished work awaiting review, except when it was resuming the merger's
-    // Question: the answer is still there, so without this every check would start the merger again.
-    const failedResume = last.outcome === "not-merged" && resumeFor(projectDir, checkout, ticket)?.role === "merger";
-    if (!failedResume && !["failed", "no-commits", "blocked", "paused"].includes(last.outcome)) return undefined;
-    if (ticketBlob(checkout, baseRef, ticket) !== last.ticketBlob) return undefined;
-    return `needs a human after ${last.outcome}; change the ticket or run \`isengard retry ${ticket.id}\``;
+    const state = states.get(ticket.id);
+    if (!state || state.retried) return undefined;
+    const isMergerResume =
+      state.outcome === "not-merged" && resumeFor(projectDir, checkout, ticket)?.role === "merger";
+    const needsBlob =
+      state.outcome === "failed" ||
+      state.outcome === "no-commits" ||
+      state.outcome === "blocked" ||
+      isMergerResume;
+    return decideWatchSkip({
+      ticketId: ticket.id,
+      state,
+      currentBlob: needsBlob ? ticketBlob(checkout, baseRef, ticket) : null,
+      isMergerResume,
+      now,
+    });
   };
 }
 
