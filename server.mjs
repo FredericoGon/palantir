@@ -129,6 +129,29 @@ const failureOf = (r) => {
     resetsAt: typeof f.resetsAt === "string" ? f.resetsAt : null,
   };
 };
+// The low limit that paused a ticket before a later role started: records before schema version 8 have none.
+const lowLimitOf = (r) => {
+  const l = r?.lowLimit;
+  if (!l || typeof l !== "object" || typeof l.limit !== "string") return null;
+  return {
+    limit: l.limit,
+    remaining: typeof l.remaining === "number" ? l.remaining : null,
+    remainingPercent: typeof l.remainingPercent === "number" ? l.remainingPercent : null,
+    minQuotaPercent: typeof l.minQuotaPercent === "number" ? l.minQuotaPercent : null,
+    resetsAt: typeof l.resetsAt === "string" ? l.resetsAt : null,
+    reason: typeof l.reason === "string" ? l.reason : "",
+  };
+};
+// Where a paused ticket continues from: records before schema version 8 have none.
+const pauseOf = (r) => {
+  const p = r?.pause;
+  if (!p || typeof p !== "object" || typeof p.role !== "string") return null;
+  return {
+    role: p.role,
+    provider: typeof p.provider === "string" ? p.provider : null,
+    question: typeof p.question === "number" ? p.question : null,
+  };
+};
 
 // A Question is open from its `asked` ticket record until an `answer` record names the same ticket and number.
 async function openQuestions(projectPath, records) {
@@ -169,7 +192,7 @@ const runOutcomeStatus = { committed: "done", "no-commits": "done", failed: "fai
 function buildTickets(records) {
   const byTicket = new Map();
   const entry = (r) => {
-    if (!byTicket.has(r.ticket)) byTicket.set(r.ticket, { id: r.ticket, plan: isPlanId(r.ticket), ticketPath: r.ticketPath ?? null, branch: null, outcome: null, reason: null, failure: null, startedBy: null, pullRequest: null, attempts: 0, runs: [], lastEnd: "" });
+    if (!byTicket.has(r.ticket)) byTicket.set(r.ticket, { id: r.ticket, plan: isPlanId(r.ticket), ticketPath: r.ticketPath ?? null, branch: null, outcome: null, reason: null, failure: null, lowLimit: null, pause: null, startedBy: null, pullRequest: null, attempts: 0, runs: [], lastEnd: "" });
     return byTicket.get(r.ticket);
   };
   for (const r of records) {
@@ -179,7 +202,7 @@ function buildTickets(records) {
     t.branch ??= r.branch ?? null;
     if (r.kind === "ticket") {
       t.attempts++;
-      if (!t.outcomeAt || (r.endedAt ?? "") >= t.outcomeAt) { t.outcome = r.outcome ?? null; t.reason = r.reason ?? null; t.failure = failureOf(r); t.outcomeSession = r.session ?? null; t.startedBy = r.startedBy ?? null; t.pullRequest = r.pullRequest ?? t.pullRequest; t.outcomeAt = r.endedAt ?? ""; }
+      if (!t.outcomeAt || (r.endedAt ?? "") >= t.outcomeAt) { t.outcome = r.outcome ?? null; t.reason = r.reason ?? null; t.failure = failureOf(r); t.lowLimit = lowLimitOf(r); t.pause = pauseOf(r); t.outcomeSession = r.session ?? null; t.startedBy = r.startedBy ?? null; t.pullRequest = r.pullRequest ?? t.pullRequest; t.outcomeAt = r.endedAt ?? ""; }
       continue;
     }
     const v1 = r.kind !== "run";
@@ -348,7 +371,7 @@ async function scan() {
     const session = await readSession(join(ROOT, name), logDir);
     const watch = await readWatch(join(ROOT, name));
     const setupIssues = home.setupIssues.filter((i) => i.project === name);
-    if (!logs.length && !records.length && !session && !setupIssues.length) continue;
+    if (!logs.length && !records.length && !session && !watch?.alive && !setupIssues.length) continue;
     const worktrees = await safeReaddir(join(sc, "worktrees"));
     const runs = [];
     for (const file of logs) {
@@ -500,7 +523,7 @@ async function ticketList(url, res) {
   }
   const seen = new Set();
   const features = list.features.map((f) => ({
-    ...newFeature(f.slug), specPath: f.specPath ?? null, specStatus: f.specStatus ?? null, plan: f.plan ?? null, planBranch: f.planBranch ?? null, planRun: records.get(`${f.slug}/plan`) ?? null,
+    ...newFeature(f.slug), specPath: f.specPath ?? null, specStatus: f.specStatus ?? null, plan: f.plan ?? null, planPaused: f.planPaused ?? null, planBranch: f.planBranch ?? null, planRun: records.get(`${f.slug}/plan`) ?? null,
     tickets: (f.tickets ?? []).map((t) => { seen.add(t.id); return mergeTicket(t, records.get(t.id) ?? null); }),
   }));
   for (const t of records.values()) {
@@ -529,10 +552,10 @@ async function quotaReport(url, res) {
   reply(res, 200, { project: name, quota, reason: null });
 }
 // A feature as /tickets shows it. Version 1 of `isengard tickets --json` has no spec status or plan state: they stay null.
-const newFeature = (slug) => ({ slug, specPath: null, specStatus: null, plan: null, planBranch: null, planRun: null, tickets: [] });
+const newFeature = (slug) => ({ slug, specPath: null, specStatus: null, plan: null, planPaused: null, planBranch: null, planRun: null, tickets: [] });
 const mergeTicket = (t, rec) => ({
   id: t?.id ?? rec.id, path: t?.path ?? rec?.ticketPath ?? null, title: t?.title ?? null, branch: t?.branch ?? rec?.branch ?? null, status: t?.status ?? null,
-  blockedBy: t?.blockedBy ?? [], ready: t?.ready ?? null, state: t?.state ?? null, reason: t?.reason ?? null, provider: t?.provider ?? null, record: rec,
+  blockedBy: t?.blockedBy ?? [], ready: t?.ready ?? null, state: t?.state ?? null, reason: t?.reason ?? null, provider: t?.provider ?? null, paused: t?.paused ?? null, record: rec,
 });
 
 async function serveFile(url, res) {
@@ -601,10 +624,13 @@ async function pullList(url, res) {
 // What each action needs, as the oldest Isengard that has it.
 const ACTION_NEEDS = { run: "0.0.0", "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: PLAN_NEEDS, merge: "0.10.0" };
 const DETACHED = new Set(["run", "run-ticket", "watch", "plan", "merge"]);
-const EARLY_EXIT_MS = Number(process.env.PALANTIR_EARLY_EXIT_MS ?? 2000);
+// Reading Antigravity's quota before a run or plan starts takes several seconds: wait long enough that a refusal
+// comes back to the page instead of reporting a start that never happened.
+const EARLY_EXIT_MS = Number(process.env.PALANTIR_EARLY_EXIT_MS ?? 8000);
 // A merge checks the branch and asks GitHub before it refuses, which takes seconds: wait longer for it, so a refusal, or a
 // merge that needs no agent, comes back to the page instead of hiding in the log. One that runs the merger goes on alone.
 const MERGE_WAIT_MS = Number(process.env.PALANTIR_MERGE_WAIT_MS ?? 15000);
+const PLAN_RUNNABLE = new Set(["ready", "paused", "answered"]);
 const TICKET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*\/\d+$/;
 // The limits a project's configuration sets, with Isengard's defaults for the watch, for the confirmations.
 async function projectLimits(projectPath) {
@@ -674,7 +700,7 @@ async function runAction(req, res) {
     const listed = await runAttached(bin, ["tickets", "--json"], join(ROOT, project));
     let f;
     try { f = JSON.parse(listed.out).features.find((x) => x.slug === feature); } catch { return reply(res, 409, { error: `isengard tickets failed: ${(listed.err || listed.out).trim().slice(0, 300) || `exit ${listed.code}`}` }); }
-    if (f?.plan !== "ready") return reply(res, 409, { error: !f ? `${project} has no feature ${feature}` : f.plan ? `${feature} is not ready to plan (${f.plan})` : `${feature} is not waiting to be planned (its spec is ${f.specStatus ?? "not marked ready-for-planner"})` });
+    if (!PLAN_RUNNABLE.has(f?.plan)) return reply(res, 409, { error: !f ? `${project} has no feature ${feature}` : f.plan ? `${feature} is not ready to plan (${f.plan})` : `${feature} is not waiting to be planned (its spec is ${f.specStatus ?? "not marked ready-for-planner"})` });
   }
   if (provider !== undefined) {
     // The project's own Isengard says which providers it lists; with fewer than two (or an older list) there is no choice to pass.

@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 2,
+  "session": "2233fc48-cd64-445c-a55d-248b51f21f72",
+  "startedAt": "2026-12-16T23:35:47.039Z",
+  "isengardVersion": "0.14.0",
+  "pid": 1080,
+  "state": "ended",
+  "queue": [],
+  "skipped": [
+    {
+      "ticket": "feat/01",
+      "path": ".scratch/feat/issues/01-skip.md",
+      "title": "01: Skipped by watch for quota",
+      "reason": "antigravity's Claude / GPT Models: Five Hour Limit Remaining is at 4% (minimum 10%), resets 2026-12-15 20:57"
+    }
+  ],
+  "current": null,
+  "finished": [],
+  "updatedAt": "2026-12-16T23:35:47.039Z",
+  "watch": {
+    "pid": 1080,
+    "startedAt": "2026-12-16T23:35:46.989Z",
+    "lastCheckAt": "2026-12-16T23:35:46.990Z",
+    "nextCheckAt": "2026-12-16T23:40:47.039Z",
+    "intervalMinutes": 5,
+    "fetchFailure": null,
+    "startedToday": 0,
+    "maxTicketsPerDay": 10,
+    "skipped": [
+      {
+        "ticket": "feat/01",
+        "reason": "antigravity's Claude / GPT Models: Five Hour Limit Remaining is at 4% (minimum 10%), resets 2026-12-15 20:57"
+      }
+    ]
+  }
+}

@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 4,
+  "base": "main",
+  "source": "local",
+  "providers": [
+    "claude-code",
+    "antigravity"
+  ],
+  "features": [
+    {
+      "slug": "demo",
+      "specPath": ".scratch/demo/spec.md",
+      "specStatus": "planned",
+      "plan": "planned",
+      "planPaused": null,
+      "planBranch": "sandcastle/demo/plan",
+      "tickets": [
+        {
+          "id": "demo/01",
+          "path": ".scratch/demo/issues/01-hit-limit.md",
+          "title": "01: Reviewer hit limit",
+          "branch": "sandcastle/demo/01-hit-limit",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": true,
+          "state": "paused",
+          "reason": null,
+          "provider": "antigravity",
+          "paused": {
+            "role": "reviewer",
+            "limit": "5-hour third-party",
+            "resetsAt": "2026-12-15T20:57:00.000Z"
+          }
+        },
+        {
+          "id": "demo/02",
+          "path": ".scratch/demo/issues/02-low-quota.md",
+          "title": "02: Reviewer quota low",
+          "branch": "sandcastle/demo/02-low-quota",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": true,
+          "state": "paused",
+          "reason": null,
+          "provider": "claude-code",
+          "paused": {
+            "role": "reviewer",
+            "limit": "5-hour",
+            "resetsAt": "2026-12-16T08:05:00.000Z"
+          }
+        },
+        {
+          "id": "demo/03",
+          "path": ".scratch/demo/issues/03-unknown-reset.md",
+          "title": "03: Reviewer quota low without reset",
+          "branch": "sandcastle/demo/03-unknown-reset",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": true,
+          "state": "paused",
+          "reason": null,
+          "provider": "claude-code",
+          "paused": {
+            "role": "reviewer",
+            "limit": "5-hour",
+            "resetsAt": null
+          }
+        },
+        {
+          "id": "demo/04",
+          "path": ".scratch/demo/issues/04-ready.md",
+          "title": "04: Fresh ready ticket",
+          "branch": "sandcastle/demo/04-ready",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": true,
+          "state": "ready",
+          "reason": null,
+          "provider": "antigravity",
+          "paused": null
+        },
+        {
+          "id": "demo/05",
+          "path": ".scratch/demo/issues/05-continued.md",
+          "title": "05: Continued after pause",
+          "branch": "sandcastle/demo/05-continued",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": false,
+          "state": "awaiting-review",
+          "reason": "branch sandcastle/demo/05-continued already exists, awaiting review",
+          "provider": null,
+          "paused": null
+        }
+      ]
+    },
+    {
+      "slug": "planhit",
+      "specPath": ".scratch/planhit/spec.md",
+      "specStatus": "ready-for-planner",
+      "plan": "paused",
+      "planPaused": {
+        "role": "reviewer",
+        "limit": "5-hour third-party",
+        "resetsAt": "2026-12-15T20:57:00.000Z"
+      },
+      "planBranch": "sandcastle/planhit/plan",
+      "tickets": []
+    },
+    {
+      "slug": "planlow",
+      "specPath": ".scratch/planlow/spec.md",
+      "specStatus": "ready-for-planner",
+      "plan": "paused",
+      "planPaused": {
+        "role": "reviewer",
+        "limit": "5-hour",
+        "resetsAt": "2026-12-15T20:57:00.000Z"
+      },
+      "planBranch": "sandcastle/planlow/plan",
+      "tickets": []
+    },
+    {
+      "slug": "planready",
+      "specPath": ".scratch/planready/spec.md",
+      "specStatus": "ready-for-planner",
+      "plan": "ready",
+      "planPaused": null,
+      "planBranch": "sandcastle/planready/plan",
+      "tickets": []
+    }
+  ]
+}

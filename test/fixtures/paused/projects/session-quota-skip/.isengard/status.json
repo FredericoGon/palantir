@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "session": "4ce8235c-59b0-42f8-b07c-427989cf4bb0",
+  "startedAt": "2026-12-16T23:35:46.914Z",
+  "isengardVersion": "0.14.0",
+  "pid": 1080,
+  "state": "ended",
+  "queue": [],
+  "skipped": [
+    {
+      "ticket": "feat/01",
+      "path": ".scratch/feat/issues/01-skip.md",
+      "title": "01: Skipped for quota",
+      "reason": "antigravity's Claude / GPT Models: Five Hour Limit Remaining is at 4% (minimum 10%), resets 2026-12-15 20:57"
+    }
+  ],
+  "current": null,
+  "finished": [],
+  "updatedAt": "2026-12-16T23:35:46.914Z"
+}
