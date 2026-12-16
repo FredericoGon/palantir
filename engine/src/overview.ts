@@ -2,12 +2,12 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { resumeProvider, suggest, ticketsNeedingChoice } from "./choice.ts";
 import { formatLocalDateTime } from "./core/quota.ts";
-import { latestTicketProvider } from "./records.ts";
+import { latestTicketProvider, pausedTicketRecords, type PausedTicketRecord } from "./records.ts";
 import { loadConfig, type Config } from "./config.ts";
 import { git } from "./git.ts";
 import { watchSkip } from "./session.ts";
 import { claimHolder } from "./adapters/project-claim.ts";
-import { findReadyTickets, listTickets, parseOpenQuestion, parseStatus, planTicket, resumeFor, type Ticket } from "./tickets.ts";
+import { findReadyTickets, listTickets, parseOpenQuestion, parseStatus, PLAN_PIPELINE, planTicket, resumeFor, type Ticket } from "./tickets.ts";
 import { BASE_WORKTREE } from "./watch.ts";
 
 export const TICKETS_SCHEMA_VERSION = 4;
@@ -48,7 +48,7 @@ export interface TicketEntry {
   paused: PausedEntry | null;
 }
 
-export const PLAN_STATES = ["ready", "waiting-for-answer", "answered", "awaiting-review", "planned"] as const;
+export const PLAN_STATES = ["ready", "waiting-for-answer", "answered", "paused", "awaiting-review", "planned"] as const;
 export type PlanState = (typeof PLAN_STATES)[number];
 
 export interface FeatureEntry {
@@ -58,6 +58,8 @@ export interface FeatureEntry {
   specStatus: string | null;
   /** Where the spec stands in planning, or null when it isn't waiting to be planned. */
   plan: PlanState | null;
+  /** Where a paused plan continues from and what it waits for; null when not paused. */
+  planPaused: PausedEntry | null;
   /** The branch Isengard uses for the feature's plan, whether or not it exists. */
   planBranch: string;
   tickets: TicketEntry[];
@@ -85,15 +87,19 @@ function planRef(checkout: string, branch: string): string | undefined {
   return undefined;
 }
 
-function planState(
-  cwd: string,
-  checkout: string,
-  baseRef: string,
-  config: Config,
-  slug: string,
-  specStatus: string | null,
-): PlanState | null {
-  if (specStatus === "planned") return "planned";
+interface PlanInfoParams {
+  cwd: string;
+  checkout: string;
+  baseRef: string;
+  config: Config;
+  slug: string;
+  specStatus: string | null;
+  paused: Map<string, PausedTicketRecord>;
+}
+
+function planInfo(params: PlanInfoParams): { plan: PlanState | null; planPaused: PausedEntry | null } {
+  const { cwd, checkout, baseRef, config, slug, specStatus, paused } = params;
+  if (specStatus === "planned") return { plan: "planned", planPaused: null };
   const ticket = planTicket(config, slug);
   const ref = planRef(checkout, ticket.branch);
   if (ref) {
@@ -101,20 +107,70 @@ function planState(
     try {
       text = git(checkout, "show", `${ref}:${ticket.path}`);
     } catch {
-      return null;
+      return { plan: null, planPaused: null };
     }
-    if (parseOpenQuestion(text)) return "waiting-for-answer";
-    if (resumeFor(cwd, checkout, { ...ticket, branch: ref })) return "answered";
+    if (parseOpenQuestion(text)) return { plan: "waiting-for-answer", planPaused: null };
+    const pauseRecord = paused.get(ticket.id);
+    if (pauseRecord && PLAN_PIPELINE.includes(pauseRecord.role)) {
+      return {
+        plan: "paused",
+        planPaused: { role: pauseRecord.role, limit: pauseRecord.limit, resetsAt: pauseRecord.resetsAt },
+      };
+    }
+    if (resumeFor(cwd, checkout, { ...ticket, branch: ref })) return { plan: "answered", planPaused: null };
     let ahead = 0;
     try {
       ahead = Number(git(checkout, "rev-list", "--count", `${baseRef}..${ref}`));
     } catch {
       ahead = 0;
     }
-    return ahead > 0 ? "awaiting-review" : null;
+    return { plan: ahead > 0 ? "awaiting-review" : null, planPaused: null };
   }
-  if (specStatus === "ready-for-planner" && !existsSync(join(checkout, ".scratch", slug, "issues"))) return "ready";
-  return null;
+  if (specStatus === "ready-for-planner" && !existsSync(join(checkout, ".scratch", slug, "issues"))) {
+    return { plan: "ready", planPaused: null };
+  }
+  return { plan: null, planPaused: null };
+}
+
+function fallbackTicketEntry(
+  t: Ticket,
+  build: (ticket: Ticket, state: TicketState, reason: string | null) => TicketEntry,
+): TicketEntry {
+  if (t.status === "done") return build(t, "done", "done");
+  if (t.status === "needs-info") return build(t, "waiting-for-answer", "waiting for an answer");
+  return build(t, "not-for-agent", `status is ${t.status || "missing"}, not ready-for-agent`);
+}
+
+function buildFeatureEntry(params: {
+  cwd: string;
+  checkout: string;
+  baseRef: string;
+  config: Config;
+  scratch: string;
+  slug: string;
+  paused: Map<string, PausedTicketRecord>;
+  all: Ticket[];
+  entries: Map<string, TicketEntry>;
+  entry: (t: Ticket, state: TicketState, reason: string | null) => TicketEntry;
+}): FeatureEntry {
+  const { cwd, checkout, baseRef, config, scratch, slug, paused, all, entries, entry } = params;
+  const specFile = join(scratch, slug, "spec.md");
+  const specStatus = existsSync(specFile) ? parseStatus(readFileSync(specFile, "utf8")) : null;
+  const planDetails =
+    specStatus !== null
+      ? planInfo({ cwd, checkout, baseRef, config, slug, specStatus, paused })
+      : { plan: null, planPaused: null };
+  return {
+    slug,
+    specPath: specStatus !== null ? `.scratch/${slug}/spec.md` : null,
+    specStatus,
+    plan: planDetails.plan,
+    planPaused: planDetails.planPaused,
+    planBranch: planTicket(config, slug).branch,
+    tickets: all
+      .filter((t) => t.feature === slug)
+      .map((t) => entries.get(t.id) ?? fallbackTicketEntry(t, entry)),
+  };
 }
 
 /**
@@ -173,31 +229,15 @@ export function tickets(options: { cwd: string }): TicketsOverview {
   const slugs = existsSync(scratch)
     ? readdirSync(scratch).sort().filter((f) => existsSync(join(scratch, f, "issues")) || existsSync(join(scratch, f, "spec.md")))
     : [];
+  const paused = pausedTicketRecords(cwd);
   return {
     schemaVersion: TICKETS_SCHEMA_VERSION,
     base: config.baseBranch,
     source: watching ? "origin" : "local",
     providers: [...providers],
-    features: slugs.map((slug) => {
-      const specFile = join(scratch, slug, "spec.md");
-      const specStatus = existsSync(specFile) ? parseStatus(readFileSync(specFile, "utf8")) : null;
-      return {
-        slug,
-        specPath: specStatus !== null ? `.scratch/${slug}/spec.md` : null,
-        specStatus,
-        plan: specStatus !== null ? planState(cwd, checkout, baseRef, config, slug, specStatus) : null,
-        planBranch: planTicket(config, slug).branch,
-        tickets: all
-          .filter((t) => t.feature === slug)
-          .map((t) => {
-            const known = entries.get(t.id);
-            if (known) return known;
-            if (t.status === "done") return entry(t, "done", "done");
-            if (t.status === "needs-info") return entry(t, "waiting-for-answer", "waiting for an answer");
-            return entry(t, "not-for-agent", `status is ${t.status || "missing"}, not ready-for-agent`);
-          }),
-      };
-    }),
+    features: slugs.map((slug) =>
+      buildFeatureEntry({ cwd, checkout, baseRef, config, scratch, slug, paused, all, entries, entry }),
+    ),
   };
 }
 
@@ -208,12 +248,17 @@ function formatPaused(p: PausedEntry): string {
   return parts.join(", ");
 }
 
+function formatPlanLine(f: FeatureEntry): string {
+  const detail = f.planPaused ? ` - ${formatPaused(f.planPaused)}` : "";
+  return `  ${f.slug}  ${f.plan ?? ""}  (${f.specPath ?? ""})${detail}`;
+}
+
 export function formatTickets(overview: TicketsOverview): string {
   const lines = [`Base ${overview.base} (${overview.source})`];
   const waiting = overview.features.filter((f) => f.plan !== null && f.plan !== "planned");
   if (waiting.length > 0) {
     lines.push("", "Specs waiting to be planned");
-    for (const f of waiting) lines.push(`  ${f.slug}  ${f.plan}  (${f.specPath})`);
+    for (const f of waiting) lines.push(formatPlanLine(f));
   }
   for (const feature of overview.features) {
     lines.push("", `${feature.slug}${feature.specPath ? ` (${feature.specPath})` : ""}`);

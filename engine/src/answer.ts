@@ -2,16 +2,19 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { basename, join } from "node:path";
-import { loadConfig } from "./config.ts";
-import { git, gitOk } from "./git.ts";
-import { asPublisher, type PullRequestOpener } from "./publisher.ts";
-import type { AgentSettings } from "./roles.ts";
-import { preflight, run } from "./session.ts";
 import { claimHolder, tryClaimProject } from "./adapters/project-claim.ts";
+import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
+import type { QuotaReader } from "./adapters/run-failure.ts";
+import { resumeProvider } from "./choice.ts";
+import { loadConfig, type Config } from "./config.ts";
 import type { ClaimHandle } from "./core/claim.ts";
-import { appendRecord, openQuestionRecords, RECORD_SCHEMA_VERSION } from "./records.ts";
+import { git, gitOk } from "./git.ts";
 import { merge } from "./merge.ts";
-import { plan } from "./plan.ts";
+import { plan, PLAN_PIPELINE } from "./plan.ts";
+import { asPublisher, type PullRequestOpener } from "./publisher.ts";
+import { appendRecord, lastAskedRun, openQuestionRecords, RECORD_SCHEMA_VERSION } from "./records.ts";
+import type { AgentSettings, ProviderName } from "./roles.ts";
+import { modelForRole, preflight, run } from "./session.ts";
 import { listTickets, normalizeId, parseOpenQuestion, planTicket, withAnswer, type Ticket } from "./tickets.ts";
 
 export interface AnswerOptions {
@@ -22,12 +25,18 @@ export interface AnswerOptions {
   text: string;
   /** Record the answer only; start nothing. */
   noResume?: boolean;
+  /** `--ignore-quota`: skip the quota check and pass through to what is resumed, including limits just hit. */
+  ignoreQuota?: boolean;
   log?: (line: string) => void;
   warn?: (line: string) => void;
   /** Overrides, for tests: passed on to the resumed session. */
   agent?: (role: string, settings: AgentSettings) => AgentProvider;
   sandbox?: SandboxProvider;
   publisher?: PullRequestOpener;
+  rolesDir?: string;
+  now?: () => Date;
+  readQuota?: QuotaReader;
+  providerRefusal?: (provider: ProviderName) => string | undefined;
 }
 
 export interface AnswerResult {
@@ -41,17 +50,47 @@ export interface AnswerResult {
 }
 
 /** Whether the session that resumes the ticket can start now; when not, what to tell the developer. */
-function checkResumable(cwd: string, baseBranch: string, role: string, onSpec: boolean): { resume: boolean; hold?: string } {
+function checkResumable(
+  options: AnswerOptions,
+  config: Config,
+  asked: { number: number; text: string; role: string },
+  questionId: string,
+  id: string,
+  onSpec: boolean,
+): { resume: boolean; hold?: string } {
   try {
     // The merger works on its own branch from `origin`'s base: the developer's checkout may be anywhere.
-    if (role !== "merger") preflight(cwd, baseBranch);
-    return { resume: true };
+    if (asked.role !== "merger") preflight(options.cwd, config.baseBranch);
   } catch (error) {
     return {
       resume: false,
       hold: `The answer is recorded but nothing was started: ${(error as Error).message}${onSpec ? "" : " Then run `isengard run` to pick the ticket up."}`,
     };
   }
+  const lastAsked = lastAskedRun(options.cwd, questionId);
+  const primary = config.providers.at(0) ?? "claude-code";
+  const provider = lastAsked ? resumeProvider(config.providers, lastAsked).provider : primary;
+  const quotaCheck = checkQuotaBeforeRun({
+    cwd: options.cwd,
+    provider,
+    model: modelForRole(config, provider, asked.role, options.rolesDir),
+    minQuotaPercent: config.minQuotaPercent,
+    ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
+    now: options.now ? options.now() : new Date(),
+    ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+  });
+  if (!quotaCheck.ok) {
+    const next = onSpec
+      ? asked.role === "merger"
+        ? `Run \`isengard merge ${id}/plan\` after the reset to continue.`
+        : `Run \`isengard plan ${id}\` after the reset to continue.`
+      : `The next \`isengard run\` or watch check will resume ${id}.`;
+    return {
+      resume: false,
+      hold: `The answer is recorded, but the resume did not start: ${quotaCheck.low.reason}. ${next}`,
+    };
+  }
+  return { resume: true };
 }
 
 /**
@@ -66,8 +105,8 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
   const text = options.text.trim();
   if (text === "") throw new Error("The answer is empty. Give the answer as text, with --file, or on standard input.");
 
-  const config = loadConfig(cwd);
   const onSpec = !id.includes("/");
+  const config = loadConfig(cwd, options.rolesDir, onSpec ? PLAN_PIPELINE : undefined);
   let ticket: Ticket;
   if (onSpec) {
     if (!/^[^\\]+$/.test(id) || id === "." || id === "..") throw new Error(`"${id}" is not a feature name or a ticket id.`);
@@ -100,91 +139,104 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
     }
   }
   try {
-  let commit: string;
-  let number: number;
-  let resume = false;
-  let hold: string | undefined;
-  const worktree = mkdtempSync(join(tmpdir(), `isengard-answer-${basename(cwd)}-`));
-  try {
+    let commit: string;
+    let number: number;
+    let resume = false;
+    let hold: string | undefined;
+    const worktree = mkdtempSync(join(tmpdir(), `isengard-answer-${basename(cwd)}-`));
     try {
-      git(cwd, "worktree", "add", "--quiet", worktree, ticket.branch);
-    } catch (error) {
-      throw new Error(
-        `Cannot open branch ${ticket.branch} in a temporary worktree (is it checked out somewhere else?): ${(error as Error).message}`,
-      );
+      try {
+        git(cwd, "worktree", "add", "--quiet", worktree, ticket.branch);
+      } catch (error) {
+        throw new Error(
+          `Cannot open branch ${ticket.branch} in a temporary worktree (is it checked out somewhere else?): ${(error as Error).message}`,
+        );
+      }
+      const file = join(worktree, ticket.path);
+      const current = readFileSync(file, "utf8");
+      const open = parseOpenQuestion(current);
+      if (!open || open.number !== asked.number) {
+        throw new Error(`${subject} has no open Question on branch ${ticket.branch}; the records and the branch disagree.`);
+      }
+      const now = options.now ? options.now() : new Date();
+      writeFileSync(file, withAnswer(current, open.number, text, now.toISOString().slice(0, 10), onSpec ? "ready-for-planner" : undefined));
+      git(worktree, "add", "--", ticket.path);
+      git(worktree, "commit", "--quiet", "-m", `Answer question ${open.number} on ${questionId}`);
+      commit = git(worktree, "rev-parse", "HEAD");
+      number = open.number;
+      if (options.noResume) hold = undefined;
+      else if (heldByOther) hold = heldByOther;
+      else ({ resume, hold } = checkResumable(options, config, asked, questionId, id, onSpec));
+      appendRecord(cwd, {
+        schemaVersion: RECORD_SCHEMA_VERSION,
+        kind: "answer",
+        project: basename(cwd),
+        ticket: questionId,
+        question: open.number,
+        text,
+        answeredAt: now.toISOString(),
+        resumed: resume,
+      });
+      log(`Answered question ${open.number} on ${id}, committed on ${ticket.branch}.`);
+      if (hold) log(hold);
+      else if (resume) log(`Resuming ${id}.`);
+    } finally {
+      if (!gitOk(cwd, "worktree", "remove", "--force", worktree)) rmSync(worktree, { recursive: true, force: true });
+      gitOk(cwd, "worktree", "prune");
     }
-    const file = join(worktree, ticket.path);
-    const current = readFileSync(file, "utf8");
-    const open = parseOpenQuestion(current);
-    if (!open || open.number !== asked.number) {
-      throw new Error(`${subject} has no open Question on branch ${ticket.branch}; the records and the branch disagree.`);
+    const forwarded = {
+      ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
+      ...(options.now ? { now: options.now } : {}),
+      ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+      ...(options.providerRefusal ? { providerRefusal: options.providerRefusal } : {}),
+      ...(options.rolesDir ? { rolesDir: options.rolesDir } : {}),
+    };
+    if (resume && asked.role === "merger") {
+      await merge({
+        cwd,
+        ticket: questionId,
+        startedBy: "answer",
+        claim: held,
+        log,
+        warn: options.warn,
+        agent: options.agent,
+        sandbox: options.sandbox,
+        publisher: asPublisher(options.publisher),
+        quotaChecked: true,
+        ...forwarded,
+      });
+    } else if (resume && onSpec) {
+      await plan({
+        cwd,
+        feature: id,
+        resume: true,
+        startedBy: "answer",
+        claim: held,
+        log,
+        warn: options.warn,
+        agent: options.agent,
+        sandbox: options.sandbox,
+        publisher: options.publisher,
+        firstRoleQuotaChecked: true,
+        ...forwarded,
+      });
+    } else if (resume) {
+      await run({
+        cwd,
+        dryRun: false,
+        only: id,
+        startedBy: "answer",
+        claim: held,
+        log,
+        warn: options.warn,
+        agent: options.agent,
+        sandbox: options.sandbox,
+        publisher: options.publisher,
+        firstRoleQuotaChecked: true,
+        ...forwarded,
+      });
     }
-    const now = new Date();
-    writeFileSync(file, withAnswer(current, open.number, text, now.toISOString().slice(0, 10), onSpec ? "ready-for-planner" : undefined));
-    git(worktree, "add", "--", ticket.path);
-    git(worktree, "commit", "--quiet", "-m", `Answer question ${open.number} on ${questionId}`);
-    commit = git(worktree, "rev-parse", "HEAD");
-    number = open.number;
-    if (options.noResume) hold = undefined;
-    else if (heldByOther) hold = heldByOther;
-    else ({ resume, hold } = checkResumable(cwd, config.baseBranch, asked.role, onSpec));
-    appendRecord(cwd, {
-      schemaVersion: RECORD_SCHEMA_VERSION,
-      kind: "answer",
-      project: basename(cwd),
-      ticket: questionId,
-      question: open.number,
-      text,
-      answeredAt: now.toISOString(),
-      resumed: resume,
-    });
-    log(`Answered question ${open.number} on ${id}, committed on ${ticket.branch}.`);
-    if (hold) log(hold);
-    else if (resume) log(`Resuming ${id}.`);
-  } finally {
-    if (!gitOk(cwd, "worktree", "remove", "--force", worktree)) rmSync(worktree, { recursive: true, force: true });
-    gitOk(cwd, "worktree", "prune");
-  }
-  if (resume && asked.role === "merger") {
-    await merge({
-      cwd,
-      ticket: questionId,
-      startedBy: "answer",
-      claim: held,
-      log,
-      warn: options.warn,
-      agent: options.agent,
-      sandbox: options.sandbox,
-      publisher: asPublisher(options.publisher),
-    });
-  } else if (resume && onSpec) {
-    await plan({
-      cwd,
-      feature: id,
-      resume: true,
-      startedBy: "answer",
-      claim: held,
-      log,
-      warn: options.warn,
-      agent: options.agent,
-      sandbox: options.sandbox,
-      publisher: options.publisher,
-    });
-  } else if (resume) {
-    await run({
-      cwd,
-      dryRun: false,
-      only: id,
-      startedBy: "answer",
-      claim: held,
-      log,
-      warn: options.warn,
-      agent: options.agent,
-      sandbox: options.sandbox,
-      publisher: options.publisher,
-    });
-  }
-  return { ticket: questionId, question: number, branch: ticket.branch, commit, resumed: resume };
+    return { ticket: questionId, question: number, branch: ticket.branch, commit, resumed: resume };
   } finally {
     held?.release();
   }

@@ -197,7 +197,7 @@ function branchExistsOffline(projectDir: string, branch: string): boolean {
   );
 }
 
-function resumeForPausedAnswer(
+export function resumeForPausedAnswer(
   projectDir: string,
   checkout: string,
   ticket: Ticket,
@@ -313,6 +313,8 @@ export function findReadyTickets(projectDir: string, config: Config, source: Rea
   }
   return result;
 }
+
+export const PLAN_PIPELINE = ["planner", "reviewer"];
 
 /** The stand-in ticket of a planning session: the spec is its file and `<feature>/plan` its id. */
 export function planTicket(config: Config, feature: string): Ticket {
