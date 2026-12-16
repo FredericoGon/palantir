@@ -1,15 +1,39 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { loadConfig, type Config } from "./config.ts";
-import { resumeProvider } from "./choice.ts";
-import { checkProvider, ownInterrupts, preflight, removeIfEmpty, runTicket, type Outcome, type RunOptions, type RunResult } from "./session.ts";
+import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { underClaim } from "./adapters/project-claim.ts";
+import { resumeProvider } from "./choice.ts";
+import { loadConfig, type Config } from "./config.ts";
+import { gitOk } from "./git.ts";
+import { pausedTicketRecords, type RecordedLowLimit, type RunFailure, type TicketPause, type TicketRecord } from "./records.ts";
+import {
+  checkProvider,
+  modelForRole,
+  openPullRequestOn,
+  ownInterrupts,
+  preflight,
+  removeIfEmpty,
+  rolesFor,
+  runTicket,
+  startingRole,
+  type Outcome,
+  type RunOptions,
+  type RunResult,
+} from "./session.ts";
 import { StatusWriter } from "./status.ts";
-import { branchExists, parseStatus, planTicket, resumeFor } from "./tickets.ts";
-import type { TicketRecord } from "./records.ts";
+import {
+  branchExists,
+  parseStatus,
+  PLAN_PIPELINE,
+  planTicket,
+  resumeFor,
+  resumeForPausedAnswer,
+  type Ticket,
+  type TicketPauseInfo,
+} from "./tickets.ts";
 
-export const PLAN_PIPELINE = ["planner", "reviewer"];
+export { PLAN_PIPELINE };
 
 export interface PlanOptions extends Omit<RunOptions, "dryRun" | "maxTickets" | "ticket" | "only" | "cap" | "watch"> {
   /** The feature whose spec is split into tickets. */
@@ -23,15 +47,14 @@ export interface PlanResult {
   outcome: Outcome;
   pullRequest?: string;
   question?: TicketRecord["question"];
+  pause?: TicketPause;
+  lowLimit?: RecordedLowLimit;
+  failure?: RunFailure;
   status?: string;
   error?: string;
 }
 
-/**
- * Why a feature cannot be planned now, or undefined when it can: its spec must be `ready-for-planner`, and it must
- * have no `issues/` folder and no plan branch. Whether a session holds the project is the claim's business.
- */
-export function planRefusal(cwd: string, feature: string, branch: string): string | undefined {
+function planPreconditionRefusal(cwd: string, feature: string): string | undefined {
   const spec = `.scratch/${feature}/spec.md`;
   if (!/^[^/\\]+$/.test(feature) || feature === "." || feature === "..") return `"${feature}" is not a feature name. Usage: isengard plan <feature>`;
   if (!existsSync(join(cwd, spec))) return `${feature} has no spec at ${spec}.`;
@@ -42,10 +65,59 @@ export function planRefusal(cwd: string, feature: string, branch: string): strin
   if (existsSync(join(cwd, ".scratch", feature, "issues"))) {
     return `${feature} already has tickets (.scratch/${feature}/issues/); planning does not add to them.`;
   }
+  return undefined;
+}
+
+/**
+ * Why a feature cannot be planned now, or undefined when it can: its spec must be `ready-for-planner`, and it must
+ * have no `issues/` folder and no plan branch. Whether a session holds the project is the claim's business.
+ */
+export function planRefusal(cwd: string, feature: string, branch: string): string | undefined {
+  const precondition = planPreconditionRefusal(cwd, feature);
+  if (precondition) return precondition;
   if (branchExists(cwd, branch)) {
     return `The plan branch ${branch} already exists, so ${feature} is planned or being planned. Delete it to plan again.`;
   }
   return undefined;
+}
+
+async function ensureNoOpenPlanPullRequest(options: PlanOptions, branch: string): Promise<void> {
+  let pr;
+  try {
+    pr = await openPullRequestOn(options, branch);
+  } catch (error) {
+    throw new Error(`Could not check for an open pull request on ${branch}: ${(error as Error).message}`, {
+      cause: error,
+    });
+  }
+  if (pr !== null) {
+    throw new Error(`The plan branch ${branch} already has an open pull request (${pr.url}), awaiting review.`);
+  }
+}
+
+async function resolveExistingPlanBranch(options: PlanOptions, ticket: Ticket): Promise<Ticket> {
+  const { cwd, feature } = options;
+  if (gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${ticket.branch}`)) {
+    const pauseRecord = pausedTicketRecords(cwd).get(ticket.id);
+    if (pauseRecord && PLAN_PIPELINE.includes(pauseRecord.role)) {
+      await ensureNoOpenPlanPullRequest(options, ticket.branch);
+      const pause: TicketPauseInfo = {
+        role: pauseRecord.role,
+        provider: pauseRecord.provider,
+        limit: pauseRecord.limit,
+        resetsAt: pauseRecord.resetsAt,
+        ...(pauseRecord.question !== undefined ? { question: pauseRecord.question } : {}),
+      };
+      const resume = resumeForPausedAnswer(cwd, cwd, ticket, pauseRecord);
+      return { ...ticket, pause, ...(resume ? { resume } : {}) };
+    }
+    const resume = resumeFor(cwd, cwd, ticket);
+    if (resume && PLAN_PIPELINE.includes(resume.role)) {
+      await ensureNoOpenPlanPullRequest(options, ticket.branch);
+      return { ...ticket, resume };
+    }
+  }
+  throw new Error(`The plan branch ${ticket.branch} already exists, so ${feature} is planned or being planned. Delete it to plan again.`);
 }
 
 /**
@@ -63,22 +135,50 @@ export async function plan(options: PlanOptions): Promise<PlanResult> {
   return underClaim(cwd, "plan", log, options.claim !== undefined, () => planClaimed(options, config));
 }
 
+function planProvider(config: Config, ticket: Ticket) {
+  if (ticket.pause) return resumeProvider(config.providers, ticket.pause).provider;
+  if (ticket.resume) return resumeProvider(config.providers, ticket.resume).provider;
+  return config.providers.at(0) ?? "claude-code";
+}
+
+function checkPlanQuota(options: PlanOptions, config: Config, ticket: Ticket, provider: ReturnType<typeof planProvider>): void {
+  const firstRole = startingRole(config, ticket);
+  if (options.firstRoleQuotaChecked || !firstRole) return;
+  const quotaCheck = checkQuotaBeforeRun({
+    cwd: options.cwd,
+    provider,
+    model: modelForRole(config, provider, firstRole, options.rolesDir),
+    minQuotaPercent: config.minQuotaPercent,
+    ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
+    now: options.now ? options.now() : new Date(),
+    ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+  });
+  if (!quotaCheck.ok) throw new Error(quotaCheck.low.reason);
+}
+
+async function resolvePlanTicket(options: PlanOptions, config: Config): Promise<Ticket> {
+  const { cwd, feature } = options;
+  const ticket = planTicket(config, feature);
+  if (options.resume) {
+    const resume = resumeFor(cwd, cwd, ticket);
+    if (!resume) throw new Error(`The plan branch ${ticket.branch} has no answered Question to continue from.`);
+    return { ...ticket, resume };
+  }
+  const refusal = planPreconditionRefusal(cwd, feature);
+  if (refusal) throw new Error(refusal);
+  if (branchExists(cwd, ticket.branch)) return resolveExistingPlanBranch(options, ticket);
+  return ticket;
+}
+
 async function planClaimed(options: PlanOptions, config: Config): Promise<PlanResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
   const { cwd, feature } = options;
-  let ticket = planTicket(config, feature);
-  if (options.resume) {
-    const resume = resumeFor(cwd, cwd, ticket);
-    if (!resume) throw new Error(`The plan branch ${ticket.branch} has no answered Question to continue from.`);
-    ticket = { ...ticket, resume };
-  } else {
-    const refusal = planRefusal(cwd, feature, ticket.branch);
-    if (refusal) throw new Error(refusal);
-  }
-  const provider = ticket.resume ? resumeProvider(config.providers, ticket.resume).provider : config.providers[0]!;
+  const ticket = await resolvePlanTicket(options, config);
+  const provider = planProvider(config, ticket);
   checkProvider(options, provider);
   if (options.checkout === undefined) preflight(cwd, config.baseBranch);
+  checkPlanQuota(options, config, ticket, provider);
 
   const interrupts = ownInterrupts({ ...options, dryRun: false }, log, true);
   const runOptions: RunOptions = { ...interrupts.options, startedBy: options.startedBy ?? "plan" };
@@ -88,7 +188,7 @@ async function planClaimed(options: PlanOptions, config: Config): Promise<PlanRe
   let result: PlanResult;
   try {
     log(`\n=== Planning ${feature} on ${ticket.branch}`);
-    status.startTicket(ticket, PLAN_PIPELINE);
+    status.startTicket(ticket, rolesFor(config, ticket));
     try {
       result = { feature, ...(await runTicket(runOptions, ticket, config, session, status, setupIssues, provider)) };
     } catch (error) {

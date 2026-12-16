@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withRunTotals, withSessionId } from "./agents.ts";
 import { withOwnCommitList } from "./adapters/commits.ts";
+import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
@@ -28,7 +29,7 @@ import {
 import { runRetro } from "./retro.ts";
 import { buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { resumeProvider } from "./choice.ts";
-import { checkProvider, ownInterrupts } from "./session.ts";
+import { checkProvider, modelForRole, ownInterrupts } from "./session.ts";
 import { underClaim } from "./adapters/project-claim.ts";
 import type { ClaimHandle } from "./core/claim.ts";
 import { StatusWriter, type WatchSection } from "./status.ts";
@@ -45,6 +46,10 @@ export interface MergeOptions {
   head?: string;
   /** The developer did the check a `ready-for-human` ticket leaves to them. */
   checked?: boolean;
+  /** `--ignore-quota`: skip the quota check before starting the merger, including limits just hit. */
+  ignoreQuota?: boolean;
+  /** Internal: caller already checked the merger's quota just before handing over. */
+  quotaChecked?: boolean;
   /** What started the merge, as its ticket record says; `merge` when absent. `answer`, `run` and `watch` resume a merger's Question. */
   startedBy?: StartedBy;
   /** Set by a watch handing a ticket over: its section stays in the live status, and the merge works under the watch's claim. */
@@ -305,7 +310,7 @@ async function runMerger(params: {
 }): Promise<MergerRun> {
   const { options, ticket, baseBranch, baseCommit, before, session, resume, signal, warn } = params;
   const { cwd } = options;
-  const config = loadConfig(cwd);
+  const config = loadConfig(cwd, options.rolesDir);
   const merger = loadRoles(options.rolesDir)["merger"]!;
   const roleHash = hashRoleText(merger.text);
   const resumed = resume ? resumeProvider(config.providers, resume) : undefined;
@@ -538,7 +543,7 @@ function isPlainMerge(cwd: string, before: string, baseCommit: string, after: st
 export async function merge(options: MergeOptions): Promise<MergeResult> {
   const log = options.log ?? console.log;
   const { cwd } = options;
-  const config = loadConfig(cwd);
+  const config = loadConfig(cwd, options.rolesDir);
   const id = normalizeId(options.ticket);
   const planFeature = id.match(/^(.+)\/plan$/)?.[1];
   const ticket = planFeature ? planTicket(config, planFeature) : listTickets(cwd, config).find((t) => t.id === id);
@@ -583,6 +588,20 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
     }
   })();
   const behind = resuming !== undefined || !gitOk(cwd, "merge-base", "--is-ancestor", `origin/${base}`, `origin/${ticket.branch}`);
+  if (behind && !options.quotaChecked) {
+    const primary = config.providers.at(0) ?? "claude-code";
+    const provider = resuming ? resumeProvider(config.providers, resuming).provider : primary;
+    const quotaCheck = checkQuotaBeforeRun({
+      cwd,
+      provider,
+      model: modelForRole(config, provider, "merger", options.rolesDir),
+      minQuotaPercent: config.minQuotaPercent,
+      ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
+      now: options.now ? options.now() : new Date(),
+      ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+    });
+    if (!quotaCheck.ok) throw new Error(quotaCheck.low.reason);
+  }
   const role = behind ? "merger" : "merge";
   const interrupts = ownInterrupts({ cwd, dryRun: false, signal: options.signal }, log, true);
   const status = new StatusWriter(cwd, session, [ticket], [], options.statusRefreshMs, options.watch);

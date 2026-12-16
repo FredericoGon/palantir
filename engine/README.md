@@ -109,36 +109,36 @@ Shows, for each provider the project lists (the one provider when there is no li
 
 ### Checking the quota before a run
 
-Before every role of a ticket starts (with a new reading each time, using that role's own model on the ticket's provider), `isengard run` checks what is left on the limits that apply:
+Before every role starts (with a new reading each time, using that role's own model on the ticket's provider), `isengard run`, `isengard plan`, `isengard merge`, `isengard watch` and the resume `isengard answer` starts check what is left on the limits that apply:
 
 - **Claude Code:** all reported limits count.
 - **Antigravity:** only the limits of the model's group (`gemini-*` in the Gemini group; `claude-*` and `gpt-*` in the Claude and GPT group). A model with no known group is never held back.
 - A limit is low when it has strictly less than `minQuotaPercent` left (default `10`; exactly the minimum is enough; `0` turns the check off). Unknown figures, unreadable providers and figures from before their last reset never hold a ticket back. When several limits are low, the one that resets last is reported, and the reset time is unknown if any of them has none.
 - A limit a previous run hit (recorded as `limit-reached` in `.isengard/runs.jsonl`) counts as used up (`0%`) until it resets, also for later commands, or until the current session ends when it has no reset time. A newer reading of that limit takes precedence.
 
-When a limit is low before a ticket's first role (or before resuming after an answer), `isengard run` skips the ticket with `<provider>'s <limit> is at <n>% (minimum <m>%), resets <time>` (in local date and time, or `reset time unknown`), leaves no branch, worktree or record (keeping an answered Question on the branch), shows it in the summary and live status, and moves on to check each remaining ticket. A skipped ticket is not replaced when `maxTickets` is set. `isengard run <feature>/<NN>` refuses with the reason and exits 1. Pass `--ignore-quota` to start anyway, including after a run has just hit a limit. `isengard run --dry-run` does not read the quota.
+When a limit is low before a ticket's first role (or before resuming after an answer, including a merger's Question), `isengard run` skips the ticket with `<provider>'s <limit> is at <n>% (minimum <m>%), resets <time>` (in local date and time, or `reset time unknown`), leaves no branch, worktree or record (keeping an answered Question on the branch), shows it in the summary and live status, and moves on to check each remaining ticket. A skipped ticket is not replaced when `maxTickets` is set. `isengard run <feature>/<NN>`, `isengard plan <feature>` (before the planner or a resumed/continued role) and `isengard merge` (when the merger is needed) refuse with the reason and exit 1, leaving nothing changed or recorded. A merge that needs no agent never reads the quota. `isengard answer` always records the answer first and reports why the resume didn't start. Pass `--ignore-quota` on `run`, `plan`, `merge` or `answer` (where it also passes through to what `answer` resumes) to start anyway, including after a run has just hit a limit. `isengard watch` refuses `--ignore-quota`. `isengard run --dry-run` does not read the quota.
 
-In `isengard watch`, a ticket skipped for its quota does not count towards `watch.maxTicketsPerDay` and starts at the first check at which its quota is no longer low.
+In `isengard watch`, a ticket (or a resumed merge after a merger's Question) skipped for its quota does not count towards `watch.maxTicketsPerDay` and starts at the first check at which its quota is no longer low.
 
-### Pausing and continuing a ticket
+### Pausing and continuing a ticket or plan
 
-When a limit stops a later role (such as the reviewer) from starting or finishing, Isengard keeps the finished work and ends the ticket as `paused` instead of failing it:
+When a limit stops a later role (such as the reviewer of a ticket or a plan) from starting or finishing, Isengard keeps the finished work and ends the ticket or plan as `paused` instead of failing it:
 
-- **Low quota before a later role:** the ticket pauses with the low limit and its reset time, and no run record is written for that role. Its branch is kept, nothing is pushed, and no pull request is opened.
-- **A later role hits a limit:** its run is recorded as `failed` with `limit-reached` (its retro skipped with reason `limit reached`), and the ticket is paused at that role. Commits it already made are kept on the branch; its uncommitted changes and worktree are removed.
-- **A run resuming after an answer hits a limit:** the ticket pauses at that role (keeping the branch and the answer) and continues as a resume after that answer.
-- **The first role hits a limit:** the ticket fails as before — its branch is removed and the next attempt starts over. A later role that fails for any other reason also ends the ticket as `failed`, as before.
+- **Low quota before a later role:** the ticket or plan pauses with the low limit and its reset time, and no run record is written for that role. Its branch is kept, nothing is pushed, and no pull request is opened.
+- **A later role hits a limit:** its run is recorded as `failed` with `limit-reached` (its retro skipped with reason `limit reached`), and the ticket or plan is paused at that role. Commits it already made are kept on the branch; its uncommitted changes and worktree are removed.
+- **A run resuming after an answer hits a limit:** the ticket or plan pauses at that role (keeping the branch and the answer) and continues as a resume after that answer.
+- **The first role hits a limit:** the ticket or plan fails as before — its branch is removed and the next attempt starts over. A later role that fails for any other reason also ends as `failed`, as before. A merger that hits a limit ends the merge `not-merged`, with the reason recorded.
 
 Paused tickets get their own `Paused` section in the session summary, and `status.json` records their `paused` outcome.
 
-The next `isengard run` after the reset continues a paused ticket from the role it paused at, running only the remaining roles in a new agent session with their normal instructions (or as a resume after an answer when paused during one), and opens the pull request when the pipeline finishes:
+The next `isengard run` (or `isengard plan <feature>` for a plan) after the reset continues a paused ticket or plan from the role it paused at, running only the remaining roles in a new agent session with their normal instructions (or as a resume after an answer when paused during one), and opens the pull request when the pipeline finishes:
 
 - It stays on the same provider without asking, or uses the primary provider when the project no longer lists that provider.
-- Before the reset, `isengard run` skips the paused ticket with the reason (`isengard run <feature>/<NN>` refuses with exit 1), and `--ignore-quota` continues it.
+- Before the reset, `isengard run` skips the paused ticket with the reason (`isengard run <feature>/<NN>` and `isengard plan <feature>` refuse with exit 1), and `--ignore-quota` continues it.
 - A pause takes precedence over an older answered Question on the same branch.
 - Commits a human added to the paused branch are kept and included in the pull request.
-- If the branch already has an open pull request, the ticket is left alone as awaiting review; if pull requests cannot be looked up, the ticket is skipped with that reason.
-- If the paused branch has been deleted, the ticket starts over from the first role.
+- If the branch already has an open pull request, the ticket is left alone as awaiting review (and `isengard plan` refuses); if pull requests cannot be looked up, the ticket is skipped (or `isengard plan` refuses) with that reason.
+- If the paused branch has been deleted, the ticket or plan starts over from the first role.
 - `isengard watch` continues a paused ticket at the first check after its recorded reset time, leaving it alone until `isengard retry <ticket>` when the reset time is unknown (and leaving paused plans and paused tickets with an open pull request alone).
 
 ## Questions
@@ -153,6 +153,7 @@ After each run Isengard reads the ticket's status on the branch. `needs-info` wi
     isengard answer <ticket> --file answer.md
     echo "<text>" | isengard answer <ticket>
     isengard answer <ticket> "<text>" --no-resume
+    isengard answer <ticket> "<text>" --ignore-quota
 
 `<ticket>` is the id the records use, `<feature>/<NN>` (a feature name answers a spec's Question; see "Questions on a spec"). The command first adds `**Answer** (<date>):` and the text under the open Question in the ticket file, sets the status to `ready-for-agent` and commits `Answer question <n> on <ticket>` on the ticket branch. It works in a temporary git worktree outside the project folder and removes it afterwards, so your checkout (its branch, working tree and index) is never touched. It then appends an `answer` record. A Question is open until an `answer` record names its ticket and number.
 
@@ -162,6 +163,7 @@ By default the command then resumes the ticket straight away. It starts a sessio
 
 - a session is already running in the project (the project is claimed, see "One session at a time"): the next `isengard run` will pick the ticket up, so two sessions never work in one checkout;
 - the session's preconditions fail (the base branch is not checked out, or tracked files have changes): the line says what to fix, and `isengard run` picks the ticket up afterwards;
+- the provider's quota is too low for the role that asked (unless `--ignore-quota` is passed, which also passes through to what `answer` resumes): the line gives the reason, and the next `isengard run` or watch check resumes a ticket once there is enough quota (for a spec, it names `isengard plan <feature>`);
 - you pass `--no-resume`.
 
 The `answer` record's `resumed` says whether a resume was started.
@@ -258,12 +260,12 @@ The first Ctrl-C stops the watch after the current ticket (at once when it is id
     isengard run --provider alternate   # choose each ticket's provider without asking (see "Choosing a provider")
     isengard run --ignore-quota    # start even when the provider's quota is below minQuotaPercent
     isengard run <feature>/<NN>    # run just that ticket, when it is ready (see below)
-    isengard plan <feature>        # split a spec into tickets in a pull request (see "Planning")
-    isengard answer <ticket> "<text>"   # answer a Question (see above)
+    isengard plan <feature> [--ignore-quota]   # split a spec into tickets in a pull request (see "Planning")
+    isengard answer <ticket> "<text>" [--ignore-quota]   # answer a Question (see above)
     isengard retry <ticket>        # let the watch try a skipped ticket again (see "Watch"); <feature>/plan for a plan
     isengard tickets [--json]      # list every ticket with its readiness and why (see "Tickets")
     isengard stop [--now]          # stop the session or watch alive in the project (see "Stopping")
-    isengard merge <feature>/<NN> [--head <sha>]   # merge a ticket's pull request (see "Merge")
+    isengard merge <feature>/<NN> [--head <sha>] [--ignore-quota]   # merge a ticket's pull request (see "Merge")
 
 ### Choosing a provider
 
@@ -289,11 +291,11 @@ Run records keep their format: `provider` and `model` say where each run went.
 
 A spec's `Status:` line takes `ready-for-planner` (written, waiting to be split), `needs-info` (the planner asked a Question on it) and `planned` (split, and the tickets are in), alongside the existing values. Only a human starts the planner, by name:
 
-    isengard plan <feature>
+    isengard plan <feature> [--ignore-quota]
 
 It runs one session with the pipeline `planner`, `reviewer` on the plan branch `sandcastle/<feature>/plan` (the config's `branchPattern` with the name `plan`), in a Sandcastle worktree as a ticket's is, with live status, run records, retros and a ticket record under the ticket id `<feature>/plan` (the record's `ticketPath` is the spec). The planner writes `issues/<NN>-<slug>.md` and sets the spec to `planned` in one commit; the reviewer checks the split. When the pipeline ends with commits and no open Question, Isengard opens a pull request titled `<feature>: tickets` (not a draft) whose body lists the tickets with their blockers. The tickets reach the base branch only when you merge it, and nothing runs on them until you start a run or a watch. The planner's defaults are Opus with medium effort; the config's `agents.planner` overrides them. The spec checklist the planner checks a spec against is `roles/shared/spec-checklist.md`.
 
-It refuses, printing the reason and starting nothing, when the spec's status isn't `ready-for-planner`, the feature already has an `issues/` folder, or the plan branch exists (locally or on `origin`; delete it to plan again). Ahead of all of these it refuses when a session or watch holds the project, and it claims the project for as long as the plan runs. `isengard run` and `isengard watch` never pick up specs.
+It refuses, printing the reason, exiting 1 and starting nothing, when the spec's status isn't `ready-for-planner`, the feature already has an `issues/` folder, the plan branch already exists (unless it is paused or has an answered Question waiting to be resumed, and has no open pull request), or the quota is too low for the starting role (pass `--ignore-quota` to start anyway). Ahead of all of these it refuses when a session or watch holds the project, and it claims the project for as long as the plan runs. When a limit keeps the reviewer from starting or finishing, the plan pauses with its branch kept, and running `isengard plan <feature>` after the reset continues from the reviewer; when the planner hits a limit, the plan fails and its branch is removed so the same command starts over. `isengard run` and `isengard watch` never pick up specs.
 
 `isengard stop` ends a plan session at once: a plan is one unit of work, so one SIGINT (and the first Ctrl-C) ends it as a failed session does, with its branch removed when it committed nothing. `isengard retry <feature>/plan` records a retry as it does for a ticket. If the planner (or the reviewer) asks a Question on the spec, the session ends as a ticket's does when its agent asks (outcome `asked`, no pull request, branch kept).
 
@@ -304,8 +306,9 @@ The role asks as it does on a ticket: it sets the spec's status to `needs-info` 
     isengard answer <feature> "<text>"
     isengard answer <feature> --file answer.md
     echo "<text>" | isengard answer <feature> --no-resume
+    isengard answer <feature> "<text>" --ignore-quota
 
-It writes the answer under the open Question in the spec on the plan branch, sets the spec's status to `ready-for-planner`, commits `Answer question <n> on <feature>/plan` and appends an `answer` record for `<feature>/plan`, working in a temporary worktree as it does for a ticket. Then it continues the plan from the role that asked, resuming that run's agent session where the provider can (otherwise the role starts fresh with a prompt pointing at the answer), and opens the pull request when the pipeline ends. `--no-resume`, `--file` and standard input work as for tickets. The answer stays in the spec. It refuses, writing nothing, when the feature has no plan branch or no open Question, and, unless `--no-resume` is given, while a session or watch holds the project (the claim is taken before the answer is committed). A plan is resumed only by `isengard answer`: a watch never plans, and `isengard plan` refuses while the plan branch exists, so an answer recorded with `--no-resume` is not resumed later.
+It writes the answer under the open Question in the spec on the plan branch, sets the spec's status to `ready-for-planner`, commits `Answer question <n> on <feature>/plan` and appends an `answer` record for `<feature>/plan`, working in a temporary worktree as it does for a ticket. Then it continues the plan from the role that asked, resuming that run's agent session where the provider can (otherwise the role starts fresh with a prompt pointing at the answer), and opens the pull request when the pipeline ends. `--no-resume`, `--ignore-quota` (which passes through to the resumed plan), `--file` and standard input work as for tickets. When the quota is too low to resume, the answer is still recorded and the output names `isengard plan <feature>` to run after the reset; running that command resumes the plan from the role that asked. The answer stays in the spec. It refuses, writing nothing, when the feature has no plan branch or no open Question, and, unless `--no-resume` is given, while a session or watch holds the project (the claim is taken before the answer is committed). A watch never plans.
 
 ### One session at a time
 
@@ -345,12 +348,13 @@ MIT licensed.
     isengard merge <feature>/<NN>
     isengard merge <feature>/<NN> --head <sha>
     isengard merge <feature>/<NN> --checked
+    isengard merge <feature>/<NN> --ignore-quota
     isengard merge <feature>/plan
 
 `isengard merge` accepts a ticket's pull request: it merges it with a merge commit, with no agent when the branch already contains `origin/<baseBranch>`, and through the merger when the branch is behind. It is one session for one pull request: it claims the project and keeps a live status in `status.json`, so `isengard stop` and `--now` find it from the claim. It:
 
 1. fetches the base and the ticket branch from `origin`, and finds the branch's open pull request with `gh`;
-2. refuses, starting nothing, changing nothing and writing no record, saying why, when: there is no open pull request; a session or a watch holds the project (checked first); the ticket has an open Question; the local branch has commits that `origin`'s doesn't; the branch is checked out in a worktree that isn't Sandcastle's, or in a Sandcastle worktree with uncommitted changes; `--head` was given and isn't the pull request's head commit (it moved since you looked); the ticket's status on the branch isn't `done` (a `ready-for-human` ticket is refused with its own message unless `--checked` was given; for a plan, the spec's status on the plan branch must be `planned`); a check on the pull request failed or is still running, which it names;
+2. refuses, starting nothing, changing nothing and writing no record, saying why, when: there is no open pull request; a session or a watch holds the project (checked first); the ticket has an open Question; the local branch has commits that `origin`'s doesn't; the branch is checked out in a worktree that isn't Sandcastle's, or in a Sandcastle worktree with uncommitted changes; `--head` was given and isn't the pull request's head commit (it moved since you looked); the ticket's status on the branch isn't `done` (a `ready-for-human` ticket is refused with its own message unless `--checked` was given; for a plan, the spec's status on the plan branch must be `planned`); a check on the pull request failed or is still running, which it names; or the merge needs the merger and the provider's quota is too low for it (pass `--ignore-quota` to start anyway; a merge that needs no agent does not read the quota);
 3. brings the local branch to `origin`'s, creating it when missing. Your checkout needn't be on the base branch or clean;
 4. when the branch is behind `origin/<baseBranch>`, runs the merger (see below);
 5. for a `ready-for-human` ticket with `--checked`, commits the ticket's status as `done` on the branch from a temporary worktree (as `isengard answer` does), and pushes. The `--checked` flag says you did the check the ticket left to you. This step comes after the merger: when the merger ends `look-again`, the draft stays a draft and `ready-for-human`, and the second merge needs `--checked` again. The push follows the checks rule below;
@@ -367,13 +371,13 @@ Isengard then runs `git merge-tree --write-tree <branch before> <base commit>`. 
 
 - Clean: Isengard pushes (an ordinary push) and merges the pull request. When the pull request has checks, it does not merge after the push: the outcome is `not-merged`, saying the checks are running and to merge again once they pass. Without checks it merges straight after the push, retrying for up to 30 seconds while GitHub is still working out whether it can be merged.
 - Anything else (conflicts, a fix, a project lesson the retro committed): Isengard pushes, posts one new comment on the pull request with the merge commit's message, any other commits in the update listed and a line saying to look again and merge once more, and ends `look-again`. Merge again after you looked: the branch is then up to date and is merged with no agent.
-- A run that fails, is stopped, or commits nothing: nothing is pushed, the Sandcastle worktree is removed and the local branch is put back on the commit it had at the start. The branch is never deleted. A push that is rejected ends `not-merged` the same way. When GitHub refuses the merge after a push, the pushed update stays and the reason is reported.
+- A run that fails (including hitting a limit, where the run record's `failure` is `limit-reached` and the retro is skipped with `limit reached`), is stopped, or commits nothing: nothing is pushed, the Sandcastle worktree is removed and the local branch is put back on the commit it had at the start, ending `not-merged` with the reason recorded. The branch is never deleted. A push that is rejected ends `not-merged` the same way. When GitHub refuses the merge after a push, the pushed update stays and the reason is reported.
 
 ### The merger's Questions
 
 The merger asks as every role does, but first abandons the merge (`git merge --abort`), since a Question can't be committed in the middle of one. The Question is committed on the local ticket branch only: Isengard pushes nothing, leaves the pull request on GitHub untouched (no comment, no change of draft), skips the retro and ends with the ticket outcome `asked` (the ticket record has the `question`, with role `merger`; the run record has outcome `asked` and the agent session). `isengard merge` refuses the ticket while the Question is open.
 
-`isengard answer` records the answer as for any ticket (status `ready-for-agent`, or `ready-for-planner` for a spec). Because the role that asked is the merger, resuming continues as a merge and never as the project's pipeline: `isengard answer` (`startedBy: "answer"`), `isengard run` (`"run"`) and the watch (`"watch"`) hand the ticket to the merge code. Unlike the pipeline, that doesn't need your checkout to be on the base branch or clean. A plan whose merger asked on the spec resumes the same way through `isengard answer <feature>`.
+`isengard answer` records the answer as for any ticket (status `ready-for-agent`, or `ready-for-planner` for a spec). Because the role that asked is the merger, resuming continues as a merge and never as the project's pipeline: `isengard answer` (`startedBy: "answer"`), `isengard run` (`"run"`) and the watch (`"watch"`) hand the ticket to the merge code. Unlike the pipeline, that doesn't need your checkout to be on the base branch or clean. When the quota is too low for the merger, `isengard answer` keeps the answer and does not start the resume, and `isengard run` or a watch skips the ticket with the reason, keeps its answer, and does not count it towards the watch's daily maximum. A plan whose merger asked on the spec resumes the same way through `isengard answer <feature>`.
 
 `isengard merge` lets through the local commits that hold the Question and its answer, since they are the resume; any other local commit is still refused. The merger redoes the merge from the latest `origin/<baseBranch>`, resuming its agent session where the provider can (run record `start: resumed`; otherwise `start: fresh` with `startReason`). Isengard then puts the status the ticket has on `origin`'s copy of the branch back if the merger didn't. A resumed merge always ends `look-again` (pushed, with its comment) or `asked` again, even when the result is clean: it never merges the pull request. The merge after that needs no agent. When the resumed run fails or commits nothing, nothing is pushed and the local branch goes back to where it was, with the answer kept.
 
@@ -399,7 +403,7 @@ A read-only view of every feature and ticket in `.scratch/`, including tickets t
 
 The text output lists the specs waiting to be planned in a group of their own at the top.
 
-The JSON has `schemaVersion` (4), `base`, `source` (`local` or `origin`), `providers` (the listed provider names, the primary first; the one provider when there is no list) and `features`. Each feature has `slug`, `specPath` (relative to the project, or `null`), `specStatus` (the spec's `Status:` line, empty when it has none, or `null` with no spec), `plan`, `planBranch` (the branch a planning session uses, whether or not it exists) and `tickets`. Features without a spec list their tickets as before. `plan` says where the spec stands in planning, worked out from the same checkout and base as the tickets: `ready` (status `ready-for-planner`, no `issues/` folder, no plan branch), `waiting-for-answer` (the plan branch has an open Question on the spec), `answered` (its Question was answered, so `isengard answer` continues it), `awaiting-review` (the plan branch has commits and no open Question), `planned` (the spec's status is `planned`), or `null` when the spec isn't waiting to be planned. Version 1 had no `specStatus` or `plan`. `branch` and `planBranch` are additions, so the version stays 2. Each ticket has `id` (`<feature>/<NN>`), `path`, `title`, `branch` (the branch a session uses for the ticket, whether or not it exists), `status` (its `Status:` line), `blockedBy` (ticket ids, `<feature>/<NN>`), `ready`, `state`, `reason` (`null` when ready), `provider` and `paused`: for a `ready` ticket, `provider` is the one `isengard run` suggests for it (the same alternation, in the order a session takes the ready tickets, so nothing needs working out again); for an `answered` or `paused` ticket, `provider` is the one it continues on (the same provider, or the primary when no longer listed); `null` otherwise. With one provider, every ready, answered or paused ticket shows that one. `paused` is `{ role, limit, resetsAt }` (`limit` and `resetsAt` are `null` when unknown) for a `paused` ticket, and `null` otherwise. Version 3 had no `paused` state or field. Version 2 had no `providers` or `provider`. `isengard tickets` reads the records and local branches only and makes no network calls. `state` is one of:
+The JSON has `schemaVersion` (4), `base`, `source` (`local` or `origin`), `providers` (the listed provider names, the primary first; the one provider when there is no list) and `features`. Each feature has `slug`, `specPath` (relative to the project, or `null`), `specStatus` (the spec's `Status:` line, empty when it has none, or `null` with no spec), `plan`, `planPaused` (`{ role, limit, resetsAt }` when `plan` is `paused`, `null` otherwise), `planBranch` (the branch a planning session uses, whether or not it exists) and `tickets`. Features without a spec list their tickets as before. `plan` says where the spec stands in planning, worked out from the same checkout and base as the tickets: `ready` (status `ready-for-planner`, no `issues/` folder, no plan branch), `waiting-for-answer` (the plan branch has an open Question on the spec), `answered` (its Question was answered, so `isengard answer` or `isengard plan` continues it), `paused` (a limit kept a later role from starting or finishing; the text output shows the role, limit and reset time, and `planPaused` holds them as fields), `awaiting-review` (the plan branch has commits and no open Question), `planned` (the spec's status is `planned`), or `null` when the spec isn't waiting to be planned. Version 1 had no `specStatus` or `plan`. `branch` and `planBranch` are additions, so the version stays 2. Each ticket has `id` (`<feature>/<NN>`), `path`, `title`, `branch` (the branch a session uses for the ticket, whether or not it exists), `status` (its `Status:` line), `blockedBy` (ticket ids, `<feature>/<NN>`), `ready`, `state`, `reason` (`null` when ready), `provider` and `paused`: for a `ready` ticket, `provider` is the one `isengard run` suggests for it (the same alternation, in the order a session takes the ready tickets, so nothing needs working out again); for an `answered` or `paused` ticket, `provider` is the one it continues on (the same provider, or the primary when no longer listed); `null` otherwise. With one provider, every ready, answered or paused ticket shows that one. `paused` is `{ role, limit, resetsAt }` (`limit` and `resetsAt` are `null` when unknown) for a `paused` ticket, and `null` otherwise. Version 3 had no `paused` state or field (`planPaused` is part of version 4). Version 2 had no `providers` or `provider`. `isengard tickets` reads the records and local branches only and makes no network calls. `state` is one of:
 
 - `ready`: a session would run it.
 - `answered`: its Question was answered, so a session resumes it (`ready` is true, `reason` is `null`).
