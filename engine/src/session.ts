@@ -704,15 +704,45 @@ function removeBranchWorktrees(cwd: string, branch: string): void {
   gitOk(cwd, "worktree", "prune");
 }
 
+/** Where a removed ticket branch's commits are kept: a local ref that is never pushed or fetched. */
+export function failedBranchRef(branch: string, at: Date): string {
+  return `refs/isengard/failed/${branch}/${at.toISOString().replace(/\.\d+Z$/, "Z").replaceAll(":", "")}`;
+}
+
 /**
- * Deletes a ticket branch that holds no work, with the Sandcastle worktree still using it. Sandcastle keeps a
+ * Copies the branch's commits beyond `baseBranch` to a failed-branch ref, and returns that ref, or undefined when
+ * the branch holds none. A run's own list of commits can't tell: one that crashed after committing never reports
+ * them, so git is asked.
+ */
+function backUpCommits(cwd: string, branch: string, baseBranch: string, at: Date): string | undefined {
+  let ahead: string;
+  try {
+    ahead = git(cwd, "rev-list", "--count", `${baseBranch}..refs/heads/${branch}`);
+  } catch {
+    return undefined;
+  }
+  if (ahead === "0") return undefined;
+  const ref = failedBranchRef(branch, at);
+  return gitOk(cwd, "update-ref", ref, `refs/heads/${branch}`) ? ref : undefined;
+}
+
+/**
+ * Deletes a ticket branch so the ticket starts over, with the Sandcastle worktree still using it. Sandcastle keeps a
  * worktree that has uncommitted changes (a run stopped at once mid-edit), and git won't delete a branch a worktree
  * uses, so without this the branch stays and the ticket looks awaiting review for good. Uncommitted work in it is
- * discarded, as it is when a run ends with no commits.
+ * discarded, as it is when a run ends with no commits. Commits on the branch are first copied to a failed-branch
+ * ref (ADR 0015), whose name is returned.
  */
-function dropEmptyBranch(cwd: string, branch: string): boolean {
+function dropBranch(cwd: string, branch: string, baseBranch: string, at: Date): string | undefined {
+  if (!gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)) return undefined;
+  const backup = backUpCommits(cwd, branch, baseBranch, at);
   removeBranchWorktrees(cwd, branch);
-  return gitOk(cwd, "branch", "-D", branch);
+  gitOk(cwd, "branch", "-D", branch);
+  return backup;
+}
+
+function backupNote(backup: string | undefined): string {
+  return backup ? ` Its commits are kept in ${backup}.` : "";
 }
 
 /** A failed run that committed nothing must not leave a branch that looks awaiting review. */
@@ -992,8 +1022,8 @@ export async function runTicket(
     }
 
     if (!anyCommits) {
-      dropEmptyBranch(cwd, ticket.branch);
-      log(`No commits for ${ticket.path}; branch removed so it can be tried again.`);
+      const backup = dropBranch(cwd, ticket.branch, baseBranch, clock());
+      log(`No commits for ${ticket.path}; branch removed so it can be tried again.${backupNote(backup)}`);
       outcome = "no-commits";
       return { outcome };
     }
@@ -1060,7 +1090,10 @@ export async function runTicket(
         }
       }
     }
-    if (outcome === "failed" && !anyCommits) dropEmptyBranch(cwd, ticket.branch);
+    if (outcome === "failed" && !anyCommits) {
+      const backup = dropBranch(cwd, ticket.branch, baseBranch, clock());
+      if (backup) log(`${ticket.path} failed; branch ${ticket.branch} removed so it can start over.${backupNote(backup)}`);
+    }
     if (runCount === 0) {
       const now = (failureEndedAt ?? clock()).toISOString();
       const firstRole = roles.at(0) ?? pipeline.at(0) ?? "";

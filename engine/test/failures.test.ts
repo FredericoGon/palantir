@@ -19,7 +19,7 @@ import {
   type RunRecord,
   type TicketRecord,
 } from "../src/records.ts";
-import { run, type RunOptions } from "../src/session.ts";
+import { failedBranchRef, run, type RunOptions } from "../src/session.ts";
 
 const FIXTURES = join(import.meta.dirname, "fixtures/antigravity");
 const TICKET = ".scratch/f/issues/01-a.md";
@@ -678,6 +678,38 @@ describe("failed merges", () => {
     expect(runRec?.failure?.kind).toBe("did-not-start");
     expect(runRec?.failure?.message).toContain("merger-setup-boom");
     expect(runRec?.retro).toMatchObject({ outcome: "skipped", reason: "the run did not start" });
+  });
+});
+
+describe("the branch of a run that crashed", () => {
+  const failedRefs = () => git(dir, "for-each-ref", "--format=%(refname)", "refs/isengard/failed/");
+
+  it("is removed so the ticket starts over, with the commits kept in a failed-branch ref", async () => {
+    const commit = "echo work > work.txt && git add work.txt && git commit -q -m work";
+    const result = await runTicketWith(
+      scriptedAgent(claudeCode("sonnet"), [
+        { shell: commit, stdout: [claudeInit], stderr: ["boom"], exitCode: 1 },
+        { stdout: [claudeRetroOk] },
+      ]),
+      { now: () => FIXED_END },
+    );
+    expect(result.results.at(0)?.outcome).toBe("failed");
+    expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+    const ref = failedBranchRef(BRANCH, FIXED_END);
+    expect(ref).toBe(`refs/isengard/failed/${BRANCH}/2026-12-15T140000Z`);
+    expect(failedRefs()).toBe(ref);
+    expect(git(dir, "log", "--format=%s", `main..${ref}`)).toBe("work");
+  });
+
+  it("is removed without a failed-branch ref when the agent committed nothing", async () => {
+    await runTicketWith(
+      scriptedAgent(claudeCode("sonnet"), [
+        { stdout: [claudeInit], stderr: ["boom"], exitCode: 1 },
+        { stdout: [claudeRetroOk] },
+      ]),
+    );
+    expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+    expect(failedRefs()).toBe("");
   });
 });
 

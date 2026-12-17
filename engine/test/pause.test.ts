@@ -404,6 +404,9 @@ describe("non-pausing failures on a limit or later role", () => {
     expect(branchList()).toEqual(["main"]);
     expect(worktreeList()).toHaveLength(1);
     expect(ticketRecords().at(-1)?.outcome).toBe("failed");
+    expect(git(dir, "log", "--format=%s", "--glob=refs/isengard/failed/*", "^main")).toBe(
+      "partial",
+    );
 
     const rolesRun: string[] = [];
     const second = await run({
