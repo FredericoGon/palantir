@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withRunTotals, withSessionId } from "./agents.ts";
+import { buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withSignInLink, withRunTotals, withSessionId } from "./agents.ts";
 import { withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
@@ -346,17 +346,18 @@ async function runMerger(params: {
   let startReason: string | undefined;
   try {
     const sigintBefore = new Set(process.listeners("SIGINT"));
+    const builtByIsengard = options.sandbox === undefined;
     const created = await createSandbox({
       branch: ticket.branch,
       baseBranch,
       sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider)),
       cwd,
-      hooks: readyCommands(provider, config.setup).length
-        ? { sandbox: { onSandboxReady: readyCommands(provider, config.setup) } }
+      hooks: readyCommands(provider, config.setup, builtByIsengard).length
+        ? { sandbox: { onSandboxReady: readyCommands(provider, config.setup, builtByIsengard) } }
         : undefined,
       copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
     });
-    sandbox = withOwnCommitList(created, warn);
+    sandbox = withSignInLink(withOwnCommitList(created, warn), provider, builtByIsengard);
     // Isengard owns Ctrl-C here; Sandcastle's own handler would exit the process at once.
     for (const listener of process.listeners("SIGINT")) {
       if (!sigintBefore.has(listener)) process.off("SIGINT", listener);

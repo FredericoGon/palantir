@@ -1,10 +1,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSandbox } from "@ai-hero/sandcastle";
+import { createSandbox, type AgentProvider, type Sandbox } from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { antigravityRefusal, buildSandbox, findAgy, readyCommands } from "../src/agents.ts";
+import { antigravityRefusal, buildSandbox, findAgy, readyCommands, withSignInLink } from "../src/agents.ts";
 import { antigravityTokenFile } from "../src/home.ts";
 
 const hasBwrap = spawnSync("bwrap", ["--version"], { stdio: "ignore" }).status === 0;
@@ -27,11 +27,30 @@ describe("the Antigravity sandbox's pieces on the host", () => {
   });
 
   it("puts the link before the project's setup commands, and only for Antigravity", () => {
-    const commands = readyCommands("antigravity", ["npm ci"]).map((c) => c.command);
+    const commands = readyCommands("antigravity", ["npm ci"], true).map((c) => c.command);
     expect(commands).toHaveLength(2);
     expect(commands[0]).toContain(`ln -sf '${antigravityTokenFile()}' ~/.gemini/antigravity-cli/antigravity-oauth-token`);
     expect(commands[1]).toBe("npm ci");
-    expect(readyCommands("claude-code", ["npm ci"]).map((c) => c.command)).toEqual(["npm ci"]);
+    expect(readyCommands("claude-code", ["npm ci"], true).map((c) => c.command)).toEqual(["npm ci"]);
+  });
+
+  it("never links the sign-in in a sandbox it did not build, where the link would replace the home's own", async () => {
+    expect(readyCommands("antigravity", ["npm ci"], false).map((c) => c.command)).toEqual(["npm ci"]);
+    const calls: string[] = [];
+    const standIn = {
+      exec: (command: string) => {
+        calls.push(command);
+        return Promise.resolve({ stdout: "", stderr: "", exitCode: 0 });
+      },
+      run: () => {
+        calls.push("run");
+        return Promise.resolve({ iterations: [], commits: [], branch: "b" });
+      },
+    } as unknown as Sandbox;
+    expect(withSignInLink(standIn, "antigravity", false)).toBe(standIn);
+    expect(withSignInLink(standIn, "claude-code", true)).toBe(standIn);
+    await withSignInLink(standIn, "antigravity", true).run({ agent: {} as AgentProvider, prompt: "p" });
+    expect(calls).toEqual([expect.stringContaining("ln -sf"), "run"]);
   });
 
   it("names `isengard login antigravity` when agy or the sign-in is missing", () => {
@@ -85,14 +104,21 @@ describe.skipIf(!hasBwrap)("a real bwrap sandbox with a stand-in agy and a dummy
     rmSync(dir, { recursive: true, force: true });
   });
 
+  const openSandbox = async (provider: "antigravity" | "claude-code", setup: string[]) =>
+    withSignInLink(
+      await createSandbox({
+        branch: "sandcastle/t/01",
+        baseBranch: "main",
+        sandbox: await buildSandbox("bwrap", provider),
+        cwd: join(dir, "repo"),
+        hooks: { sandbox: { onSandboxReady: readyCommands(provider, setup, true) } },
+      }),
+      provider,
+      true,
+    );
+
   async function inSandbox(provider: "antigravity" | "claude-code", setup: string[], commands: string[]) {
-    const sandbox = await createSandbox({
-      branch: "sandcastle/t/01",
-      baseBranch: "main",
-      sandbox: await buildSandbox("bwrap", provider),
-      cwd: join(dir, "repo"),
-      hooks: { sandbox: { onSandboxReady: readyCommands(provider, setup) } },
-    });
+    const sandbox = await openSandbox(provider, setup);
     try {
       const out: string[] = [];
       const report: string[] = [];
@@ -155,5 +181,37 @@ describe.skipIf(!hasBwrap)("a real bwrap sandbox with a stand-in agy and a dummy
     );
     const [token, claude] = out;
     expect({ token, claude }, report).toEqual({ token: "absent", claude: "[from-env-file]" });
+  });
+
+  it("gives each agent run the host's current sign-in, after the host renewed it and something replaced the link", async () => {
+    const token = antigravityTokenFile();
+    const link = "~/.gemini/antigravity-cli/antigravity-oauth-token";
+    // An agent that copies what it sees at the link into the sandbox's home.
+    const reader: AgentProvider = {
+      name: "antigravity",
+      env: {},
+      captureSessions: false,
+      buildPrintCommand: () => ({ command: `sh -c 'cat ${link} > "$HOME/seen-by-agent" 2>&1 || echo unreadable > "$HOME/seen-by-agent"'` }),
+      parseStreamLine: () => [],
+    };
+    const sandbox = await openSandbox("antigravity", []);
+    try {
+      // What happened on 2026-12-16: something in the sandbox (a script, a test, `agy` saving a token) replaced the
+      // link with a file of its own, and the host renewed the sign-in into a new file (a new inode) between roles.
+      const replaced = await sandbox.exec(`rm -f ${link} && echo stale-copy > ${link}`);
+      const before = statSync(token).ino;
+      writeFileSync(`${token}.new`, "renewed-token");
+      renameSync(`${token}.new`, token);
+      expect(statSync(token).ino).not.toBe(before);
+      await sandbox.run({ agent: reader, prompt: "read the sign-in", name: "reader" });
+      const seen = await sandbox.exec(`cat "$HOME/seen-by-agent"; echo; test -L ${link} && echo linked`);
+      const write = await sandbox.exec(`(echo changed >> '${token}') 2>&1 || echo write-refused`);
+      expect(
+        { replaced: replaced.exitCode, seen: seen.stdout.trim().split("\n"), writeRefused: write.stdout.includes("write-refused") },
+        `${seen.stdout}\n${seen.stderr}`,
+      ).toEqual({ replaced: 0, seen: ["renewed-token", "linked"], writeRefused: true });
+    } finally {
+      await sandbox.close();
+    }
   });
 });
