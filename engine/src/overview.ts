@@ -7,7 +7,7 @@ import { loadConfig, type Config } from "./config.ts";
 import { git } from "./git.ts";
 import { watchSkip } from "./session.ts";
 import { claimHolder } from "./adapters/project-claim.ts";
-import { findReadyTickets, listTickets, parseOpenQuestion, parseStatus, PLAN_PIPELINE, planTicket, resumeFor, type Ticket } from "./tickets.ts";
+import { branchExistsOffline, findReadyTickets, listTickets, parseOpenQuestion, parseStatus, PLAN_PIPELINE, planTicket, resumeFor, type Ticket } from "./tickets.ts";
 import { BASE_WORKTREE } from "./watch.ts";
 
 export const TICKETS_SCHEMA_VERSION = 4;
@@ -174,6 +174,23 @@ function buildFeatureEntry(params: {
 }
 
 /**
+ * The watch's skip, minus paused tickets: the watch holds those until their reset, but they are still paused, so
+ * readiness reports them in the `paused` state with their pause.
+ */
+function exceptPaused(
+  skip: (ticket: Ticket) => string | undefined,
+  cwd: string,
+  config: Config,
+  paused: Map<string, PausedTicketRecord>,
+): (ticket: Ticket) => string | undefined {
+  return (ticket) => {
+    const record = paused.get(ticket.id);
+    const stillPaused = record !== undefined && config.pipeline.includes(record.role) && branchExistsOffline(cwd, ticket.branch);
+    return stillPaused ? undefined : skip(ticket);
+  };
+}
+
+/**
  * Every feature and ticket of the project with its readiness, worked out as the next session would: from
  * `.isengard/base/` and `origin/<base>` while a watch is alive (with the watch's skips), otherwise from the project
  * folder and the local base. Changes nothing and fetches nothing.
@@ -185,10 +202,11 @@ export function tickets(options: { cwd: string }): TicketsOverview {
   const watching = claimHolder(cwd)?.command === "watch" && existsSync(baseWorktree);
   const checkout = watching ? baseWorktree : cwd;
   const baseRef = watching ? `origin/${config.baseBranch}` : config.baseBranch;
+  const paused = pausedTicketRecords(cwd);
   const found = findReadyTickets(cwd, config, {
     checkout,
     baseRef,
-    skip: watching ? watchSkip(cwd, checkout, baseRef) : undefined,
+    skip: watching ? exceptPaused(watchSkip(cwd, checkout, baseRef), cwd, config, paused) : undefined,
     offline: true,
   });
 
@@ -229,7 +247,6 @@ export function tickets(options: { cwd: string }): TicketsOverview {
   const slugs = existsSync(scratch)
     ? readdirSync(scratch).sort().filter((f) => existsSync(join(scratch, f, "issues")) || existsSync(join(scratch, f, "spec.md")))
     : [];
-  const paused = pausedTicketRecords(cwd);
   return {
     schemaVersion: TICKETS_SCHEMA_VERSION,
     base: config.baseBranch,

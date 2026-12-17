@@ -190,7 +190,7 @@ export function branchExists(projectDir: string, branch: string): boolean {
   }
 }
 
-function branchExistsOffline(projectDir: string, branch: string): boolean {
+export function branchExistsOffline(projectDir: string, branch: string): boolean {
   return (
     gitOk(projectDir, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`) ||
     gitOk(projectDir, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`)

@@ -407,7 +407,7 @@ The JSON has `schemaVersion` (4), `base`, `source` (`local` or `origin`), `provi
 
 - `ready`: a session would run it.
 - `answered`: its Question was answered, so a session resumes it (`ready` is true, `reason` is `null`).
-- `paused`: a limit kept a later role from starting or finishing; the text output shows the role, limit and reset time, and `paused` holds them as fields (`ready` is true, `reason` is `null`).
+- `paused`: a limit kept a later role from starting or finishing; the text output shows the role, limit and reset time, and `paused` holds them as fields (`ready` is true, `reason` is `null`), also while a watch is alive and waiting for its reset).
 - `blocked`: a blocker is not done on the base ("blocked by 04").
 - `waiting-for-answer`: its Question is open ("waiting for an answer").
 - `awaiting-review`: its ticket branch exists with a pull request to review. When the ticket's last outcome in the records is `look-again` (a merge updated the branch and stopped), it stays here, with the reason "look again and merge once more".

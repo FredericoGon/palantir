@@ -339,6 +339,29 @@ describe("isengard tickets: paused tickets", () => {
   });
 });
 
+describe("isengard tickets: paused tickets while a watch is alive", () => {
+  it("still shows a paused ticket as paused while a watch, which waits for its reset, is alive", () => {
+    const later = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    rec({
+      kind: "ticket",
+      session: "s",
+      ticket: "f/07",
+      outcome: "paused",
+      pause: { role: "reviewer", provider: "claude-code" },
+      failure: { kind: "limit-reached", message: "rate limited", limit: "5-hour", resetsAt: later },
+      ticketBlob: null,
+    });
+    prepareBaseWorktree(dir, "origin/main");
+    holdClaim(dir, "watch");
+
+    const f07 = tickets({ cwd: dir }).features[0]?.tickets.find((t) => t.id === "f/07");
+
+    expect(f07).toMatchObject({ state: "paused", reason: null, paused: { role: "reviewer", limit: "5-hour", resetsAt: later } });
+    // Other skips of the watch still show.
+    expect(states(tickets({ cwd: dir }))).toMatchObject({ "f/09": ["skipped", expect.any(String)] });
+  });
+});
+
 describe("isengard tickets: paused plans", () => {
   const RESET = "2026-12-15T18:30:00.000Z";
 
