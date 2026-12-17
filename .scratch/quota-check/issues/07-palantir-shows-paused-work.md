@@ -8,7 +8,7 @@ When a script or test calls `watch()`, stop it with `maxChecks`; it has no `sign
 
 **Blocked by:** 04, 06
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] A paused ticket and a paused plan have their own chip, different from failed and from awaiting review
 - [x] Their line reads "Limit reached, resets 20:57" when a run hit the limit, or "Quota low, resets 20:57" when the role never started, and follows the same rules for time and date as ticket 06
@@ -20,7 +20,7 @@ When a script or test calls `watch()`, stop it with `maxChecks`; it has no `sign
 - [x] Tickets a session or a watch skipped for their quota show the reason where other skipped tickets do
 - [x] Projects on an older Isengard work as before
 - [x] The demo data has a paused ticket
-- [ ] The page is checked in a browser at desktop and phone width
+- [x] The page is checked in a browser at desktop and phone width
 - [x] The root README mentions paused tickets if it lists the states a ticket can have
 - [x] `npm test` passes at the root
 
@@ -40,3 +40,4 @@ When a script or test calls `watch()`, stop it with `maxChecks`; it has no `sign
   - `POST /action` for `plan` now accepts `plan` states `ready`, `paused`, and `answered` (matching `engine/src/plan.ts`).
   - `scan()` in `server.mjs` now also keeps projects with a live watch (`watch?.alive`) even when they have no logs, records, or session yet (e.g. a fresh watch that skipped its first ready ticket for low quota).
   - The root `README.md` only describes raw Sandcastle log run states (`running`/`done`/`failed`/`lost`) and does not list ticket states, so it was left unchanged.
+- Checked by hand in a browser at desktop and phone width (variants A and C, with and without demo data, on `test/fixtures/paused/projects`). The confirmations for Run and Run ready tickets name the paused ticket's provider. A few status chips overflow at phone width, as on `main` before this ticket.
