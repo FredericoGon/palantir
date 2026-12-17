@@ -42,6 +42,14 @@ _Avoid_: closed, finished
 Where a ticket stands when the merger had to change code the human has not seen: its updated pull request is open, with a comment saying what was resolved and how, and it waits for the human to accept it once more.
 _Avoid_: re-review, needs approval
 
+**Check**:
+The project's own check commands, listed under `check` in its Isengard config, that Isengard runs in the ticket's sandbox before it opens a pull request. A failing check gets one fix-up by the last role; if it still fails, the pull request opens as a draft and the ticket ends `check-failed`.
+_Avoid_: CI, gate (in prose), verify
+
+**Check fix-up**:
+The one extra run of the last role, resuming its session, that Isengard starts when the check fails.
+_Avoid_: retry
+
 **Failed-branch ref**:
 A local git ref under `refs/isengard/failed/` that keeps the commits of a ticket branch Isengard removed so the ticket could start over. Never pushed.
 _Avoid_: backup branch
