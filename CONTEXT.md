@@ -42,6 +42,10 @@ _Avoid_: closed, finished
 Where a ticket stands when the merger had to change code the human has not seen: its updated pull request is open, with a comment saying what was resolved and how, and it waits for the human to accept it once more.
 _Avoid_: re-review, needs approval
 
+**Failed-branch ref**:
+A local git ref under `refs/isengard/failed/` that keeps the commits of a ticket branch Isengard removed so the ticket could start over. Never pushed.
+_Avoid_: backup branch
+
 **Paused**:
 Where a ticket or a plan stands when its branch already holds work and a limit kept the next role from starting or finishing. The work is kept, and the pipeline continues from that role, on the same provider, once the limit resets. A ticket whose first role never started isn't paused, only skipped.
 _Avoid_: failed, waiting (a ticket waits for an answer to a Question)

@@ -127,7 +127,7 @@ When a limit stops a later role (such as the reviewer of a ticket or a plan) fro
 - **Low quota before a later role:** the ticket or plan pauses with the low limit and its reset time, and no run record is written for that role. Its branch is kept, nothing is pushed, and no pull request is opened.
 - **A later role hits a limit:** its run is recorded as `failed` with `limit-reached` (its retro skipped with reason `limit reached`), and the ticket or plan is paused at that role. Commits it already made are kept on the branch; its uncommitted changes and worktree are removed.
 - **A run resuming after an answer hits a limit:** the ticket or plan pauses at that role (keeping the branch and the answer) and continues as a resume after that answer.
-- **The first role hits a limit:** the ticket or plan fails as before — its branch is removed and the next attempt starts over. A later role that fails for any other reason also ends as `failed`, as before. A merger that hits a limit ends the merge `not-merged`, with the reason recorded.
+- **The first role hits a limit:** the ticket or plan fails as before — its branch is removed and the next attempt starts over. Commits it made are kept in a local ref (see "Removed branches"). A later role that fails for any other reason also ends as `failed`, as before. A merger that hits a limit ends the merge `not-merged`, with the reason recorded.
 
 Paused tickets get their own `Paused` section in the session summary, and `status.json` records their `paused` outcome.
 
@@ -342,6 +342,10 @@ Run it from the base branch with no uncommitted changes to tracked files. It exi
 Source, design notes and Palantír (a pixel-art viewer for these runs): https://github.com/FredericoGon/palantir
 
 MIT licensed.
+
+### Removed branches
+
+A ticket or plan that fails in its first role, or ends with no commits, has its branch removed so the next attempt starts over. If the branch holds commits beyond the base branch (an agent that committed and then crashed or hit a limit, or a retro's lesson), Isengard first copies them to a local ref, `refs/isengard/failed/<branch>/<time>` with the time in UTC, and says so in its log. These refs are never pushed. List them with `git for-each-ref refs/isengard/failed/`, take one back with `git branch <name> <ref>`, and delete it with `git update-ref -d <ref>`.
 
 ## Merge
 
