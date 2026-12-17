@@ -6,6 +6,7 @@ import {
   opencode,
   pi,
   type AgentProvider,
+  type Sandbox,
   type SandboxProvider,
 } from "@ai-hero/sandcastle";
 import { accessSync, constants, existsSync, realpathSync } from "node:fs";
@@ -110,9 +111,40 @@ export function tokenLinkCommand(): string {
   return `mkdir -p ~/.gemini/antigravity-cli && ln -sf ${shellQuote(antigravityTokenFile())} ${SANDBOX_TOKEN_FILE}`;
 }
 
-/** The commands to run when a sandbox is ready: the provider's own first, then the project's `setup` commands. */
-export function readyCommands(provider: ProviderName, setup: readonly string[]): { command: string }[] {
-  return [...(provider === "antigravity" ? [tokenLinkCommand()] : []), ...setup].map((command) => ({ command }));
+/**
+ * Whether a sandbox gets the Antigravity sign-in link. Only a sandbox Isengard builds does: a stand-in one passed in by
+ * a test or a script (`noSandbox()`) runs the link on the host, where it would replace the sign-in in the real home,
+ * or in the home of the agent that ran the script.
+ */
+function linksSignIn(provider: ProviderName, builtByIsengard: boolean): boolean {
+  return provider === "antigravity" && builtByIsengard;
+}
+
+/**
+ * The commands to run when a sandbox is ready: the sign-in link first (see `linksSignIn`), then the project's `setup`
+ * commands.
+ */
+export function readyCommands(provider: ProviderName, setup: readonly string[], builtByIsengard: boolean): { command: string }[] {
+  return [...(linksSignIn(provider, builtByIsengard) ? [tokenLinkCommand()] : []), ...setup].map((command) => ({ command }));
+}
+
+/**
+ * Wraps a sandbox so that each agent run in it, retros included, first links the sign-in again. Anything that ran
+ * before in the same sandbox (an earlier role, a script or test an agent ran, `agy` saving a renewed token) may have
+ * replaced the link with a file of its own, which cuts every later agent off from the shared sign-in.
+ */
+export function withSignInLink(sandbox: Sandbox, provider: ProviderName, builtByIsengard: boolean): Sandbox {
+  if (!linksSignIn(provider, builtByIsengard)) return sandbox;
+  return {
+    ...sandbox,
+    run: async (options) => {
+      const linked = await sandbox.exec(tokenLinkCommand());
+      if (linked.exitCode !== 0) {
+        throw new Error(`Could not link the Antigravity sign-in in the sandbox: ${linked.stderr.trim() || `exit code ${String(linked.exitCode)}`}`);
+      }
+      return sandbox.run(options);
+    },
+  };
 }
 
 /**

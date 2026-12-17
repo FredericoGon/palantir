@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
@@ -344,6 +344,36 @@ describe("pausing when a role hits a limit", () => {
     expect(ticketRec?.lowLimit).toBeUndefined();
     expect(readStatus(dir)?.finished).toMatchObject([{ ticket: "f/01", outcome: "paused" }]);
     expect(logs.find((l) => l.includes("=== Summary"))).toContain("Paused:\n");
+  });
+});
+
+describe("an Antigravity run in a sandbox Isengard did not build", () => {
+  it("leaves the home's sign-in alone, as a script an agent runs in its own sandbox must", async () => {
+    // On 2026-12-15 and 2026-12-16 an agent ran Isengard with a stand-in sandbox inside its own sandbox; the sign-in
+    // link went to the agent's home, and the ticket's later roles could no longer sign in.
+    writeConfig({ providers: [{ name: "antigravity" }] });
+    const savedHome = process.env.HOME;
+    const home = mkdtempSync(join(tmpdir(), "isengard-user-home-"));
+    process.env.HOME = home;
+    try {
+      const result = await run({
+        cwd: dir,
+        dryRun: false,
+        providerRefusal: () => undefined,
+        now: () => NOW,
+        readQuota: () => agyQuota(0.9, 0.9),
+        log: noop,
+        warn: noop,
+        agent: (role) => fakeAgent(role === "implementer" ? markDone(T1) : "true", "antigravity"),
+        sandbox: noSandbox(),
+        publisher: fakePublisher().publisher,
+      });
+      expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
+      expect(existsSync(join(home, ".gemini"))).toBe(false);
+    } finally {
+      process.env.HOME = savedHome;
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 
