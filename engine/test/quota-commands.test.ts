@@ -657,7 +657,7 @@ describe("isengard merge: quota refusal and no-agent merges", () => {
     });
     const oldLocal = git(dir, "rev-parse", "main~1");
     git(dir, "branch", "-f", B1, oldLocal);
-    const remoteBefore = git(remote, "rev-parse", B1);
+    const remoteBefore = git(remote, "--git-dir", remote, "rev-parse", B1);
     const roles: string[] = [];
 
     await expect(
@@ -682,7 +682,7 @@ describe("isengard merge: quota refusal and no-agent merges", () => {
 
     expect(roles).toEqual([]);
     expect(git(dir, "rev-parse", B1)).toBe(oldLocal);
-    expect(git(remote, "rev-parse", B1)).toBe(remoteBefore);
+    expect(git(remote, "--git-dir", remote, "rev-parse", B1)).toBe(remoteBefore);
     expect(remoteBefore).toBe(head);
     expect(merged).toEqual([]);
     expect(comments).toEqual([]);
@@ -738,7 +738,7 @@ describe("isengard merge: merger limit hits and --ignore-quota", () => {
 
     expect(hit.outcome).toBe("not-merged");
     expect(hit.reason).toContain("5-hour third-party usage limit reached");
-    expect(git(remote, "rev-parse", B1)).toBe(head);
+    expect(git(remote, "--git-dir", remote, "rev-parse", B1)).toBe(head);
     const runRec = readRecords().find(
       (r): r is RunRecord => r.kind === "run" && r.role === "merger",
     );
