@@ -1,0 +1,1 @@
+{"baseBranch":"main","providers":[{"name":"claude-code"},{"name":"antigravity"}],"pipeline":["implementer","reviewer"],"sandbox":"bwrap","minQuotaPercent":10}

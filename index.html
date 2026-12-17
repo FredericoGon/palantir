@@ -13,7 +13,7 @@
 <style>
   :root {
     --shell: #2b2944; --shell-dot: #34325a; --win: #f8f8f0; --ink: #202030; --muted: #6a6a80; --accent: #f8d040;
-    --run: #2f9a3a; --done: #7a7a8a; --fail: #d03838; --stall: #c88a10;
+    --run: #2f9a3a; --done: #7a7a8a; --fail: #d03838; --stall: #c88a10; --pause: #3a6fa8;
     --pixel: "Press Start 2P", ui-monospace, monospace;
     --text: "VT323", ui-monospace, monospace;
   }
@@ -51,8 +51,8 @@
   .spr.failed { filter: grayscale(.6) sepia(.6) hue-rotate(-30deg) opacity(.8); }
 
   .chip { font: 8px var(--pixel); padding: 4px 5px 3px; color: #fff; white-space: nowrap; text-transform: uppercase; }
-  .c-running { background: var(--run); } .c-done { background: var(--done); } .c-failed { background: var(--fail); } .c-stalled { background: var(--stall); } .c-asked { background: var(--stall); }
-  .t-failed { color: var(--fail); }
+  .c-running { background: var(--run); } .c-done { background: var(--done); } .c-failed { background: var(--fail); } .c-stalled { background: var(--stall); } .c-asked { background: var(--stall); } .c-paused { background: var(--pause); }
+  .t-failed { color: var(--fail); } .t-paused { color: var(--pause); }
   .blink { animation: blink 1s steps(1) infinite; } @keyframes blink { 50% { opacity: 0; } }
 
   /* place banner (a slice of the place's tile map) */
@@ -60,7 +60,7 @@
   .banner .label { position: absolute; left: 6px; bottom: 6px; background: var(--win); border: 2px solid var(--ink); padding: 4px 6px 2px; }
   .banner .label .place { font: 10px var(--pixel); display: block; }
   .banner .count { position: absolute; right: 6px; top: 6px; }
-  .queue { padding: 6px 8px; margin-bottom: 8px; font-size: 12px; }
+  .queue { padding: 6px 8px; margin-bottom: 8px; font-size: 12px; overflow-wrap: anywhere; }
   .queue b { font: 9px var(--pixel); margin-right: 6px; }
   .session { margin-bottom: 8px; justify-content: flex-start; }
   .place-title { font: 11px var(--pixel); }
@@ -87,6 +87,7 @@
   .ticket .findings .chip { background: var(--stall); }
   .ticket .findings .kind-project-lesson { background: var(--done); } .ticket .findings .kind-setup-issue { background: var(--fail); }
   .ticket.asking { border-color: var(--stall); }
+  .ticket.paused { border-color: var(--pause); }
   .question { margin-top: 4px; font-size: 12px; } .question summary { cursor: pointer; }
   .question .qtext { white-space: pre-wrap; margin: 4px 0; font: 12px ui-monospace, monospace; }
   .reply { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; font: 12px ui-monospace, monospace; }
@@ -96,6 +97,7 @@
   .failure { margin-top: 4px; }
   .failure summary { cursor: pointer; overflow-wrap: anywhere; }
   .failure-msg { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; padding: 4px 6px; background: #f4f4ee; border-left: 3px solid var(--fail); font: 12px/1.3 ui-monospace, monospace; }
+  .failure-msg.paused-msg { border-left-color: var(--pause); }
 
   /* ---------- B: chronicle (24h timeline) ---------- */
   .tl { padding: 14px; }
@@ -477,7 +479,7 @@ const fmtDur = (ms) => (ms === null || ms === undefined ? "—" : ms < 60e3 ? `$
 const OUTCOME_WORDS = { merged: "merged", "look-again": "look again", "not-merged": "not merged", "no-commits": "no changes" };
 const MERGE_OUTCOMES = new Set(["merged", "look-again", "not-merged"]);
 // "(merge)" only where the outcome doesn't say it already, as in "asked (merge)".
-const outcomeWord = (t) => (OUTCOME_WORDS[t.outcome] ?? t.outcome) + (t.outcome === "not-merged" && !t.failure && t.reason ? `: ${t.reason}` : "") + (t.startedBy === "merge" && !MERGE_OUTCOMES.has(t.outcome) ? " (merge)" : "");
+const outcomeWord = (t) => (OUTCOME_WORDS[t.outcome] ?? t.outcome) + (t.outcome === "paused" && t.pause?.role ? ` at ${t.pause.role}` : "") + (t.outcome === "not-merged" && !t.failure && t.reason ? `: ${t.reason}` : "") + (t.startedBy === "merge" && !MERGE_OUTCOMES.has(t.outcome) ? " (merge)" : "");
 const runWord = (o) => (o === "no-commits" ? "no changes" : o);
 const fmtResetTime = (iso, now = new Date()) => {
   if (!iso) return "";
@@ -499,15 +501,29 @@ const failureLine = (f, now = new Date()) => {
   if (Object.hasOwn(FAILURE_WORDS, f.kind)) return FAILURE_WORDS[f.kind];
   return failureFirstLine(f.message);
 };
+const lowLimitLine = (l, now = new Date()) => {
+  if (!l || typeof l !== "object") return "";
+  const t = fmtResetTime(l.resetsAt, now);
+  return t ? `Quota low, resets ${t}` : "Quota low";
+};
+const pausedLine = (t, now = new Date()) => {
+  if (!t || typeof t !== "object") return "";
+  if (t.failure) return failureLine(t.failure, now);
+  if (t.lowLimit) return lowLimitLine(t.lowLimit, now);
+  if (t.paused) return lowLimitLine(t.paused, now);
+  return "";
+};
 const failureHtml = (p, t) => {
-  const f = t?.failure;
-  if (!f) return "";
-  const line = failureLine(f);
-  const msg = typeof f.message === "string" ? f.message : "";
+  const paused = t?.outcome === "paused";
+  const f = t?.failure, l = t?.lowLimit;
+  if (!f && !l) return "";
+  const line = paused ? pausedLine(t) : failureLine(f);
+  const msg = f && typeof f.message === "string" ? f.message : l && typeof l.reason === "string" ? l.reason : "";
   if (!line && !msg) return "";
-  if (!msg) return `<div class="failure t-failed">${esc(line)}</div>`;
+  const cls = paused ? "t-paused" : "t-failed";
+  if (!msg) return `<div class="failure ${cls}">${esc(line)}</div>`;
   const k = `fail|${p.name}|${t.id}`;
-  return `<details class="failure" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary class="t-failed">${esc(line || "Failed")}</summary><pre class="failure-msg">${esc(msg)}</pre></details>`;
+  return `<details class="failure" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary class="${cls}">${esc(line || (paused ? "Paused" : "Failed"))}</summary><pre class="failure-msg${paused ? " paused-msg" : ""}">${esc(msg)}</pre></details>`;
 };
 const safeUrl = (u) => (/^https:\/\//.test(u ?? "") ? u : null);
 const KIND_WORDS = { "project-lesson": "project lesson", "role-lesson": "role lesson", "setup-issue": "setup issue" };
@@ -565,9 +581,9 @@ const questionHtml = (p, q) => {
     <div class="muted">${isPlanId(q.ticket) ? "spec" : "ticket file"} ${esc(q.ticketPath ?? "?")} · branch ${esc(q.branch ?? "?")} · question ${esc(q.number)}</div>${answerBoxHtml(p, q, k)}</details>`;
 };
 const openQuestionCount = (s) => s.projects.reduce((n, p) => n + (p.questions?.length ?? 0), 0);
-const ticketCard = (p, t) => {
+const ticketCard = (p, t, listed = false) => {
   const pr = safeUrl(t.pullRequest);
-  return `<div class="ticket${t.question ? " asking" : ""}"><div class="row"><b>${esc(t.id)}</b>${t.question ? `<span class="chip c-stalled">open question</span>` : ""}${t.answered ? answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`)) : ""}<span class="muted">${t.outcome ? esc(outcomeWord(t)) : "in progress"} · ${t.attempts} attempt${t.attempts === 1 ? "" : "s"}</span></div>
+  return `<div class="ticket${t.question ? " asking" : t.outcome === "paused" ? " paused" : ""}"><div class="row"><b>${esc(t.id)}</b>${t.outcome === "paused" && !listed ? `<span class="chip c-paused">paused</span>` : ""}${t.question ? `<span class="chip c-stalled">open question</span>` : ""}${t.answered ? answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`)) : ""}<span class="muted">${t.outcome ? esc(outcomeWord(t)) : "in progress"} · ${t.attempts} attempt${t.attempts === 1 ? "" : "s"}</span></div>
     ${failureHtml(p, t)}<div class="row"><span>${esc(fmtTokens(t.tokens))}${t.retroTokens?.total != null ? ` <span class="muted">+ ${esc(fmtTokens(t.retroTokens))} in retros</span>` : ""}</span>${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">pull request</a>` : `<span class="muted">no pull request</span>`}</div>
     ${t.question ? questionHtml(p, t.question) : ""}${t.runs.map((r) => `<details class="run"><summary>${esc(r.role)} · ${esc(r.model ?? "?")} · ${esc(runWord(r.outcome))}${startWord(r) ? ` · ${esc(startWord(r))}` : ""} · ${fmtDur(r.durationMs)} · ${esc(fmtTokens(r.tokens))}${r.roleHash ? ` <span class="muted" title="role hash">· ${esc(r.roleHash)}</span>` : ""}</summary>
       <div class="muted">input ${fmtNum(r.tokens.input)} · output ${fmtNum(r.tokens.output)} · cache read ${fmtNum(r.tokens.cacheRead)} · cache write ${fmtNum(r.tokens.cacheWrite)}</div></details>${retroHtml(r.retro)}`).join("")}</div>`;
@@ -631,21 +647,22 @@ const pullHtml = (p, branch, rec, id) => {
 };
 // Merge accepts the pull request: offered next to an open one or to "state unknown", and only while nothing is alive in the project.
 const mergeBtn = (p, id, pr = null) => isAlive(p) ? "" : actionBtn(p, "merge", "Merge", { ticket: id, data: pr ? { head: pr.head ?? "", draft: pr.draft ? "1" : "" } : {} });
-const STATE_WORDS = { ready: "ready", blocked: "blocked", "waiting-for-answer": "waiting for answer", answered: "answered", "awaiting-review": "awaiting review", done: "done", "not-for-agent": "not for an agent", skipped: "skipped" };
-const STATE_CHIP = { ready: "running", answered: "running", done: "done", "awaiting-review": "done", "waiting-for-answer": "stalled", skipped: "failed", blocked: "stalled", "not-for-agent": "stalled" };
-const PLAN_WORDS = { ready: "ready to plan", "waiting-for-answer": "plan waiting for answer", answered: "plan answered", "awaiting-review": "plan awaiting review", planned: "planned" };
-const PLAN_CHIP = { ready: "running", answered: "running", "awaiting-review": "done", planned: "done", "waiting-for-answer": "stalled" };
+const STATE_WORDS = { ready: "ready", blocked: "blocked", "waiting-for-answer": "waiting for answer", answered: "answered", paused: "paused", "awaiting-review": "awaiting review", done: "done", "not-for-agent": "not for an agent", skipped: "skipped" };
+const STATE_CHIP = { ready: "running", answered: "running", paused: "paused", done: "done", "awaiting-review": "done", "waiting-for-answer": "stalled", skipped: "failed", blocked: "stalled", "not-for-agent": "stalled" };
+const PLAN_WORDS = { ready: "ready to plan", "waiting-for-answer": "plan waiting for answer", answered: "plan answered", paused: "plan paused", "awaiting-review": "plan awaiting review", planned: "planned" };
+const PLAN_CHIP = { ready: "running", answered: "running", paused: "paused", "awaiting-review": "done", planned: "done", "waiting-for-answer": "stalled" };
 const planChip = (f) => f.plan ? `<span class="chip c-${PLAN_CHIP[f.plan] ?? "stalled"}">${esc(PLAN_WORDS[f.plan] ?? f.plan)}</span>` : "";
-const planButton = (p, f) => f.plan === "ready" && !isAlive(p) ? actionBtn(p, "plan", "Plan", { feature: f.slug }) : "";
+const planButton = (p, f) => (f.plan === "ready" || f.plan === "paused" || f.plan === "answered") && !isAlive(p) ? actionBtn(p, "plan", "Plan", { feature: f.slug }) : "";
 // A feature's plan runs, labelled "plan": the planner and the reviewer, with its Question and pull request.
 const planPullHtml = (p, f) => f.plan === "awaiting-review" ? pullHtml(p, f.planBranch, f.planRun, `${f.slug}/plan`) : "";
-const planRunHtml = (p, f) => planPullHtml(p, f) + (f.planRun ? ticketCard(p, f.planRun).replace(`<b>${esc(f.planRun.id)}</b>`, `<b>plan</b>`) : "");
+const planRunHtml = (p, f) => planPullHtml(p, f) + (f.planRun ? ticketCard(p, f.planRun, f.plan === "paused").replace(`<b>${esc(f.planRun.id)}</b>`, `<b>plan</b>`) : f.planPaused ? `<div class="ticket paused"><div class="row"><b>plan</b><span class="muted">paused at ${esc(f.planPaused.role)}</span></div><div class="failure t-paused">${esc(lowLimitLine(f.planPaused))}</div></div>` : "");
 const openFileBtn = (p, path, label) => path ? `<button class="linkbtn" data-open="${esc(path)}" data-project="${esc(p.name)}">${esc(label)}</button>` : "";
 const listedTicketHtml = (p, t) => {
   const head = `<div class="row"><b>${esc(t.title ?? t.id)}</b>${t.state ? `<span class="chip c-${STATE_CHIP[t.state] ?? "stalled"}">${esc(STATE_WORDS[t.state] ?? t.state)}</span>` : ""}${openFileBtn(p, t.path, "open ticket")}</div>${ticketActionsHtml(p, t)}`;
   const why = t.state && t.reason ? `<div class="muted">${esc(t.reason)}</div>` : "";
   const pull = t.state === "awaiting-review" ? pullHtml(p, t.branch, t.record, t.id) : "";
-  return t.record ? ticketCard(p, t.record).replace('<div class="row">', head + why + pull + '<div class="row">') : `<div class="ticket">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}<div class="muted">has not run</div>${pull}</div>`;
+  const fallbackPause = !t.record && t.paused ? `<div class="failure t-paused">${esc(lowLimitLine(t.paused))}</div>` : "";
+  return t.record ? ticketCard(p, t.record, t.state === "paused").replace('<div class="row">', head + why + pull + '<div class="row">') : `<div class="ticket${t.state === "paused" ? " paused" : ""}">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}${fallbackPause}<div class="muted">has not run</div>${pull}</div>`;
 };
 // ---- actions: each a call to the project's own Isengard through POST /action ----
 const ACTION_NEEDS = { run: null, "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: "0.8.0", merge: "0.10.0" };
@@ -665,9 +682,19 @@ const actionBlock = (p, action) => {
   return null;
 };
 const actionReplies = new Map(); // project -> { ok, text }
+const pendingActions = new Set(); // projects with an in-flight /action or quota fetch
+const startingText = (action, ticket, feature) =>
+  action === "merge" ? `Merging ${ticket}…`
+  : action === "plan" ? `Starting plan for ${feature}…`
+  : action === "run-ticket" ? `Starting ${ticket}…`
+  : action === "run" ? "Starting ready tickets…"
+  : action === "watch" ? "Starting watch…"
+  : action === "retry" ? `Retrying ${ticket}…`
+  : "Stopping…";
 const actionBtn = (p, action, label, { ticket = "", feature = "", extra = null, data = {} } = {}) => {
   const why = actionBlock(p, action) ?? extra;
-  return `<button data-act="${action}" data-project="${esc(p.name)}"${ticket ? ` data-ticket="${esc(ticket)}"` : ""}${feature ? ` data-feature="${esc(feature)}"` : ""}${Object.entries(data).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("")}${why ? ` disabled title="${esc(why)}"` : ""}>${esc(label)}</button>${why ? `<span class="muted why">${esc(why)}</span>` : ""}`;
+  const busy = !why && pendingActions.has(p.name);
+  return `<button data-act="${action}" data-project="${esc(p.name)}"${ticket ? ` data-ticket="${esc(ticket)}"` : ""}${feature ? ` data-feature="${esc(feature)}"` : ""}${Object.entries(data).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("")}${why ? ` disabled title="${esc(why)}"` : busy ? ` disabled` : ""}>${esc(label)}</button>${why ? `<span class="muted why">${esc(why)}</span>` : ""}`;
 };
 const readyIds = (d) => (d?.features ?? []).flatMap((f) => f.tickets).filter((t) => t.ready).map((t) => t.id);
 const actionsHtml = (p, d) => {
@@ -689,18 +716,30 @@ const ticketActionsHtml = (p, t) => {
 };
 const limitsOf = (p) => p.limits ?? { maxTickets: null, intervalMinutes: 5, maxTicketsPerDay: 10 };
 function confirmText(p, action, ticket, d, feature) {
-  if (action === "plan") return `Plan ${feature} in ${p.name}? The planner will split its spec into tickets and spend tokens. Nothing runs on the tickets until you merge the pull request and run them.`;
+  const all = (d?.features ?? []).flatMap((f) => f.tickets);
+  const twoProviders = Boolean(providersOfList(d));
+  if (action === "plan") {
+    const f = (d?.features ?? []).find((x) => x.slug === feature);
+    if (f?.plan === "paused") return `Continue planning ${feature} in ${p.name}${f.planPaused?.role ? ` from ${f.planPaused.role}` : ""}? An agent will continue work on its plan branch and spend tokens.`;
+    return `Plan ${feature} in ${p.name}? The planner will split its spec into tickets and spend tokens. Nothing runs on the tickets until you merge the pull request and run them.`;
+  }
   if (action === "merge") return `Merge ${ticket} in ${p.name}?\n\nThis accepts the pull request. If the branch is behind the base, an agent may start and spend tokens to bring it up to date. If it has to resolve conflicts, Isengard stops for another look first; click Merge again to finish.`;
-  if (action === "run-ticket") return `Run ${ticket} in ${p.name}? An agent will start work on it and spend tokens.`;
+  if (action === "run-ticket") {
+    const t = all.find((x) => x.id === ticket);
+    const onProvider = twoProviders && keepsProvider(t) && t?.provider ? ` (continues on ${t.provider})` : "";
+    return `Run ${ticket} in ${p.name}${onProvider}? An agent will start work on it and spend tokens.`;
+  }
   if (action === "run") {
-    const ready = readyIds(d), max = limitsOf(p).maxTickets;
-    return `Run the ready tickets in ${p.name}?\n\n${ready.length ? ready.join("\n") : "(the ready tickets are worked out by Isengard when it starts)"}${max ? `\n\nAt most ${max} tickets (--max-tickets from .isengard/config.json).` : ""}\n\nAgents will start and spend tokens.`;
+    const ready = all.filter((t) => t.ready), max = limitsOf(p).maxTickets;
+    const lines = ready.map((t) => (twoProviders && keepsProvider(t) && t.provider ? `${t.id} (${t.provider})` : t.id));
+    return `Run the ready tickets in ${p.name}?\n\n${lines.length ? lines.join("\n") : "(the ready tickets are worked out by Isengard when it starts)"}${max ? `\n\nAt most ${max} tickets (--max-tickets from .isengard/config.json).` : ""}\n\nAgents will start and spend tokens.`;
   }
   if (action === "watch") { const l = limitsOf(p); return `Start a watch in ${p.name}?\n\nIt checks every ${l.intervalMinutes} minutes and starts at most ${l.maxTicketsPerDay} tickets a day.\n\nAgents will start and spend tokens.`; }
   return null;
 }
 // ---- the provider choice: with two or more providers, Run and Run ready tickets ask in a dialog (quotas, tickets, suggested split) ----
 const providersOfList = (d) => (Array.isArray(d?.providers) && d.providers.length >= 2 && (d.listVersion ?? 0) >= 3 ? d.providers : null);
+const keepsProvider = (t) => t?.state === "answered" || t?.state === "paused";
 const DEMO_QUOTA = { quotas: [
   { provider: "claude-code", limits: [{ label: "5-hour window", remaining: 0.18, resetsAt: new Date(Date.now() + 90 * 60e3).toISOString(), readAt: new Date().toISOString() }] },
   { provider: "antigravity", limits: [], unknown: "no figure read yet" },
@@ -719,10 +758,11 @@ async function askProvider(p, action, ticket, d, providers) {
   const all = (d?.features ?? []).flatMap((f) => f.tickets);
   const listed = action === "run-ticket" ? all.filter((t) => t.id === ticket) : all.filter((t) => t.ready);
   const resuming = listed.filter((t) => t.state === "answered");
-  const choosing = listed.filter((t) => t.state !== "answered");
+  const continuing = listed.filter((t) => t.state === "paused");
+  const choosing = listed.filter((t) => !keepsProvider(t));
   // Running one ticket alone, the suggestion is where the alternation starts (the provider the latest ticket did not
   // use), as `isengard run` suggests for a single ticket: the first ready ticket's, not this ticket's place in the split.
-  const start = all.find((t) => t.ready && t.state !== "answered")?.provider ?? providers[0];
+  const start = all.find((t) => t.ready && !keepsProvider(t))?.provider ?? providers[0];
   const suggested = (t) => (action === "run-ticket" ? start : t.provider ?? providers[0]);
   const dlg = document.createElement("dialog");
   dlg.className = "choice";
@@ -734,6 +774,7 @@ async function askProvider(p, action, ticket, d, providers) {
     ${quotaHtml(quota)}
     ${choosing.length ? `<b>Tickets</b><ul>${choosing.map((t) => rows(t, suggested(t))).join("")}</ul>` : `<p class="muted">(the ready tickets are worked out by Isengard when it starts)</p>`}
     ${resuming.length ? `<b>Resuming after a Question</b> <span class="muted">(stay on the provider that asked)</span><ul>${resuming.map((t) => `<li>${esc(t.id)} · ${esc(t.provider ?? providers[0])}</li>`).join("")}</ul>` : ""}
+    ${continuing.length ? `<b>Continuing paused tickets</b> <span class="muted">(stay on their provider)</span><ul>${continuing.map((t) => `<li>${esc(t.id)} · ${esc(t.provider ?? providers[0])}</li>`).join("")}</ul>` : ""}
     <b>Provider</b>${options}
     <p class="muted">Agents will start and spend tokens.</p>
     <div class="buttons"><button value="cancel">Cancel</button><button value="run" data-run>Run</button></div></form>`;
@@ -756,13 +797,15 @@ addEventListener("click", async (e) => {
   const list = p.demoPlace ? demoTicketList(p) : ticketLists.get(name)?.data;
   const all = (list?.features ?? []).flatMap((f) => f.tickets);
   const taken = action === "run-ticket" ? all.filter((t) => t.id === ticket) : action === "run" ? all.filter((t) => t.ready) : [];
-  // A ticket resuming after a Question is not offered a choice: when every ticket to run is one, the buttons ask as before.
-  const providers = (action === "run" || action === "run-ticket") && !(taken.length && taken.every((t) => t.state === "answered")) ? providersOfList(list) : null;
+  // A ticket resuming after a Question or continuing from a pause is not offered a choice: when every ticket to run is one, the buttons ask as before.
+  const providers = (action === "run" || action === "run-ticket") && !(taken.length && taken.every(keepsProvider)) ? providersOfList(list) : null;
   let provider = null;
   if (providers) {
-    btn.disabled = true;
-    try { provider = await askProvider(p, action, ticket, list, providers); } finally { btn.disabled = false; }
-    if (!provider) return;
+    pendingActions.add(name);
+    actionReplies.set(name, { ok: true, text: "Checking quotas…" });
+    draw();
+    try { provider = await askProvider(p, action, ticket, list, providers); } finally { pendingActions.delete(name); }
+    if (!provider) { actionReplies.delete(name); draw(); return; }
   } else {
     const sure = confirmText(p, action, ticket, list, feature);
     if (sure && !confirm(sure)) return;
@@ -770,13 +813,15 @@ addEventListener("click", async (e) => {
   const checked = action === "merge" && draft === "1";
   if (checked && !confirm(`${ticket} is a draft: its ticket leaves a check to you. Did you do it? Merging marks the ticket done, takes the pull request out of draft and merges it.`)) return;
   if (p.demoPlace) { actionReplies.set(name, { ok: true, text: `demo: ${action}${ticket ? ` ${ticket}` : ""}${feature ? ` ${feature}` : ""} would have been sent; nothing ran` }); draw(); return; }
-  btn.disabled = true;
-  if (action === "merge") { actionReplies.set(name, { ok: true, text: `Merging ${ticket}…` }); draw(); }
+  pendingActions.add(name);
+  actionReplies.set(name, { ok: true, text: startingText(action, ticket, feature) });
+  draw();
   try {
     const res = await fetch("/action", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: name, action, ...(ticket ? { ticket } : {}), ...(feature ? { feature } : {}), ...(action === "merge" && head ? { head } : {}), ...(checked ? { checked: true } : {}), ...(provider ? { provider } : {}) }) });
     const body = await res.json();
     actionReplies.set(name, res.ok ? { ok: true, text: body.output || (body.started ? `Started; output in ${body.log}` : "Done.") } : { ok: false, text: body.error || "Isengard failed." });
   } catch (err) { actionReplies.set(name, { ok: false, text: String(err) }); }
+  finally { pendingActions.delete(name); }
   const cur = ticketLists.get(name); if (cur) ticketLists.set(name, { ...cur, at: 0 });
   draw();
 });
@@ -789,7 +834,7 @@ const ticketListHtml = (p) => {
     const k = `feat|${p.name}|${f.slug}`;
     const n = f.tickets.length, ready = f.tickets.filter((t) => t.ready).length;
     const waiting = !n && f.plan && f.plan !== "planned";
-    return `<details class="feature" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><b>${esc(f.slug)}</b> <span class="muted">${waiting ? "spec" : `${n} ticket${n === 1 ? "" : "s"}`}${d.source === "isengard" ? ` · ${ready} ready` : ""}</span> ${planChip(f)} ${openFileBtn(p, f.specPath, "open spec")}${planButton(p, f)}</summary>${planRunHtml(p, f)}${f.tickets.map((t) => listedTicketHtml(p, t)).join("")}</details>`;
+    return `<details class="feature" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><b>${esc(f.slug)}</b> <span class="muted">${waiting ? "spec" : `${n} ticket${n === 1 ? "" : "s"}`}${d.source === "isengard" ? ` · ${ready} ready` : ""}</span> ${planChip(f)} ${openFileBtn(p, f.specPath, "open spec")} ${planButton(p, f)}</summary>${planRunHtml(p, f)}${f.tickets.map((t) => listedTicketHtml(p, t)).join("")}</details>`;
   }).join("")}</div>`;
 };
 
@@ -938,6 +983,7 @@ const VARIANTS = {
       return `<section class="col win">${banner(places[p.name], p.name, `<span class="count">${chip(live.length ? "running" : "done").replace(/>[^<]*</, `>${live.length} on the road<`)}</span>`)}
         ${sessionSummary(p.session)}
         ${watchLine(p.watch)}
+        ${queueBanner(p.session)}
         ${(p.questions ?? []).length ? `<div class="queue win"><b>QUESTIONS</b> ${p.questions.length} open</div>` : ""}
         ${live.map(card).join("") || `<div>${esc(places[p.name].quiet)}</div>`}
         ${rest.length ? `<details class="older"${live.length ? "" : " open"}><summary>${rest.length} TALES TOLD</summary>
@@ -1013,6 +1059,8 @@ function demoTickets(feat) {
   const ask = (n, role, tail) => ({ ticket: `${feat}/0${n}`, title: `Demo step ${n}`, role, number: 1, askedAt: new Date(Date.now() - 20 * 60e3).toISOString(), branch: `sandcastle/${feat}/0${n}-demo`, ticketPath: `.scratch/${feat}/issues/0${n}-demo.md`, text: tail });
   const qText = "**What**: Which date format should exports use?\n**Why**: The spec doesn't say, and changing it later breaks consumers.\n**Options**:\n1. (Recommended) ISO 8601: unambiguous.\n2. Local format: friendlier, but locale-dependent.";
   const limitFailure = { kind: "limit-reached", limit: "5-hour third-party", resetsAt: new Date(Date.now() + 90 * 60e3).toISOString(), message: "antigravity reported an error:\n5-hour third-party usage limit reached. Resets in 1h30m." };
+  const pauseReset = new Date(Date.now() + 75 * 60e3).toISOString();
+  const lowLimit = { limit: "5-hour third-party", remaining: 0.04, remainingPercent: 4, minQuotaPercent: 10, resetsAt: pauseReset, reason: `antigravity's 5-hour third-party is at 4% (minimum 10%), resets ${fmtResetTime(pauseReset)}` };
   const tickets = [
     { id: `${feat}/01`, outcome: "done", attempts: 1, pullRequest: "https://github.com/example/demo/pull/1", tokens: sum,
       runs: [run("implementer", "committed", 540e3, tk(900, 4000, 60000, 7000), retro("done", rt, [{ kind: "project-lesson", summary: "Tests run with npm test, not jest" }, { kind: "role-lesson", summary: "The role should say to read CONTEXT.md first" }, { kind: "setup-issue", summary: "pandoc is not installed in the sandbox" }])), run("reviewer", "no-commits", 180e3, tk(300, 1400, 20000, 2000), retro("done", rt))], retroTokens: tk(200, 1200, 40000, 3000) },
@@ -1023,8 +1071,10 @@ function demoTickets(feat) {
     { id: `${feat}/04`, outcome: "asked", attempts: 1, pullRequest: null, tokens: tk(700, 1500, 30000, 3000), question: ask(4, "implementer", qText), runs: [asked("new")] },
     { id: `${feat}/05`, outcome: "done", attempts: 1, pullRequest: null, tokens: tk(1400, 3000, 60000, 6000), question: null, runs: [asked("new"), { ...run("implementer", "committed", 150e3, tk(700, 1500, 30000, 3000), retro("done", rt)), start: "resumed" }] },
     { id: `${feat}/06`, outcome: "asked", attempts: 1, pullRequest: null, tokens: tk(700, 1500, 30000, 3000), question: null, answered: { number: 1, answeredAt: new Date(Date.now() - 5 * 60e3).toISOString(), resumed: false }, runs: [asked("new")] },
+    { id: `${feat}/07`, outcome: "paused", pause: { role: "reviewer", provider: "antigravity", question: null }, lowLimit, attempts: 1, pullRequest: null, tokens: tk(900, 3800, 58000, 6500),
+      runs: [{ ...run("implementer", "committed", 480e3, tk(900, 3800, 58000, 6500), retro("done", rt)), schemaVersion: 8 }], retroTokens: rt },
   ];
-  for (const t of tickets) { t.question ??= null; t.answered ??= null; t.failure ??= null; }
+  for (const t of tickets) { t.question ??= null; t.answered ??= null; t.failure ??= null; t.lowLimit ??= null; t.pause ??= null; }
   return tickets;
 }
 // Cycles running, ended and lost sessions across the fake projects.
@@ -1032,16 +1082,28 @@ function demoTickets(feat) {
 function demoTicketList(p) {
   const feat = p.tickets[0]?.id.split("/")[0] ?? "demo";
   const rec = (n) => p.tickets.find((t) => t.id === `${feat}/0${n}`) ?? null;
-  const row = (n, state, reason, status = "ready-for-agent", blockedBy = []) => ({ id: `${feat}/0${n}`, path: `.scratch/${feat}/issues/0${n}-demo.md`, title: `0${n}: Demo step ${n}`, status, blockedBy, ready: state === "ready" || state === "answered", state, reason, provider: state === "ready" ? (n % 2 ? "claude-code" : "antigravity") : state === "answered" ? "claude-code" : null, record: rec(n) });
-  return { source: "isengard", listVersion: 3, providers: ["claude-code", "antigravity"], note: null, base: "main", features: [
-    { slug: `${feat}-next`, specPath: `.scratch/${feat}-next/spec.md`, specStatus: "ready-for-planner", plan: "ready", planRun: null, tickets: [] },
-    { slug: `${feat}-asked`, specPath: `.scratch/${feat}-asked/spec.md`, specStatus: "needs-info", plan: "waiting-for-answer", planRun: null, tickets: [] },
-    { slug: feat, specPath: `.scratch/${feat}/spec.md`, specStatus: "planned", plan: "planned", planRun: { id: `${feat}/plan`, outcome: "done", attempts: 1, pullRequest: "https://github.com/example/demo/pull/9", tokens: { total: 52000, output: 3600, input: 8, cacheRead: 40000, cacheWrite: 8400 }, retroTokens: { total: null }, question: null, answered: null, runs: [
+  const pausedRec = rec(7);
+  const row = (n, state, reason, status = "ready-for-agent", blockedBy = []) => ({
+    id: `${feat}/0${n}`, path: `.scratch/${feat}/issues/0${n}-demo.md`, title: `0${n}: Demo step ${n}`, status, blockedBy,
+    ready: state === "ready" || state === "answered" || state === "paused", state, reason,
+    provider: state === "ready" ? (n % 2 ? "claude-code" : "antigravity") : state === "answered" ? "claude-code" : state === "paused" ? (rec(n)?.pause?.provider ?? "antigravity") : null,
+    paused: state === "paused" ? { role: rec(n)?.pause?.role ?? "reviewer", limit: rec(n)?.lowLimit?.limit ?? rec(n)?.failure?.limit ?? null, resetsAt: rec(n)?.lowLimit?.resetsAt ?? rec(n)?.failure?.resetsAt ?? null } : null,
+    record: rec(n),
+  });
+  const planLimitReset = new Date(Date.now() + 90 * 60e3).toISOString();
+  const planLimitFailure = { kind: "limit-reached", limit: "5-hour third-party", resetsAt: planLimitReset, message: "antigravity reported an error:\n5-hour third-party usage limit reached. Resets in 1h30m." };
+  return { source: "isengard", listVersion: 4, providers: ["claude-code", "antigravity"], note: null, base: "main", features: [
+    { slug: `${feat}-next`, specPath: `.scratch/${feat}-next/spec.md`, specStatus: "ready-for-planner", plan: "ready", planPaused: null, planRun: null, tickets: [] },
+    { slug: `${feat}-paused`, specPath: `.scratch/${feat}-paused/spec.md`, specStatus: "ready-for-planner", plan: "paused", planPaused: { role: "reviewer", limit: "5-hour third-party", resetsAt: planLimitReset }, planRun: { id: `${feat}-paused/plan`, outcome: "paused", pause: { role: "reviewer", provider: "claude-code", question: null }, failure: planLimitFailure, lowLimit: null, attempts: 1, pullRequest: null, tokens: { total: 40000, output: 3000, input: 8, cacheRead: 30000, cacheWrite: 7000 }, retroTokens: { total: null }, question: null, answered: null, runs: [
+      { role: "planner", model: "opus", outcome: "committed", start: "new", durationMs: 46e3, roleHash: "747949df0685", tokens: { total: 40000, output: 3000, input: 8, cacheRead: 30000, cacheWrite: 7000 }, retro: null },
+      { role: "reviewer", model: "sonnet", outcome: "failed", failure: planLimitFailure, start: "new", durationMs: 12e3, roleHash: "a7886584b647", tokens: { total: null, output: null, input: null, cacheRead: null, cacheWrite: null }, retro: { outcome: "skipped", reason: "limit reached", tokens: { total: null }, commits: [], findings: [] } }] }, tickets: [] },
+    { slug: `${feat}-asked`, specPath: `.scratch/${feat}-asked/spec.md`, specStatus: "needs-info", plan: "waiting-for-answer", planPaused: null, planRun: null, tickets: [] },
+    { slug: feat, specPath: `.scratch/${feat}/spec.md`, specStatus: "planned", plan: "planned", planPaused: null, planRun: { id: `${feat}/plan`, outcome: "done", attempts: 1, pullRequest: "https://github.com/example/demo/pull/9", tokens: { total: 52000, output: 3600, input: 8, cacheRead: 40000, cacheWrite: 8400 }, retroTokens: { total: null }, question: null, answered: null, runs: [
       { role: "planner", model: "opus", outcome: "committed", start: "new", durationMs: 46e3, roleHash: "747949df0685", tokens: { total: 40000, output: 3000, input: 8, cacheRead: 30000, cacheWrite: 7000 }, retro: null },
       { role: "reviewer", model: "sonnet", outcome: "no-commits", start: "new", durationMs: 14e3, roleHash: "a7886584b647", tokens: { total: 12000, output: 600, input: 4, cacheRead: 10000, cacheWrite: 1400 }, retro: null }] }, tickets: [
       row(1, "done", "done", "done"), row(2, "awaiting-review", "its branch is waiting for review", "in-progress"),
       row(3, "skipped", `needs a human after failed; change the ticket or run \`isengard retry ${feat}/03\``), row(4, "waiting-for-answer", "waiting for an answer to its Question"),
-      row(5, "answered", null), row(6, "ready", null),
+      row(5, "answered", null), row(6, "ready", null), ...(pausedRec ? [row(7, "paused", null)] : []),
     ] },
     { slug: `${feat}-later`, specPath: `.scratch/${feat}-later/spec.md`, tickets: [
       { id: `${feat}-later/01`, path: `.scratch/${feat}-later/issues/01.md`, title: "01: Waits for the demo", status: "ready-for-agent", blockedBy: [`${feat}/06`], ready: false, state: "blocked", reason: `blocked by ${feat}/06`, record: null },
