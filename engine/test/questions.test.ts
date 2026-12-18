@@ -208,7 +208,7 @@ describe("a pipeline that stops without finishing or asking", () => {
     const again = await runWith("exit 1");
     expect(again.result.results).toEqual([]);
     expect(again.result.skipped.map((s) => s.reason)).toEqual([
-      `stopped without finishing or asking (status in-progress), no pull request; see branch ${BRANCH}`,
+      `stopped without finishing or asking (status in-progress); branch ${BRANCH} kept with 1 commits, no pull request. Run \`isengard retry f/01\` to start over.`,
     ]);
   });
 

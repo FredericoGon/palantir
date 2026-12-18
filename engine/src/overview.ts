@@ -16,7 +16,7 @@ import { claimHolder } from "./adapters/project-claim.ts";
 import { branchExistsOffline, findReadyTickets, listTickets, parseOpenQuestion, parseStatus, PLAN_PIPELINE, planTicket, resumeFor, type Ticket } from "./tickets.ts";
 import { BASE_WORKTREE } from "./watch.ts";
 
-export const TICKETS_SCHEMA_VERSION = 5;
+export const TICKETS_SCHEMA_VERSION = 6;
 
 export const TICKET_STATES = [
   "ready",
@@ -26,6 +26,7 @@ export const TICKET_STATES = [
   "paused",
   "check-failed",
   "awaiting-review",
+  "branch-kept",
   "done",
   "not-for-agent",
   "skipped",
@@ -55,6 +56,8 @@ export interface TicketEntry {
   paused: PausedEntry | null;
   /** The ticket's draft pull request link when its state is `check-failed`; null otherwise. */
   pullRequest: string | null;
+  /** Commits on a `branch-kept` ticket's branch beyond the base; null when git could not count them and for every other state. */
+  commitsAhead: number | null;
 }
 
 export const PLAN_STATES = ["ready", "waiting-for-answer", "answered", "paused", "awaiting-review", "planned"] as const;
@@ -198,7 +201,10 @@ function overviewWatchSkip(
     const stillPaused = record !== undefined && config.pipeline.includes(record.role) && branchExistsOffline(cwd, ticket.branch);
     if (stillPaused) return undefined;
     const checkFailed = latestRecords.get(ticket.id)?.outcome === "check-failed" && branchExistsOffline(cwd, ticket.branch);
-    return checkFailed ? undefined : skip(ticket);
+    if (checkFailed) return undefined;
+    const outcome = latestRecords.get(ticket.id)?.outcome;
+    const kept = (outcome === "failed" || outcome === "blocked") && branchExistsOffline(cwd, ticket.branch);
+    return kept ? undefined : skip(ticket);
   };
 }
 
@@ -227,7 +233,7 @@ export function tickets(options: { cwd: string }): TicketsOverview {
   const suggestions = new Map<string, string>();
   const unresumed = ticketsNeedingChoice(found.ready);
   suggest(providers, latestTicketProvider(cwd), unresumed.length).forEach((p, i) => suggestions.set(unresumed[i]!.id, p));
-  const entry = (t: Ticket, state: TicketState, reason: string | null, ready = false): TicketEntry => ({
+  const entry = (t: Ticket, state: TicketState, reason: string | null, ready = false, commitsAhead: number | null = null): TicketEntry => ({
     id: t.id,
     path: t.path,
     title: t.title,
@@ -246,6 +252,7 @@ export function tickets(options: { cwd: string }): TicketsOverview {
           : null,
     paused: t.pause ? { role: t.pause.role, limit: t.pause.limit, resetsAt: t.pause.resetsAt } : null,
     pullRequest: state === "check-failed" ? (latestRecords.get(t.id)?.pullRequest ?? null) : null,
+    commitsAhead: state === "branch-kept" ? commitsAhead : null,
   });
   const entries = new Map<string, TicketEntry>();
   for (const t of found.ready) {
@@ -254,7 +261,7 @@ export function tickets(options: { cwd: string }): TicketsOverview {
     else entries.set(t.id, entry(t, "ready", null, true));
   }
   for (const s of found.blocked) entries.set(s.ticket.id, entry(s.ticket, "blocked", s.reason));
-  for (const s of found.skipped) entries.set(s.ticket.id, entry(s.ticket, s.kind ?? "skipped", s.reason));
+  for (const s of found.skipped) entries.set(s.ticket.id, entry(s.ticket, s.kind ?? "skipped", s.reason, false, s.commitsAhead ?? null));
 
   const all = listTickets(checkout, config);
   const scratch = join(checkout, ".scratch");

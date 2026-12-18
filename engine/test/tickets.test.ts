@@ -96,7 +96,7 @@ describe("isengard tickets", () => {
     const before = snapshot();
     const overview = tickets({ cwd: dir });
 
-    expect(overview).toMatchObject({ schemaVersion: 5, base: "main", source: "local" });
+    expect(overview).toMatchObject({ schemaVersion: 6, base: "main", source: "local" });
     expect(overview.features.map((f) => [f.slug, f.specPath])).toEqual([["f", ".scratch/f/spec.md"], ["g", null]]);
     expect(states(overview)).toEqual({
       "f/01": ["done", "done"],
@@ -106,7 +106,10 @@ describe("isengard tickets", () => {
       "f/05": ["waiting-for-answer", "waiting for an answer"],
       "f/06": ["answered", null],
       "f/07": ["awaiting-review", "branch sandcastle/f/07-review already exists, awaiting review"],
-      "f/08": ["skipped", "stopped without finishing or asking (status in-progress), no pull request; see branch sandcastle/f/08-stuck"],
+      "f/08": [
+        "branch-kept",
+        "stopped without finishing or asking (status in-progress); branch sandcastle/f/08-stuck kept with 1 commits, no pull request. Run `isengard retry f/08` to start over.",
+      ],
       "f/09": ["ready", null],
     });
     expect(states(overview, "g")).toEqual({ "g/01": ["ready", null] });
@@ -124,6 +127,7 @@ describe("isengard tickets", () => {
       provider: "claude-code",
       paused: null,
       pullRequest: null,
+      commitsAhead: null,
     });
     expect(overview.features.flatMap((f) => f.tickets).every((t) => t.pullRequest === null)).toBe(true);
     expect(overview.features[0].tickets.find((t) => t.id === "f/02")!.ready).toBe(false);
@@ -133,7 +137,7 @@ describe("isengard tickets", () => {
   it("gives each ticket's branch and each feature's plan branch, and keeps look-again awaiting review", () => {
     rec({ kind: "ticket", session: "s", ticket: "f/07", outcome: "look-again", ticketBlob: null });
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(5);
+    expect(overview.schemaVersion).toBe(6);
     expect(overview.features.map((f) => f.planBranch)).toEqual(["sandcastle/f/plan", "sandcastle/g/plan"]);
     expect(overview.features[0].tickets.find((t) => t.id === "f/07")!.branch).toBe("sandcastle/f/07-review");
     expect(states(overview)["f/07"]).toEqual([
@@ -295,7 +299,7 @@ describe("isengard tickets: paused tickets", () => {
     git(dir, "remote", "set-url", "origin", "https://127.0.0.1:1/unreachable.git");
 
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(5);
+    expect(overview.schemaVersion).toBe(6);
     const f07 = overview.features[0]?.tickets.find((t) => t.id === "f/07");
     expect(f07).toMatchObject({
       id: "f/07",
@@ -409,7 +413,7 @@ describe("isengard tickets: paused plans", () => {
     git(dir, "remote", "set-url", "origin", "https://127.0.0.1:1/unreachable.git");
 
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(5);
+    expect(overview.schemaVersion).toBe(6);
     const pLow = overview.features.find((f) => f.slug === "p-low");
     const pFail = overview.features.find((f) => f.slug === "p-fail");
     const fFeature = overview.features.find((f) => f.slug === "f");
@@ -499,7 +503,7 @@ describe("isengard tickets and run: check-failed tickets", () => {
 
     git(dir, "remote", "set-url", "origin", "https://127.0.0.1:1/unreachable.git");
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(5);
+    expect(overview.schemaVersion).toBe(6);
     const allEntries = overview.features.flatMap((f) => f.tickets);
     const f03 = allEntries.find((t) => t.id === "f/03");
     expect(f03).toMatchObject({
@@ -539,5 +543,88 @@ describe("isengard tickets and run: check-failed tickets", () => {
     rmSync(join(dir, ".isengard/claim.json"));
     const branchGoneLocal = tickets({ cwd: dir }).features.flatMap((f) => f.tickets).find((t) => t.id === "f/03");
     expect(branchGoneLocal).toMatchObject({ state: "ready", ready: true, pullRequest: null });
+  });
+});
+
+describe("isengard tickets: kept branches", () => {
+  const keepFailed = () => {
+    branch("sandcastle/f/09-failed", file("09", "failed"), ticket("Failed one", "None", "in-progress"));
+    git(dir, "checkout", "-q", "sandcastle/f/09-failed");
+    writeFileSync(join(dir, "more.txt"), "more\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "second commit");
+    git(dir, "checkout", "-q", "main");
+  };
+  const entryOf = (id: string, overview = tickets({ cwd: dir })) => {
+    const found = overview.features.flatMap((f) => f.tickets).find((t) => t.id === id);
+    if (!found) throw new Error(`no ticket ${id}`);
+    return found;
+  };
+
+  it("reports a failed ticket's branch as branch-kept with its commit count, never awaiting review", () => {
+    keepFailed();
+    const e = entryOf("f/09");
+    expect(e).toMatchObject({
+      state: "branch-kept",
+      ready: false,
+      commitsAhead: 2,
+      branch: "sandcastle/f/09-failed",
+      reason:
+        "failed after committing; branch sandcastle/f/09-failed kept with 2 commits, no pull request. Run `isengard retry f/09` to start over.",
+    });
+    expect(formatTickets(tickets({ cwd: dir }))).toContain("kept with 2 commits");
+  });
+
+  it("reports a blocked ticket's branch as branch-kept naming its status, and unknown when it cannot be read", () => {
+    expect(entryOf("f/08")).toMatchObject({ state: "branch-kept", commitsAhead: 1 });
+    expect(entryOf("f/08").reason).toContain("(status in-progress)");
+    git(dir, "update-ref", "refs/heads/sandcastle/f/08-stuck", "main");
+    expect(entryOf("f/08").reason).toContain("(status ready-for-agent)");
+  });
+
+  it("leaves the count out when git cannot count, and gives commitsAhead null for every other state", () => {
+    keepFailed();
+    git(dir, "update-ref", "-d", "refs/heads/main");
+    git(dir, "symbolic-ref", "HEAD", "refs/heads/sandcastle/f/09-failed");
+    const e = entryOf("f/09");
+    expect(e.state).toBe("branch-kept");
+    expect(e.commitsAhead).toBeNull();
+    expect(e.reason).toBe(
+      "failed after committing; branch sandcastle/f/09-failed kept, no pull request. Run `isengard retry f/09` to start over.",
+    );
+  });
+
+  it("gives commitsAhead null outside branch-kept, and keeps no-record, look-again and needs-info as they were", () => {
+    const overview = tickets({ cwd: dir });
+    for (const t of overview.features.flatMap((f) => f.tickets)) {
+      if (t.state !== "branch-kept") expect(t.commitsAhead).toBeNull();
+    }
+    expect(entryOf("f/07", overview).state).toBe("awaiting-review");
+    expect(entryOf("f/05", overview).state).toBe("waiting-for-answer");
+    rec({ kind: "ticket", session: "s", ticket: "f/07", outcome: "look-again", ticketBlob: null });
+    expect(entryOf("f/07").state).toBe("awaiting-review");
+    rec({ kind: "ticket", session: "s", ticket: "f/05", outcome: "blocked", ticketBlob: null });
+    expect(entryOf("f/05").state).toBe("waiting-for-answer");
+  });
+
+  it("keeps a kept branch branch-kept while a watch is alive", () => {
+    keepFailed();
+    prepareBaseWorktree(dir, "origin/main");
+    holdClaim(dir, "watch");
+    setWatchSection(dir, {
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+      lastCheckAt: null,
+      nextCheckAt: null,
+      intervalMinutes: 5,
+      fetchFailure: null,
+      startedToday: 0,
+      maxTicketsPerDay: 10,
+      skipped: [],
+    });
+    const overview = tickets({ cwd: dir });
+    expect(overview.source).toBe("origin");
+    expect(entryOf("f/09", overview)).toMatchObject({ state: "branch-kept", commitsAhead: 2 });
+    expect(entryOf("f/08", overview).state).toBe("branch-kept");
   });
 });
