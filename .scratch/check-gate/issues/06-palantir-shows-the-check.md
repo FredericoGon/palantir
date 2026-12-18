@@ -27,13 +27,17 @@
 - Rendered and visually inspected screenshots in headless Chrome at desktop (`1280×1200`) and phone (`390×1200`) widths (`?variant=C`, `?variant=A`, and `?variant=C&demo=1`, zero runtime errors and zero horizontal overflow on `test/fixtures/check/projects`), leaving the browser criterion unticked so a human can check layout and colours by eye before marking `done`.
 - **What to check by eye (desktop and phone width):**
   1. Run `PORT=4399 PROJECTS_DIR=test/fixtures/check/projects node server.mjs` and open `http://localhost:4399` (check `?variant=C`, `?variant=A`, and phone width ~390px).
-  2. In `demo-check` (expand the `demo` feature), confirm:
+  2. In `demo-check` (expand the `demo` feature; note this fixture has no `node_modules/.bin/isengard`, so it renders from records and shows the three tickets that ran):
      - `demo/01` shows the green `CHECK: PASSED` marker;
      - `demo/02` shows the amber `CHECK: FIXED` marker;
-     - `demo/03` shows the plum `CHECK FAILED` chip (distinct from red `SKIPPED`, blue `PAUSED`, and grey `AWAITING REVIEW`), a plum border, the `CHECK: FAILED` marker, and a single clickable `draft pull request` link;
-     - `demo/04` (ready, not run) has no check marker, and no check command output appears anywhere on the page.
+     - `demo/03` shows the plum `CHECK FAILED` chip, plum border, `CHECK: FAILED` marker, and a single clickable `draft pull request` link;
+     - no check command output appears anywhere on the page.
   3. In `demo-no-check`, confirm `demo/01` looks as before with no check marker.
-  4. Toggle `?demo=1` and expand `shire` to confirm ticket `01` has `CHECK: PASSED`, ticket `02` has `CHECK: FIXED`, ticket `05` has no check marker, and ticket `08` has the `CHECK FAILED` chip, `CHECK: FAILED` marker, and `draft pull request` link.
+  4. Toggle `?demo=1` and expand `shire` to confirm the full `isengard tickets` list:
+     - ticket `01` has `CHECK: PASSED`;
+     - ticket `02` (`AWAITING REVIEW`, grey) has `CHECK: FIXED`;
+     - ticket `05` (`ANSWERED`) and ticket `06` (`READY`) have no check marker;
+     - ticket `08` shows the plum `CHECK FAILED` chip (distinct from red `SKIPPED` on `03`, blue `PAUSED` on `07`, and grey `AWAITING REVIEW` on `02`), plum border, `CHECK: FAILED` marker, and a single clickable `draft pull request` link.
 - **Decisions noted for the reviewer:**
   - `server.mjs` exposes the latest ticket record's `check.outcome` directly on `ticket.check` (`"passed" | "fixed" | "failed" | null`), never copying `attempts` or command output, and `mergeTicket` passes through `pullRequest` from `isengard tickets --json` schema v5.
   - `check-failed` uses `--check-fail: #8c2d6b` (plum) for `.c-check-failed` and `.ticket.check-failed`, distinct from `--fail` (red), `--pause` (blue), `--stall` (amber) and `--done` (grey). Check markers use an outlined `.check-mark` style (`.ck-passed`, `.ck-fixed`, `.ck-failed`) so they read as a smaller secondary marker next to the main status chips.

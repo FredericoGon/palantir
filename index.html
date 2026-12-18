@@ -587,7 +587,7 @@ const questionHtml = (p, q) => {
 };
 const openQuestionCount = (s) => s.projects.reduce((n, p) => n + (p.questions?.length ?? 0), 0);
 const CHECK_WORDS = { passed: "check: passed", fixed: "check: fixed", failed: "check: failed" };
-const CHECK_TITLES = { passed: "project check passed", fixed: "project check passed after one fix-up", failed: "project check failed after one fix-up" };
+const CHECK_TITLES = { passed: "project check passed", fixed: "project check passed after one fix-up", failed: "project check failed" };
 const checkMarkerHtml = (t) => (!t?.outcome || !Object.hasOwn(CHECK_WORDS, t.check) ? "" : `<span class="check-mark ck-${t.check}" title="${esc(CHECK_TITLES[t.check])}">${CHECK_WORDS[t.check]}</span>`);
 const ticketCard = (p, t, listed = false) => {
   const pr = safeUrl(t.pullRequest);
