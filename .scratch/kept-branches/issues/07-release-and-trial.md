@@ -9,16 +9,18 @@ In the spec's order:
 
 **Blocked by:** 01, 02, 03, 04, 05, 06
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] The version is 0.16.0, and the release follows `docs/releasing.md`: published, tagged `isengard-v0.16.0`, and installs in a fresh project
-- [ ] A ticket whose later role failed after committing shows as `branch-kept` ("failed after committing") in `isengard tickets` and in Palantír, with its branch and commit count, and no pull request is looked up
-- [ ] `isengard retry` from a terminal started it over: the commits are in the failed-branch ref it named, the branch is gone locally and on the remote, and the next run ran it from its first role
-- [ ] Palantír's Retry on another kept branch confirmed with the commit count and started it over the same way
-- [ ] A ticket that ended `blocked` shows as `branch-kept` ("stopped without finishing or asking") with its status
-- [ ] A project with Isengard installed and no runs appears in Palantír with "No runs yet" and its tickets, and its first run starts from there
-- [ ] The engine README covers everything in the spec's "Documentation" decision
+- [x] The version is 0.16.0, and the release follows `docs/releasing.md`: published, tagged `isengard-v0.16.0`, and installs in a fresh project
+- [x] A ticket whose later role failed after committing shows as `branch-kept` ("failed after committing") in `isengard tickets` and in Palantír, with its branch and commit count, and no pull request is looked up
+- [x] `isengard retry` from a terminal started it over: the commits are in the failed-branch ref it named, the branch is gone locally and on the remote, and the next run ran it from its first role
+- [x] Palantír's Retry on another kept branch confirmed with the commit count and started it over the same way
+- [x] A ticket that ended `blocked` shows as `branch-kept` ("stopped without finishing or asking") with its status
+- [x] A project with Isengard installed and no runs appears in Palantír with "No runs yet" and its tickets, and its first run starts from there
+- [x] The engine README covers everything in the spec's "Documentation" decision
 
 ## Comments
 
 - The trial comes before the release, as in the spec, so a problem found in the trial doesn't cost a published version.
+
+- Trial on 2026-12-18 with real Claude Code runs (Haiku) in throwaway projects: every check above passed. It found one wording slip, "1 commits", fixed before the release in cd212d5. Released as 0.16.0 the same day.
