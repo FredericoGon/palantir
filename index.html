@@ -585,6 +585,13 @@ const questionHtml = (p, q) => {
     <div class="qtext">${questionText(q.text)}</div>
     <div class="muted">${isPlanId(q.ticket) ? "spec" : "ticket file"} ${esc(q.ticketPath ?? "?")} · branch ${esc(q.branch ?? "?")} · question ${esc(q.number)}</div>${answerBoxHtml(p, q, k)}</details>`;
 };
+// A kept branch's commit count: a number, or null when git could not count them (or an older Isengard sent none).
+const keptCount = (t) => (Number.isInteger(t?.commitsAhead) && t.commitsAhead >= 0 ? t.commitsAhead : null);
+const keptBranchHtml = (t) => {
+  if (t.state !== "branch-kept" || !t.branch) return "";
+  const n = keptCount(t);
+  return `<div class="muted">branch <code>${esc(t.branch)}</code>${n === null ? "" : ` · ${n} ${n === 1 ? "commit" : "commits"}`}</div>`;
+};
 const openQuestionCount = (s) => s.projects.reduce((n, p) => n + (p.questions?.length ?? 0), 0);
 const CHECK_WORDS = { passed: "check: passed", fixed: "check: fixed", failed: "check: failed" };
 const CHECK_TITLES = { passed: "project check passed", fixed: "project check passed after one fix-up", failed: "project check failed" };
@@ -658,8 +665,8 @@ const pullHtml = (p, branch, rec, id) => {
 };
 // Merge accepts the pull request: offered next to an open one or to "state unknown", and only while nothing is alive in the project.
 const mergeBtn = (p, id, pr = null) => isAlive(p) ? "" : actionBtn(p, "merge", "Merge", { ticket: id, data: pr ? { head: pr.head ?? "", draft: pr.draft ? "1" : "" } : {} });
-const STATE_WORDS = { ready: "ready", blocked: "blocked", "waiting-for-answer": "waiting for answer", answered: "answered", paused: "paused", "check-failed": "check failed", "awaiting-review": "awaiting review", done: "done", "not-for-agent": "not for an agent", skipped: "skipped" };
-const STATE_CHIP = { ready: "running", answered: "running", paused: "paused", "check-failed": "check-failed", done: "done", "awaiting-review": "done", "waiting-for-answer": "stalled", skipped: "failed", blocked: "stalled", "not-for-agent": "stalled" };
+const STATE_WORDS = { ready: "ready", blocked: "blocked", "waiting-for-answer": "waiting for answer", answered: "answered", paused: "paused", "check-failed": "check failed", "awaiting-review": "awaiting review", done: "done", "not-for-agent": "not for an agent", skipped: "skipped", "branch-kept": "branch kept" };
+const STATE_CHIP = { ready: "running", answered: "running", paused: "paused", "check-failed": "check-failed", done: "done", "awaiting-review": "done", "waiting-for-answer": "stalled", skipped: "failed", "branch-kept": "failed", blocked: "stalled", "not-for-agent": "stalled" };
 const PLAN_WORDS = { ready: "ready to plan", "waiting-for-answer": "plan waiting for answer", answered: "plan answered", paused: "plan paused", "awaiting-review": "plan awaiting review", planned: "planned" };
 const PLAN_CHIP = { ready: "running", answered: "running", paused: "paused", "awaiting-review": "done", planned: "done", "waiting-for-answer": "stalled" };
 const planChip = (f) => f.plan ? `<span class="chip c-${PLAN_CHIP[f.plan] ?? "stalled"}">${esc(PLAN_WORDS[f.plan] ?? f.plan)}</span>` : "";
@@ -672,9 +679,9 @@ const listedTicketHtml = (p, t) => {
   const head = `<div class="row"><b>${esc(t.title ?? t.id)}</b>${t.state ? `<span class="chip c-${STATE_CHIP[t.state] ?? "stalled"}">${esc(STATE_WORDS[t.state] ?? t.state)}</span>` : ""}${openFileBtn(p, t.path, "open ticket")}</div>${ticketActionsHtml(p, t)}`;
   const checkFailedPr = t.state === "check-failed" ? safeUrl(t.pullRequest ?? t.record?.pullRequest) : null;
   const why = t.state && t.reason && !(checkFailedPr && t.reason.includes(checkFailedPr)) ? `<div class="muted">${esc(t.reason)}</div>` : "";
-  const pull = t.state === "awaiting-review" ? pullHtml(p, t.branch, t.record, t.id)
+  const pull = keptBranchHtml(t) || (t.state === "awaiting-review" ? pullHtml(p, t.branch, t.record, t.id)
     : checkFailedPr && !safeUrl(t.record?.pullRequest) ? `<div class="row pull"><a href="${esc(checkFailedPr)}" target="_blank" rel="noopener noreferrer">draft pull request</a></div>`
-    : "";
+    : "");
   const fallbackPause = !t.record && t.paused ? `<div class="failure t-paused">${esc(lowLimitLine(t.paused))}</div>` : "";
   const listedChip = t.state === "paused" || t.state === "check-failed";
   return t.record ? ticketCard(p, t.record, listedChip && t.record.outcome === t.state).replace('<div class="row">', head + why + pull + '<div class="row">') : `<div class="ticket${listedChip ? ` ${t.state}` : ""}">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}${fallbackPause}<div class="muted">has not run</div>${pull}</div>`;
@@ -726,7 +733,7 @@ const actionsHtml = (p, d) => {
 };
 const ticketActionsHtml = (p, t) => {
   const run = !isAlive(p) && t.ready ? actionBtn(p, "run-ticket", "Run", { ticket: t.id }) : "";
-  const retry = t.state === "skipped" ? actionBtn(p, "retry", "Retry", { ticket: t.id }) : "";
+  const retry = t.state === "skipped" || t.state === "branch-kept" ? actionBtn(p, "retry", "Retry", { ticket: t.id }) : "";
   return run || retry ? `<div class="tactions">${run}${retry}</div>` : "";
 };
 const limitsOf = (p) => p.limits ?? { maxTickets: null, intervalMinutes: 5, maxTicketsPerDay: 10 };
@@ -737,6 +744,12 @@ function confirmText(p, action, ticket, d, feature) {
     const f = (d?.features ?? []).find((x) => x.slug === feature);
     if (f?.plan === "paused") return `Continue planning ${feature} in ${p.name}${f.planPaused?.role ? ` from ${f.planPaused.role}` : ""}? An agent will continue work on its plan branch and spend tokens.`;
     return `Plan ${feature} in ${p.name}? The planner will split its spec into tickets and spend tokens. Nothing runs on the tickets until you merge the pull request and run them.`;
+  }
+  if (action === "retry") {
+    const t = all.find((x) => x.id === ticket);
+    if (t?.state !== "branch-kept") return null;
+    const n = keptCount(t);
+    return `Start over: the branch's ${n === null ? "" : `${n} `}commits are kept in a failed-branch ref.`;
   }
   if (action === "merge") return `Merge ${ticket} in ${p.name}?\n\nThis accepts the pull request. If the branch is behind the base, an agent may start and spend tokens to bring it up to date. If it has to resolve conflicts, Isengard stops for another look first; click Merge again to finish.`;
   if (action === "run-ticket") {
@@ -1128,6 +1141,7 @@ function demoTicketList(p) {
       row(3, "skipped", `needs a human after failed; change the ticket or run \`isengard retry ${feat}/03\``), row(4, "waiting-for-answer", "waiting for an answer to its Question"),
       row(5, "answered", null), row(6, "ready", null), ...(pausedRec ? [row(7, "paused", null)] : []),
       ...(checkFailedRec ? [row(8, "check-failed", `check failed; see draft pull request ${checkFailedRec.pullRequest}`)] : []),
+      { ...row(9, "branch-kept", `failed after committing; branch \`sandcastle/${feat}/09-demo\` kept with 3 commits, no pull request. Run \`isengard retry ${feat}/09\` to start over.`), branch: `sandcastle/${feat}/09-demo`, commitsAhead: 3 },
     ] },
     { slug: `${feat}-later`, specPath: `.scratch/${feat}-later/spec.md`, tickets: [
       { id: `${feat}-later/01`, path: `.scratch/${feat}-later/issues/01.md`, title: "01: Waits for the demo", status: "ready-for-agent", blockedBy: [`${feat}/06`], ready: false, state: "blocked", reason: `blocked by ${feat}/06`, record: null },
