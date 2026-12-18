@@ -9,6 +9,13 @@ export const STATUS_REFRESH_MS = 15_000;
 
 export type RoleProgress = "waiting" | "working" | "done" | "failed";
 
+/** Progress or result of the project's check. Never carries command output. */
+export interface LiveCheckStatus {
+  state: "running" | "passed" | "failed";
+  /** Failing command strings, only when `state` is `"failed"`. */
+  failedCommands?: string[];
+}
+
 export interface TicketRef {
   ticket: string;
   path: string;
@@ -40,8 +47,13 @@ export interface LiveStatus {
   state: "running" | "ended";
   queue: TicketRef[];
   skipped: (TicketRef & { reason: string })[];
-  current: (TicketRef & { role: string | null; startedAt: string; pipeline: { role: string; state: RoleProgress }[] }) | null;
-  finished: (TicketRef & { outcome: TicketOutcome; pullRequest: string | null })[];
+  current: (TicketRef & {
+    role: string | null;
+    startedAt: string;
+    pipeline: { role: string; state: RoleProgress }[];
+    check?: LiveCheckStatus;
+  }) | null;
+  finished: (TicketRef & { outcome: TicketOutcome; pullRequest: string | null; check?: LiveCheckStatus })[];
   updatedAt: string;
   /** Present while a watch is alive in the project, between sessions too. */
   watch?: WatchSection;
@@ -120,9 +132,23 @@ export class StatusWriter {
     this.write();
   }
 
+  setCheck(check: LiveCheckStatus): void {
+    const current = this.status.current;
+    if (!current) return;
+    current.check = check;
+    if (check.state === "running") current.role = "check";
+    this.write();
+  }
+
   finishTicket(ticket: Ticket, outcome: TicketOutcome, pullRequest: string | null): void {
+    const check = this.status.current?.check;
     this.status.current = null;
-    this.status.finished.push({ ...ref(ticket), outcome, pullRequest });
+    this.status.finished.push({
+      ...ref(ticket),
+      outcome,
+      pullRequest,
+      ...(check && check.state !== "running" ? { check } : {}),
+    });
     this.write();
   }
 

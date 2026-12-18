@@ -1,10 +1,23 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type {
+  CheckAttempt,
+  CheckCommandResult,
+  CheckOutcome,
+  CheckRecord,
+} from "./core/check.ts";
 import type { FailureKind, RunFailure } from "./core/failure.ts";
 
-export type { FailureKind, RunFailure };
+export type {
+  CheckAttempt,
+  CheckCommandResult,
+  CheckOutcome,
+  CheckRecord,
+  FailureKind,
+  RunFailure,
+};
 
-export const RECORD_SCHEMA_VERSION = 8;
+export const RECORD_SCHEMA_VERSION = 9;
 export const RECORDS_DIR = ".isengard";
 export const RECORDS_FILE = "runs.jsonl";
 
@@ -23,6 +36,7 @@ export const UNKNOWN_TOKENS: Tokens = { input: null, output: null, cacheRead: nu
 export type TicketOutcome =
   | "done"
   | "ready-for-human"
+  | "check-failed"
   | "blocked"
   | "no-commits"
   | "failed"
@@ -137,6 +151,8 @@ export interface TicketRecord {
   lowLimit?: RecordedLowLimit;
   /** Where a paused ticket continues from, when the outcome is `paused`. */
   pause?: TicketPause;
+  /** Result of the project's check when it ran in this pipeline. */
+  check?: CheckRecord;
   pullRequest: string | null;
   /** The Question the pipeline stopped on, when the outcome is `asked`. */
   question?: { number: number; text: string; role: string };
