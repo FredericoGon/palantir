@@ -12,6 +12,8 @@ import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapt
 import { readWatchTicketStates } from "./adapters/watch-history.ts";
 import {
   buildCheckRecord,
+  attemptPassed,
+  type CheckAttempt,
   checkFailedPullRequestBody,
   failingCommands,
   type CheckRecord,
@@ -24,7 +26,7 @@ import { merge } from "./merge.ts";
 import { appendRecord, latestTicketProvider, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type RecordedLowLimit, type StartedBy, type TicketPause, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
-import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
+import { buildAnswerPrompt, buildCheckFixUpPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { StatusWriter, type WatchSection } from "./status.ts";
 import { claimProject, refuseIfHeld } from "./adapters/project-claim.ts";
 import type { ClaimHandle } from "./core/claim.ts";
@@ -785,7 +787,7 @@ async function runProjectCheck(params: {
   readonly log: (line: string) => void;
   readonly checkTimeoutSeconds?: number;
   readonly signal?: AbortSignal;
-}): Promise<CheckRecord> {
+}): Promise<CheckAttempt> {
   params.live.setCheck({ state: "running" });
   params.log(`Running check for ${params.ticketPath}...`);
   const attempt = await runCheckAttempt({
@@ -796,7 +798,6 @@ async function runProjectCheck(params: {
       : {}),
     ...(params.signal ? { signal: params.signal } : {}),
   });
-  const record = buildCheckRecord([attempt]);
   const failed = failingCommands(attempt).map((command) => command.command);
   if (failed.length === 0) {
     params.live.setCheck({ state: "passed" });
@@ -805,7 +806,62 @@ async function runProjectCheck(params: {
     params.live.setCheck({ state: "failed", failedCommands: failed });
     params.log(`Check failed for ${params.ticketPath}: ${failed.join(", ")}`);
   }
-  return record;
+  return attempt;
+}
+
+/** One run of a role, or the check itself; a fix-up carries the prompt that asks the role to make the check pass. */
+interface PipelineStep {
+  readonly role: string;
+  readonly fixUp?: string;
+  readonly check?: true;
+}
+
+const CHECK_STEP: PipelineStep = { role: "", check: true };
+
+const readyForPullRequest = (status: string | undefined): boolean => status === "done" || status === "ready-for-human";
+
+/** The one fix-up by the pipeline's last role, then a second check, after a first check that failed; none otherwise. */
+function fixUpSteps(attempt: CheckAttempt, attempts: number, roles: readonly string[], ticket: Ticket): PipelineStep[] {
+  const lastRole = roles.at(-1);
+  if (attemptPassed(attempt) || attempts > 1 || lastRole === undefined) return [];
+  return [{ role: lastRole, fixUp: buildCheckFixUpPrompt(ticket, failingCommands(attempt)) }, CHECK_STEP];
+}
+
+const sessionOf = (sessions: ReadonlyMap<string, string>, role: string): string | undefined => {
+  const session = sessions.get(role);
+  return session === "" ? undefined : session;
+};
+
+interface FollowUp {
+  readonly prompt: string;
+  readonly session: string | undefined;
+  /** Why the follow-up cannot resume, known before trying. */
+  readonly unresumable: string | undefined;
+  /** The reason to record when no session id was captured. */
+  readonly missing: string;
+}
+
+/** What a run says to resume its agent session: the check fix-up, or the answer to a Question. */
+function followUpFor(
+  step: PipelineStep,
+  ticket: Ticket,
+  context: {
+    readonly resume: Ticket["resume"];
+    readonly provider: ProviderName;
+    readonly providers: readonly ProviderName[];
+    readonly lastSessions: ReadonlyMap<string, string>;
+  },
+): FollowUp | undefined {
+  if (step.fixUp !== undefined) {
+    return { prompt: step.fixUp, session: sessionOf(context.lastSessions, step.role), unresumable: undefined, missing: "no agent session was captured for the role" };
+  }
+  const { resume, provider } = context;
+  if (resume === undefined) return undefined;
+  const stale =
+    resume.provider !== undefined && resume.provider !== provider
+      ? (resumeProvider(context.providers, resume).staleReason ?? `the provider that asked (${resume.provider}) is not ${provider}`)
+      : undefined;
+  return { prompt: buildAnswerPrompt(ticket, resume.question), session: resume.agentSession, unresumable: stale, missing: "no agent session was captured for the run that asked" };
 }
 
 export async function runTicket(
@@ -875,6 +931,8 @@ export async function runTicket(
   let failureEndedAt: Date | undefined;
   let branchStatus: string | undefined;
   let checkRecord: CheckRecord | undefined;
+  const checkAttempts: CheckAttempt[] = [];
+  const lastSessions = new Map<string, string>();
   const idle = options.idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds: options.idleTimeoutSeconds } : {};
   try {
     const sigintBefore = new Set(process.listeners("SIGINT"));
@@ -898,8 +956,33 @@ export async function runTicket(
       }
     }
     try {
-      for (const role of roles) {
-        if (runCount > 0 && lastCommits === 0) break;
+      const checkStep = async (): Promise<PipelineStep[]> => {
+        if (pausedAt || question || !anyCommits || ticket.plan) return [];
+        branchStatus = statusOnBranch(cwd, ticket.branch, ticket);
+        if (!config.check || !readyForPullRequest(branchStatus)) return [];
+        const attempt = await runProjectCheck({
+          sandbox,
+          commands: config.check,
+          ticketPath: ticket.path,
+          live,
+          log,
+          ...(options.checkTimeoutSeconds !== undefined ? { checkTimeoutSeconds: options.checkTimeoutSeconds } : {}),
+          ...(options.signal ? { signal: options.signal } : {}),
+        });
+        checkAttempts.push(attempt);
+        checkRecord = buildCheckRecord(checkAttempts);
+        const fixUp = fixUpSteps(attempt, checkAttempts.length, roles, ticket);
+        if (fixUp.length > 0) log(`Check failed for ${ticket.path}; running ${roles.at(-1) ?? ""} once more to fix it.`);
+        return fixUp;
+      };
+      const steps: PipelineStep[] = [...roles.map((role) => ({ role })), CHECK_STEP];
+      for (const step of steps) {
+        if (step.check) {
+          steps.push(...(await checkStep()));
+          continue;
+        }
+        const role = step.role;
+        if (runCount > 0 && lastCommits === 0 && step.fixUp === undefined) continue;
         const lowLimit = laterRoleLowLimit({
           options,
           config,
@@ -933,18 +1016,16 @@ export async function runTicket(
         let runEndedAt: Date | undefined;
         try {
           const name = `${role}-${ticket.feature}-${ticket.number}`;
-          const resuming = resume !== undefined && runCount === 1;
+          const followUp = followUpFor(step, ticket, { resume: runCount === 1 ? resume : undefined, provider, providers: config.providers, lastSessions });
           let result;
-          if (resuming) {
-            const answerPrompt = buildAnswerPrompt(ticket, resume.question);
-            let unresumable: string | undefined;
-            if (resume.provider !== undefined && resume.provider !== provider) unresumable = resumeProvider(config.providers, resume).staleReason ?? `the provider that asked (${resume.provider}) is not ${provider}`;
-            else if (!agent.sessionStorage) unresumable = `${agent.name} cannot resume a session`;
-            else if (!resume.agentSession) unresumable = "no agent session was captured for the run that asked";
+          if (followUp) {
+            let unresumable = followUp.unresumable;
+            if (!unresumable && !agent.sessionStorage) unresumable = `${agent.name} cannot resume a session`;
+            else if (!unresumable && !followUp.session) unresumable = followUp.missing;
             if (!unresumable) {
               try {
                 runStarted = true;
-                result = await sandbox.run({ agent, prompt: answerPrompt, name, resumeSession: resume.agentSession, signal: options.signal, ...idle });
+                result = await sandbox.run({ agent, prompt: followUp.prompt, name, resumeSession: followUp.session, signal: options.signal, ...idle });
                 start = "resumed";
               } catch (error) {
                 if (!/resumeSession/.test((error as Error).message)) throw error;
@@ -958,7 +1039,7 @@ export async function runTicket(
               runStarted = true;
               result = await sandbox.run({
                 agent,
-                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText, check: config.check }, options.rolesDir)}\n\n${answerPrompt}`,
+                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText, check: config.check }, options.rolesDir)}\n\n${followUp.prompt}`,
                 name,
                 signal: options.signal,
                 ...idle,
@@ -976,6 +1057,7 @@ export async function runTicket(
             });
           }
           sessionId = result.iterations.at(-1)?.sessionId;
+          lastSessions.set(role, sessionId ?? "");
           commits = result.commits.map((c) => c.sha);
           runTokens = tokens() ?? sumUsage(result.iterations);
           runOutcome = commits.length > 0 ? "committed" : "no-commits";
@@ -1042,6 +1124,7 @@ export async function runTicket(
             ...(asked ? { question: asked.number } : {}),
             start,
             ...(startReason ? { startReason } : {}),
+            ...(step.fixUp !== undefined ? { checkFixUp: true as const } : {}),
             ...(sessionId || stream.sessionId() ? { agentSession: sessionId || stream.sessionId() } : {}),
             tokens: runTokens,
             commits,
@@ -1055,22 +1138,6 @@ export async function runTicket(
           anyCommits = true;
           question = { number: asked.number, text: asked.text, role };
           break;
-        }
-      }
-      if (!pausedAt && !question && anyCommits && !ticket.plan) {
-        branchStatus = statusOnBranch(cwd, ticket.branch, ticket);
-        if (config.check && (branchStatus === "done" || branchStatus === "ready-for-human")) {
-          checkRecord = await runProjectCheck({
-            sandbox,
-            commands: config.check,
-            ticketPath: ticket.path,
-            live,
-            log,
-            ...(options.checkTimeoutSeconds !== undefined
-              ? { checkTimeoutSeconds: options.checkTimeoutSeconds }
-              : {}),
-            ...(options.signal ? { signal: options.signal } : {}),
-          });
         }
       }
     } finally {

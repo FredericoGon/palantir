@@ -295,6 +295,9 @@ describe("failing check: multiple commands and timeouts", () => {
       "first",
       "second",
       "third",
+      "first",
+      "second",
+      "third",
     ]);
 
     const commands = latestTicketRecord()?.check?.attempts.at(0)?.commands ?? [];
