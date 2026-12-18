@@ -133,17 +133,22 @@ describe("decideWatchSkip: other outcomes", () => {
     },
   );
 
-  it.each(["no-commits", "blocked"] as const)("waits for a human after %s", (outcome) => {
-    const event: WatchHistoryEvent = {
-      kind: "ticket",
-      ticket: "f/01",
-      outcome,
-      ticketBlob: "blobA",
-    };
-    expect(check([event], AFTER_2)).toBe(
-      `needs a human after ${outcome}; change the ticket or run \`isengard retry f/01\``,
-    );
-  });
+  it.each(["no-commits", "blocked", "check-failed"] as const)(
+    "waits for a human after %s and lifts on remote ticket change or retry",
+    (outcome) => {
+      const event: WatchHistoryEvent = {
+        kind: "ticket",
+        ticket: "f/01",
+        outcome,
+        ticketBlob: "blobA",
+      };
+      expect(check([event], AFTER_2)).toBe(
+        `needs a human after ${outcome}; change the ticket or run \`isengard retry f/01\``,
+      );
+      expect(check([event], AFTER_2, { blob: "blobB" })).toBeUndefined();
+      expect(check([event, { kind: "retry", ticket: "f/01" }], AFTER_2)).toBeUndefined();
+    },
+  );
 
   it("waits for a human after a failed merger resume, and ignores other not-merged outcomes", () => {
     const event: WatchHistoryEvent = {

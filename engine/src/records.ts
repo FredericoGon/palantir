@@ -250,6 +250,42 @@ export function lastTicketOutcomes(projectDir: string): Map<string, string> {
   return outcomes;
 }
 
+export interface LatestTicketSummary {
+  readonly outcome: string;
+  readonly pullRequest: string | null;
+}
+
+/** Each ticket's outcome and pull request link in its latest ticket record, by ticket id. Lines that can't be read are ignored. */
+export function lastTicketRecords(projectDir: string): Map<string, LatestTicketSummary> {
+  const latest = new Map<string, LatestTicketSummary>();
+  let text: string;
+  try {
+    text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
+  } catch {
+    return latest;
+  }
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (
+        isJsonObject(parsed) &&
+        parsed.kind === "ticket" &&
+        typeof parsed.ticket === "string" &&
+        typeof parsed.outcome === "string"
+      ) {
+        latest.set(parsed.ticket, {
+          outcome: parsed.outcome,
+          pullRequest: typeof parsed.pullRequest === "string" ? parsed.pullRequest : null,
+        });
+      }
+    } catch {
+      // A torn or foreign line says nothing about a ticket.
+    }
+  }
+  return latest;
+}
+
 /**
  * The Question each ticket has open, by ticket id: an `asked` ticket record with no later `answer` record for the
  * same ticket and number. Lines that can't be read are ignored.

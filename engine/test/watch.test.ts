@@ -507,3 +507,86 @@ describe("isengard watch", () => {
     });
   });
 });
+
+function configureWatchCheck(checkCommand: string): void {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ check: [checkCommand] }));
+  git(dir, "add", ".isengard/config.json");
+  git(dir, "commit", "-qm", "configure check");
+  git(dir, "push", "-q", "origin", "main");
+}
+
+function removeTicketBranch(branchName: string): void {
+  git(dir, "branch", "-D", branchName);
+  git(dir, "push", "-q", "origin", "--delete", branchName);
+}
+
+describe("isengard watch: check-failed", () => {
+  const readTicketRecords = () =>
+    readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as { kind: string; ticket?: string; outcome?: string })
+      .filter((r) => r.kind === "ticket");
+
+  it("leaves a check-failed ticket alone until it changes on origin/<base>, then starts it again", async () => {
+    configureWatchCheck("test -f pass.ok");
+    const { requests, options } = setup();
+    const seenSkips: { ticket: string; reason: string }[][] = [];
+    const first = await watch(
+      options(DONE, {
+        maxChecks: 3,
+        sleep: () => {
+          const status = readStatus() as { watch: { skipped: { ticket: string; reason: string }[] } };
+          seenSkips.push(status.watch.skipped);
+          return Promise.resolve();
+        },
+      }),
+    );
+
+    expect(first.sessions.map((s) => s.results.map((r) => [r.ticket.id, r.outcome]))).toEqual([
+      [["f/01", "check-failed"]],
+    ]);
+    expect(requests).toHaveLength(1);
+    expect(requests.at(0)?.draft).toBe(true);
+    const reason = "needs a human after check-failed; change the ticket or run `isengard retry f/01`";
+    expect(seenSkips.at(0)).toEqual([]);
+    expect(seenSkips.at(1)).toEqual([{ ticket: "f/01", reason }]);
+    expect(readTicketRecords()).toHaveLength(1);
+
+    removeTicketBranch(B1);
+    const stillSkipped = await watch(options(DONE));
+    expect(stillSkipped.sessions).toEqual([]);
+    expect(requests).toHaveLength(1);
+
+    mergeOnRemote((clone) => {
+      writeFileSync(join(clone, T1), `${ticket("First", "None")}\nClarified.\n`);
+      writeFileSync(join(clone, "pass.ok"), "ok\n");
+    });
+    const rerun = await watch(options(DONE));
+    expect(rerun.sessions.at(0)?.results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/01", "done"]]);
+    expect(requests).toHaveLength(2);
+    expect(requests.at(1)?.draft).toBeFalsy();
+  });
+
+  it("starts a check-failed ticket again after `isengard retry`", async () => {
+    configureWatchCheck("test -f pass.ok");
+    const { requests, options } = setup();
+    await watch(options(DONE));
+    expect(requests).toHaveLength(1);
+    expect(readTicketRecords().at(0)?.outcome).toBe("check-failed");
+
+    removeTicketBranch(B1);
+    mergeOnRemote((clone) => {
+      writeFileSync(join(clone, "pass.ok"), "ok\n");
+    });
+    const beforeRetry = await watch(options(DONE));
+    expect(beforeRetry.sessions).toEqual([]);
+
+    const retryLogs: string[] = [];
+    retry({ cwd: dir, ticket: "f/01", log: (l) => void retryLogs.push(l) });
+    const afterRetry = await watch(options(DONE));
+    expect(afterRetry.sessions.at(0)?.results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/01", "done"]]);
+    expect(requests).toHaveLength(2);
+  });
+});
