@@ -219,6 +219,86 @@ describe("isengard retry on a kept branch that was pushed", () => {
   });
 });
 
+describe("a second retry after a refused remote delete", () => {
+  it("names the failed-branch ref the first one wrote", async () => {
+    await keepPushedBranch();
+    const hook = join(remote, "hooks/pre-receive");
+    writeFileSync(hook, "#!/bin/sh\nexit 1\n");
+    chmodSync(hook, 0o755);
+    expect(() => retry({ cwd: dir, ticket: "f/01", log: quiet })).toThrow(/Could not delete/);
+    rmSync(hook);
+
+    const logs: string[] = [];
+    retry({ cwd: dir, ticket: "f/01", log: (l) => logs.push(l) });
+
+    expect(logs).toEqual([
+      `Started f/01 over: its commits are kept in \`${failedRefs()}\`; removed the remote branch too.`,
+    ]);
+    expect(remoteBranches()).toBe("");
+  });
+});
+
+const writeStatus = (state: string, ticket: string | null, pid: number) => {
+  mkdirSync(join(dir, RECORDS_DIR), { recursive: true });
+  const current = ticket && {
+    ticket,
+    path: T1,
+    title: "First",
+    role: null,
+    startedAt: NOW.toISOString(),
+    pipeline: [],
+  };
+  writeFileSync(
+    join(dir, RECORDS_DIR, "status.json"),
+    JSON.stringify({
+      schemaVersion: 2,
+      session: "s",
+      pid,
+      state,
+      current: current ?? null,
+      queue: [],
+      skipped: [],
+      finished: [],
+    }),
+  );
+};
+
+describe("isengard retry while a session is live", () => {
+  const keep = async () => {
+    await runWith((role) => fakeAgent(role === "implementer" ? markDone : "exit 1"));
+    expect(stateOf()).toBe("branch-kept");
+  };
+
+  it("refuses when a live session works on the ticket, and changes nothing", async () => {
+    await keep();
+    writeStatus("running", "f/01", process.pid);
+    const before = kinds();
+    expect(() => retry({ cwd: dir, ticket: "f/01", log: quiet })).toThrow(
+      "f/01 is being worked on by a running session; stop it first or wait.",
+    );
+    expect(branches()).toContain(B1);
+    expect(failedRefs()).toBe("");
+    expect(kinds()).toEqual(before);
+  });
+
+  it("goes ahead when the live session works on another ticket", async () => {
+    await keep();
+    writeStatus("running", "f/02", process.pid);
+    retry({ cwd: dir, ticket: "f/01", log: quiet });
+    expect(branches()).toEqual(["main"]);
+  });
+
+  it.each([
+    ["an ended status", "ended", () => process.pid],
+    ["a stale status", "running", () => 2 ** 22 + 12345],
+  ])("is not blocked by %s", async (_name, state, pid) => {
+    await keep();
+    writeStatus(state, "f/01", pid());
+    retry({ cwd: dir, ticket: "f/01", log: quiet });
+    expect(branches()).toEqual(["main"]);
+  });
+});
+
 describe("isengard retry on every other state", () => {
   const untouched = (state: string) => {
     expect(stateOf()).toBe(state);

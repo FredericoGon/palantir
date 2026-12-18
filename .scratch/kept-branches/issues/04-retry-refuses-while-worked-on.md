@@ -10,16 +10,18 @@
 
 **Blocked by:** 02, 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] With a live status whose current ticket is this one, `isengard retry` refuses with the spec's message, exits non-zero, and changes nothing (branch, refs and records as before)
-- [ ] With a live watch working on another ticket (holding the claim), the retry of a kept branch goes ahead
-- [ ] An ended or stale status doesn't block the retry
-- [ ] The engine README mentions the refusal
-- [ ] A second retry, after a first one whose remote delete failed, names the failed-branch ref the first one wrote, never "held no commits"
-- [ ] Tests in `engine/test/retry.test.ts` cover a live status working on that ticket (refused, nothing changed), a live watch working on another ticket (allowed), and the second retry after a refused remote delete (its message); `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`
+- [x] With a live status whose current ticket is this one, `isengard retry` refuses with the spec's message, exits non-zero, and changes nothing (branch, refs and records as before)
+- [x] With a live watch working on another ticket (holding the claim), the retry of a kept branch goes ahead
+- [x] An ended or stale status doesn't block the retry
+- [x] The engine README mentions the refusal
+- [x] A second retry, after a first one whose remote delete failed, names the failed-branch ref the first one wrote, never "held no commits"
+- [x] Tests in `engine/test/retry.test.ts` cover a live status working on that ticket (refused, nothing changed), a live watch working on another ticket (allowed), and the second retry after a refused remote delete (its message); `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`
 
 ## Comments
 
 - The spec says "reads the live status (`.isengard/status.json`)" without saying how a crashed session's leftover status is told apart. This ticket treats only a status whose process is alive as live, so a crash never blocks a retry for good; the implementer should reuse whatever check Isengard already has for that rather than write a new one.
 - Blocked by 03 as well as 02, although it doesn't need 03's behaviour: both edit `engine/src/retry.ts` and `engine/test/retry.test.ts`, so running them one after the other keeps their pull requests from conflicting.
+
+- Liveness is judged by the status's `state` being `running` and its `pid` being alive (`realProcesses.inspect`, as the claim does). A "live watch working on another ticket" is covered by a live status whose `current` is another ticket; `retry` never reads or takes the claim.
