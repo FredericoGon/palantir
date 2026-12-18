@@ -10,7 +10,7 @@
 
 **Blocked by:** 03, 05
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] A `check-failed` ticket shows its own chip and a working link to its draft pull request
 - [x] A finished ticket whose record has `check` shows a passed, fixed or failed marker matching `check.outcome`
@@ -18,7 +18,7 @@
 - [x] No check command output reaches the page or the server's responses
 - [x] The `check-failed` state from `isengard tickets` has a word and a chip in the ticket list
 - [x] The demo data has a `check-failed` ticket and `passed` and `fixed` markers
-- [ ] The page is checked in a browser at desktop and phone width
+- [x] The page is checked in a browser at desktop and phone width
 - [x] Root tests cover the chip, the marker and records without `check`, using the real-run fixtures; `npm test` passes at the root
 
 ## Comments
@@ -42,3 +42,4 @@
   - `server.mjs` exposes the latest ticket record's `check.outcome` directly on `ticket.check` (`"passed" | "fixed" | "failed" | null`), never copying `attempts` or command output, and `mergeTicket` passes through `pullRequest` from `isengard tickets --json` schema v5.
   - `check-failed` uses `--check-fail: #8c2d6b` (plum) for `.c-check-failed` and `.ticket.check-failed`, distinct from `--fail` (red), `--pause` (blue), `--stall` (amber) and `--done` (grey). Check markers use an outlined `.check-mark` style (`.ck-passed`, `.ck-fixed`, `.ck-failed`) so they read as a smaller secondary marker next to the main status chips.
   - In `listedTicketHtml`, when `t.state === "check-failed"` and `t.reason` already repeats the draft PR URL, the plain-text URL line is omitted so the clickable `draft pull request` link isn't duplicated; when a `check-failed` ticket has no local record yet, `listedTicketHtml` still renders the `draft pull request` link from `t.pullRequest`.
+- Checked by the reviewing session in a browser at desktop and phone width (375px) on `test/fixtures/check/projects` and `?demo=1`, in layouts C and A: the plum chip, the passed/fixed/failed markers and the draft pull request link show as described, nothing overflows sideways, and the fixtures' check output appears neither on the page nor in `/state` or `/tickets`.
