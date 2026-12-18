@@ -1,0 +1,23 @@
+# 04: A retry refuses while the ticket is being worked on
+
+**What to build:** before moving a kept branch, `isengard retry` reads the live status and refuses if a live session or watch is working on that ticket. See the spec's "`isengard retry` on a kept branch" ("Before moving the branch…") and the terms Session, Watch and Claim in `CONTEXT.md`.
+
+- `engine/src/retry.ts`: before calling `dropBranch`, read `.isengard/status.json` with `readStatus` from `engine/src/status.ts`. If the status is live (its `state` is `running` and its process is alive, judged as the rest of Isengard judges a live status) and its `current` ticket is this ticket, refuse with "<ticket> is being worked on by a running session; stop it first or wait." and change nothing: no ref, branch kept, no record. Exit non-zero.
+- It does not take or need the project's claim: a watch may hold the claim and work on another ticket meanwhile, and `retry` still goes ahead.
+- Only the kept-branch path checks this; a retry of any other state works as today.
+- The engine README: the refusal, and that `retry` still never claims.
+
+**Blocked by:** 02, 03
+
+**Status:** ready-for-agent
+
+- [ ] With a live status whose current ticket is this one, `isengard retry` refuses with the spec's message, exits non-zero, and changes nothing (branch, refs and records as before)
+- [ ] With a live watch working on another ticket (holding the claim), the retry of a kept branch goes ahead
+- [ ] An ended or stale status doesn't block the retry
+- [ ] The engine README mentions the refusal
+- [ ] Tests in `engine/test/retry.test.ts` cover a live status working on that ticket (refused, nothing changed) and a live watch working on another ticket (allowed); `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`
+
+## Comments
+
+- The spec says "reads the live status (`.isengard/status.json`)" without saying how a crashed session's leftover status is told apart. This ticket treats only a status whose process is alive as live, so a crash never blocks a retry for good; the implementer should reuse whatever check Isengard already has for that rather than write a new one.
+- Blocked by 03 as well as 02, although it doesn't need 03's behaviour: both edit `engine/src/retry.ts` and `engine/test/retry.test.ts`, so running them one after the other keeps their pull requests from conflicting.
