@@ -589,6 +589,8 @@ const openQuestionCount = (s) => s.projects.reduce((n, p) => n + (p.questions?.l
 const CHECK_WORDS = { passed: "check: passed", fixed: "check: fixed", failed: "check: failed" };
 const CHECK_TITLES = { passed: "project check passed", fixed: "project check passed after one fix-up", failed: "project check failed" };
 const checkMarkerHtml = (t) => (!t?.outcome || !Object.hasOwn(CHECK_WORDS, t.check) ? "" : `<span class="check-mark ck-${t.check}" title="${esc(CHECK_TITLES[t.check])}">${CHECK_WORDS[t.check]}</span>`);
+// Where a project's runs would be listed, when it has none yet (Isengard installed, never run).
+const noRunsHtml = (p) => p.runs.length ? "" : `<div class="muted no-runs">No runs yet</div>`;
 const ticketCard = (p, t, listed = false) => {
   const pr = safeUrl(t.pullRequest);
   const borderCls = t.question ? " asking" : t.outcome === "paused" ? " paused" : t.outcome === "check-failed" ? " check-failed" : "";
@@ -998,7 +1000,7 @@ const VARIANTS = {
         ${watchLine(p.watch)}
         ${queueBanner(p.session)}
         ${(p.questions ?? []).length ? `<div class="queue win"><b>QUESTIONS</b> ${p.questions.length} open</div>` : ""}
-        ${live.map(card).join("") || `<div>${esc(places[p.name].quiet)}</div>`}
+        ${live.map(card).join("") || (p.runs.length ? `<div>${esc(places[p.name].quiet)}</div>` : noRunsHtml(p))}
         ${rest.length ? `<details class="older"${live.length ? "" : " open"}><summary>${rest.length} TALES TOLD</summary>
           ${rest.map((r) => `<div class="mini">${spr(r, "sm")}<span class="ellipsis" style="flex:1">${esc(character(r.role).name)} ${planTag(r)}<span class="muted">${esc(shortBranch(r.branch))}</span></span>${chip(r.status)}<span class="muted">${ago(r.updatedAt)}</span></div>`).join("")}
         </details>` : ""}${ticketsHtml(p)}${ideasHtml(p)}</section>`; }).join("")}</div>` },
@@ -1007,7 +1009,7 @@ const VARIANTS = {
       const now = Date.now(), from = now - 24 * 3600e3;
       const x = (t) => Math.max(0, Math.min(100, (100 * (t - from)) / (now - from)));
       return `<div class="win tl"><div class="tl-head"><span>WHO</span><span>A DAY AGO ......... NOW</span><span>LATEST DEED</span></div>` +
-        s.projects.map((p) => `<div class="tl-proj">${banner(places[p.name], p.name)}</div>` + p.runs.map((r) => {
+        s.projects.map((p) => `<div class="tl-proj">${banner(places[p.name], p.name)}</div>` + noRunsHtml(p) + p.runs.map((r) => {
           const C = character(r.role), a = x(new Date(r.startedAt ?? r.updatedAt).getTime()), b = isLive(r) ? 100 : x(new Date(r.updatedAt).getTime());
           const color = { ...SPR_DEFAULT, ...C.pal }.t;
           const lost = r.status === "stalled" || (p.session?.state === "lost" && r.status === "running");
@@ -1044,7 +1046,7 @@ const VARIANTS = {
         const se = p.session, headline = se ? `<div class="line"><b>${esc(sessionHeadline(se))}</b>${sessionChip(se.state)}</div>` : "";
         el.querySelector("[data-dialog]").innerHTML = headline + (live.length
           ? (se?.current ? sessionActions(se) : "") + (se?.current ? "" : live.map((r) => `<div class="line">${spr(r, "sm")}<b>${esc(character(r.role).name.toUpperCase())}:</b><span class="ellipsis">${r.error ? esc(r.error) : lastAction(r)}</span></div>`).join("")) + `<span class="more blink">▼</span>`
-          : (se ? "" : `<div>${esc(places[p.name].quiet)}</div>`) + `<span class="more blink">▼</span>`);
+          : (se ? "" : p.runs.length ? `<div>${esc(places[p.name].quiet)}</div>` : noRunsHtml(p)) + `<span class="more blink">▼</span>`);
         el.querySelector("[data-bench]").innerHTML = `<span class="lbl">AT THE INN:</span>` + (rest.map((r) =>
           `<span title="${esc(character(r.role).name)} · ${r.plan ? "plan · " : ""}${esc(r.agent)} · ${STATUS_WORDS[r.status]} · ${ago(r.updatedAt)}${r.roleHash ? " · role " + esc(r.roleHash) : ""}${r.error ? " · " + esc(r.error) : ""}">${spr(r, "sm")}</span>`).join("") || `<span class="muted">no one</span>`);
       }

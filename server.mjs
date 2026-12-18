@@ -374,7 +374,8 @@ async function scan() {
     const session = await readSession(join(ROOT, name), logDir);
     const watch = await readWatch(join(ROOT, name));
     const setupIssues = home.setupIssues.filter((i) => i.project === name);
-    if (!logs.length && !records.length && !session && !watch?.alive && !setupIssues.length) continue;
+    const isengardInstalled = await stat(join(ROOT, name, "node_modules", ".bin", "isengard")).then(() => true, () => false);
+    if (!logs.length && !records.length && !session && !watch?.alive && !setupIssues.length && !isengardInstalled) continue;
     const worktrees = await safeReaddir(join(sc, "worktrees"));
     const runs = [];
     for (const file of logs) {
@@ -400,7 +401,6 @@ async function scan() {
       t.question = questions.find((q) => q.ticket === t.id) ?? null;
       t.answered = answers.get(t.id) ?? null;
     }
-    const isengardInstalled = await stat(join(ROOT, name, "node_modules", ".bin", "isengard")).then(() => true, () => false);
     const isengardVersion = isengardInstalled ? await installedVersion(name) : null;
     const limits = await projectLimits(join(ROOT, name));
     projects.push({ name, isengardInstalled, isengardVersion, limits, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets, questions, session, watch, setupIssues });

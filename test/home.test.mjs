@@ -2,12 +2,13 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
-import { cp, mkdtemp, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
+const INDEX = fileURLToPath(new URL("../index.html", import.meta.url));
 const FIXTURES = fileURLToPath(new URL("./fixtures/retros/", import.meta.url));
 
 let tmp, projects, home, children = [];
@@ -87,4 +88,28 @@ test("Palantír never writes to Isengard's home", async () => {
   const before = await snapshot(home);
   await stateWith({ ISENGARD_HOME: home });
   assert.deepEqual(await snapshot(home), before);
+});
+
+test("a project with Isengard installed and no runs is listed; one with only .scratch/ is not", async () => {
+  await mkdir(join(projects, "never-ran", "node_modules", ".bin"), { recursive: true });
+  await writeFile(join(projects, "never-ran", "node_modules", ".bin", "isengard"), "");
+  await mkdir(join(projects, "scratch-only", ".scratch", "feat"), { recursive: true });
+  const s = await stateWith({ ISENGARD_HOME: home });
+  const fresh = s.projects.find((p) => p.name === "never-ran");
+  assert.ok(fresh);
+  assert.equal(fresh.isengardInstalled, true);
+  assert.deepEqual(fresh.runs, []);
+  assert.equal(s.projects.find((p) => p.name === "scratch-only"), undefined);
+  assert.ok(s.projects.length > 2);
+});
+
+test("the page says 'No runs yet' for a project without runs", async () => {
+  const html = await readFile(INDEX, "utf8");
+  const start = html.indexOf("const noRunsHtml =");
+  assert.ok(start > 0);
+  const end = html.indexOf("\n", start + html.slice(start).indexOf("=>"));
+  const noRunsHtml = new Function(`${html.slice(start, end)}\nreturn noRunsHtml;`)();
+  assert.match(noRunsHtml({ runs: [] }), /No runs yet/);
+  assert.equal(noRunsHtml({ runs: [{}] }), "");
+  assert.ok((html.match(/noRunsHtml\(p\)/g) ?? []).length >= 3);
 });
