@@ -1,10 +1,12 @@
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
-import { deleteRemoteBranch, dropBranch } from "./adapters/branches.ts";
+import { deleteRemoteBranch, dropBranch, localBranchExists, newestFailedRef } from "./adapters/branches.ts";
 import { loadConfig } from "./config.ts";
 import { tickets } from "./overview.ts";
+import { realProcesses } from "./adapters/claim-files.ts";
 import { appendRecord, RECORD_SCHEMA_VERSION } from "./records.ts";
 import { BASE_WORKTREE } from "./watch.ts";
+import { readStatus } from "./status.ts";
 import { listTickets, normalizeId } from "./tickets.ts";
 
 export interface RetryOptions {
@@ -36,12 +38,8 @@ export function retry(options: RetryOptions): { ticket: string } {
   const kept = tickets({ cwd }).features.flatMap((f) => f.tickets).find((t) => t.id === id && t.state === "branch-kept");
   let startedOver: string | undefined;
   if (kept) {
-    const backup = dropBranch(cwd, kept.branch, config.baseBranch, new Date());
-    const commits = kept.commitsAhead === null ? "its" : `its ${String(kept.commitsAhead)}`;
-    startedOver = backup
-      ? `Started ${id} over: ${commits} commits are kept in \`${backup}\`.`
-      : `Started ${id} over: removed its branch, which held no commits.`;
-    if (deleteRemoteBranch(cwd, kept.branch)) startedOver = `${startedOver.replace(/\.$/, "")}; removed the remote branch too.`;
+    refuseWhileWorkedOn(cwd, id);
+    startedOver = startOver(cwd, id, kept, config.baseBranch);
   }
   appendRecord(cwd, {
     schemaVersion: RECORD_SCHEMA_VERSION,
@@ -53,4 +51,32 @@ export function retry(options: RetryOptions): { ticket: string } {
   if (startedOver) log(startedOver);
   else log(`Recorded a retry of ${id}. The next watch check, or the next \`isengard run\`, may start it.`);
   return { ticket: id };
+}
+
+/** Throws when a live session or watch is working on the ticket; an ended or stale status never blocks. */
+function refuseWhileWorkedOn(cwd: string, id: string): void {
+  const status = readStatus(cwd);
+  if (status?.state !== "running" || status.current?.ticket !== id) return;
+  if (realProcesses.inspect(status.pid).state !== "alive") return;
+  throw new Error(`${id} is being worked on by a running session; stop it first or wait.`);
+}
+
+/** Moves a kept branch's commits to a failed-branch ref, removes the branch and its remote copy, and says what was done. */
+function startOver(
+  cwd: string,
+  id: string,
+  kept: { branch: string; commitsAhead: number | null },
+  baseBranch: string,
+): string {
+  const hadLocal = localBranchExists(cwd, kept.branch);
+  const backup = dropBranch(cwd, kept.branch, baseBranch, new Date());
+  const commits = kept.commitsAhead === null ? "its" : `its ${String(kept.commitsAhead)}`;
+  const earlier = hadLocal ? undefined : newestFailedRef(cwd, kept.branch);
+  let message: string;
+  if (backup) message = `Started ${id} over: ${commits} commits are kept in \`${backup}\`.`;
+  else if (hadLocal) message = `Started ${id} over: removed its branch, which held no commits.`;
+  else if (earlier) message = `Started ${id} over: its commits are kept in \`${earlier}\`.`;
+  else message = `Started ${id} over: it had no local branch.`;
+  if (deleteRemoteBranch(cwd, kept.branch)) message = `${message.replace(/\.$/, "")}; removed the remote branch too.`;
+  return message;
 }

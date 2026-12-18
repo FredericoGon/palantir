@@ -82,3 +82,18 @@ export function deleteRemoteBranch(cwd: string, branch: string): boolean {
     throw new Error(`Could not delete the remote branch ${branch}: ${detail}`, { cause: error });
   }
 }
+
+/** Whether a local branch of this name exists. */
+export function localBranchExists(cwd: string, branch: string): boolean {
+  return gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`);
+}
+
+/** The newest failed-branch ref kept for `branch` (refs are named by UTC time), or undefined when there is none. */
+export function newestFailedRef(cwd: string, branch: string): string | undefined {
+  try {
+    const refs = git(cwd, "for-each-ref", "--format=%(refname)", `refs/isengard/failed/${branch}/`);
+    return refs.split("\n").filter(Boolean).sort().at(-1);
+  } catch {
+    return undefined;
+  }
+}

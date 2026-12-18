@@ -5,8 +5,8 @@
     {
       "name": "antigravity",
       "agents": {
-        "implementer": { "model": "claude-sonnet-5-5-medium" },
-        "reviewer": { "model": "claude-sonnet-5-5-medium" }
+        "implementer": { "model": "gemini-4-neon-high" },
+        "reviewer": { "model": "gemini-4-neon-high" }
       }
     }
   ],
