@@ -18,6 +18,8 @@ export interface TicketPauseInfo {
   readonly resetsAt: string | null;
   /** Set when the pause happened while resuming after an answer to this Question. */
   readonly question?: number;
+  /** Set when the ticket paused at the check fix-up: continuing runs the check first. */
+  readonly checkFixUp?: true;
 }
 
 export interface Ticket {
@@ -306,6 +308,7 @@ export function findReadyTickets(projectDir: string, config: Config, source: Rea
           limit: pauseRecord.limit,
           resetsAt: pauseRecord.resetsAt,
           ...(pauseRecord.question !== undefined ? { question: pauseRecord.question } : {}),
+          ...(pauseRecord.checkFixUp ? { checkFixUp: true as const } : {}),
         };
         const resume = resumeForPausedAnswer(projectDir, checkout, ticket, pauseRecord);
         result.ready.push({ ...ticket, pause, ...(resume ? { resume } : {}) });

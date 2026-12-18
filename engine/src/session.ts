@@ -23,7 +23,7 @@ import { decideWatchSkip } from "./core/watch.ts";
 import { git, gitOk } from "./git.ts";
 import { asPublisher, ghPublisher, type OpenPullRequest, type PullRequestOpener } from "./publisher.ts";
 import { merge } from "./merge.ts";
-import { appendRecord, latestTicketProvider, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type RecordedLowLimit, type StartedBy, type TicketPause, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
+import { appendRecord, latestTicketProvider, lastRoleSession, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type RecordedLowLimit, type StartedBy, type TicketPause, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
 import { buildAnswerPrompt, buildCheckFixUpPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
@@ -458,7 +458,7 @@ function laterRoleLowLimit(params: {
 
 function pauseForLimitFailure(
   ticket: Ticket,
-  role: string,
+  step: PipelineStep,
   provider: ProviderName,
   runCount: number,
   runFailure: RunFailure,
@@ -466,7 +466,26 @@ function pauseForLimitFailure(
   if (runFailure.kind !== "limit-reached") return undefined;
   if (runCount === 1 && ticket.resume === undefined && ticket.pause === undefined) return undefined;
   const question = runCount === 1 ? (ticket.resume?.question ?? ticket.pause?.question) : undefined;
-  return { role, provider, ...(question !== undefined ? { question } : {}) };
+  return { ...pauseAt(step, provider), ...(question !== undefined ? { question } : {}) };
+}
+
+/** Where a ticket pauses at a step: a fix-up pause continues with the check. */
+function pauseAt(step: PipelineStep, provider: ProviderName): TicketPause {
+  return { role: step.role, provider, ...(step.fixUp !== undefined ? { checkFixUp: true as const } : {}) };
+}
+
+/** A ticket paused at the fix-up continues with the check, not a role. */
+function initialSteps(roles: readonly string[], ticket: Ticket): PipelineStep[] {
+  return ticket.pause?.checkFixUp ? [CHECK_STEP] : [...roles.map((role) => ({ role })), CHECK_STEP];
+}
+
+/** The agent session a continued fix-up resumes: the last role's latest run on the ticket. */
+function sessionsForContinuedFixUp(cwd: string, ticket: Ticket, provider: ProviderName): Map<string, string> {
+  const sessions = new Map<string, string>();
+  const role = ticket.pause?.checkFixUp ? ticket.pause.role : undefined;
+  const found = role === undefined ? undefined : lastRoleSession(cwd, ticket.id, role, provider);
+  if (role !== undefined && found !== undefined) sessions.set(role, found);
+  return sessions;
 }
 
 function rethrowUnless(keep: boolean, error: unknown): void {
@@ -933,7 +952,7 @@ export async function runTicket(
   let branchStatus: string | undefined;
   let checkRecord: CheckRecord | undefined;
   const checkAttempts: CheckAttempt[] = [];
-  const lastSessions = new Map<string, string>();
+  const lastSessions = sessionsForContinuedFixUp(cwd, ticket, provider);
   const idle = options.idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds: options.idleTimeoutSeconds } : {};
   try {
     const sigintBefore = new Set(process.listeners("SIGINT"));
@@ -976,7 +995,7 @@ export async function runTicket(
         if (fixUp.length > 0) log(`Check failed for ${ticket.path}; running ${roles.at(-1) ?? ""} once more to fix it.`);
         return fixUp;
       };
-      const steps: PipelineStep[] = [...roles.map((role) => ({ role })), CHECK_STEP];
+      const steps = initialSteps(roles, ticket);
       for (const step of steps) {
         if (step.check) {
           steps.push(...(await checkStep()));
@@ -989,12 +1008,12 @@ export async function runTicket(
           config,
           provider,
           model: settingsFor(role).model,
-          runCount,
+          runCount: step.fixUp === undefined ? runCount : Math.max(runCount, 1),
           session,
           now: clock(),
         });
         if (lowLimit) {
-          pausedAt = { role, provider };
+          pausedAt = pauseAt(step, provider);
           pausedLowLimit = lowLimit;
           break;
         }
@@ -1078,7 +1097,7 @@ export async function runTicket(
             signals: signals.signals(),
             ...(options.readQuota ? { readQuota: options.readQuota } : {}),
           });
-          pausedAt = pauseForLimitFailure(ticket, role, provider, runCount, runFailure);
+          pausedAt = pauseForLimitFailure(ticket, step, provider, runCount, runFailure);
           pausedFailure = pausedAt ? runFailure : undefined;
           ticketFailure = pausedAt ? undefined : runFailure;
           rethrowUnless(pausedAt !== undefined, error);
