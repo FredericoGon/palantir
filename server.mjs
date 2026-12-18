@@ -558,7 +558,7 @@ async function quotaReport(url, res) {
 const newFeature = (slug) => ({ slug, specPath: null, specStatus: null, plan: null, planPaused: null, planBranch: null, planRun: null, tickets: [] });
 const mergeTicket = (t, rec) => ({
   id: t?.id ?? rec.id, path: t?.path ?? rec?.ticketPath ?? null, title: t?.title ?? null, branch: t?.branch ?? rec?.branch ?? null, status: t?.status ?? null,
-  blockedBy: t?.blockedBy ?? [], ready: t?.ready ?? null, state: t?.state ?? null, reason: t?.reason ?? null, provider: t?.provider ?? null, paused: t?.paused ?? null, pullRequest: t?.pullRequest ?? null, record: rec,
+  blockedBy: t?.blockedBy ?? [], ready: t?.ready ?? null, state: t?.state ?? null, reason: t?.reason ?? null, provider: t?.provider ?? null, paused: t?.paused ?? null, pullRequest: t?.pullRequest ?? null, commitsAhead: t?.commitsAhead ?? null, record: rec,
 });
 
 async function serveFile(url, res) {

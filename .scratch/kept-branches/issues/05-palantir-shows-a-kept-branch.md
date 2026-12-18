@@ -13,14 +13,14 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A `branch-kept` ticket shows the "branch kept" chip in the failed colour, its reason, its branch and "N commits"
-- [ ] With `commitsAhead: null`, the count is left out of the row and of the confirmation
-- [ ] Its Retry button confirms with "Start over: the branch's N commits are kept in a failed-branch ref." and then calls the existing `retry` action
-- [ ] `awaitingReview` is false for a project whose only waiting ticket is `branch-kept`, and no pull request is looked up for it
-- [ ] A ticket list from an older Isengard (no `branch-kept`, no `commitsAhead`) shows as before
-- [ ] Root tests (in `test/`, e.g. `test/tickets.test.mjs` or `test/action.test.mjs`) cover the chip, reason, branch, commit count, the Retry confirmation with and without a count, and `awaitingReview`; `npm test` passes at the root
+- [x] A `branch-kept` ticket shows the "branch kept" chip in the failed colour, its reason, its branch and "N commits"
+- [x] With `commitsAhead: null`, the count is left out of the row and of the confirmation
+- [x] Its Retry button confirms with "Start over: the branch's N commits are kept in a failed-branch ref." and then calls the existing `retry` action
+- [x] `awaitingReview` is false for a project whose only waiting ticket is `branch-kept`, and no pull request is looked up for it
+- [x] A ticket list from an older Isengard (no `branch-kept`, no `commitsAhead`) shows as before
+- [x] Root tests (in `test/`, e.g. `test/tickets.test.mjs` or `test/action.test.mjs`) cover the chip, reason, branch, commit count, the Retry confirmation with and without a count, and `awaitingReview`; `npm test` passes at the root
 
 ## Comments
 
