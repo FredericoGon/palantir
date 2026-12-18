@@ -10,17 +10,20 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `isengard retry` on a `branch-kept` ticket writes a failed-branch ref holding the branch's commits, removes the local branch and any worktree on it, and appends a `retry` record after that
-- [ ] It prints which failed-branch ref keeps the commits and how many there are
-- [ ] The next `isengard run` runs that ticket from its first role, as a new attempt (no resumed session)
-- [ ] For a ticket awaiting review, waiting for an answer, paused or check-failed, and for a plan, the branch is untouched and only the `retry` record is appended, as today
-- [ ] The session still removes branches as before, through the moved function
-- [ ] The engine README describes `retry` on a kept branch
-- [ ] Tests through the commands, in a new `engine/test/retry.test.ts` (a throwaway repo with a bare remote, fake agents, a fake publisher and `noSandbox()`), cover a kept branch (ref written, branch and worktrees gone, record appended, the next `isengard run` runs the first role) and the four states left alone; `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`
+- [x] `isengard retry` on a `branch-kept` ticket writes a failed-branch ref holding the branch's commits, removes the local branch and any worktree on it, and appends a `retry` record after that
+- [x] It prints which failed-branch ref keeps the commits and how many there are
+- [x] The next `isengard run` runs that ticket from its first role, as a new attempt (no resumed session)
+- [x] For a ticket awaiting review, waiting for an answer, paused or check-failed, and for a plan, the branch is untouched and only the `retry` record is appended, as today
+- [x] The session still removes branches as before, through the moved function
+- [x] The engine README describes `retry` on a kept branch
+- [x] Tests through the commands, in a new `engine/test/retry.test.ts` (a throwaway repo with a bare remote, fake agents, a fake publisher and `noSandbox()`), cover a kept branch (ref written, branch and worktrees gone, record appended, the next `isengard run` runs the first role) and the four states left alone; `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`
 
 ## Comments
 
 - Mind the lessons in `docs/agents/lessons.md` about `session.ts`'s baselined `max-depth` and `complexity`: moving `dropBranch` out should only lower them; run `npx numenor baseline --shrink` if it does.
 - The spec says `dropBranch` moves "where both can use it" without naming the module; `branches.ts` is a suggestion, and the implementer may choose another name.
+
+- `dropBranch` and its helpers moved to `engine/src/adapters/branches.ts` (module placement check requires a layer folder). The `src/session.ts` lint baseline shrank by two stale entries.
+- A kept branch with no commits to back up (git could not count or none): prints "Started <ticket> over: removed its branch, which held no commits."
