@@ -4,12 +4,13 @@
 
 **Blocked by:** 07
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] Each project that uses Isengard pins 0.16.0 exactly
-- [ ] `isengard tickets` runs there without an error and reports schema version 6
-- [ ] Palantír shows each of them as before, with any kept branch as `branch-kept`
+- [x] Each project that uses Isengard pins 0.16.0 exactly
+- [x] `isengard tickets` runs there without an error and reports schema version 6
+- [x] Palantír shows each of them as before, with any kept branch as `branch-kept`
 
 ## Comments
 
 - The spec doesn't list the projects, and this repo is public, so the ticket doesn't name them; the developer records which were upgraded here as "Project A", "Project B" and so on.
+- 2026-12-18: Project A, Project B and the standards kit upgraded to 0.16.0 and merged. On each, `isengard tickets` ran without an error and reported schema version 6, and Palantír listed their tickets as before (none had a kept branch). This repo's engine was rebuilt for the release.
