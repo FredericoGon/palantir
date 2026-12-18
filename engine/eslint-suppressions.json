@@ -278,9 +278,6 @@
     "@typescript-eslint/prefer-nullish-coalescing": {
       "count": 2
     },
-    "@typescript-eslint/prefer-regexp-exec": {
-      "count": 1
-    },
     "@typescript-eslint/restrict-template-expressions": {
       "count": 4
     },
@@ -294,9 +291,6 @@
       "count": 2
     },
     "max-params": {
-      "count": 1
-    },
-    "no-empty": {
       "count": 1
     }
   },

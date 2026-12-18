@@ -6,6 +6,7 @@
 - It does not take or need the project's claim: a watch may hold the claim and work on another ticket meanwhile, and `retry` still goes ahead.
 - Only the kept-branch path checks this; a retry of any other state works as today.
 - The engine README: the refusal, and that `retry` still never claims.
+- Fix the message of a retry that finds no local branch. Today, when a first retry saved the commits and removed the local branch but failed to delete the remote one, a second retry prints "removed its branch, which held no commits", which is wrong. The message should say: when the local branch is already gone and a failed-branch ref exists for that branch (`refs/isengard/failed/<branch>/…`), "Started <ticket> over: its commits are kept in `<the newest such ref>`" (no count); when the local branch is gone and no such ref exists, "Started <ticket> over: it had no local branch". Keep "removed its branch, which held no commits" only for a local branch with no commits beyond the base. "; removed the remote branch too." still ends the message when the remote branch was deleted.
 
 **Blocked by:** 02, 03
 
@@ -15,7 +16,8 @@
 - [ ] With a live watch working on another ticket (holding the claim), the retry of a kept branch goes ahead
 - [ ] An ended or stale status doesn't block the retry
 - [ ] The engine README mentions the refusal
-- [ ] Tests in `engine/test/retry.test.ts` cover a live status working on that ticket (refused, nothing changed) and a live watch working on another ticket (allowed); `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`
+- [ ] A second retry, after a first one whose remote delete failed, names the failed-branch ref the first one wrote, never "held no commits"
+- [ ] Tests in `engine/test/retry.test.ts` cover a live status working on that ticket (refused, nothing changed), a live watch working on another ticket (allowed), and the second retry after a refused remote delete (its message); `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`
 
 ## Comments
 

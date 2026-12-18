@@ -19,7 +19,8 @@ import {
   type RunRecord,
   type TicketRecord,
 } from "../src/records.ts";
-import { failedBranchRef, run, type RunOptions } from "../src/session.ts";
+import { failedBranchRef } from "../src/adapters/branches.ts";
+import { run, type RunOptions } from "../src/session.ts";
 
 const FIXTURES = join(import.meta.dirname, "fixtures/antigravity");
 const TICKET = ".scratch/f/issues/01-a.md";
