@@ -4,9 +4,9 @@
 
 **Blocked by:** None
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A ticket with `attempts: 1` shows `<outcome> · ran once`, and one with `attempts: 2` shows `<outcome> · ran 2 times`, in every layout that shows the line
-- [ ] No other text, field or response changes: `server.mjs` and the tests of `attempts` are untouched
-- [ ] The word "attempt" no longer appears in that line; the check marker is unchanged
-- [ ] `cd engine && npm run check` and `npm test` at the root pass
+- [x] A ticket with `attempts: 1` shows `<outcome> · ran once`, and one with `attempts: 2` shows `<outcome> · ran 2 times`, in every layout that shows the line
+- [x] No other text, field or response changes: `server.mjs` and the tests of `attempts` are untouched
+- [x] The word "attempt" no longer appears in that line; the check marker is unchanged
+- [x] `cd engine && npm run check` and `npm test` at the root pass
