@@ -100,7 +100,7 @@ export function checkFailedPullRequestBody(
   return [
     `Implements \`${ticketPath}\`.`,
     "",
-    "The project's check failed, so this pull request was opened as a draft.",
+    "The project's check failed after one fix-up, so this pull request was opened as a draft.",
     "",
     "Failing commands:",
     ...failedCommandNames.map((command) => `- \`${command}\``),

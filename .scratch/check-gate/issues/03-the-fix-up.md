@@ -22,17 +22,24 @@ The engine README describes the fix-up and `checkFixUp`.
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A check that fails and passes after the fix-up opens a normal pull request; the ticket record has `check.outcome: "fixed"` and two attempts
-- [ ] A check that still fails after the fix-up opens a draft pull request whose body says it failed after one fix-up and names the failing commands, with no output; the ticket ends `check-failed`
-- [ ] The fix-up resumes the last role's agent session, with a prompt that names every failing command with the end of its output and asks to make the check pass without loosening the standards
-- [ ] On a provider that cannot resume, or without a captured session id, the fix-up starts fresh with the role's prompt, the ticket text and the fix-up prompt, recorded as `start: "fresh"` with a `startReason`
-- [ ] The fix-up's run record has the role's name and `checkFixUp: true`, and it has its own retro
-- [ ] A fix-up that asks a Question ends the ticket `asked` with no pull request; answering it resumes that role, and the check runs again afterwards
-- [ ] A fix-up that leaves the ticket at another status ends it `blocked`, with no pull request
-- [ ] A fix-up that leaves the ticket `ready-for-human` with a passing check opens a draft pull request, as today
-- [ ] A fix-up run that fails ends the ticket `failed` with its branch kept
-- [ ] The fix-up runs at most once per pipeline
-- [ ] The engine README describes the fix-up
-- [ ] Tests go through `run()` as in ticket 02, with a `check` that passes only once a file the fake fix-up agent writes exists, and cover every case above, including a fake provider without `sessionStorage`; `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`, and `npm test` passes at the root
+- [x] A check that fails and passes after the fix-up opens a normal pull request; the ticket record has `check.outcome: "fixed"` and two attempts
+- [x] A check that still fails after the fix-up opens a draft pull request whose body says it failed after one fix-up and names the failing commands, with no output; the ticket ends `check-failed`
+- [x] The fix-up resumes the last role's agent session, with a prompt that names every failing command with the end of its output and asks to make the check pass without loosening the standards
+- [x] On a provider that cannot resume, or without a captured session id, the fix-up starts fresh with the role's prompt, the ticket text and the fix-up prompt, recorded as `start: "fresh"` with a `startReason`
+- [x] The fix-up's run record has the role's name and `checkFixUp: true`, and it has its own retro
+- [x] A fix-up that asks a Question ends the ticket `asked` with no pull request; answering it resumes that role, and the check runs again afterwards
+- [x] A fix-up that leaves the ticket at another status ends it `blocked`, with no pull request
+- [x] A fix-up that leaves the ticket `ready-for-human` with a passing check opens a draft pull request, as today
+- [x] A fix-up run that fails ends the ticket `failed` with its branch kept
+- [x] The fix-up runs at most once per pipeline
+- [x] The engine README describes the fix-up
+- [x] Tests go through `run()` as in ticket 02, with a `check` that passes only once a file the fake fix-up agent writes exists, and cover every case above, including a fake provider without `sessionStorage`; `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`, and `npm test` passes at the root
+
+## Comments
+
+- The pipeline in `runTicket` is a list of steps with a check step at the end; a failing first check appends the fix-up step and a second check step (`fixUpSteps` in `engine/src/session.ts`), so the fix-up shares the normal run, retro, record and quota code. The resume-or-fresh decision shared with a resumed Question is in `followUpFor`.
+- The fix-up prompt is `buildCheckFixUpPrompt` in `engine/src/roles.ts`. The draft pull request body from ticket 02 now always says the check failed after one fix-up, since every failure goes through it.
+- A pipeline that resumes after an answer starts with a new allowance, so its check can end `passed` with one attempt.
+- Not run against a real provider; the tests use fake agents with a fake `sessionStorage`, so a human should check one real fix-up resume in the trial from the spec's rollout.

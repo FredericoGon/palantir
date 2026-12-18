@@ -120,6 +120,8 @@ export interface RunRecord {
   start: RunStart;
   /** Why the run started `fresh` instead of resuming. */
   startReason?: string;
+  /** True for the one run that fixes a failing check. */
+  checkFixUp?: true;
   /** The agent session the run used, when the provider reported one. */
   agentSession?: string;
   tokens: Tokens;

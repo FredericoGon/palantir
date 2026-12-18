@@ -22,6 +22,25 @@ export function buildAnswerPrompt(ticket: Ticket, question: number): string {
   return `A human answered Question ${question} in \`${ticket.path}\`, on branch \`${ticket.branch}\`. Read the answer under that Question in the ticket, then continue the ticket from where you stopped. Note your decisions under \`## Comments\`, and mark the ticket done when you are finished. If you still cannot go on, ask a new Question.`;
 }
 
+/** The prompt for the one fix-up run after the project's check failed; lists each failing command with the end of its output. */
+export function buildCheckFixUpPrompt(
+  ticket: Ticket,
+  failures: readonly { command: string; output?: string | undefined; timedOut: boolean; exitCode: number | null }[],
+): string {
+  const lines = failures.flatMap((failure) => [
+    `### \`${failure.command}\``,
+    failure.timedOut ? "It timed out." : `It exited with code ${String(failure.exitCode)}.`,
+    "```",
+    failure.output ?? "",
+    "```",
+  ]);
+  return [
+    `Isengard ran the project's check on branch \`${ticket.branch}\` for \`${ticket.path}\` before opening the pull request, and these commands failed. The end of each output follows.`,
+    ...lines,
+    "Make the check pass: fix the cause, run the failing commands again, and commit. Do not loosen the project's standards to make a check pass: do not edit the standards' configuration, grow a baseline, add an ignore or relax a rule. Keep the ticket's status as it is when you finish, or ask a Question if you cannot go on.",
+  ].join("\n\n");
+}
+
 export const PROVIDERS = ["claude-code", "codex", "copilot", "cursor", "opencode", "pi", "antigravity"] as const;
 export type ProviderName = (typeof PROVIDERS)[number];
 
