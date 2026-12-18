@@ -4,8 +4,11 @@
 
 **Blocked by:** 07
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] Project B pins 0.15.0 exactly
-- [ ] Its `.isengard/config.json` has `"check": ["npm run check"]`
-- [ ] `isengard run --dry-run` there loads the config without an error
+- [x] Project B pins 0.15.0 exactly
+- [x] Its `.isengard/config.json` has `"check": ["npm run check"]`
+- [x] `isengard run --dry-run` there loads the config without an error
+
+## Comments
+- Upgraded in a pull request, merged on 2026-12-18; `npm run check` and the dry run pass on the new version.
