@@ -641,6 +641,7 @@ export function watchSkip(
       state.outcome === "failed" ||
       state.outcome === "no-commits" ||
       state.outcome === "blocked" ||
+      state.outcome === "check-failed" ||
       isMergerResume;
     return decideWatchSkip({
       ticketId: ticket.id,

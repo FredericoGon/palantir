@@ -2,10 +2,14 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AgentProvider } from "@ai-hero/sandcastle";
+import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { formatLocalDateTime } from "../src/core/quota.ts";
 import { formatTickets, tickets } from "../src/overview.ts";
+import type { PullRequestOpener } from "../src/publisher.ts";
 import { appendRecord, RECORD_SCHEMA_VERSION } from "../src/records.ts";
+import { run } from "../src/session.ts";
 import { setWatchSection } from "../src/status.ts";
 import { prepareBaseWorktree } from "../src/watch.ts";
 import { holdClaim } from "./hold-claim.ts";
@@ -92,7 +96,7 @@ describe("isengard tickets", () => {
     const before = snapshot();
     const overview = tickets({ cwd: dir });
 
-    expect(overview).toMatchObject({ schemaVersion: 4, base: "main", source: "local" });
+    expect(overview).toMatchObject({ schemaVersion: 5, base: "main", source: "local" });
     expect(overview.features.map((f) => [f.slug, f.specPath])).toEqual([["f", ".scratch/f/spec.md"], ["g", null]]);
     expect(states(overview)).toEqual({
       "f/01": ["done", "done"],
@@ -119,7 +123,9 @@ describe("isengard tickets", () => {
       reason: null,
       provider: "claude-code",
       paused: null,
+      pullRequest: null,
     });
+    expect(overview.features.flatMap((f) => f.tickets).every((t) => t.pullRequest === null)).toBe(true);
     expect(overview.features[0].tickets.find((t) => t.id === "f/02")!.ready).toBe(false);
     expect(snapshot()).toEqual(before);
   });
@@ -127,7 +133,7 @@ describe("isengard tickets", () => {
   it("gives each ticket's branch and each feature's plan branch, and keeps look-again awaiting review", () => {
     rec({ kind: "ticket", session: "s", ticket: "f/07", outcome: "look-again", ticketBlob: null });
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(4);
+    expect(overview.schemaVersion).toBe(5);
     expect(overview.features.map((f) => f.planBranch)).toEqual(["sandcastle/f/plan", "sandcastle/g/plan"]);
     expect(overview.features[0].tickets.find((t) => t.id === "f/07")!.branch).toBe("sandcastle/f/07-review");
     expect(states(overview)["f/07"]).toEqual([
@@ -263,7 +269,7 @@ describe("isengard tickets: providers", () => {
 describe("isengard tickets: paused tickets", () => {
   const RESET = "2026-12-15T18:30:00.000Z";
 
-  it("shows a paused ticket with role, limit, reset time and provider, with schemaVersion 4 and no network calls", () => {
+  it("shows a paused ticket with role, limit, reset time and provider, with schemaVersion 5 and no network calls", () => {
     mkdirSync(join(dir, ".isengard"), { recursive: true });
     writeFileSync(
       join(dir, ".isengard/config.json"),
@@ -289,7 +295,7 @@ describe("isengard tickets: paused tickets", () => {
     git(dir, "remote", "set-url", "origin", "https://127.0.0.1:1/unreachable.git");
 
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(4);
+    expect(overview.schemaVersion).toBe(5);
     const f07 = overview.features[0]?.tickets.find((t) => t.id === "f/07");
     expect(f07).toMatchObject({
       id: "f/07",
@@ -403,7 +409,7 @@ describe("isengard tickets: paused plans", () => {
     git(dir, "remote", "set-url", "origin", "https://127.0.0.1:1/unreachable.git");
 
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(4);
+    expect(overview.schemaVersion).toBe(5);
     const pLow = overview.features.find((f) => f.slug === "p-low");
     const pFail = overview.features.find((f) => f.slug === "p-fail");
     const fFeature = overview.features.find((f) => f.slug === "f");
@@ -431,5 +437,107 @@ describe("isengard tickets: paused plans", () => {
     git(dir, "branch", "-D", "sandcastle/p-low/plan");
     const afterDelete = tickets({ cwd: dir }).features.find((f) => f.slug === "p-low");
     expect(afterDelete).toMatchObject({ plan: "ready", planPaused: null });
+  });
+});
+
+function fakeCheckAgent(script: string): AgentProvider {
+  return {
+    name: "fake",
+    env: {},
+    captureSessions: false,
+    buildPrintCommand: () => ({ command: `sh -c '${script.replaceAll("'", "'\\''")}'` }),
+    parseStreamLine: () => [],
+  };
+}
+
+async function runCheckFailedTicket(ticketId: string, ticketPath: string): Promise<string> {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ check: ["exit 1"] }));
+
+  let count = 0;
+  const publisher: PullRequestOpener = {
+    openPullRequest(request) {
+      count++;
+      git(request.cwd, "push", "-u", "origin", request.branch);
+      return Promise.resolve(`https://example.test/pull/${String(count)}`);
+    },
+  };
+  const discarded: string[] = [];
+  const discard = (line: string) => void discarded.push(line);
+  const doneScript = `perl -pi -e 's/^\\*\\*Status:\\*\\* ready-for-agent/**Status:** done/' '${ticketPath}' && git add -A && git commit -qm work`;
+  const result = await run({
+    cwd: dir,
+    dryRun: false,
+    ticket: ticketId,
+    log: discard,
+    warn: discard,
+    agent: (role) => fakeCheckAgent(role === "reviewer" ? "true" : doneScript),
+    sandbox: noSandbox(),
+    publisher,
+  });
+  const first = result.results.at(0);
+  if (first?.outcome !== "check-failed" || !first.pullRequest) {
+    throw new Error(`Expected check-failed with PR, got ${JSON.stringify(first)}`);
+  }
+  return first.pullRequest;
+}
+
+describe("isengard tickets and run: check-failed tickets", () => {
+  it("skips a check-failed ticket in run naming its draft PR, and shows state check-failed with pullRequest in tickets offline", async () => {
+    const prUrl = await runCheckFailedTicket("f/03", file("03", "ready"));
+
+    const logs: string[] = [];
+    const nextRun = await run({ cwd: dir, dryRun: true, log: (l) => void logs.push(l), warn: (l) => void logs.push(l) });
+    const skipped = nextRun.skipped.find((s) => s.ticket.id === "f/03");
+    expect(skipped?.reason).toContain("check failed");
+    expect(skipped?.reason).toContain(prUrl);
+    expect(skipped?.reason).not.toContain("awaiting review");
+    expect(logs.join("\n")).toContain(`Skipping ${file("03", "ready")}: ${skipped?.reason ?? ""}`);
+    await expect(run({ cwd: dir, dryRun: true, ticket: "f/03", log: (l) => void logs.push(l) })).rejects.toThrow(
+      `f/03 is not ready (check-failed): ${skipped?.reason ?? ""}`,
+    );
+
+    git(dir, "remote", "set-url", "origin", "https://127.0.0.1:1/unreachable.git");
+    const overview = tickets({ cwd: dir });
+    expect(overview.schemaVersion).toBe(5);
+    const allEntries = overview.features.flatMap((f) => f.tickets);
+    const f03 = allEntries.find((t) => t.id === "f/03");
+    expect(f03).toMatchObject({
+      id: "f/03",
+      ready: false,
+      state: "check-failed",
+      pullRequest: prUrl,
+    });
+    expect(f03?.reason).toContain("check failed");
+    expect(f03?.reason).toContain(prUrl);
+    for (const other of allEntries.filter((t) => t.id !== "f/03")) {
+      expect(other.pullRequest).toBeNull();
+    }
+    const formatted = formatTickets(overview);
+    expect(formatted).toContain(`  f/03  check-failed  Ready one - `);
+    expect(formatted).toContain(prUrl);
+  });
+
+  it("keeps check-failed visible while a watch is alive until its branch is removed", async () => {
+    const prUrl = await runCheckFailedTicket("f/03", file("03", "ready"));
+    prepareBaseWorktree(dir, "origin/main");
+    holdClaim(dir, "watch");
+
+    const whileWatching = tickets({ cwd: dir }).features.flatMap((f) => f.tickets).find((t) => t.id === "f/03");
+    expect(whileWatching).toMatchObject({ state: "check-failed", ready: false, pullRequest: prUrl });
+
+    git(dir, "branch", "-D", "sandcastle/f/03-ready");
+    git(dir, "update-ref", "-d", "refs/remotes/origin/sandcastle/f/03-ready");
+    const branchGoneWatching = tickets({ cwd: dir }).features.flatMap((f) => f.tickets).find((t) => t.id === "f/03");
+    expect(branchGoneWatching).toMatchObject({
+      state: "skipped",
+      ready: false,
+      pullRequest: null,
+      reason: "needs a human after check-failed; change the ticket or run `isengard retry f/03`",
+    });
+
+    rmSync(join(dir, ".isengard/claim.json"));
+    const branchGoneLocal = tickets({ cwd: dir }).features.flatMap((f) => f.tickets).find((t) => t.id === "f/03");
+    expect(branchGoneLocal).toMatchObject({ state: "ready", ready: true, pullRequest: null });
   });
 });

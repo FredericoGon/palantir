@@ -39,7 +39,7 @@ export interface WatchSkipInput {
   readonly now: Date;
 }
 
-const HUMAN_OUTCOMES = new Set(["failed", "no-commits", "blocked"]);
+const HUMAN_OUTCOMES = new Set(["failed", "no-commits", "blocked", "check-failed"]);
 
 function parseResetMs(resetsAt: string | undefined): number | null {
   if (resetsAt === undefined) return null;

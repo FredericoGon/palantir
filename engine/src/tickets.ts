@@ -2,7 +2,14 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { branchFor, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
-import { lastAnswerRecord, lastAskedRun, lastTicketOutcomes, pausedTicketRecords, type PausedTicketRecord } from "./records.ts";
+import {
+  lastAnswerRecord,
+  lastAskedRun,
+  lastTicketRecords,
+  pausedTicketRecords,
+  type LatestTicketSummary,
+  type PausedTicketRecord,
+} from "./records.ts";
 
 export interface TicketPauseInfo {
   readonly role: string;
@@ -38,7 +45,7 @@ export interface Skipped {
   ticket: Ticket;
   reason: string;
   /** Why a ticket marked ready is left out, when it is not a skip by the watch. */
-  kind?: "waiting-for-answer" | "awaiting-review";
+  kind?: "waiting-for-answer" | "awaiting-review" | "check-failed";
 }
 
 export interface Readiness {
@@ -163,15 +170,21 @@ export function openQuestionOnBranch(projectDir: string, branch: string, ticket:
 }
 
 /**
- * Why a ticket whose branch exists is not run: it waits for an answer, its pipeline last stopped without finishing
- * or asking (so its branch was kept with no pull request for a human to look at), or it is awaiting review.
+ * Why a ticket whose branch exists is not run: it waits for an answer, its check failed (draft pull request open),
+ * its pipeline last stopped without finishing or asking (so its branch was kept with no pull request for a human
+ * to look at), or it is awaiting review.
  */
 function existingBranchReason(
   status: string | undefined,
-  lastOutcome: string | undefined,
+  lastRecord: LatestTicketSummary | undefined,
   branch: string,
 ): { reason: string; kind?: Skipped["kind"] } {
   if (status === "needs-info") return { reason: "waiting for an answer", kind: "waiting-for-answer" };
+  const lastOutcome = lastRecord?.outcome;
+  if (lastOutcome === "check-failed") {
+    const target = lastRecord?.pullRequest ? `draft pull request ${lastRecord.pullRequest}` : `branch ${branch}`;
+    return { reason: `check failed; see ${target}`, kind: "check-failed" };
+  }
   if (lastOutcome === "look-again") {
     return { reason: `branch ${branch} was updated by a merge; look again and merge once more`, kind: "awaiting-review" };
   }
@@ -257,7 +270,7 @@ export function findReadyTickets(projectDir: string, config: Config, source: Rea
   const baseRef = source.baseRef ?? config.baseBranch;
   const all = listTickets(checkout, config);
   const result: Readiness = { ready: [], skipped: [], blocked: [], warnings: [] };
-  const outcomes = lastTicketOutcomes(projectDir);
+  const latestRecords = lastTicketRecords(projectDir);
   const paused = pausedTicketRecords(projectDir);
   const hasBranch = source.offline ? branchExistsOffline : branchExists;
   for (const ticket of all) {
@@ -305,7 +318,7 @@ export function findReadyTickets(projectDir: string, config: Config, source: Rea
       }
       result.skipped.push({
         ticket,
-        ...existingBranchReason(statusOnBranch(checkout, ticket.branch, ticket), outcomes.get(ticket.id), ticket.branch),
+        ...existingBranchReason(statusOnBranch(checkout, ticket.branch, ticket), latestRecords.get(ticket.id), ticket.branch),
       });
       continue;
     }

@@ -2,7 +2,13 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { resumeProvider, suggest, ticketsNeedingChoice } from "./choice.ts";
 import { formatLocalDateTime } from "./core/quota.ts";
-import { latestTicketProvider, pausedTicketRecords, type PausedTicketRecord } from "./records.ts";
+import {
+  lastTicketRecords,
+  latestTicketProvider,
+  pausedTicketRecords,
+  type LatestTicketSummary,
+  type PausedTicketRecord,
+} from "./records.ts";
 import { loadConfig, type Config } from "./config.ts";
 import { git } from "./git.ts";
 import { watchSkip } from "./session.ts";
@@ -10,7 +16,7 @@ import { claimHolder } from "./adapters/project-claim.ts";
 import { branchExistsOffline, findReadyTickets, listTickets, parseOpenQuestion, parseStatus, PLAN_PIPELINE, planTicket, resumeFor, type Ticket } from "./tickets.ts";
 import { BASE_WORKTREE } from "./watch.ts";
 
-export const TICKETS_SCHEMA_VERSION = 4;
+export const TICKETS_SCHEMA_VERSION = 5;
 
 export const TICKET_STATES = [
   "ready",
@@ -18,6 +24,7 @@ export const TICKET_STATES = [
   "waiting-for-answer",
   "answered",
   "paused",
+  "check-failed",
   "awaiting-review",
   "done",
   "not-for-agent",
@@ -46,6 +53,8 @@ export interface TicketEntry {
   provider: string | null;
   /** Where a paused ticket continues from and what it waits for; null when not paused. */
   paused: PausedEntry | null;
+  /** The ticket's draft pull request link when its state is `check-failed`; null otherwise. */
+  pullRequest: string | null;
 }
 
 export const PLAN_STATES = ["ready", "waiting-for-answer", "answered", "paused", "awaiting-review", "planned"] as const;
@@ -174,19 +183,22 @@ function buildFeatureEntry(params: {
 }
 
 /**
- * The watch's skip, minus paused tickets: the watch holds those until their reset, but they are still paused, so
- * readiness reports them in the `paused` state with their pause.
+ * The watch's skip, minus tickets that keep their own state while their branch exists: paused tickets (held until
+ * their reset) and `check-failed` tickets (held with their draft pull request until a human acts).
  */
-function exceptPaused(
+function overviewWatchSkip(
   skip: (ticket: Ticket) => string | undefined,
   cwd: string,
   config: Config,
   paused: Map<string, PausedTicketRecord>,
+  latestRecords: Map<string, LatestTicketSummary>,
 ): (ticket: Ticket) => string | undefined {
   return (ticket) => {
     const record = paused.get(ticket.id);
     const stillPaused = record !== undefined && config.pipeline.includes(record.role) && branchExistsOffline(cwd, ticket.branch);
-    return stillPaused ? undefined : skip(ticket);
+    if (stillPaused) return undefined;
+    const checkFailed = latestRecords.get(ticket.id)?.outcome === "check-failed" && branchExistsOffline(cwd, ticket.branch);
+    return checkFailed ? undefined : skip(ticket);
   };
 }
 
@@ -203,10 +215,11 @@ export function tickets(options: { cwd: string }): TicketsOverview {
   const checkout = watching ? baseWorktree : cwd;
   const baseRef = watching ? `origin/${config.baseBranch}` : config.baseBranch;
   const paused = pausedTicketRecords(cwd);
+  const latestRecords = lastTicketRecords(cwd);
   const found = findReadyTickets(cwd, config, {
     checkout,
     baseRef,
-    skip: watching ? exceptPaused(watchSkip(cwd, checkout, baseRef), cwd, config, paused) : undefined,
+    skip: watching ? overviewWatchSkip(watchSkip(cwd, checkout, baseRef), cwd, config, paused, latestRecords) : undefined,
     offline: true,
   });
 
@@ -232,6 +245,7 @@ export function tickets(options: { cwd: string }): TicketsOverview {
           ? suggestions.get(t.id) ?? null
           : null,
     paused: t.pause ? { role: t.pause.role, limit: t.pause.limit, resetsAt: t.pause.resetsAt } : null,
+    pullRequest: state === "check-failed" ? (latestRecords.get(t.id)?.pullRequest ?? null) : null,
   });
   const entries = new Map<string, TicketEntry>();
   for (const t of found.ready) {
@@ -270,6 +284,14 @@ function formatPlanLine(f: FeatureEntry): string {
   return `  ${f.slug}  ${f.plan ?? ""}  (${f.specPath ?? ""})${detail}`;
 }
 
+function formatTicketDetail(t: TicketEntry): string | null {
+  if (t.paused) return formatPaused(t.paused);
+  if (t.reason && t.reason !== t.state) {
+    return t.pullRequest && !t.reason.includes(t.pullRequest) ? `${t.reason} (${t.pullRequest})` : t.reason;
+  }
+  return t.pullRequest;
+}
+
 export function formatTickets(overview: TicketsOverview): string {
   const lines = [`Base ${overview.base} (${overview.source})`];
   const waiting = overview.features.filter((f) => f.plan !== null && f.plan !== "planned");
@@ -281,7 +303,7 @@ export function formatTickets(overview: TicketsOverview): string {
     lines.push("", `${feature.slug}${feature.specPath ? ` (${feature.specPath})` : ""}`);
     if (feature.tickets.length === 0) lines.push("  no tickets");
     for (const t of feature.tickets) {
-      const detail = t.paused ? formatPaused(t.paused) : t.reason && t.reason !== t.state ? t.reason : null;
+      const detail = formatTicketDetail(t);
       lines.push(`  ${t.id}  ${t.state}  ${t.title}${detail ? ` - ${detail}` : ""}`);
     }
   }
