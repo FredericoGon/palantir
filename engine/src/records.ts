@@ -63,6 +63,8 @@ export interface TicketPause {
   readonly provider: string;
   /** The Question number when the pause happened while resuming after an answer. */
   readonly question?: number;
+  /** Set when the ticket paused before or during the check fix-up: continuing runs the check first. */
+  readonly checkFixUp?: true;
 }
 
 /** A ticket's active pause state, derived from its latest ticket record. */
@@ -72,6 +74,7 @@ export interface PausedTicketRecord {
   readonly limit: string | null;
   readonly resetsAt: string | null;
   readonly question?: number;
+  readonly checkFixUp?: true;
   readonly failure?: RunFailure;
   readonly lowLimit?: RecordedLowLimit;
 }
@@ -315,6 +318,27 @@ export function openQuestionRecords(projectDir: string): Map<string, { number: n
   return open;
 }
 
+/** The agent session of a ticket's latest run record of a role and provider that has one. */
+export function lastRoleSession(projectDir: string, ticketId: string, role: string, provider: string): string | undefined {
+  let text: string;
+  try {
+    text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
+  } catch {
+    return undefined;
+  }
+  let found: string | undefined;
+  for (const line of text.split("\n")) {
+    try {
+      const r = JSON.parse(line) as Record<string, unknown> | null;
+      const match = r?.kind === "run" && r.ticket === ticketId && r.role === role && r.provider === provider;
+      if (match && typeof r.agentSession === "string" && r.agentSession !== "") found = r.agentSession;
+    } catch {
+      // A torn or foreign line says nothing about a run.
+    }
+  }
+  return found;
+}
+
 /** The role, provider and agent session of a ticket's latest run record that asked a Question. */
 export function lastAskedRun(
   projectDir: string,
@@ -497,6 +521,7 @@ function parsePausedTicketRecord(record: Record<string, unknown>): PausedTicketR
     provider: pause.provider,
     ...meta,
     ...(typeof pause.question === "number" ? { question: pause.question } : {}),
+    ...(pause.checkFixUp === true ? { checkFixUp: true as const } : {}),
   };
 }
 

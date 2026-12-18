@@ -311,3 +311,123 @@ describe("where the fix-up leaves the ticket", () => {
     expect(git(dir, "branch", "--list", BRANCH)).toContain(BRANCH);
   });
 });
+
+const RESET = "2026-12-15T18:30:00.000Z";
+const NOW = new Date("2026-12-15T15:00:00.000Z");
+const AFTER_RESET = new Date("2026-12-15T19:00:00.000Z");
+const REVIEW = "echo r > review.txt && git add -A && git commit -qm review";
+const PAUSING: Scripts = { implementer: setStatus("done"), reviewer: REVIEW, fixUp: FIX };
+
+/** Reads at the start and before the reviewer find the quota; the one before the fix-up finds it low. */
+function lowBeforeFixUp(reads: { count: number }) {
+  return () => {
+    reads.count++;
+    const remaining = reads.count >= 3 ? 0.04 : 0.8;
+    return {
+      provider: "claude-code",
+      limits: [{ label: "5-hour", remaining, resetsAt: RESET, readAt: "2026-12-15T14:50:00.000Z" }],
+    };
+  };
+}
+
+const enoughQuota = () => ({
+  provider: "claude-code",
+  limits: [
+    { label: "5-hour", remaining: 0.8, resetsAt: RESET, readAt: "2026-12-15T18:50:00.000Z" },
+  ],
+});
+
+async function pauseBeforeFixUp() {
+  const reads = { count: 0 };
+  const paused = await runOnce(PAUSING, { now: () => NOW, readQuota: lowBeforeFixUp(reads) });
+  return { paused, reads };
+}
+
+function fixTheBranch(): void {
+  git(dir, "checkout", "-q", BRANCH);
+  writeFileSync(join(dir, "fixed.flag"), "fixed\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "human fix");
+  git(dir, "checkout", "-q", "main");
+}
+
+describe("a low quota before the fix-up", () => {
+  it("pauses at the last role with the failed attempt recorded, no fix-up run and no pull request", async () => {
+    const { paused } = await pauseBeforeFixUp();
+
+    expect(paused.result.results.map((r) => r.outcome)).toEqual(["paused"]);
+    expect(paused.requests).toHaveLength(0);
+    expect(fixUpRuns()).toHaveLength(0);
+    expect(git(dir, "branch", "--list", BRANCH)).toContain(BRANCH);
+    const record = ticketRecord();
+    expect(record).toMatchObject({
+      outcome: "paused",
+      pause: { role: "reviewer", provider: "claude-code", checkFixUp: true },
+      lowLimit: { remainingPercent: 4 },
+    });
+    expect(record.check?.outcome).toBe("failed");
+    expect(record.check?.attempts).toHaveLength(1);
+  });
+
+  it("runs the fix-up without reading the quota under --ignore-quota", async () => {
+    const reads = { count: 0 };
+    const { requests } = await runOnce(PAUSING, {
+      now: () => NOW,
+      ignoreQuota: true,
+      readQuota: lowBeforeFixUp(reads),
+    });
+
+    expect(reads.count).toBe(0);
+    expect(firstRequest(requests).draft).toBeUndefined();
+    expect(onlyFixUpRun().start).toBe("resumed");
+  });
+});
+
+describe("continuing a ticket paused at the fix-up", () => {
+  it("runs the check first and opens the pull request without any agent run when it passes", async () => {
+    await pauseBeforeFixUp();
+    fixTheBranch();
+    const before = calls.length;
+
+    const { requests, result } = await runOnce(PAUSING, {
+      now: () => AFTER_RESET,
+      readQuota: enoughQuota,
+    });
+
+    expect(calls).toHaveLength(before);
+    expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(firstRequest(requests).draft).toBeUndefined();
+    const record = ticketRecord();
+    expect(record.check?.outcome).toBe("passed");
+    expect(record.check?.attempts).toHaveLength(1);
+  });
+
+  it("runs the fix-up resuming the last role's session, then checks again, when the check fails", async () => {
+    await pauseBeforeFixUp();
+
+    const { requests, result } = await runOnce(PAUSING, {
+      now: () => AFTER_RESET,
+      readQuota: enoughQuota,
+    });
+
+    expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(firstRequest(requests).draft).toBeUndefined();
+    expect(fixUpCall().resumeSession).toBe(SESSION);
+    expect(onlyFixUpRun()).toMatchObject({ role: "reviewer", start: "resumed" });
+    const record = ticketRecord();
+    expect(record.check?.outcome).toBe("fixed");
+    expect(record.check?.attempts).toHaveLength(2);
+  });
+
+  it("opens a draft pull request when the check still fails after the continued fix-up", async () => {
+    await pauseBeforeFixUp();
+
+    const { requests, result } = await runOnce(
+      { ...PAUSING, fixUp: "true" },
+      { now: () => AFTER_RESET, readQuota: enoughQuota },
+    );
+
+    expect(result.results.map((r) => r.outcome)).toEqual(["check-failed"]);
+    expect(firstRequest(requests).draft).toBe(true);
+  });
+});
