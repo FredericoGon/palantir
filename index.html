@@ -585,6 +585,12 @@ const questionHtml = (p, q) => {
     <div class="qtext">${questionText(q.text)}</div>
     <div class="muted">${isPlanId(q.ticket) ? "spec" : "ticket file"} ${esc(q.ticketPath ?? "?")} · branch ${esc(q.branch ?? "?")} · question ${esc(q.number)}</div>${answerBoxHtml(p, q, k)}</details>`;
 };
+const openQuestionCount = (s) => s.projects.reduce((n, p) => n + (p.questions?.length ?? 0), 0);
+const CHECK_WORDS = { passed: "check: passed", fixed: "check: fixed", failed: "check: failed" };
+const CHECK_TITLES = { passed: "project check passed", fixed: "project check passed after one fix-up", failed: "project check failed" };
+const checkMarkerHtml = (t) => (!t?.outcome || !Object.hasOwn(CHECK_WORDS, t.check) ? "" : `<span class="check-mark ck-${t.check}" title="${esc(CHECK_TITLES[t.check])}">${CHECK_WORDS[t.check]}</span>`);
+// Where a project's runs would be listed, when it has none yet (Isengard installed, never run).
+const noRunsHtml = (p) => p.runs.length ? "" : `<div class="muted no-runs">No runs yet</div>`;
 // A kept branch's commit count: a number, or null when git could not count them (or an older Isengard sent none).
 const keptCount = (t) => (Number.isInteger(t?.commitsAhead) && t.commitsAhead >= 0 ? t.commitsAhead : null);
 const keptBranchHtml = (t) => {
@@ -592,12 +598,6 @@ const keptBranchHtml = (t) => {
   const n = keptCount(t);
   return `<div class="muted">branch <code>${esc(t.branch)}</code>${n === null ? "" : ` · ${n} ${n === 1 ? "commit" : "commits"}`}</div>`;
 };
-const openQuestionCount = (s) => s.projects.reduce((n, p) => n + (p.questions?.length ?? 0), 0);
-const CHECK_WORDS = { passed: "check: passed", fixed: "check: fixed", failed: "check: failed" };
-const CHECK_TITLES = { passed: "project check passed", fixed: "project check passed after one fix-up", failed: "project check failed" };
-const checkMarkerHtml = (t) => (!t?.outcome || !Object.hasOwn(CHECK_WORDS, t.check) ? "" : `<span class="check-mark ck-${t.check}" title="${esc(CHECK_TITLES[t.check])}">${CHECK_WORDS[t.check]}</span>`);
-// Where a project's runs would be listed, when it has none yet (Isengard installed, never run).
-const noRunsHtml = (p) => p.runs.length ? "" : `<div class="muted no-runs">No runs yet</div>`;
 const ticketCard = (p, t, listed = false) => {
   const pr = safeUrl(t.pullRequest);
   const borderCls = t.question ? " asking" : t.outcome === "paused" ? " paused" : t.outcome === "check-failed" ? " check-failed" : "";
@@ -1107,6 +1107,11 @@ function demoTickets(feat) {
         { ...run("reviewer", "no-commits", 150e3, tk(300, 1100, 19000, 2000), retro("done", rt)), schemaVersion: 9 },
         { ...run("reviewer", "committed", 120e3, tk(300, 1100, 19000, 2000), retro("done", rt)), start: "resumed", schemaVersion: 9 },
       ], retroTokens: tk(300, 1800, 60000, 4500) },
+    { id: `${feat}/09`, outcome: "failed", failure: { kind: "went-silent", message: "Agent idle for 600 seconds — no output received.", limit: null, resetsAt: null }, attempts: 1, pullRequest: null, tokens: tk(1100, 4200, 66000, 7500),
+      runs: [
+        { ...run("implementer", "committed", 450e3, tk(900, 3600, 58000, 6500), retro("done", rt)), schemaVersion: 9 },
+        { ...run("reviewer", "failed", 180e3, tk(200, 600, 8000, 1000), retro("skipped", tk(null, null, null, null), [], "run failed")), schemaVersion: 9, failure: { kind: "went-silent", message: "Agent idle for 600 seconds — no output received.", limit: null, resetsAt: null } },
+      ], retroTokens: rt },
   ];
   for (const t of tickets) { t.question ??= null; t.answered ??= null; t.failure ??= null; t.lowLimit ??= null; t.pause ??= null; t.check ??= null; }
   return tickets;
@@ -1128,7 +1133,7 @@ function demoTicketList(p) {
   });
   const planLimitReset = new Date(Date.now() + 90 * 60e3).toISOString();
   const planLimitFailure = { kind: "limit-reached", limit: "5-hour third-party", resetsAt: planLimitReset, message: "antigravity reported an error:\n5-hour third-party usage limit reached. Resets in 1h30m." };
-  return { source: "isengard", listVersion: 5, providers: ["claude-code", "antigravity"], note: null, base: "main", features: [
+  return { source: "isengard", listVersion: 6, providers: ["claude-code", "antigravity"], note: null, base: "main", features: [
     { slug: `${feat}-next`, specPath: `.scratch/${feat}-next/spec.md`, specStatus: "ready-for-planner", plan: "ready", planPaused: null, planRun: null, tickets: [] },
     { slug: `${feat}-paused`, specPath: `.scratch/${feat}-paused/spec.md`, specStatus: "ready-for-planner", plan: "paused", planPaused: { role: "reviewer", limit: "5-hour third-party", resetsAt: planLimitReset }, planRun: { id: `${feat}-paused/plan`, outcome: "paused", pause: { role: "reviewer", provider: "claude-code", question: null }, failure: planLimitFailure, lowLimit: null, attempts: 1, pullRequest: null, tokens: { total: 40000, output: 3000, input: 8, cacheRead: 30000, cacheWrite: 7000 }, retroTokens: { total: null }, question: null, answered: null, runs: [
       { role: "planner", model: "opus", outcome: "committed", start: "new", durationMs: 46e3, roleHash: "747949df0685", tokens: { total: 40000, output: 3000, input: 8, cacheRead: 30000, cacheWrite: 7000 }, retro: null },
@@ -1141,7 +1146,7 @@ function demoTicketList(p) {
       row(3, "skipped", `needs a human after failed; change the ticket or run \`isengard retry ${feat}/03\``), row(4, "waiting-for-answer", "waiting for an answer to its Question"),
       row(5, "answered", null), row(6, "ready", null), ...(pausedRec ? [row(7, "paused", null)] : []),
       ...(checkFailedRec ? [row(8, "check-failed", `check failed; see draft pull request ${checkFailedRec.pullRequest}`)] : []),
-      { ...row(9, "branch-kept", `failed after committing; branch \`sandcastle/${feat}/09-demo\` kept with 3 commits, no pull request. Run \`isengard retry ${feat}/09\` to start over.`), branch: `sandcastle/${feat}/09-demo`, commitsAhead: 3 },
+      { ...row(9, "branch-kept", `failed after committing; branch sandcastle/${feat}/09-demo kept with 3 commits, no pull request. Run \`isengard retry ${feat}/09\` to start over.`), branch: `sandcastle/${feat}/09-demo`, commitsAhead: 3 },
     ] },
     { slug: `${feat}-later`, specPath: `.scratch/${feat}-later/spec.md`, tickets: [
       { id: `${feat}-later/01`, path: `.scratch/${feat}-later/issues/01.md`, title: "01: Waits for the demo", status: "ready-for-agent", blockedBy: [`${feat}/06`], ready: false, state: "blocked", reason: `blocked by ${feat}/06`, record: null },
