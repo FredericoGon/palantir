@@ -47,7 +47,9 @@ export interface Skipped {
   ticket: Ticket;
   reason: string;
   /** Why a ticket marked ready is left out, when it is not a skip by the watch. */
-  kind?: "waiting-for-answer" | "awaiting-review" | "check-failed";
+  kind?: "waiting-for-answer" | "awaiting-review" | "check-failed" | "branch-kept";
+  /** For a `branch-kept` ticket: commits on the branch beyond the base, null when git could not count them. */
+  commitsAhead?: number | null;
 }
 
 export interface Readiness {
@@ -174,13 +176,15 @@ export function openQuestionOnBranch(projectDir: string, branch: string, ticket:
 /**
  * Why a ticket whose branch exists is not run: it waits for an answer, its check failed (draft pull request open),
  * its pipeline last stopped without finishing or asking (so its branch was kept with no pull request for a human
- * to look at), or it is awaiting review.
+ * to look at: a kept branch), or it is awaiting review.
  */
 function existingBranchReason(
   status: string | undefined,
   lastRecord: LatestTicketSummary | undefined,
   branch: string,
-): { reason: string; kind?: Skipped["kind"] } {
+  ticketId: string,
+  commitsAhead: () => number | null,
+): { reason: string; kind?: Skipped["kind"]; commitsAhead?: number | null } {
   if (status === "needs-info") return { reason: "waiting for an answer", kind: "waiting-for-answer" };
   const lastOutcome = lastRecord?.outcome;
   if (lastOutcome === "check-failed") {
@@ -190,10 +194,27 @@ function existingBranchReason(
   if (lastOutcome === "look-again") {
     return { reason: `branch ${branch} was updated by a merge; look again and merge once more`, kind: "awaiting-review" };
   }
-  if (lastOutcome === "blocked") {
-    return { reason: `stopped without finishing or asking (status ${status ?? "unknown"}), no pull request; see branch ${branch}` };
+  if (lastOutcome === "failed" || lastOutcome === "blocked") {
+    const count = commitsAhead();
+    const kept = count === null ? `branch ${branch} kept, no pull request` : `branch ${branch} kept with ${String(count)} commits, no pull request`;
+    const retry = `Run \`isengard retry ${ticketId}\` to start over.`;
+    const reason =
+      lastOutcome === "failed"
+        ? `failed after committing; ${kept}. ${retry}`
+        : `stopped without finishing or asking (status ${status ?? "unknown"}); ${kept}. ${retry}`;
+    return { reason, kind: "branch-kept", commitsAhead: count };
   }
   return { reason: `branch ${branch} already exists, awaiting review`, kind: "awaiting-review" };
+}
+
+/** Commits on the branch beyond the base, or null when git cannot count them. */
+function commitsBeyond(checkout: string, baseRef: string, branch: string): number | null {
+  try {
+    const count = Number(git(checkout, "rev-list", "--count", `${baseRef}..refs/heads/${branch}`));
+    return Number.isInteger(count) ? count : null;
+  } catch {
+    return null;
+  }
 }
 
 export function branchExists(projectDir: string, branch: string): boolean {
@@ -321,7 +342,13 @@ export function findReadyTickets(projectDir: string, config: Config, source: Rea
       }
       result.skipped.push({
         ticket,
-        ...existingBranchReason(statusOnBranch(checkout, ticket.branch, ticket), latestRecords.get(ticket.id), ticket.branch),
+        ...existingBranchReason(
+          statusOnBranch(checkout, ticket.branch, ticket),
+          latestRecords.get(ticket.id),
+          ticket.branch,
+          ticket.id,
+          () => commitsBeyond(checkout, baseRef, ticket.branch),
+        ),
       });
       continue;
     }
