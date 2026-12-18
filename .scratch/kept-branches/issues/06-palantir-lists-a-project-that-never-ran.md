@@ -7,10 +7,14 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A project with `node_modules/.bin/isengard` and no runs, records, session, watch or setup issues is in `/state` (the scan) and on the page
-- [ ] It says "No runs yet" where its runs would be, and shows its tickets and the Run button from `isengard tickets`
-- [ ] A project with only a `.scratch/` folder and no Isengard is not listed
-- [ ] Projects with runs show as before
-- [ ] Root tests (for the scan, as `test/home.test.mjs` starts the server on a scratch folder) cover a project with Isengard installed and no runs (listed) and one with only `.scratch/` (not listed), and a page test covers "No runs yet"; `npm test` passes at the root
+- [x] A project with `node_modules/.bin/isengard` and no runs, records, session, watch or setup issues is in `/state` (the scan) and on the page
+- [x] It says "No runs yet" where its runs would be, and shows its tickets and the Run button from `isengard tickets`
+- [x] A project with only a `.scratch/` folder and no Isengard is not listed
+- [x] Projects with runs show as before
+- [x] Root tests (for the scan, as `test/home.test.mjs` starts the server on a scratch folder) cover a project with Isengard installed and no runs (listed) and one with only `.scratch/` (not listed), and a page test covers "No runs yet"; `npm test` passes at the root
+
+## Comments
+
+The engine is untouched, so `npm run check` in `engine/` was not re-run; root `npm test` passes. "No runs yet" shows in all three layouts (Council, Chronicle, Realms).
