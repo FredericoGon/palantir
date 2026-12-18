@@ -151,7 +151,7 @@ describe("isengard retry on a kept branch", () => {
     expect(branches()).toEqual(["main"]);
     expect(worktrees()).toHaveLength(1);
     expect(kinds()).toEqual([...before, "retry"]);
-    expect(logs).toEqual([`Started f/01 over: its 1 commits are kept in \`${ref}\`.`]);
+    expect(logs).toEqual([`Started f/01 over: its 1 commit is kept in \`${ref}\`.`]);
     expect(readFileSync(join(dir, T1), "utf8")).toContain("ready-for-agent");
 
     const roles: string[] = [];
@@ -179,7 +179,7 @@ describe("isengard retry on a kept branch that was pushed", () => {
 
     expect(remoteBranches()).toBe("");
     expect(logs).toEqual([
-      `Started f/01 over: its 1 commits are kept in \`${failedRefs()}\`; removed the remote branch too.`,
+      `Started f/01 over: its 1 commit is kept in \`${failedRefs()}\`; removed the remote branch too.`,
     ]);
 
     const roles: string[] = [];

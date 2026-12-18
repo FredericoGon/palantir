@@ -173,6 +173,9 @@ export function openQuestionOnBranch(projectDir: string, branch: string, ticket:
   }
 }
 
+/** "1 commit" or "N commits". */
+const commitCount = (n: number): string => `${String(n)} ${n === 1 ? "commit" : "commits"}`;
+
 /**
  * Why a ticket whose branch exists is not run: it waits for an answer, its check failed (draft pull request open),
  * its pipeline last stopped without finishing or asking (so its branch was kept with no pull request for a human
@@ -196,7 +199,7 @@ function existingBranchReason(
   }
   if (lastOutcome === "failed" || lastOutcome === "blocked") {
     const count = commitsAhead();
-    const kept = count === null ? `branch ${branch} kept, no pull request` : `branch ${branch} kept with ${String(count)} commits, no pull request`;
+    const kept = count === null ? `branch ${branch} kept, no pull request` : `branch ${branch} kept with ${commitCount(count)}, no pull request`;
     const retry = `Run \`isengard retry ${ticketId}\` to start over.`;
     const reason =
       lastOutcome === "failed"

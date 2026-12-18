@@ -192,6 +192,7 @@ test("with no commit count, the row leaves it out", async () => {
 test("Retry on a branch-kept ticket confirms where the commits go; on a skipped ticket it does not", async () => {
   const { confirmText } = await load();
   assert.equal(confirmText(project, "retry", "demo/09", list(kept()), null), "Start over: the branch's 3 commits are kept in a failed-branch ref.");
+  assert.equal(confirmText(project, "retry", "demo/09", list(kept({ commitsAhead: 1 })), null), "Start over: the branch's 1 commit is kept in a failed-branch ref.");
   assert.equal(confirmText(project, "retry", "demo/09", list(kept({ commitsAhead: null })), null), "Start over: the branch's commits are kept in a failed-branch ref.");
   assert.equal(confirmText(project, "retry", "demo/09", list(kept({ commitsAhead: undefined })), null), "Start over: the branch's commits are kept in a failed-branch ref.");
   assert.equal(confirmText(project, "retry", "demo/03", list({ id: "demo/03", state: "skipped" }), null), null);

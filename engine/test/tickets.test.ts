@@ -108,7 +108,7 @@ describe("isengard tickets", () => {
       "f/07": ["awaiting-review", "branch sandcastle/f/07-review already exists, awaiting review"],
       "f/08": [
         "branch-kept",
-        "stopped without finishing or asking (status in-progress); branch sandcastle/f/08-stuck kept with 1 commits, no pull request. Run `isengard retry f/08` to start over.",
+        "stopped without finishing or asking (status in-progress); branch sandcastle/f/08-stuck kept with 1 commit, no pull request. Run `isengard retry f/08` to start over.",
       ],
       "f/09": ["ready", null],
     });

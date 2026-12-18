@@ -749,7 +749,7 @@ function confirmText(p, action, ticket, d, feature) {
     const t = all.find((x) => x.id === ticket);
     if (t?.state !== "branch-kept") return null;
     const n = keptCount(t);
-    return `Start over: the branch's ${n === null ? "" : `${n} `}commits are kept in a failed-branch ref.`;
+    return `Start over: the branch's ${n === null ? "commits are" : n === 1 ? "1 commit is" : `${n} commits are`} kept in a failed-branch ref.`;
   }
   if (action === "merge") return `Merge ${ticket} in ${p.name}?\n\nThis accepts the pull request. If the branch is behind the base, an agent may start and spend tokens to bring it up to date. If it has to resolve conflicts, Isengard stops for another look first; click Merge again to finish.`;
   if (action === "run-ticket") {

@@ -70,10 +70,11 @@ function startOver(
 ): string {
   const hadLocal = localBranchExists(cwd, kept.branch);
   const backup = dropBranch(cwd, kept.branch, baseBranch, new Date());
-  const commits = kept.commitsAhead === null ? "its" : `its ${String(kept.commitsAhead)}`;
+  const n = kept.commitsAhead;
+  const commits = n === null ? "its commits are" : n === 1 ? "its 1 commit is" : `its ${String(n)} commits are`;
   const earlier = hadLocal ? undefined : newestFailedRef(cwd, kept.branch);
   let message: string;
-  if (backup) message = `Started ${id} over: ${commits} commits are kept in \`${backup}\`.`;
+  if (backup) message = `Started ${id} over: ${commits} kept in \`${backup}\`.`;
   else if (hadLocal) message = `Started ${id} over: removed its branch, which held no commits.`;
   else if (earlier) message = `Started ${id} over: its commits are kept in \`${earlier}\`.`;
   else message = `Started ${id} over: it had no local branch.`;
