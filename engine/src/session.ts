@@ -1057,7 +1057,7 @@ export async function runTicket(
             });
           }
           sessionId = result.iterations.at(-1)?.sessionId;
-          lastSessions.set(role, sessionId ?? "");
+          lastSessions.set(role, [sessionId, stream.sessionId()].find(Boolean) ?? "");
           commits = result.commits.map((c) => c.sha);
           runTokens = tokens() ?? sumUsage(result.iterations);
           runOutcome = commits.length > 0 ? "committed" : "no-commits";
