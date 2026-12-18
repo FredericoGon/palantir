@@ -12,5 +12,9 @@
   ],
   "setup": [
     "npm install"
+  ],
+  "check": [
+    "cd engine && npm run check",
+    "npm test"
   ]
 }

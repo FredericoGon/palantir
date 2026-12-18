@@ -17,6 +17,7 @@ Scan the whole diff, the commit messages and the pull request text before every 
 
 - This repo runs Isengard from its own build: `npm run isengard -- run` (add `--dry-run` to preview). Never a bare `npx isengard`, which downloads an unrelated package.
 - `engine/dist/` is not committed. After pulling or merging an engine change, run `npm run build` in `engine/` (or `npm install` at the root, which also installs its dependencies).
+- `.isengard/config.json` sets `check` to `["cd engine && npm run check", "npm test"]`: Isengard runs both commands in the ticket's sandbox before it opens a ticket's pull request. A failing check gets one fix-up by the last role; if it still fails, Isengard opens a draft pull request and ends the ticket `check-failed`.
 - On a machine without `bwrap` (macOS), choose another sandbox in `.isengard/config.local.json`. For Docker, follow [the Docker sandbox guide](docker-sandbox.md).
 - For tests and trials, set `ISENGARD_HOME` to a scratch folder so that they don't write to the developer's own `~/.isengard`.
 
