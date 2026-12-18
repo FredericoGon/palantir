@@ -361,6 +361,41 @@ describe("project config: per-machine local file", () => {
   });
 });
 
+describe("project config: check", () => {
+  const write = (name: string, content: unknown) => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(join(dir, ".isengard", name), JSON.stringify(content));
+  };
+
+  it("has no check by default", () => {
+    expect(loadConfig(dir).check).toBeUndefined();
+    write("config.json", {});
+    expect("check" in loadConfig(dir)).toBe(false);
+  });
+
+  it("loads a list of commands in order", () => {
+    write("config.json", { check: ["npm run check"] });
+    expect(loadConfig(dir).check).toEqual(["npm run check"]);
+    write("config.json", { check: ["cd engine && npm run check", "npm test"] });
+    expect(loadConfig(dir).check).toEqual(["cd engine && npm run check", "npm test"]);
+  });
+
+  it.each([[[]], ["npm test"], [["npm test", 3]], [["npm test", ""]], [[null]]])("refuses %j, naming check", (value) => {
+    write("config.json", { check: value });
+    expect(() => loadConfig(dir)).toThrow(/"check" must be a non-empty list of non-empty command strings/);
+  });
+
+  it("lets the local file replace it, or set it", () => {
+    write("config.json", { check: ["a"] });
+    write("config.local.json", { check: ["b", "c"] });
+    expect(loadConfig(dir).check).toEqual(["b", "c"]);
+    write("config.json", {});
+    expect(loadConfig(dir).check).toEqual(["b", "c"]);
+    write("config.local.json", { check: [] });
+    expect(() => loadConfig(dir)).toThrow(/"check"/);
+  });
+});
+
 describe("project config: minQuotaPercent", () => {
   const write = (content: unknown) => {
     mkdirSync(join(dir, ".isengard"), { recursive: true });

@@ -10,6 +10,8 @@ export interface RunDetails {
   baseBranch: string;
   /** The ticket's text on its branch, when it differs from the project folder's. */
   ticketText?: string;
+  /** The project's check commands; when set, a ticket role's prompt names them. */
+  check?: string[] | undefined;
 }
 
 /** The prompt for a run that picks up after a Question was answered. */
@@ -137,6 +139,15 @@ export function retroPrompt(rolesDir: string = ROLES_DIR): string {
   return readFileSync(join(rolesDir, "shared", "retro.md"), "utf8");
 }
 
+/** The Context line that tells a ticket role which commands Isengard runs before it opens the pull request. */
+function checkLine(commands: string[]): string {
+  return [
+    "Before it opens the pull request, Isengard runs these check commands, in order, from the repository root:",
+    ...commands.map((c) => `- \`${c}\``),
+    "Run them yourself and make them pass before you finish.",
+  ].join("\n");
+}
+
 export function buildPrompt(role: string, details: RunDetails, rolesDir: string = ROLES_DIR): string {
   const roles = loadRoles(rolesDir);
   const instructions = roles[role]?.text;
@@ -164,6 +175,7 @@ export function buildPrompt(role: string, details: RunDetails, rolesDir: string 
     "# Context",
     `You are working on ticket \`${ticket.path}\`, on branch \`${ticket.branch}\` (cut from \`${baseBranch}\`).`,
     "This branch becomes a pull request that a human reviews. Everything you commit here lands in that pull request.",
+    ...(details.check ? [checkLine(details.check)] : []),
     `## The ticket (\`${ticket.path}\`)`,
     ticketText,
     `## The feature spec (\`${specPath}\`)`,

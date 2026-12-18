@@ -899,14 +899,14 @@ export async function runTicket(
               runStarted = true;
               result = await sandbox.run({
                 agent,
-                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText }, options.rolesDir)}\n\n${answerPrompt}`,
+                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText, check: config.check }, options.rolesDir)}\n\n${answerPrompt}`,
                 name,
                 signal: options.signal,
                 ...idle,
               });
             }
           } else {
-            const prompt = buildPrompt(role, { projectDir: checkout, ticket, baseBranch }, options.rolesDir);
+            const prompt = buildPrompt(role, { projectDir: checkout, ticket, baseBranch, check: config.check }, options.rolesDir);
             runStarted = true;
             result = await sandbox.run({
               agent,

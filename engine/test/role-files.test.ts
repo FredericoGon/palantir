@@ -106,3 +106,29 @@ describe("role files", () => {
     expect(() => loadConfig(project, roles)).toThrow(message);
   });
 });
+
+describe("role prompts and the project check", () => {
+  it("add the check commands to a ticket role's prompt only when the project has a check", () => {
+    const ticket = { path: ".scratch/f/issues/01-a.md", branch: "b", feature: "f" } as never;
+    const details = { projectDir: project, ticket, baseBranch: "main", ticketText: "T-TEXT" };
+    const checks = ["cd engine && npm run check", "npm test"];
+    for (const role of ["implementer", "reviewer"]) {
+      const plain = buildPrompt(role, details, roles);
+      expect(plain).not.toContain("Isengard runs these check commands");
+      const prompt = buildPrompt(role, { ...details, check: checks }, roles);
+      expect(prompt).toContain("Isengard runs these check commands, in order, from the repository root");
+      expect(prompt.indexOf("`cd engine && npm run check`")).toBeGreaterThan(-1);
+      expect(prompt.indexOf("`npm test`")).toBeGreaterThan(prompt.indexOf("`cd engine && npm run check`"));
+      expect(prompt).toContain("make them pass before you finish");
+      expect(prompt.replace(/\n\nBefore it opens[\s\S]*?before you finish\./, "")).toBe(plain);
+    }
+  });
+
+  it("leave the planner's and the merger's prompts without the check commands", () => {
+    const plan = { path: ".scratch/f/spec.md", branch: "b", feature: "f", plan: true } as never;
+    const merge = { path: ".scratch/f/issues/01-a.md", branch: "b", feature: "f" } as never;
+    const base = { projectDir: project, baseBranch: "main", ticketText: "T", check: ["npm test"] };
+    expect(buildPrompt("planner", { ...base, ticket: plan }, roles)).not.toContain("npm test");
+    expect(buildPrompt("merger", { projectDir: project, ticket: merge, baseBranch: "main", ticketText: "T" }, roles)).not.toContain("check commands");
+  });
+});
