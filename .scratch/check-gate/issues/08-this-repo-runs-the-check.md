@@ -6,9 +6,9 @@ This repo runs Isengard from its own build, so after this merges the developer r
 
 **Blocked by:** 07
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `.isengard/config.json` has `"check": ["cd engine && npm run check", "npm test"]`, and nothing else in it changes
-- [ ] `docs/agents/working-on-palantir.md` says that Isengard runs these commands in the sandbox before it opens a ticket's pull request, and that a failing check gets one fix-up and otherwise a draft pull request
-- [ ] `npm run isengard -- run --dry-run` at the root loads the config without an error
-- [ ] `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`, and `npm test` passes at the root
+- [x] `.isengard/config.json` has `"check": ["cd engine && npm run check", "npm test"]`, and nothing else in it changes
+- [x] `docs/agents/working-on-palantir.md` says that Isengard runs these commands in the sandbox before it opens a ticket's pull request, and that a failing check gets one fix-up and otherwise a draft pull request
+- [x] `npm run isengard -- run --dry-run` at the root loads the config without an error
+- [x] `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`, and `npm test` passes at the root
