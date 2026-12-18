@@ -1,6 +1,6 @@
 # Spec: Isengard runs the project's check before it opens a pull request
 
-**Status:** ready-for-planner
+**Status:** planned
 
 Idea #111. The decision behind it is ADR 0016. It builds on ADR 0006 (retros), ADR 0007 (Questions), ADR 0008 (the watch), ADR 0014 (pausing on a low quota) and the Númenor repo's ADR 0007 (one check command). It uses the terms Check, Check fix-up, Ticket record, Run record, Pipeline and Paused in `CONTEXT.md`.
 
