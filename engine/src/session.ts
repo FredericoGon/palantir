@@ -7,8 +7,15 @@ import { basename } from "node:path";
 import { loadConfig, type Config } from "./config.ts";
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
+import { runCheckAttempt, type CheckSandbox } from "./adapters/run-check.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { readWatchTicketStates } from "./adapters/watch-history.ts";
+import {
+  buildCheckRecord,
+  checkFailedPullRequestBody,
+  failingCommands,
+  type CheckRecord,
+} from "./core/check.ts";
 import { formatLocalDateTime, type LowLimit } from "./core/quota.ts";
 import { decideWatchSkip } from "./core/watch.ts";
 import { git, gitOk } from "./git.ts";
@@ -24,7 +31,15 @@ import type { ClaimHandle } from "./core/claim.ts";
 import { tickets } from "./overview.ts";
 import { findReadyTickets, normalizeId, openQuestionOnBranch, planPullRequestBody, resumeFor, statusOnBranch, ticketsOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
-export type Outcome = "done" | "ready-for-human" | "blocked" | "no-commits" | "failed" | "asked" | "paused";
+export type Outcome =
+  | "done"
+  | "ready-for-human"
+  | "check-failed"
+  | "blocked"
+  | "no-commits"
+  | "failed"
+  | "asked"
+  | "paused";
 
 /** Throws why a provider cannot run now, before any sandbox starts or run record is written. */
 export function checkProvider(options: { providerRefusal?: (provider: ProviderName) => string | undefined }, provider: ProviderName): void {
@@ -72,6 +87,8 @@ export interface RunOptions {
   readQuota?: QuotaReader;
   /** Seconds without output before Sandcastle ends an agent; for tests. */
   idleTimeoutSeconds?: number;
+  /** Seconds before a check command times out; 20 minutes when absent; for tests. */
+  checkTimeoutSeconds?: number;
   /** A watch's daily cap: how many more tickets may start, and why the rest do not. */
   cap?: { remaining: number; reason: string };
   /** Checked between tickets: the session takes no further ticket once it returns true. */
@@ -381,7 +398,7 @@ async function runClaimed(
     status.end();
   }
   const allSkipped = [...skipped, ...skippedForLimit, ...skippedInLoop];
-  log(summary(results, allSkipped, setupIssues));
+  log(summary(results, allSkipped, setupIssues, config.check !== undefined));
   return { ready, results, skipped: allSkipped, setupIssues };
 }
 
@@ -646,7 +663,12 @@ function firstLine(text: string): string {
   return text.split("\n").find((line) => line.trim() !== "")?.trim() ?? "";
 }
 
-function summary(results: RunResult["results"], skipped: RunResult["skipped"], setupIssues: RunResult["setupIssues"]): string {
+function summary(
+  results: RunResult["results"],
+  skipped: RunResult["skipped"],
+  setupIssues: RunResult["setupIssues"],
+  hasCheck = false,
+): string {
   const lines = ["\n=== Summary"];
   const section = (title: string, items: string[]) => {
     lines.push(`${title}:`);
@@ -656,6 +678,10 @@ function summary(results: RunResult["results"], skipped: RunResult["skipped"], s
     results.filter((r) => r.outcome === outcome).map((r) => `${r.ticket.path}: ${r.pullRequest}`);
   section("Pull requests opened", withPr("done"));
   section("Draft pull requests opened (a human check remains)", withPr("ready-for-human"));
+  const checkFailed = withPr("check-failed");
+  if (hasCheck || checkFailed.length > 0) {
+    section("Draft pull requests opened (check failed)", checkFailed);
+  }
   section(
     "Questions asked",
     results.flatMap((r) => (r.question ? [`${r.ticket.path}: ${firstLine(r.question.text)}`] : [])),
@@ -751,6 +777,37 @@ export function removeIfEmpty(cwd: string, branch: string, baseBranch: string): 
   if (git(cwd, "rev-list", "--count", `${baseBranch}..${branch}`) === "0") gitOk(cwd, "branch", "-D", branch);
 }
 
+async function runProjectCheck(params: {
+  readonly sandbox: CheckSandbox;
+  readonly commands: readonly string[];
+  readonly ticketPath: string;
+  readonly live: StatusWriter;
+  readonly log: (line: string) => void;
+  readonly checkTimeoutSeconds?: number;
+  readonly signal?: AbortSignal;
+}): Promise<CheckRecord> {
+  params.live.setCheck({ state: "running" });
+  params.log(`Running check for ${params.ticketPath}...`);
+  const attempt = await runCheckAttempt({
+    sandbox: params.sandbox,
+    commands: params.commands,
+    ...(params.checkTimeoutSeconds !== undefined
+      ? { timeoutMs: params.checkTimeoutSeconds * 1000 }
+      : {}),
+    ...(params.signal ? { signal: params.signal } : {}),
+  });
+  const record = buildCheckRecord([attempt]);
+  const failed = failingCommands(attempt).map((command) => command.command);
+  if (failed.length === 0) {
+    params.live.setCheck({ state: "passed" });
+    params.log(`Check passed for ${params.ticketPath}.`);
+  } else {
+    params.live.setCheck({ state: "failed", failedCommands: failed });
+    params.log(`Check failed for ${params.ticketPath}: ${failed.join(", ")}`);
+  }
+  return record;
+}
+
 export async function runTicket(
   options: RunOptions,
   ticket: Ticket,
@@ -816,6 +873,8 @@ export async function runTicket(
   let pausedLowLimit: RecordedLowLimit | undefined;
   let pausedFailure: RunFailure | undefined;
   let failureEndedAt: Date | undefined;
+  let branchStatus: string | undefined;
+  let checkRecord: CheckRecord | undefined;
   const idle = options.idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds: options.idleTimeoutSeconds } : {};
   try {
     const sigintBefore = new Set(process.listeners("SIGINT"));
@@ -998,6 +1057,22 @@ export async function runTicket(
           break;
         }
       }
+      if (!pausedAt && !question && anyCommits && !ticket.plan) {
+        branchStatus = statusOnBranch(cwd, ticket.branch, ticket);
+        if (config.check && (branchStatus === "done" || branchStatus === "ready-for-human")) {
+          checkRecord = await runProjectCheck({
+            sandbox,
+            commands: config.check,
+            ticketPath: ticket.path,
+            live,
+            log,
+            ...(options.checkTimeoutSeconds !== undefined
+              ? { checkTimeoutSeconds: options.checkTimeoutSeconds }
+              : {}),
+            ...(options.signal ? { signal: options.signal } : {}),
+          });
+        }
+      }
     } finally {
       await sandbox.close();
     }
@@ -1041,12 +1116,27 @@ export async function runTicket(
       return { outcome, pullRequest };
     }
 
-    const status = statusOnBranch(cwd, ticket.branch, ticket);
+    const status = branchStatus ?? statusOnBranch(cwd, ticket.branch, ticket);
     const humanCheck = status === "ready-for-human";
     if (status !== "done" && !humanCheck) {
       log(`${ticket.path} ended with status ${status ?? "unknown"}, not done; no pull request opened, branch ${ticket.branch} kept.`);
       outcome = "blocked";
       return { outcome, status };
+    }
+    if (checkRecord?.outcome === "failed") {
+      const lastAttempt = checkRecord.attempts.at(-1);
+      const failed = lastAttempt ? failingCommands(lastAttempt).map((c) => c.command) : [];
+      pullRequest = await (options.publisher ?? ghPublisher).openPullRequest({
+        cwd,
+        branch: ticket.branch,
+        base: config.baseBranch,
+        title: `${ticket.feature}: ${ticket.title}`,
+        body: checkFailedPullRequestBody(ticket.path, failed),
+        draft: true,
+      });
+      log(`Draft pull request opened (check failed): ${pullRequest}`);
+      outcome = "check-failed";
+      return { outcome, pullRequest };
     }
     pullRequest = await (options.publisher ?? ghPublisher).openPullRequest({
       cwd,
@@ -1135,6 +1225,7 @@ export async function runTicket(
       ...(outcome === "paused" && pausedFailure ? { failure: pausedFailure } : {}),
       ...(outcome === "paused" && pausedLowLimit ? { lowLimit: pausedLowLimit } : {}),
       ...(outcome === "paused" && pausedAt ? { pause: pausedAt } : {}),
+      ...(checkRecord ? { check: checkRecord } : {}),
       pullRequest: pullRequest ?? null,
       ...(question ? { question } : {}),
     });

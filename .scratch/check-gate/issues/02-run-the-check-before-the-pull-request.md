@@ -29,23 +29,26 @@ The engine README describes when and where the check runs, the `check-failed` ou
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Without `check`, a ticket's pull request, records, summary and console output are exactly as before, and the ticket record has no `check`
-- [ ] With a passing check, the pull request opens as before and the ticket record has `check.outcome: "passed"` with one attempt listing each command, its exit code, `timedOut: false` and duration, and no output
-- [ ] With a failing check, a draft pull request opens; its body says the check failed, names each failing command and points to the ticket record, and holds none of the commands' output
-- [ ] That ticket's record has outcome `check-failed`, the pull request link, and `check.outcome: "failed"` with the last 4,000 characters of each failing command's output
-- [ ] With several commands of which the first fails, every command runs, in order, and each is recorded
-- [ ] A command that runs past the timeout fails, with `exitCode: null`, `timedOut: true` and output that says it timed out
-- [ ] The commands run in the sandbox from the repository root, after `setup`
-- [ ] A `ready-for-human` ticket with a passing check gets its draft pull request as before; a plan, and a ticket that ends `asked`, `blocked`, `no-commits`, `failed` or `paused`, never run the check
-- [ ] The console and the live status say the check is running and then its result; the session summary lists `check-failed` tickets in their own section with their links
-- [ ] `RECORD_SCHEMA_VERSION` is 9, and records of versions 1 to 8 are still read
-- [ ] The engine README covers the check's timing, place, outcome and record fields
-- [ ] Tests go through `run()` with a throwaway git repo and bare remote, fake agents, a fake publisher, `noSandbox()`, and a `check` of small shell commands whose result the test controls, as in `engine/test/run.test.ts`; the pull-request body test checks that no command output appears; `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`, and `npm test` passes at the root
+- [x] Without `check`, a ticket's pull request, records, summary and console output are exactly as before, and the ticket record has no `check`
+- [x] With a passing check, the pull request opens as before and the ticket record has `check.outcome: "passed"` with one attempt listing each command, its exit code, `timedOut: false` and duration, and no output
+- [x] With a failing check, a draft pull request opens; its body says the check failed, names each failing command and points to the ticket record, and holds none of the commands' output
+- [x] That ticket's record has outcome `check-failed`, the pull request link, and `check.outcome: "failed"` with the last 4,000 characters of each failing command's output
+- [x] With several commands of which the first fails, every command runs, in order, and each is recorded
+- [x] A command that runs past the timeout fails, with `exitCode: null`, `timedOut: true` and output that says it timed out
+- [x] The commands run in the sandbox from the repository root, after `setup`
+- [x] A `ready-for-human` ticket with a passing check gets its draft pull request as before; a plan, and a ticket that ends `asked`, `blocked`, `no-commits`, `failed` or `paused`, never run the check
+- [x] The console and the live status say the check is running and then its result; the session summary lists `check-failed` tickets in their own section with their links
+- [x] `RECORD_SCHEMA_VERSION` is 9, and records of versions 1 to 8 are still read
+- [x] The engine README covers the check's timing, place, outcome and record fields
+- [x] Tests go through `run()` with a throwaway git repo and bare remote, fake agents, a fake publisher, `noSandbox()`, and a `check` of small shell commands whose result the test controls, as in `engine/test/run.test.ts`; the pull-request body test checks that no command output appears; `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`, and `npm test` passes at the root
 
 ## Comments
 
 - The spec does not give the nesting of an attempt. I chose `{ commands: [...] }` so an attempt can gain fields later without breaking readers. The reviewer should confirm before records are released.
 - The spec says the record gains `check` "when the project has one". I read it as whenever the check ran in that pipeline, since a plan or a `failed` ticket has nothing to record. With a fix-up (ticket 03) that ends `asked` or `blocked`, the record keeps the attempts that ran, and `outcome` comes from the last one.
 - The spec's draft pull request body says "after one fix-up". The fix-up arrives in ticket 03, which updates the wording.
+- Timeout enforcement: `runCheckAttempt` enforces the 20-minute timeout (overridable via `RunOptions.checkTimeoutSeconds` for tests) with a JS timer plus a sandbox-side GNU `timeout` guard slightly past it so timed-out commands and their child processes are killed cleanly on Linux/Docker/bwrap while falling back to plain `sh -c` where GNU `timeout` is absent.
+- Live status: added optional `check: { state: "running" | "passed" | "failed", failedCommands?: string[] }` on `current` and `finished` entries (omitted when no check ran, keeping `STATUS_SCHEMA_VERSION` at 2 and never carrying command output) and set `current.role = "check"` while running.
+- Session summary: the "Draft pull requests opened (check failed)" section appears only when `check` is configured or a ticket ended `check-failed`, keeping summary output unchanged for projects without `check`.
