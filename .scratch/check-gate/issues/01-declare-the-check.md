@@ -10,15 +10,15 @@ Nothing runs the commands yet: that is ticket 02.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `"check": ["npm run check"]` and `"check": ["cd engine && npm run check", "npm test"]` load, keeping the order
-- [ ] An empty list, a non-list, a list holding a non-string and a list holding an empty string are each refused when the config loads, with a message naming `check` and the problem
-- [ ] `check` in `config.local.json` replaces the one in `config.json`, and can set it when `config.json` has none
-- [ ] Without `check`, `Config` has no `check` and every prompt is exactly as before
-- [ ] With `check`, the implementer's and the reviewer's prompts name every command in order and say to run them before finishing; the planner's and the merger's prompts don't mention them
-- [ ] The engine README documents `check`
-- [ ] Config tests cover valid lists, an empty list, non-strings and the local override (`engine/test/project-config.test.ts`), and prompt tests cover the line with and without `check`; `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`
+- [x] `"check": ["npm run check"]` and `"check": ["cd engine && npm run check", "npm test"]` load, keeping the order
+- [x] An empty list, a non-list, a list holding a non-string and a list holding an empty string are each refused when the config loads, with a message naming `check` and the problem
+- [x] `check` in `config.local.json` replaces the one in `config.json`, and can set it when `config.json` has none
+- [x] Without `check`, `Config` has no `check` and every prompt is exactly as before
+- [x] With `check`, the implementer's and the reviewer's prompts name every command in order and say to run them before finishing; the planner's and the merger's prompts don't mention them
+- [x] The engine README documents `check`
+- [x] Config tests cover valid lists, an empty list, non-strings and the local override (`engine/test/project-config.test.ts`), and prompt tests cover the line with and without `check`; `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`
 
 ## Comments
 

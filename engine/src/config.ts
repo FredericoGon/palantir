@@ -25,6 +25,8 @@ export interface Config {
   setup: string[];
   /** Paths, relative to the project root, copied into the sandbox. */
   copyToWorktree: string[];
+  /** Shell commands Isengard runs from the repository root before it opens a ticket's pull request; absent when the project has no check. */
+  check?: string[];
   /** Whether each run ends with a retro. */
   retro: boolean;
   /** Minimum remaining quota percentage required before starting a run (0 to 100; 0 turns the check off). */
@@ -214,6 +216,12 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
       case "setup":
       case "copyToWorktree":
         config[key] = stringList(key, value);
+        break;
+      case "check":
+        if (!Array.isArray(value) || value.length === 0 || value.some((c) => typeof c !== "string" || c === "")) {
+          fail(`"check" must be a non-empty list of non-empty command strings`);
+        }
+        config.check = value as string[];
         break;
       case "retro":
         if (typeof value !== "boolean") fail(`"retro" must be a boolean`);
