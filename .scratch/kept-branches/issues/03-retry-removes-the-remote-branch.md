@@ -9,14 +9,14 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A kept branch that was pushed is deleted from `origin` on retry, and the message says so
-- [ ] A kept branch that was never pushed gives the message without the remote part
-- [ ] A failed remote delete is reported, exits non-zero, writes no `retry` record, and leaves the commits in the failed-branch ref
-- [ ] A running watch picks up a retried kept branch at its next check and runs it from its first role
-- [ ] The engine README covers the remote branch
-- [ ] Tests in `engine/test/retry.test.ts` cover a kept branch also on the remote, a remote delete that fails (for example a remote that refuses the delete with a hook, or one made unreachable after the push), and a watch check after the retry; `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`
+- [x] A kept branch that was pushed is deleted from `origin` on retry, and the message says so
+- [x] A kept branch that was never pushed gives the message without the remote part
+- [x] A failed remote delete is reported, exits non-zero, writes no `retry` record, and leaves the commits in the failed-branch ref
+- [x] A running watch picks up a retried kept branch at its next check and runs it from its first role
+- [x] The engine README covers the remote branch
+- [x] Tests in `engine/test/retry.test.ts` cover a kept branch also on the remote, a remote delete that fails (for example a remote that refuses the delete with a hook, or one made unreachable after the push), and a watch check after the retry; `npm run check`, `npm run typecheck` and `npm test` pass in `engine/`
 
 ## Comments
 

@@ -66,3 +66,19 @@ export function dropBranch(
   gitOk(cwd, "branch", "-D", branch);
   return backup;
 }
+
+/**
+ * Deletes the ticket branch from `origin` when it has one, so a fresh attempt can push. Returns whether a remote
+ * branch was deleted. Throws, naming the branch and git's error, when the remote can't be asked or refuses.
+ */
+export function deleteRemoteBranch(cwd: string, branch: string): boolean {
+  if (!gitOk(cwd, "remote", "get-url", "origin")) return false;
+  try {
+    if (git(cwd, "ls-remote", "--heads", "origin", branch) === "") return false;
+    git(cwd, "push", "origin", "--delete", branch);
+    return true;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Could not delete the remote branch ${branch}: ${detail}`, { cause: error });
+  }
+}
