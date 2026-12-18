@@ -38,6 +38,10 @@ A ticket marked done on the base branch, meaning its pull request has been merge
 A ticket marked done on its own unmerged ticket branch, with its pull request open for a human to review.
 _Avoid_: closed, finished
 
+**Kept branch**:
+Where a ticket stands when its last attempt failed or stopped without finishing after committing: its branch is kept, with no pull request. A retry starts it over, and its commits go to a failed-branch ref.
+_Avoid_: awaiting review (there is no pull request to review)
+
 **Look again**:
 Where a ticket stands when the merger had to change code the human has not seen: its updated pull request is open, with a comment saying what was resolved and how, and it waits for the human to accept it once more.
 _Avoid_: re-review, needs approval
