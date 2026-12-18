@@ -7,7 +7,7 @@
 - Only the kept-branch path checks this; a retry of any other state works as today.
 - The engine README: the refusal, and that `retry` still never claims.
 
-**Blocked by:** 02
+**Blocked by:** 02, 03
 
 **Status:** ready-for-agent
 
@@ -20,3 +20,4 @@
 ## Comments
 
 - The spec says "reads the live status (`.isengard/status.json`)" without saying how a crashed session's leftover status is told apart. This ticket treats only a status whose process is alive as live, so a crash never blocks a retry for good; the implementer should reuse whatever check Isengard already has for that rather than write a new one.
+- Blocked by 03 as well as 02, although it doesn't need 03's behaviour: both edit `engine/src/retry.ts` and `engine/test/retry.test.ts`, so running them one after the other keeps their pull requests from conflicting.

@@ -81,8 +81,8 @@ Palantír lists every project with Isengard installed, even before its first run
 
 ### Rollout
 
-- Release as Isengard 0.16.0 (a new ticket state and new retry behaviour), with the developer's 2FA.
-- Trial in a throwaway project: a ticket whose later role fails after committing, then `isengard retry` from a terminal and from Palantír; a ticket that ends `blocked`; a project with Isengard installed and no runs.
+- Trial the merged engine build in a throwaway project before publishing: a ticket whose later role fails after committing, then `isengard retry` from a terminal and from Palantír; a ticket that ends `blocked`; a project with Isengard installed and no runs.
+- Then release as Isengard 0.16.0 (a new ticket state and new retry behaviour), with the developer's 2FA.
 - Upgrade the developer's projects that use Isengard.
 
 ## Testing Decisions

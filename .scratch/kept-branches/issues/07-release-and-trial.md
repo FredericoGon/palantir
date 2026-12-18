@@ -4,8 +4,8 @@
 
 In the spec's order:
 
-1. Release as 0.16.0, with the developer's 2FA.
-2. Trial in a throwaway project (with `ISENGARD_HOME` set to a scratch folder): a ticket whose later role fails after committing, then `isengard retry` from a terminal and from Palantír; a ticket that ends `blocked`; a project with Isengard installed and no runs.
+1. Trial the merged `engine/` build in a throwaway project (with `ISENGARD_HOME` set to a scratch folder), before anything is published: a ticket whose later role fails after committing, then `isengard retry` from a terminal and from Palantír; a ticket that ends `blocked`; a project with Isengard installed and no runs.
+2. Once the trial passes, release as 0.16.0, with the developer's 2FA.
 
 **Blocked by:** 01, 02, 03, 04, 05, 06
 
@@ -21,4 +21,4 @@ In the spec's order:
 
 ## Comments
 
-- The spec lists the release before the trial, and this ticket keeps that order. Trying the branch's `engine/` build on the throwaway project before publishing would catch problems before a version is spent; the developer may prefer that.
+- The trial comes before the release, as in the spec, so a problem found in the trial doesn't cost a published version.
