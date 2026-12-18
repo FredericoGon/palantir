@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
-import { dropBranch } from "./adapters/branches.ts";
+import { deleteRemoteBranch, dropBranch } from "./adapters/branches.ts";
 import { loadConfig } from "./config.ts";
 import { tickets } from "./overview.ts";
 import { appendRecord, RECORD_SCHEMA_VERSION } from "./records.ts";
@@ -18,8 +18,9 @@ export interface RetryOptions {
 /**
  * Appends a `retry` record, which lifts the watch's skip of a ticket whose last attempt needed a human. Works
  * whether or not a watch is running. On a `branch-kept` ticket it first moves the branch's commits to a
- * failed-branch ref and removes the branch and its worktrees, so the record is appended once the branch is gone.
- * Every other state's branch is left alone.
+ * failed-branch ref and removes the branch and its worktrees, then deletes the branch from `origin` too when it was
+ * pushed. The record is appended once the branches are gone; a failed remote delete throws before the record, with
+ * the commits safe in the failed-branch ref. Every other state's branch is left alone.
  */
 export function retry(options: RetryOptions): { ticket: string } {
   const log = options.log ?? console.log;
@@ -40,6 +41,7 @@ export function retry(options: RetryOptions): { ticket: string } {
     startedOver = backup
       ? `Started ${id} over: ${commits} commits are kept in \`${backup}\`.`
       : `Started ${id} over: removed its branch, which held no commits.`;
+    if (deleteRemoteBranch(cwd, kept.branch)) startedOver = `${startedOver.replace(/\.$/, "")}; removed the remote branch too.`;
   }
   appendRecord(cwd, {
     schemaVersion: RECORD_SCHEMA_VERSION,

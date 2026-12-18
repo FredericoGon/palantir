@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
@@ -11,6 +11,7 @@ import type { ProviderQuota } from "../src/quota.ts";
 import { RECORDS_DIR, RECORDS_FILE } from "../src/records.ts";
 import { retry } from "../src/retry.ts";
 import { run } from "../src/session.ts";
+import { watch } from "../src/watch.ts";
 
 let dir: string;
 let remote: string;
@@ -160,6 +161,61 @@ describe("isengard retry on a kept branch", () => {
     });
     expect(roles[0]).toBe("implementer");
     expect(second.results.map((r) => r.outcome)).toEqual(["done"]);
+  });
+});
+
+const remoteBranches = () => git(dir, "ls-remote", "--heads", "origin", B1);
+const keepPushedBranch = async () => {
+  await runWith((role) => fakeAgent(role === "implementer" ? markDone : "exit 1"));
+  git(dir, "push", "-q", "origin", B1);
+  expect(stateOf()).toBe("branch-kept");
+};
+
+describe("isengard retry on a kept branch that was pushed", () => {
+  it("deletes it from origin, says so, and a watch check then runs the ticket from its first role", async () => {
+    await keepPushedBranch();
+    const logs: string[] = [];
+    retry({ cwd: dir, ticket: "f/01", log: (l) => logs.push(l) });
+
+    expect(remoteBranches()).toBe("");
+    expect(logs).toEqual([
+      `Started f/01 over: its 1 commits are kept in \`${failedRefs()}\`; removed the remote branch too.`,
+    ]);
+
+    const roles: string[] = [];
+    const result = await watch({
+      cwd: dir,
+      maxChecks: 1,
+      sleep: () => Promise.resolve(),
+      log: quiet,
+      warn: quiet,
+      providerRefusal: () => undefined,
+      agent: (role) => {
+        roles.push(role);
+        return fakeAgent(role === "implementer" ? markDone : "true");
+      },
+      sandbox: noSandbox(),
+      publisher,
+    });
+    expect(roles[0]).toBe("implementer");
+    expect(result.sessions.flatMap((s) => s.results.map((r) => r.outcome))).toEqual(["done"]);
+  });
+
+  it("reports a refused remote delete, writes no record and keeps the commits in the failed-branch ref", async () => {
+    await keepPushedBranch();
+    const tip = git(dir, "rev-parse", B1);
+    const before = kinds();
+    const hook = join(remote, "hooks/pre-receive");
+    writeFileSync(hook, "#!/bin/sh\necho 'deletes are refused' >&2\nexit 1\n");
+    chmodSync(hook, 0o755);
+
+    expect(() => retry({ cwd: dir, ticket: "f/01", log: quiet })).toThrow(
+      new RegExp(`Could not delete the remote branch ${B1}.*deletes are refused`, "s"),
+    );
+
+    expect(kinds()).toEqual(before);
+    expect(git(dir, "rev-parse", failedRefs())).toBe(tip);
+    expect(remoteBranches()).not.toBe("");
   });
 });
 
