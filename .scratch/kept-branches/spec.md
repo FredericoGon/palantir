@@ -1,6 +1,6 @@
 # Spec: Kept branches say what happened, and a retry starts them over
 
-**Status:** ready-for-planner
+**Status:** planned
 
 Idea #61. The decision behind it is ADR 0017. It builds on ADR 0003 (Isengard is the only writer), ADR 0009 (Palantír actions call Isengard commands) and ADR 0015 (failed-branch refs). It uses the terms Kept branch, Awaiting review, Failed-branch ref, Session, Claim, Watch and Ticket record in `CONTEXT.md`.
 

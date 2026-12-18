@@ -1,0 +1,24 @@
+# 07: Release Isengard 0.16.0 and try kept branches
+
+**What to build:** Isengard 0.16.0 is published to npm with the `branch-kept` state and the new `retry`, following `docs/releasing.md`, and a trial shows it working from a terminal and from Palantír. See the spec's "Rollout". Needs a human: publishing asks for the developer's two-factor approval, and the trial needs real agent runs and a look at Palantír.
+
+In the spec's order:
+
+1. Release as 0.16.0, with the developer's 2FA.
+2. Trial in a throwaway project (with `ISENGARD_HOME` set to a scratch folder): a ticket whose later role fails after committing, then `isengard retry` from a terminal and from Palantír; a ticket that ends `blocked`; a project with Isengard installed and no runs.
+
+**Blocked by:** 01, 02, 03, 04, 05, 06
+
+**Status:** ready-for-human
+
+- [ ] The version is 0.16.0, and the release follows `docs/releasing.md`: published, tagged `isengard-v0.16.0`, and installs in a fresh project
+- [ ] A ticket whose later role failed after committing shows as `branch-kept` ("failed after committing") in `isengard tickets` and in Palantír, with its branch and commit count, and no pull request is looked up
+- [ ] `isengard retry` from a terminal started it over: the commits are in the failed-branch ref it named, the branch is gone locally and on the remote, and the next run ran it from its first role
+- [ ] Palantír's Retry on another kept branch confirmed with the commit count and started it over the same way
+- [ ] A ticket that ended `blocked` shows as `branch-kept` ("stopped without finishing or asking") with its status
+- [ ] A project with Isengard installed and no runs appears in Palantír with "No runs yet" and its tickets, and its first run starts from there
+- [ ] The engine README covers everything in the spec's "Documentation" decision
+
+## Comments
+
+- The spec lists the release before the trial, and this ticket keeps that order. Trying the branch's `engine/` build on the throwaway project before publishing would catch problems before a version is spent; the developer may prefer that.
