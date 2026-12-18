@@ -13,7 +13,7 @@
 <style>
   :root {
     --shell: #2b2944; --shell-dot: #34325a; --win: #f8f8f0; --ink: #202030; --muted: #6a6a80; --accent: #f8d040;
-    --run: #2f9a3a; --done: #7a7a8a; --fail: #d03838; --stall: #c88a10; --pause: #3a6fa8;
+    --run: #2f9a3a; --done: #7a7a8a; --fail: #d03838; --stall: #c88a10; --pause: #3a6fa8; --check-fail: #8c2d6b;
     --pixel: "Press Start 2P", ui-monospace, monospace;
     --text: "VT323", ui-monospace, monospace;
   }
@@ -51,7 +51,11 @@
   .spr.failed { filter: grayscale(.6) sepia(.6) hue-rotate(-30deg) opacity(.8); }
 
   .chip { font: 8px var(--pixel); padding: 4px 5px 3px; color: #fff; white-space: nowrap; text-transform: uppercase; }
-  .c-running { background: var(--run); } .c-done { background: var(--done); } .c-failed { background: var(--fail); } .c-stalled { background: var(--stall); } .c-asked { background: var(--stall); } .c-paused { background: var(--pause); }
+  .c-running { background: var(--run); } .c-done { background: var(--done); } .c-failed { background: var(--fail); } .c-stalled { background: var(--stall); } .c-asked { background: var(--stall); } .c-paused { background: var(--pause); } .c-check-failed { background: var(--check-fail); }
+  .check-mark { font: 8px var(--pixel); padding: 2px 4px 1px; border: 2px solid currentColor; white-space: nowrap; text-transform: uppercase; }
+  .ck-passed { color: #1d6b27; border-color: var(--run); background: #eef9ef; }
+  .ck-fixed { color: #8a5a00; border-color: var(--stall); background: #fdf6e3; }
+  .ck-failed { color: var(--check-fail); border-color: var(--check-fail); background: #faeef6; }
   .t-failed { color: var(--fail); } .t-paused { color: var(--pause); }
   .blink { animation: blink 1s steps(1) infinite; } @keyframes blink { 50% { opacity: 0; } }
 
@@ -88,6 +92,7 @@
   .ticket .findings .kind-project-lesson { background: var(--done); } .ticket .findings .kind-setup-issue { background: var(--fail); }
   .ticket.asking { border-color: var(--stall); }
   .ticket.paused { border-color: var(--pause); }
+  .ticket.check-failed { border-color: var(--check-fail); }
   .question { margin-top: 4px; font-size: 12px; } .question summary { cursor: pointer; }
   .question .qtext { white-space: pre-wrap; margin: 4px 0; font: 12px ui-monospace, monospace; }
   .reply { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; font: 12px ui-monospace, monospace; }
@@ -476,7 +481,7 @@ const lastAction = (run) => {
 const fmtNum = (n) => (n === null || n === undefined ? "—" : n.toLocaleString());
 const fmtTokens = (t) => (!t || t.total === null ? "—" : `${fmtNum(t.total)} tokens (${fmtNum(t.output)} out)`);
 const fmtDur = (ms) => (ms === null || ms === undefined ? "—" : ms < 60e3 ? `${Math.round(ms / 1e3)}s` : `${Math.round(ms / 60e3)}m`);
-const OUTCOME_WORDS = { merged: "merged", "look-again": "look again", "not-merged": "not merged", "no-commits": "no changes" };
+const OUTCOME_WORDS = { merged: "merged", "look-again": "look again", "not-merged": "not merged", "no-commits": "no changes", "check-failed": "check failed" };
 const MERGE_OUTCOMES = new Set(["merged", "look-again", "not-merged"]);
 // "(merge)" only where the outcome doesn't say it already, as in "asked (merge)".
 const outcomeWord = (t) => (OUTCOME_WORDS[t.outcome] ?? t.outcome) + (t.outcome === "paused" && t.pause?.role ? ` at ${t.pause.role}` : "") + (t.outcome === "not-merged" && !t.failure && t.reason ? `: ${t.reason}` : "") + (t.startedBy === "merge" && !MERGE_OUTCOMES.has(t.outcome) ? " (merge)" : "");
@@ -581,10 +586,14 @@ const questionHtml = (p, q) => {
     <div class="muted">${isPlanId(q.ticket) ? "spec" : "ticket file"} ${esc(q.ticketPath ?? "?")} · branch ${esc(q.branch ?? "?")} · question ${esc(q.number)}</div>${answerBoxHtml(p, q, k)}</details>`;
 };
 const openQuestionCount = (s) => s.projects.reduce((n, p) => n + (p.questions?.length ?? 0), 0);
+const CHECK_WORDS = { passed: "check: passed", fixed: "check: fixed", failed: "check: failed" };
+const CHECK_TITLES = { passed: "project check passed", fixed: "project check passed after one fix-up", failed: "project check failed after one fix-up" };
+const checkMarkerHtml = (t) => (!t?.outcome || !Object.hasOwn(CHECK_WORDS, t.check) ? "" : `<span class="check-mark ck-${t.check}" title="${esc(CHECK_TITLES[t.check])}">${CHECK_WORDS[t.check]}</span>`);
 const ticketCard = (p, t, listed = false) => {
   const pr = safeUrl(t.pullRequest);
-  return `<div class="ticket${t.question ? " asking" : t.outcome === "paused" ? " paused" : ""}"><div class="row"><b>${esc(t.id)}</b>${t.outcome === "paused" && !listed ? `<span class="chip c-paused">paused</span>` : ""}${t.question ? `<span class="chip c-stalled">open question</span>` : ""}${t.answered ? answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`)) : ""}<span class="muted">${t.outcome ? esc(outcomeWord(t)) : "in progress"} · ${t.attempts} attempt${t.attempts === 1 ? "" : "s"}</span></div>
-    ${failureHtml(p, t)}<div class="row"><span>${esc(fmtTokens(t.tokens))}${t.retroTokens?.total != null ? ` <span class="muted">+ ${esc(fmtTokens(t.retroTokens))} in retros</span>` : ""}</span>${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">pull request</a>` : `<span class="muted">no pull request</span>`}</div>
+  const borderCls = t.question ? " asking" : t.outcome === "paused" ? " paused" : t.outcome === "check-failed" ? " check-failed" : "";
+  return `<div class="ticket${borderCls}"><div class="row"><b>${esc(t.id)}</b>${t.outcome === "paused" && !listed ? `<span class="chip c-paused">paused</span>` : ""}${t.outcome === "check-failed" && !listed ? `<span class="chip c-check-failed">check failed</span>` : ""}${t.question ? `<span class="chip c-stalled">open question</span>` : ""}${t.answered ? answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`)) : ""}${checkMarkerHtml(t)}<span class="muted">${t.outcome ? esc(outcomeWord(t)) : "in progress"} · ${t.attempts} attempt${t.attempts === 1 ? "" : "s"}</span></div>
+    ${failureHtml(p, t)}<div class="row"><span>${esc(fmtTokens(t.tokens))}${t.retroTokens?.total != null ? ` <span class="muted">+ ${esc(fmtTokens(t.retroTokens))} in retros</span>` : ""}</span>${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">${t.outcome === "check-failed" ? "draft pull request" : "pull request"}</a>` : `<span class="muted">no pull request</span>`}</div>
     ${t.question ? questionHtml(p, t.question) : ""}${t.runs.map((r) => `<details class="run"><summary>${esc(r.role)} · ${esc(r.model ?? "?")} · ${esc(runWord(r.outcome))}${startWord(r) ? ` · ${esc(startWord(r))}` : ""} · ${fmtDur(r.durationMs)} · ${esc(fmtTokens(r.tokens))}${r.roleHash ? ` <span class="muted" title="role hash">· ${esc(r.roleHash)}</span>` : ""}</summary>
       <div class="muted">input ${fmtNum(r.tokens.input)} · output ${fmtNum(r.tokens.output)} · cache read ${fmtNum(r.tokens.cacheRead)} · cache write ${fmtNum(r.tokens.cacheWrite)}</div></details>${retroHtml(r.retro)}`).join("")}</div>`;
 };
@@ -647,8 +656,8 @@ const pullHtml = (p, branch, rec, id) => {
 };
 // Merge accepts the pull request: offered next to an open one or to "state unknown", and only while nothing is alive in the project.
 const mergeBtn = (p, id, pr = null) => isAlive(p) ? "" : actionBtn(p, "merge", "Merge", { ticket: id, data: pr ? { head: pr.head ?? "", draft: pr.draft ? "1" : "" } : {} });
-const STATE_WORDS = { ready: "ready", blocked: "blocked", "waiting-for-answer": "waiting for answer", answered: "answered", paused: "paused", "awaiting-review": "awaiting review", done: "done", "not-for-agent": "not for an agent", skipped: "skipped" };
-const STATE_CHIP = { ready: "running", answered: "running", paused: "paused", done: "done", "awaiting-review": "done", "waiting-for-answer": "stalled", skipped: "failed", blocked: "stalled", "not-for-agent": "stalled" };
+const STATE_WORDS = { ready: "ready", blocked: "blocked", "waiting-for-answer": "waiting for answer", answered: "answered", paused: "paused", "check-failed": "check failed", "awaiting-review": "awaiting review", done: "done", "not-for-agent": "not for an agent", skipped: "skipped" };
+const STATE_CHIP = { ready: "running", answered: "running", paused: "paused", "check-failed": "check-failed", done: "done", "awaiting-review": "done", "waiting-for-answer": "stalled", skipped: "failed", blocked: "stalled", "not-for-agent": "stalled" };
 const PLAN_WORDS = { ready: "ready to plan", "waiting-for-answer": "plan waiting for answer", answered: "plan answered", paused: "plan paused", "awaiting-review": "plan awaiting review", planned: "planned" };
 const PLAN_CHIP = { ready: "running", answered: "running", paused: "paused", "awaiting-review": "done", planned: "done", "waiting-for-answer": "stalled" };
 const planChip = (f) => f.plan ? `<span class="chip c-${PLAN_CHIP[f.plan] ?? "stalled"}">${esc(PLAN_WORDS[f.plan] ?? f.plan)}</span>` : "";
@@ -659,10 +668,14 @@ const planRunHtml = (p, f) => planPullHtml(p, f) + (f.planRun ? ticketCard(p, f.
 const openFileBtn = (p, path, label) => path ? `<button class="linkbtn" data-open="${esc(path)}" data-project="${esc(p.name)}">${esc(label)}</button>` : "";
 const listedTicketHtml = (p, t) => {
   const head = `<div class="row"><b>${esc(t.title ?? t.id)}</b>${t.state ? `<span class="chip c-${STATE_CHIP[t.state] ?? "stalled"}">${esc(STATE_WORDS[t.state] ?? t.state)}</span>` : ""}${openFileBtn(p, t.path, "open ticket")}</div>${ticketActionsHtml(p, t)}`;
-  const why = t.state && t.reason ? `<div class="muted">${esc(t.reason)}</div>` : "";
-  const pull = t.state === "awaiting-review" ? pullHtml(p, t.branch, t.record, t.id) : "";
+  const checkFailedPr = t.state === "check-failed" ? safeUrl(t.pullRequest ?? t.record?.pullRequest) : null;
+  const why = t.state && t.reason && !(checkFailedPr && t.reason.includes(checkFailedPr)) ? `<div class="muted">${esc(t.reason)}</div>` : "";
+  const pull = t.state === "awaiting-review" ? pullHtml(p, t.branch, t.record, t.id)
+    : checkFailedPr && !safeUrl(t.record?.pullRequest) ? `<div class="row pull"><a href="${esc(checkFailedPr)}" target="_blank" rel="noopener noreferrer">draft pull request</a></div>`
+    : "";
   const fallbackPause = !t.record && t.paused ? `<div class="failure t-paused">${esc(lowLimitLine(t.paused))}</div>` : "";
-  return t.record ? ticketCard(p, t.record, t.state === "paused").replace('<div class="row">', head + why + pull + '<div class="row">') : `<div class="ticket${t.state === "paused" ? " paused" : ""}">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}${fallbackPause}<div class="muted">has not run</div>${pull}</div>`;
+  const listedChip = t.state === "paused" || t.state === "check-failed";
+  return t.record ? ticketCard(p, t.record, listedChip && t.record.outcome === t.state).replace('<div class="row">', head + why + pull + '<div class="row">') : `<div class="ticket${listedChip ? ` ${t.state}` : ""}">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}${fallbackPause}<div class="muted">has not run</div>${pull}</div>`;
 };
 // ---- actions: each a call to the project's own Isengard through POST /action ----
 const ACTION_NEEDS = { run: null, "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: "0.8.0", merge: "0.10.0" };
@@ -1062,9 +1075,9 @@ function demoTickets(feat) {
   const pauseReset = new Date(Date.now() + 75 * 60e3).toISOString();
   const lowLimit = { limit: "5-hour third-party", remaining: 0.04, remainingPercent: 4, minQuotaPercent: 10, resetsAt: pauseReset, reason: `antigravity's 5-hour third-party is at 4% (minimum 10%), resets ${fmtResetTime(pauseReset)}` };
   const tickets = [
-    { id: `${feat}/01`, outcome: "done", attempts: 1, pullRequest: "https://github.com/example/demo/pull/1", tokens: sum,
+    { id: `${feat}/01`, outcome: "done", check: "passed", attempts: 1, pullRequest: "https://github.com/example/demo/pull/1", tokens: sum,
       runs: [run("implementer", "committed", 540e3, tk(900, 4000, 60000, 7000), retro("done", rt, [{ kind: "project-lesson", summary: "Tests run with npm test, not jest" }, { kind: "role-lesson", summary: "The role should say to read CONTEXT.md first" }, { kind: "setup-issue", summary: "pandoc is not installed in the sandbox" }])), run("reviewer", "no-commits", 180e3, tk(300, 1400, 20000, 2000), retro("done", rt))], retroTokens: tk(200, 1200, 40000, 3000) },
-    { id: `${feat}/02`, outcome: "done", attempts: 3, pullRequest: "https://github.com/example/demo/pull/2", tokens: tk(2500, 9000, 150000, 16000),
+    { id: `${feat}/02`, outcome: "done", check: "fixed", attempts: 3, pullRequest: "https://github.com/example/demo/pull/2", tokens: tk(2500, 9000, 150000, 16000),
       runs: [{ ...run("implementer", "failed", 120e3, tk(500, 1000, 9000, 1000), retro("failed", tk(null, null, null, null), [], "invalid retro output")), roleHash: "9a41c07be2d6", failure: { kind: "went-silent", message: "Agent idle for 600 seconds — no output received.", limit: null, resetsAt: null } }, run("implementer", "committed", 600e3, tk(2000, 8000, 141000, 15000), retro("skipped", tk(null, null, null, null), [], "provider cannot resume")), run("reviewer", "no-commits", 90e3, tk(null, null, null, null))], retroTokens: tk(null, null, null, null) },
     { id: `${feat}/03`, outcome: "failed", failure: limitFailure, attempts: 1, pullRequest: null, tokens: tk(500, 1200, 22000, 2000),
       runs: [{ ...run("implementer", "failed", 300e3, tk(500, 1200, 22000, 2000), retro("skipped", tk(null, null, null, null), [], "limit reached")), schemaVersion: 8, failure: limitFailure }], retroTokens: tk(null, null, null, null) },
@@ -1073,8 +1086,14 @@ function demoTickets(feat) {
     { id: `${feat}/06`, outcome: "asked", attempts: 1, pullRequest: null, tokens: tk(700, 1500, 30000, 3000), question: null, answered: { number: 1, answeredAt: new Date(Date.now() - 5 * 60e3).toISOString(), resumed: false }, runs: [asked("new")] },
     { id: `${feat}/07`, outcome: "paused", pause: { role: "reviewer", provider: "antigravity", question: null }, lowLimit, attempts: 1, pullRequest: null, tokens: tk(900, 3800, 58000, 6500),
       runs: [{ ...run("implementer", "committed", 480e3, tk(900, 3800, 58000, 6500), retro("done", rt)), schemaVersion: 8 }], retroTokens: rt },
+    { id: `${feat}/08`, outcome: "check-failed", check: "failed", attempts: 1, pullRequest: "https://github.com/example/demo/pull/8", tokens: tk(1500, 5800, 96000, 10500),
+      runs: [
+        { ...run("implementer", "committed", 420e3, tk(900, 3600, 58000, 6500), retro("done", rt)), schemaVersion: 9 },
+        { ...run("reviewer", "no-commits", 150e3, tk(300, 1100, 19000, 2000), retro("done", rt)), schemaVersion: 9 },
+        { ...run("reviewer", "committed", 120e3, tk(300, 1100, 19000, 2000), retro("done", rt)), start: "resumed", schemaVersion: 9 },
+      ], retroTokens: tk(300, 1800, 60000, 4500) },
   ];
-  for (const t of tickets) { t.question ??= null; t.answered ??= null; t.failure ??= null; t.lowLimit ??= null; t.pause ??= null; }
+  for (const t of tickets) { t.question ??= null; t.answered ??= null; t.failure ??= null; t.lowLimit ??= null; t.pause ??= null; t.check ??= null; }
   return tickets;
 }
 // Cycles running, ended and lost sessions across the fake projects.
@@ -1083,16 +1102,18 @@ function demoTicketList(p) {
   const feat = p.tickets[0]?.id.split("/")[0] ?? "demo";
   const rec = (n) => p.tickets.find((t) => t.id === `${feat}/0${n}`) ?? null;
   const pausedRec = rec(7);
+  const checkFailedRec = rec(8);
   const row = (n, state, reason, status = "ready-for-agent", blockedBy = []) => ({
     id: `${feat}/0${n}`, path: `.scratch/${feat}/issues/0${n}-demo.md`, title: `0${n}: Demo step ${n}`, status, blockedBy,
     ready: state === "ready" || state === "answered" || state === "paused", state, reason,
     provider: state === "ready" ? (n % 2 ? "claude-code" : "antigravity") : state === "answered" ? "claude-code" : state === "paused" ? (rec(n)?.pause?.provider ?? "antigravity") : null,
     paused: state === "paused" ? { role: rec(n)?.pause?.role ?? "reviewer", limit: rec(n)?.lowLimit?.limit ?? rec(n)?.failure?.limit ?? null, resetsAt: rec(n)?.lowLimit?.resetsAt ?? rec(n)?.failure?.resetsAt ?? null } : null,
+    pullRequest: state === "check-failed" ? (rec(n)?.pullRequest ?? null) : null,
     record: rec(n),
   });
   const planLimitReset = new Date(Date.now() + 90 * 60e3).toISOString();
   const planLimitFailure = { kind: "limit-reached", limit: "5-hour third-party", resetsAt: planLimitReset, message: "antigravity reported an error:\n5-hour third-party usage limit reached. Resets in 1h30m." };
-  return { source: "isengard", listVersion: 4, providers: ["claude-code", "antigravity"], note: null, base: "main", features: [
+  return { source: "isengard", listVersion: 5, providers: ["claude-code", "antigravity"], note: null, base: "main", features: [
     { slug: `${feat}-next`, specPath: `.scratch/${feat}-next/spec.md`, specStatus: "ready-for-planner", plan: "ready", planPaused: null, planRun: null, tickets: [] },
     { slug: `${feat}-paused`, specPath: `.scratch/${feat}-paused/spec.md`, specStatus: "ready-for-planner", plan: "paused", planPaused: { role: "reviewer", limit: "5-hour third-party", resetsAt: planLimitReset }, planRun: { id: `${feat}-paused/plan`, outcome: "paused", pause: { role: "reviewer", provider: "claude-code", question: null }, failure: planLimitFailure, lowLimit: null, attempts: 1, pullRequest: null, tokens: { total: 40000, output: 3000, input: 8, cacheRead: 30000, cacheWrite: 7000 }, retroTokens: { total: null }, question: null, answered: null, runs: [
       { role: "planner", model: "opus", outcome: "committed", start: "new", durationMs: 46e3, roleHash: "747949df0685", tokens: { total: 40000, output: 3000, input: 8, cacheRead: 30000, cacheWrite: 7000 }, retro: null },
@@ -1104,6 +1125,7 @@ function demoTicketList(p) {
       row(1, "done", "done", "done"), row(2, "awaiting-review", "its branch is waiting for review", "in-progress"),
       row(3, "skipped", `needs a human after failed; change the ticket or run \`isengard retry ${feat}/03\``), row(4, "waiting-for-answer", "waiting for an answer to its Question"),
       row(5, "answered", null), row(6, "ready", null), ...(pausedRec ? [row(7, "paused", null)] : []),
+      ...(checkFailedRec ? [row(8, "check-failed", `check failed; see draft pull request ${checkFailedRec.pullRequest}`)] : []),
     ] },
     { slug: `${feat}-later`, specPath: `.scratch/${feat}-later/spec.md`, tickets: [
       { id: `${feat}-later/01`, path: `.scratch/${feat}-later/issues/01.md`, title: "01: Waits for the demo", status: "ready-for-agent", blockedBy: [`${feat}/06`], ready: false, state: "blocked", reason: `blocked by ${feat}/06`, record: null },

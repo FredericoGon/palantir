@@ -1,0 +1,1 @@
+{"baseBranch":"main","providers":[{"name":"claude-code"}],"pipeline":["implementer","reviewer"],"sandbox":"bwrap","check":["if [ -f .pass ]; then exit 0; else echo 'CHECK_SECRET_OUTPUT_DO_NOT_LEAK' >&2; echo 'FAIL test/widget.test.mjs: expected ok' >&2; exit 1; fi"]}
