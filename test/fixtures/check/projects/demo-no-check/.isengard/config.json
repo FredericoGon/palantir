@@ -1,0 +1,1 @@
+{"baseBranch":"main","providers":[{"name":"claude-code"}],"pipeline":["implementer","reviewer"],"sandbox":"bwrap"}

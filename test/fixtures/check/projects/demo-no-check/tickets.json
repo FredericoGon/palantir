@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 5,
+  "base": "main",
+  "source": "local",
+  "providers": [
+    "claude-code"
+  ],
+  "features": [
+    {
+      "slug": "demo",
+      "specPath": ".scratch/demo/spec.md",
+      "specStatus": "planned",
+      "plan": "planned",
+      "planPaused": null,
+      "planBranch": "sandcastle/demo/plan",
+      "tickets": [
+        {
+          "id": "demo/01",
+          "path": ".scratch/demo/issues/01-plain.md",
+          "title": "01: Plain ticket without check",
+          "branch": "sandcastle/demo/01-plain",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": false,
+          "state": "awaiting-review",
+          "reason": "branch sandcastle/demo/01-plain already exists, awaiting review",
+          "provider": null,
+          "paused": null,
+          "pullRequest": null
+        }
+      ]
+    }
+  ]
+}

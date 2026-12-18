@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 5,
+  "base": "main",
+  "source": "local",
+  "providers": [
+    "claude-code"
+  ],
+  "features": [
+    {
+      "slug": "demo",
+      "specPath": ".scratch/demo/spec.md",
+      "specStatus": "planned",
+      "plan": "planned",
+      "planPaused": null,
+      "planBranch": "sandcastle/demo/plan",
+      "tickets": [
+        {
+          "id": "demo/01",
+          "path": ".scratch/demo/issues/01-check-passed.md",
+          "title": "01: Check passes on first try",
+          "branch": "sandcastle/demo/01-check-passed",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": false,
+          "state": "awaiting-review",
+          "reason": "branch sandcastle/demo/01-check-passed already exists, awaiting review",
+          "provider": null,
+          "paused": null,
+          "pullRequest": null
+        },
+        {
+          "id": "demo/02",
+          "path": ".scratch/demo/issues/02-check-fixed.md",
+          "title": "02: Check fixed after one fix-up",
+          "branch": "sandcastle/demo/02-check-fixed",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": false,
+          "state": "awaiting-review",
+          "reason": "branch sandcastle/demo/02-check-fixed already exists, awaiting review",
+          "provider": null,
+          "paused": null,
+          "pullRequest": null
+        },
+        {
+          "id": "demo/03",
+          "path": ".scratch/demo/issues/03-check-failed.md",
+          "title": "03: Check still fails after fix-up",
+          "branch": "sandcastle/demo/03-check-failed",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": false,
+          "state": "check-failed",
+          "reason": "check failed; see draft pull request https://example.test/demo-check/pull/3",
+          "provider": null,
+          "paused": null,
+          "pullRequest": "https://example.test/demo-check/pull/3"
+        },
+        {
+          "id": "demo/04",
+          "path": ".scratch/demo/issues/04-ready.md",
+          "title": "04: Ready ticket",
+          "branch": "sandcastle/demo/04-ready",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": true,
+          "state": "ready",
+          "reason": null,
+          "provider": "claude-code",
+          "paused": null,
+          "pullRequest": null
+        }
+      ]
+    }
+  ]
+}
