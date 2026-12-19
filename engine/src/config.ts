@@ -18,7 +18,7 @@ export interface Config {
   agents: Record<string, AgentSettings>;
   /** The providers the project uses, the primary first. Without a `providers` key, the one provider the pipeline's roles use. */
   providers: ProviderName[];
-  /** Every listed provider's merged agent settings by role, for the pipeline's roles, the planner and the merger. */
+  /** Every listed provider's merged agent settings by role, for the pipeline's roles, the planner, the merger and the fixer. A provider with no model for the fixer has no `fixer` entry. */
   providerAgents: Record<string, Record<string, AgentSettings>>;
   sandbox: SandboxName;
   /** Commands run inside the sandbox once it is ready, before any role runs. */
@@ -169,6 +169,25 @@ function providerSettings(roles: Record<string, Role>, entry: ProviderEntry, ind
   return merged;
 }
 
+/** Whether the fixer has no model for this provider: no default and no setting. That leaves the project valid and only refuses a fix on this provider. */
+function fixerHasNoModel(entry: ProviderEntry, index: number, agentChanges: Record<string, unknown>): boolean {
+  const hasDefault = entry.name === "claude-code" || (entry.name === "antigravity" && "fixer" in ANTIGRAVITY_DEFAULT_MODELS);
+  const configured = entry.agents.fixer !== undefined || (index === 0 && agentChanges.fixer !== undefined);
+  return !hasDefault && !configured;
+}
+
+/** One listed provider's settings for the given roles and the fixer, which any listed provider may need. */
+function entrySettings(roles: Record<string, Role>, entry: ProviderEntry, index: number, names: Set<string>, agentChanges: Record<string, unknown>): Record<string, AgentSettings> {
+  const settings: Record<string, AgentSettings> = {};
+  for (const role of Object.keys(entry.agents)) names.add(role);
+  if ("fixer" in roles) names.add("fixer");
+  for (const role of names) {
+    if (role === "fixer" && fixerHasNoModel(entry, index, agentChanges)) continue;
+    settings[role] = providerSettings(roles, entry, index, role, agentChanges[role]);
+  }
+  return settings;
+}
+
 function readConfigFile(file: string, label: string): Record<string, unknown> {
   if (!existsSync(file)) return {};
   let parsed: unknown;
@@ -199,6 +218,7 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
         }
         config.pipeline = value as string[];
         if (config.pipeline.includes("merger")) fail(`the merger cannot be part of "pipeline": it runs only through \`isengard merge\``);
+        if (config.pipeline.includes("fixer")) fail(`the fixer cannot be part of "pipeline": it runs only through \`isengard fix\``);
         break;
       case "agents":
         if (!isObject(value)) fail(`"agents" must be an object of agent settings by role name`);
@@ -269,7 +289,7 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
     const provider = config.agents[config.pipeline[0]!]!.provider;
     config.providers = [provider];
     const forRoles: Record<string, AgentSettings> = { ...config.agents };
-    for (const role of ["planner", "merger"]) if (role in roles) forRoles[role] ??= mergeTop(role, {});
+    for (const role of ["planner", "merger", "fixer"]) if (role in roles) forRoles[role] ??= mergeTop(role, {});
     config.providerAgents = { [provider]: forRoles };
     return config;
   }
@@ -278,12 +298,9 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
   const primaryOnly = ["planner", "merger"].filter((r) => r in roles && !config.pipeline.includes(r));
   config.providers = entries.map((e) => e.name);
   entries.forEach((entry, index) => {
-    const settings: Record<string, AgentSettings> = {};
     const names = new Set([...config.pipeline, ...(index === 0 ? primaryOnly : [])]);
     if (index === 0) for (const role of Object.keys(agentChanges)) names.add(role);
-    for (const role of Object.keys(entry.agents)) names.add(role);
-    for (const role of names) settings[role] = providerSettings(roles, entry, index, role, agentChanges[role]);
-    config.providerAgents[entry.name] = settings;
+    config.providerAgents[entry.name] = entrySettings(roles, entry, index, names, agentChanges);
   });
   const primary = config.providerAgents[config.providers[0]!]!;
   for (const role of config.pipeline) config.agents[role] = primary[role]!;

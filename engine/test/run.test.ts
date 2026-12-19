@@ -455,7 +455,7 @@ describe("the implementer role", () => {
 
   it("rejects an unknown role listing the available ones", () => {
     expect(() => buildPrompt("wizard", { projectDir: dir, ticket: {} as never, baseBranch: "main" })).toThrow(
-      /Available roles: implementer/,
+      /Available roles: fixer, implementer/,
     );
   });
 });
@@ -629,7 +629,7 @@ describe("the pipeline", () => {
     writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ pipeline: ["implementer", "wizard"] }));
     git(dir, "add", "-A");
     git(dir, "commit", "-qm", "config");
-    await expect(runWith(setStatus("done"))).rejects.toThrow(/unknown role "wizard".*Available roles: implementer, merger, planner, reviewer/);
+    await expect(runWith(setStatus("done"))).rejects.toThrow(/unknown role "wizard".*Available roles: fixer, implementer, merger, planner, reviewer/);
     expect(git(dir, "branch", "--list", BRANCH)).toBe("");
   });
 });
