@@ -178,7 +178,7 @@ async function fixCommand(rest: string[]): Promise<void> {
     ...(note !== null ? { note } : {}),
     ...(parsed.ignoreQuota ? { ignoreQuota: true } : {}),
   });
-  if (result.outcome !== "fixed") process.exitCode = 1;
+  if (result.outcome !== "fixed" && result.outcome !== "asked") process.exitCode = 1;
 }
 
 async function planCommand(rest: string[]): Promise<void> {

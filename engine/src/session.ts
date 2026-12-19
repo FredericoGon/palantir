@@ -22,6 +22,7 @@ import { decideWatchSkip } from "./core/watch.ts";
 import { dropBranch, removeBranchWorktrees } from "./adapters/branches.ts";
 import { git, gitOk } from "./git.ts";
 import { asPublisher, ghPublisher, type OpenPullRequest, type PullRequestOpener } from "./publisher.ts";
+import { fix } from "./adapters/fix.ts";
 import { merge } from "./merge.ts";
 import { appendRecord, latestTicketProvider, lastRoleSession, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type RecordedLowLimit, type StartedBy, type TicketPause, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
@@ -44,7 +45,7 @@ export type Outcome =
   | "paused";
 
 /** Throws why a provider cannot run now, before any sandbox starts or run record is written. */
-export function checkProvider(options: { providerRefusal?: (provider: ProviderName) => string | undefined }, provider: ProviderName): void {
+export function checkProvider(options: { providerRefusal?: ((provider: ProviderName) => string | undefined) | undefined }, provider: ProviderName): void {
   const why = options.providerRefusal ? options.providerRefusal(provider) : provider === "antigravity" ? antigravityRefusal() : undefined;
   if (why) throw new Error(why);
 }
@@ -274,9 +275,9 @@ async function runClaimed(
   // Starting up blocks on git, which holds signals back. Let one sent meanwhile end the run before a ticket starts.
   await new Promise((resolve) => setImmediate(resolve));
 
-  // A ticket whose Question the merger asked goes on as a merge, never as the project's pipeline.
-  const mergerResumes = taken.filter((t) => t.resume?.role === "merger");
-  taken = taken.filter((t) => t.resume?.role !== "merger");
+  // A ticket whose Question the merger or the fixer asked goes on as a merge or a fix, never as the project's pipeline.
+  const mergerResumes = taken.filter(isPullRequestResume);
+  taken = taken.filter((t) => !isPullRequestResume(t));
   // One owner of Ctrl-C for the resumed merges and the pipelines after them: a stop holds back everything queued.
   const interrupts = ownInterrupts(options, log);
   options = interrupts.options;
@@ -292,7 +293,7 @@ async function runClaimed(
     const mergerProvider = providerOf(ticket).provider;
     const lowReason = options.firstRoleQuotaChecked
       ? undefined
-      : quotaSkipReasonForRole(options, config, mergerProvider, "merger");
+      : quotaSkipReasonForRole(options, config, mergerProvider, ticket.resume?.role ?? "merger");
     if (lowReason !== undefined) {
       if (options.ticket !== undefined) {
         interrupts.release();
@@ -306,7 +307,7 @@ async function runClaimed(
     if (capRemaining !== undefined) capRemaining--;
     if (options.watch) options.watch.startedToday++;
     try {
-      await merge({
+      const resumeOptions = {
         cwd: options.cwd,
         ticket: ticket.id,
         startedBy: options.startedBy ?? "run",
@@ -326,9 +327,11 @@ async function runClaimed(
         rolesDir: options.rolesDir,
         sandbox: options.sandbox,
         publisher: asPublisher(options.publisher),
-      });
+      };
+      if (ticket.resume?.role === "fixer") await fix(resumeOptions);
+      else await merge(resumeOptions);
     } catch (error) {
-      warn(`Resuming the merge of ${ticket.path} failed: ${(error as Error).message}`);
+      warn(`Resuming the ${ticket.resume?.role === "fixer" ? "fix" : "merge"} of ${ticket.path} failed: ${(error as Error).message}`);
     }
   }
   if (mergerResumes.length > 0 && (taken.length === 0 || options.shouldStop?.() || options.signal?.aborted)) {
@@ -642,6 +645,9 @@ export function ownInterrupts(options: RunOptions, log: (line: string) => void, 
     release: () => void process.off("SIGINT", onSigint),
   };
 }
+
+/** Whether a ticket's answered Question goes on as a merge or a fix of its pull request. */
+const isPullRequestResume = (ticket: Ticket): boolean => ticket.resume?.role === "merger" || ticket.resume?.role === "fixer";
 
 /** The watch's skip: leaves alone tickets waiting for a reset time or a human. */
 export function watchSkip(

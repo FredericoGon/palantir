@@ -14,11 +14,17 @@ import { latestFailingCheck } from "./fix-check.ts";
 import {
   findFixableTicket,
   fixerSettings,
-  fixProvider,
   nothingToFixRefusal,
   openQuestionRefusal,
 } from "./fix-refusals.ts";
-import { pullRequestOf, readAndChoose, type FixOptions } from "./fix.ts";
+import {
+  providerFor,
+  pullRequestOf,
+  readAndChoose,
+  resumingOf,
+  type FixOptions,
+  type Resuming,
+} from "./fix.ts";
 import {
   noPullRequestRefusal,
   notOnOriginRefusal,
@@ -79,15 +85,16 @@ function refusalOf(
   config: Config,
   ticket: Ticket,
   commentCount: number,
+  resume: Resuming | undefined,
 ): string | null {
   const { cwd } = options;
   const early =
-    openQuestionRefusal(cwd, ticket) ??
-    unpushedCommitsRefusal(cwd, ticket, false, { command: "fix", role: "fixer" }) ??
+    (resume ? undefined : openQuestionRefusal(cwd, ticket)) ??
+    unpushedCommitsRefusal(cwd, ticket, resume !== undefined, { command: "fix", role: "fixer" }) ??
     worktreeRefusal(cwd, ticket);
   if (early) return early;
-  if (nothingToFixRefusal(cwd, ticket, null, commentCount)) return "nothing-to-fix";
-  const { provider } = fixProvider(cwd, config, ticket);
+  if (!resume && nothingToFixRefusal(cwd, ticket, null, commentCount)) return "nothing-to-fix";
+  const { provider } = providerFor(cwd, config, ticket, resume);
   const settings = fixerSettings(config, provider);
   return typeof settings === "string" ? settings : cannotRun(options, provider);
 }
@@ -108,10 +115,24 @@ function handledSkips(read: ReviewComments, chosen: ChosenComments) {
   );
 }
 
+/** The comments a fix that carries on after its Question has saved, without the record's own fields. */
+const savedComments = (resume: Resuming, account: string): CommentToSend[] =>
+  resume.saved.comments.map(({ id, kind, path, line, outdated, body, url }) => ({
+    id,
+    kind,
+    path,
+    line,
+    outdated,
+    author: account,
+    body,
+    url,
+  }));
+
 /**
  * What a fix would send, skip and be refused for, spending nothing: no claim, session, record, quota check or local
- * branch. It fetches origin, which moves only remote-tracking refs. Throws when there is no list to show: no such
- * ticket, a plan, a kept branch, no open pull request, or comments that can't be read.
+ * branch. It fetches origin, which moves only remote-tracking refs. After an
+ * answered Question of the fixer, the comments are the saved ones the fix carries on with; newer ones are in neither
+ * list, as they wait for the fix after it. Throws when there is no list to show: no such ticket, a plan, a kept branch, no open pull request, or comments that can't be read.
  */
 export async function listFix(options: ListOptions): Promise<FixList> {
   const { cwd } = options;
@@ -121,18 +142,20 @@ export async function listFix(options: ListOptions): Promise<FixList> {
   const none = noListRefusal(cwd, ticket, pr);
   if (none || !pr) throw new Error(none);
   const { read, chosen } = await readAndChoose(options, ticket, pr);
+  const resume = resumingOf(cwd, ticket);
+  const comments = resume ? savedComments(resume, read.account) : [...chosen.send];
   return {
     schemaVersion: FIX_LIST_SCHEMA_VERSION,
     ticket: ticket.id,
     pullRequest: { number: pr.number, url: pr.url },
     account: read.account,
-    comments: [...chosen.send],
+    comments,
     skipped: [...chosen.skipped, ...handledSkips(read, chosen)].map(({ path, line, ...rest }) => ({
       ...rest,
       ...(path !== null ? { path, line } : {}),
     })),
     checkFailing: latestFailingCheck(cwd, ticket.id) !== null,
-    refusal: refusalOf(options, config, ticket, chosen.send.length),
+    refusal: refusalOf(options, config, ticket, comments.length, resume),
   };
 }
 
