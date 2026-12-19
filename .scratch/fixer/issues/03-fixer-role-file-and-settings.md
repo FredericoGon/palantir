@@ -6,7 +6,8 @@
   - do what was asked, even when it disagrees, and say so in the report;
   - ask a Question when a comment is unclear or contradicts the spec;
   - never skip a comment silently: every label (`C1`, `C2`, …, `N` for the note, `K` for the check) gets an entry in the report;
-  - explain the changes comment by comment in the commit message, in its own words, never quoting the note;
+  - explain the changes comment by comment in the commit message, in its own words;
+  - never quote the note: not in a commit, a Question, the report or a lesson, since all of them can reach GitHub;
   - don't merge or rebase the base branch;
   - don't change the ticket's status, push or use `gh`.
   - Done when: the work is committed (or no change was needed) and the report is written. Say how to write the report (see Comments).

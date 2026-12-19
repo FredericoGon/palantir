@@ -26,7 +26,7 @@ isengard fix <ticket> [--note "<text>" | --note-file <path>] [--ignore-quota]
 - A fresh agent session; never the implementer's.
 - The ticket's provider, or the primary provider with the usual stale reason when that one is no longer listed. `latestTicketProvider` in `engine/src/records.ts` ignores fixer runs, as it does the merger's.
 - The prompt: the ticket, the spec, the branch's diff against the base, and the note under its own heading with the label `N`.
-- Then the retro, as for every role, then the project's check with its single check fix-up (ticket 02) when the fixer committed. No reviewer runs. No commits means no check (the `check-failed` exception is ticket 06's).
+- Then the retro, as for every role. After a fix its prompt also says not to quote the note in a lesson, because lessons it commits are pushed with the branch. A retro that fails never fails the fix. Then the project's check with its single check fix-up (ticket 02) when the fixer committed. No reviewer runs. No commits means no check (the `check-failed` exception is ticket 06's).
 
 **The report**: parse the fixer's structured report (format in ticket 03). If a label is missing or the report can't be parsed, ask the same session for it once. A check fix-up doesn't write one.
 
@@ -37,9 +37,9 @@ isengard fix <ticket> [--note "<text>" | --note-file <path>] [--ignore-quota]
 | Ending | Branch | Pull request | Outcome |
 |---|---|---|---|
 | Check passes, or no check | pushed | summary | `fixed` |
-| No code change needed | nothing to push | summary | `fixed` |
+| No code change needed | pushed if the retro committed a lesson | summary | `fixed` |
 
-Order: push, then the comment. Never force-push. Once the push has succeeded the fix has happened: a failure to comment is a warning in the output and the record, with the summary's text kept in the run's log. Any other ending (the agent fails, the report is still incomplete after asking once, a push is rejected) pushes nothing and is recorded `not-fixed` with its `reason`; ticket 05 puts the branch back.
+Order: push, then the comment. Never force-push. Once the push has succeeded the fix has happened: a failure to comment is a warning in the output and the record, with the summary's text kept in the run's log. Any other ending (the agent fails, the report is still incomplete after asking once, a push is rejected, or the fixer asks a Question, until ticket 12) pushes nothing and is recorded `not-fixed` with its `reason`; ticket 05 puts the branch back.
 
 **Records and states** (`engine/src/records.ts`, `engine/src/overview.ts`, `engine/src/tickets.ts`):
 
@@ -62,13 +62,15 @@ Covers stories 1 (on the same branch and pull request), 2, 3, 5 (`done`, `ready-
 - [ ] The prompt holds the ticket, the spec, the diff against the base and the note labelled `N`; the session is fresh
 - [ ] The retro runs, then the check and its single fix-up when the fixer committed; no reviewer runs
 - [ ] A missing report entry is asked for once in the same session; a still incomplete report ends `not-fixed` with nothing pushed
-- [ ] With the check passing or no check, the commits are pushed (never forced), one summary comment with the marker is posted, and the outcome is `fixed`; with no code change, the summary is posted and the outcome is `fixed`
+- [ ] With the check passing or no check, the commits are pushed (never forced), one summary comment with the marker is posted, and the outcome is `fixed`; with no code change, the summary is posted and the outcome is `fixed`, and a lesson the retro committed is pushed
+- [ ] The retro's prompt after a fix says not to quote the note; a failing retro leaves the outcome as it was
+- [ ] A Question from the fixer ends `not-fixed`, with a reason saying the fixer can't ask yet, and nothing pushed
 - [ ] A failing comment after a successful push leaves the outcome `fixed`, with a warning in the output and the record and the summary's text in the run's log
 - [ ] The note appears in no commit Isengard makes, in no summary comment and not in `isengard tickets`, also when the fake agent quotes it in its report (a line of 20 characters or more becomes "Done as asked in the note.")
 - [ ] Records are schema 10 with `fixed`, `not-fixed`, `startedBy: "fix"` and the `fix` object; schema 9 records still read
 - [ ] `isengard tickets --json` is schema 7 and reports a fixed ticket as `awaiting-review` with `lastFix`; `isengard merge` accepts it; `latestTicketProvider` ignores fixer runs
 - [ ] The usage text and `engine/README.md` describe the command, its refusals, the outcomes and the record and tickets schema changes
-- [ ] Tests in a new `engine/test/fix.test.ts`, with fake agents, the fake publisher, local bare remotes and no sandbox, cover every refusal (checking no agent started), a note-only fix on a `done`, a `ready-for-human` and a `look-again` ticket, a no-change fix, the report (complete, completed on asking, still incomplete), the failing comment, and the note never leaking
+- [ ] Tests in a new `engine/test/fix.test.ts`, with fake agents, the fake publisher, local bare remotes and no sandbox, cover every refusal (checking no agent started), a note-only fix on a `done`, a `ready-for-human` and a `look-again` ticket, a no-change fix (with and without a lesson from the retro), a failing retro, a Question, the report (complete, completed on asking, still incomplete), the failing comment, and the note never leaking
 
 ## Comments
 
