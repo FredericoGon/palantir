@@ -38,6 +38,10 @@ A ticket marked done on the base branch, meaning its pull request has been merge
 A ticket marked done on its own unmerged ticket branch, with its pull request open for a human to review.
 _Avoid_: closed, finished
 
+**Fixed**:
+How a fix ends when the fixer has dealt with every comment it was given, by changing the code or by explaining why no change was needed, and the check did not fail. The ticket is awaiting review again.
+_Avoid_: look again (there, the human had already accepted the pull request), done
+
 **Kept branch**:
 Where a ticket stands when its last attempt failed or stopped without finishing after committing: its branch is kept, with no pull request. A retry starts it over, and its commits go to a failed-branch ref.
 _Avoid_: awaiting review (there is no pull request to review)
@@ -89,7 +93,11 @@ What is left on all of a provider's limits. It can be unknown, and an unknown qu
 The role that splits a spec into tickets, from the spec and the codebase alone. Only a human starts it, one spec at a time, and its tickets reach the base branch only through a pull request the human merges.
 
 **Fixer**:
-The role that addresses a human's review comments on a ticket's pull request, on the same ticket branch.
+The role that addresses a human's review comments, and their note if they gave one, on a ticket's open pull request, on the same ticket branch. Only a human starts it, one ticket at a time. The human reviews the pull request again afterwards.
+
+**Note**:
+What a human types when starting the fixer, on top of or instead of comments on the pull request. It holds for that one fix, stays on the human's own machine and is never quoted in public.
+_Avoid_: comment (a comment is on the pull request), instruction
 
 **Merger**:
 The role that gets an accepted pull request ready to merge: it brings the ticket branch up to date with the base branch, resolves conflicts and runs the tests. Only a human starts it, by accepting one ticket's pull request. Isengard then merges it, unless the merger had to change code the human has not seen; in that case the human looks again and accepts once more.
@@ -130,7 +138,7 @@ _Avoid_: log
 Isengard's account of how a ticket's pipeline ended in a session: its outcome and its pull request, if one was opened. Written once the pipeline ends, after the ticket's run records.
 
 **Session**:
-One stretch of Isengard working in a project, from start to end: an `isengard run` with the ready tickets it found, the ones it skipped and why, and the tickets it works through in turn; or the planning of one feature, or the merging of one pull request. A project has at most one session at a time.
+One stretch of Isengard working in a project, from start to end: an `isengard run` with the ready tickets it found, the ones it skipped and why, and the tickets it works through in turn; or the planning of one feature, or the fixing or merging of one pull request. A project has at most one session at a time.
 
 **Claim**:
 A session's or a watch's hold on its project, taken before it does anything else and given up when it ends, so that no other can start meanwhile. A watch holds one claim for as long as it is alive, and its sessions work under it. A claim is stale when the process that took it is gone; the next session or watch takes it over.
