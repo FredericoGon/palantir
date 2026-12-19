@@ -129,6 +129,17 @@ const failureOf = (r) => {
     resetsAt: typeof f.resetsAt === "string" ? f.resetsAt : null,
   };
 };
+// What a fix's ticket record tells the page, from schema 10: never the developer's note, which stays in the local records.
+const fixOf = (r) => {
+  const x = r?.fix;
+  if (!x || typeof x !== "object") return null;
+  return {
+    comments: Array.isArray(x.comments) ? x.comments.length : 0,
+    summaryComment: typeof x.summaryComment === "string" ? x.summaryComment : null,
+    failedRef: typeof x.failedRef === "string" ? x.failedRef : null,
+    warnings: Array.isArray(x.warnings) ? x.warnings.filter((w) => typeof w === "string") : [],
+  };
+};
 // The low limit that paused a ticket before a later role started: records before schema version 8 have none.
 const lowLimitOf = (r) => {
   const l = r?.lowLimit;
@@ -192,10 +203,18 @@ const isPlanId = (id) => typeof id === "string" && /^[^/]+\/plan$/.test(id);
 const runNameOf = (r) => `${r.role}-${String(r.ticket).replace("/", "-")}`.toLowerCase();
 const runOutcomeStatus = { committed: "done", "no-commits": "done", failed: "failed", asked: "asked" };
 
+// The outcome a ticket stands at after one more record, as Isengard's own list derives it: an unsuccessful fix leaves the ticket as it
+// was, and one that carried on after its own Question leaves it as it was before the fix that asked.
+const standAt = (t, r) => {
+  const fix = r.fix && typeof r.fix === "object" ? r.fix : null;
+  if (r.outcome === "asked" && fix && fix.resumed !== true) t.beforeAsked = t.standing;
+  if (r.outcome !== "not-fixed") t.standing = r.outcome ?? null;
+  else if (fix?.resumed === true) t.standing = t.beforeAsked ?? null;
+};
 function buildTickets(records) {
   const byTicket = new Map();
   const entry = (r) => {
-    if (!byTicket.has(r.ticket)) byTicket.set(r.ticket, { id: r.ticket, plan: isPlanId(r.ticket), ticketPath: r.ticketPath ?? null, branch: null, outcome: null, reason: null, failure: null, lowLimit: null, pause: null, check: null, startedBy: null, pullRequest: null, attempts: 0, runs: [], lastEnd: "" });
+    if (!byTicket.has(r.ticket)) byTicket.set(r.ticket, { id: r.ticket, plan: isPlanId(r.ticket), ticketPath: r.ticketPath ?? null, branch: null, outcome: null, standing: null, reason: null, failure: null, lowLimit: null, pause: null, check: null, fix: null, startedBy: null, pullRequest: null, attempts: 0, runs: [], lastEnd: "" });
     return byTicket.get(r.ticket);
   };
   for (const r of records) {
@@ -205,7 +224,7 @@ function buildTickets(records) {
     t.branch ??= r.branch ?? null;
     if (r.kind === "ticket") {
       t.attempts++;
-      if (!t.outcomeAt || (r.endedAt ?? "") >= t.outcomeAt) { t.outcome = r.outcome ?? null; t.reason = r.reason ?? null; t.failure = failureOf(r); t.lowLimit = lowLimitOf(r); t.pause = pauseOf(r); t.check = checkOf(r); t.outcomeSession = r.session ?? null; t.startedBy = r.startedBy ?? null; t.pullRequest = r.pullRequest ?? t.pullRequest; t.outcomeAt = r.endedAt ?? ""; }
+      if (!t.outcomeAt || (r.endedAt ?? "") >= t.outcomeAt) { t.outcome = r.outcome ?? null; standAt(t, r); t.reason = r.reason ?? null; t.failure = failureOf(r); t.lowLimit = lowLimitOf(r); t.pause = pauseOf(r); t.check = checkOf(r); t.fix = fixOf(r); t.outcomeSession = r.session ?? null; t.startedBy = r.startedBy ?? null; t.pullRequest = r.pullRequest ?? t.pullRequest; t.outcomeAt = r.endedAt ?? ""; }
       continue;
     }
     const v1 = r.kind !== "run";
@@ -229,10 +248,10 @@ function buildTickets(records) {
       retro: v1 ? null : retroOf(r),
     });
   }
-  return [...byTicket.values()].sort((a, b) => b.lastEnd.localeCompare(a.lastEnd)).map(({ lastEnd, outcomeAt, outcomeSession, lastV1End, ...t }) => {
+  return [...byTicket.values()].sort((a, b) => b.lastEnd.localeCompare(a.lastEnd)).map(({ lastEnd, outcomeAt, outcomeSession, lastV1End, beforeAsked, ...t }) => {
     t.runs.sort((a, b) => (a.startedAt ?? "").localeCompare(b.startedAt ?? ""));
-    // A failed merge records `not-merged` on its ticket record and the failure on its merger run record.
-    if ((t.outcome === "failed" || t.outcome === "not-merged") && !t.failure && outcomeSession) {
+    // A failed merge or fix records `not-merged` or `not-fixed` on its ticket record and the failure on its own run record.
+    if ((t.outcome === "failed" || t.outcome === "not-merged" || t.outcome === "not-fixed") && !t.failure && outcomeSession) {
       const failedRun = [...t.runs].reverse().find((r) => r.session === outcomeSession && r.outcome === "failed" && r.failure);
       if (failedRun) t.failure = failedRun.failure;
     }
@@ -556,9 +575,12 @@ async function quotaReport(url, res) {
 }
 // A feature as /tickets shows it. Version 1 of `isengard tickets --json` has no spec status or plan state: they stay null.
 const newFeature = (slug) => ({ slug, specPath: null, specStatus: null, plan: null, planPaused: null, planBranch: null, planRun: null, tickets: [] });
+// Isengard's `lastFix` (tickets list schema 7): how the latest fix ended, never with a note. Lists of schema 6 have none.
+const lastFixOf = (x) => (x && typeof x === "object" && (x.outcome === "fixed" || x.outcome === "not-fixed")
+  ? { outcome: x.outcome, reason: typeof x.reason === "string" ? x.reason : null, failedRef: typeof x.failedRef === "string" ? x.failedRef : null } : null);
 const mergeTicket = (t, rec) => ({
   id: t?.id ?? rec.id, path: t?.path ?? rec?.ticketPath ?? null, title: t?.title ?? null, branch: t?.branch ?? rec?.branch ?? null, status: t?.status ?? null,
-  blockedBy: t?.blockedBy ?? [], ready: t?.ready ?? null, state: t?.state ?? null, reason: t?.reason ?? null, provider: t?.provider ?? null, paused: t?.paused ?? null, pullRequest: t?.pullRequest ?? null, commitsAhead: t?.commitsAhead ?? null, record: rec,
+  blockedBy: t?.blockedBy ?? [], ready: t?.ready ?? null, state: t?.state ?? null, reason: t?.reason ?? null, provider: t?.provider ?? null, paused: t?.paused ?? null, pullRequest: t?.pullRequest ?? null, lastFix: lastFixOf(t?.lastFix), commitsAhead: t?.commitsAhead ?? null, record: rec,
 });
 
 async function serveFile(url, res) {

@@ -1,0 +1,237 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { mkdtemp, mkdir, writeFile, readFile, rm, chmod, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
+const INDEX = fileURLToPath(new URL("../index.html", import.meta.url));
+const NOTE = "Please rename the helper to something clearer, my private wording";
+let tmp, projects, port, child;
+
+const spare = () => new Promise((resolve, reject) => {
+  const s = createServer();
+  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
+  s.on("error", reject);
+});
+const getJson = async (path) => (await fetch(`http://127.0.0.1:${port}${path}`)).json();
+const getText = async (path) => (await fetch(`http://127.0.0.1:${port}${path}`)).text();
+
+const ticketRecord = (ticket, n, over) => ({
+  kind: "ticket", session: `s${n}`, project: "demo", ticket, ticketPath: `.scratch/shire/issues/0${n}.md`,
+  branch: `sandcastle/${ticket}-x`, startedAt: `2026-12-11T1${n}:00:00.000Z`, endedAt: `2026-12-11T1${n}:30:00.000Z`,
+  startedBy: "run", outcome: "done", pullRequest: `https://github.com/example/demo/pull/${n}`, ...over,
+});
+const runRecord = (ticket, n, role, over) => ({
+  kind: "run", session: `s${n}`, project: "demo", ticket, role, model: "opus", branch: `sandcastle/${ticket}-x`,
+  startedAt: `2026-12-11T1${n}:00:00.000Z`, endedAt: `2026-12-11T1${n}:20:00.000Z`, outcome: "committed",
+  tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, total: 10 }, ...over,
+});
+const fixBody = (over) => ({ note: NOTE, comments: [{ label: "C1", id: "PRRC_1", body: "rename it" }], report: { N: { result: "changed", explanation: "Renamed." } }, startCommit: "abc123", summaryComment: "https://github.com/example/demo/pull/1#issuecomment-9", warnings: [], ...over });
+
+// Schema 10 fix records, a schema 9 ticket, and a fix that failed with its fixer run's failure.
+const RECORDS = [
+  { schemaVersion: 9, ...ticketRecord("shire/01", 1, {}) },
+  { schemaVersion: 10, ...runRecord("shire/02", 2, "implementer", {}) },
+  { schemaVersion: 10, ...ticketRecord("shire/02", 2, {}) },
+  { schemaVersion: 10, ...runRecord("shire/02", 3, "fixer", {}) },
+  { schemaVersion: 10, ...ticketRecord("shire/02", 3, { startedBy: "fix", outcome: "fixed", fix: fixBody({ failedRef: null }) }) },
+  { schemaVersion: 10, ...ticketRecord("shire/03", 4, {}) },
+  { schemaVersion: 10, ...runRecord("shire/03", 5, "fixer", { outcome: "failed", failure: { kind: "went-silent", message: "Agent idle for 600 seconds", limit: null, resetsAt: null } }) },
+  { schemaVersion: 10, ...ticketRecord("shire/03", 5, { startedBy: "fix", outcome: "not-fixed", reason: "the fixer failed", fix: fixBody({ failedRef: "refs/isengard/failed/x" }) }) },
+  { schemaVersion: 10, ...ticketRecord("shire/04", 6, { startedBy: "fix", outcome: "not-fixed", reason: "the push was rejected", fix: fixBody() }) },
+  // Unsuccessful fixes on a "look again" ticket and on a check-failed one, the second after the fixer's own Question.
+  { schemaVersion: 9, ...ticketRecord("shire/05", 1, { startedBy: "merge", outcome: "look-again" }) },
+  { schemaVersion: 10, ...ticketRecord("shire/05", 2, { startedBy: "fix", outcome: "not-fixed", reason: "no commits", fix: fixBody() }) },
+  { schemaVersion: 10, ...ticketRecord("shire/06", 1, { outcome: "check-failed" }) },
+  { schemaVersion: 10, ...ticketRecord("shire/06", 2, { startedBy: "fix", outcome: "asked", fix: fixBody() }) },
+  { schemaVersion: 10, ...ticketRecord("shire/06", 3, { startedBy: "answer", outcome: "not-fixed", reason: "no commits", fix: fixBody({ resumed: true }) }) },
+];
+const list = (version, withLastFix) => ({
+  schemaVersion: version, base: "main", source: "local", providers: ["claude-code"],
+  features: [{ slug: "shire", specPath: ".scratch/shire/spec.md", specStatus: "planned", plan: null, tickets: [
+    { id: "shire/01", path: ".scratch/shire/issues/01.md", title: "01", branch: "sandcastle/shire/01-x", status: "done", blockedBy: [], ready: false, state: "awaiting-review", reason: "waiting" },
+    { id: "shire/02", path: ".scratch/shire/issues/02.md", title: "02", branch: "sandcastle/shire/02-x", status: "done", blockedBy: [], ready: false, state: "awaiting-review", reason: "waiting", ...(withLastFix ? { lastFix: { outcome: "fixed", reason: null, failedRef: null } } : {}) },
+    { id: "shire/03", path: ".scratch/shire/issues/03.md", title: "03", branch: "sandcastle/shire/03-x", status: "done", blockedBy: [], ready: false, state: "awaiting-review", reason: "waiting", ...(withLastFix ? { lastFix: { outcome: "not-fixed", reason: "the fixer failed", failedRef: "refs/isengard/failed/x", note: NOTE } } : {}) },
+  ] }],
+});
+
+async function makeProject(name, tickets) {
+  const dir = join(projects, name);
+  const pkg = join(dir, "node_modules", "@fredericogon", "isengard");
+  await mkdir(join(pkg, "dist"), { recursive: true });
+  await mkdir(join(dir, "node_modules", ".bin"), { recursive: true });
+  await mkdir(join(dir, ".isengard"), { recursive: true });
+  await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "@fredericogon/isengard", version: "0.17.0" }));
+  const cli = join(pkg, "dist", "cli.js");
+  await writeFile(cli, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify(tickets))});\n`);
+  await chmod(cli, 0o755);
+  await symlink("../@fredericogon/isengard/dist/cli.js", join(dir, "node_modules", ".bin", "isengard"));
+  await writeFile(join(dir, ".isengard", "runs.jsonl"), RECORDS.map((r) => JSON.stringify(r)).join("\n") + "\n");
+}
+
+before(async () => {
+  tmp = await mkdtemp(join(tmpdir(), "palantir-fix-"));
+  projects = join(tmp, "projects");
+  await mkdir(projects);
+  await makeProject("v7", list(7, true));
+  await makeProject("v6", list(6, false));
+  port = await spare();
+  child = spawn(process.execPath, [SERVER], {
+    env: { ...process.env, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (c) => reject(new Error(`server exited ${c}`)));
+    child.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); });
+  });
+});
+after(async () => { child?.removeAllListeners("exit"); child?.kill(); await rm(tmp, { recursive: true, force: true }); });
+
+const byId = (r) => Object.fromEntries(r.features.flatMap((f) => f.tickets).map((t) => [t.id, t]));
+
+test("records of schema 9 and 10 both display, and a fixed ticket shows its outcome", async () => {
+  const s = await getJson("/state");
+  const t = Object.fromEntries(s.projects.find((p) => p.name === "v7").tickets.map((x) => [x.id, x]));
+  assert.equal(t["shire/01"].outcome, "done");
+  assert.equal(t["shire/02"].outcome, "fixed");
+  assert.equal(t["shire/02"].startedBy, "fix");
+  assert.equal(t["shire/02"].pullRequest, "https://github.com/example/demo/pull/3");
+  assert.deepEqual(t["shire/02"].runs.map((r) => r.role), ["implementer", "fixer"]);
+  assert.equal(t["shire/02"].fix.comments, 1);
+  assert.match(t["shire/02"].fix.summaryComment, /issuecomment-9/);
+});
+
+test("a not-fixed record takes the fixer run's failure when it has none of its own", async () => {
+  const s = await getJson("/state");
+  const t = Object.fromEntries(s.projects.find((p) => p.name === "v7").tickets.map((x) => [x.id, x]));
+  assert.equal(t["shire/03"].outcome, "not-fixed");
+  assert.equal(t["shire/03"].reason, "the fixer failed");
+  assert.equal(t["shire/03"].failure.kind, "went-silent");
+  assert.equal(t["shire/03"].fix.failedRef, "refs/isengard/failed/x");
+  assert.equal(t["shire/04"].failure, null);
+});
+
+test("an unsuccessful fix keeps the outcome the ticket stood at, also after its own Question", async () => {
+  const s = await getJson("/state");
+  const t = Object.fromEntries(s.projects.find((p) => p.name === "v7").tickets.map((x) => [x.id, x]));
+  assert.deepEqual([t["shire/02"].standing, t["shire/03"].standing, t["shire/04"].standing], ["fixed", "done", null]);
+  assert.deepEqual([t["shire/05"].outcome, t["shire/05"].standing], ["not-fixed", "look-again"]);
+  assert.deepEqual([t["shire/06"].outcome, t["shire/06"].standing], ["not-fixed", "check-failed"]);
+  assert.ok(!("beforeAsked" in t["shire/06"]));
+});
+
+test("the note never reaches the page", async () => {
+  for (const path of ["/state", "/tickets?project=v7", "/tickets?project=v6"]) {
+    const text = await getText(path);
+    assert.ok(!text.includes(NOTE), `${path} holds the note`);
+    assert.ok(!/"note":"Please/.test(text));
+  }
+  const s = await getJson("/state");
+  for (const p of s.projects) for (const t of p.tickets) assert.ok(!t.fix || !("note" in t.fix));
+  const r = await getJson("/tickets?project=v7");
+  for (const t of Object.values(byId(r))) assert.ok(!t.lastFix || !("note" in t.lastFix));
+});
+
+test("GET /tickets forwards lastFix of a list of schema 7", async () => {
+  const r = await getJson("/tickets?project=v7");
+  assert.equal(r.listVersion, 7);
+  const t = byId(r);
+  assert.deepEqual(t["shire/02"].lastFix, { outcome: "fixed", reason: null, failedRef: null });
+  assert.deepEqual(t["shire/03"].lastFix, { outcome: "not-fixed", reason: "the fixer failed", failedRef: "refs/isengard/failed/x" });
+  assert.equal(t["shire/01"].lastFix, null);
+  assert.equal(t["shire/03"].record.outcome, "not-fixed");
+});
+
+test("a list of schema 6 still works, with no lastFix", async () => {
+  const r = await getJson("/tickets?project=v6");
+  assert.equal(r.listVersion, 6);
+  const t = byId(r);
+  assert.equal(t["shire/02"].lastFix, null);
+  assert.equal(t["shire/02"].state, "awaiting-review");
+  assert.equal(t["shire/02"].record.outcome, "fixed");
+});
+
+async function page() {
+  const html = await readFile(INDEX, "utf8");
+  const escSrc = html.match(/const esc = .*\n/)[0];
+  const helpersSrc = html.match(/const fmtNum = [\s\S]*?\nconst ticketCard = [\s\S]*?\n};\n/)[0];
+  const planSrc = html.match(/const planRunHtml = .*\n/)[0];
+  const demoSrc = html.match(/function demoTickets\(feat\) \{[\s\S]*?\n}\n/)[0];
+  const demoListSrc = html.match(/function demoTicketList\(p\) \{[\s\S]*?\n}\n/)[0];
+  const listedSrc = html.match(/const listedTicketHtml = [\s\S]*?\n};\n/)[0];
+  const fn = new Function(
+    "addEventListener", "ago", "planPullHtml", "openFileBtn", "ticketActionsHtml", "pullHtml",
+    `${escSrc}\n${helpersSrc}\nconst STATE_WORDS = { "awaiting-review": "awaiting review" };\nconst STATE_CHIP = { "awaiting-review": "done" };\n${planSrc}\n${listedSrc}\n${demoSrc}\n${demoListSrc}\nreturn { outcomeWord, ticketCard, listedTicketHtml, demoTickets, demoTicketList };`,
+  );
+  return fn(() => {}, () => "1m ago", () => "", () => "", () => "", () => "");
+}
+
+test("the page says awaiting review · fixed with the pull request link, and not fixed with its reason", async () => {
+  const { outcomeWord, ticketCard } = await page();
+  assert.equal(outcomeWord({ outcome: "fixed", startedBy: "fix" }), "awaiting review · fixed");
+  assert.equal(outcomeWord({ outcome: "not-fixed", reason: "the push was rejected", failure: null, startedBy: "fix" }), "not fixed: the push was rejected");
+  assert.equal(outcomeWord({ outcome: "asked", startedBy: "fix" }), "asked (fix)");
+  const rec = { id: "shire/02", outcome: "fixed", startedBy: "fix", attempts: 2, pullRequest: "https://github.com/example/demo/pull/3", tokens: { total: null }, retroTokens: { total: null }, question: null, answered: null, failure: null, runs: [], fix: { comments: 1, summaryComment: null, failedRef: null, warnings: [] } };
+  const card = ticketCard({ name: "demo" }, rec);
+  assert.match(card, /awaiting review · fixed/);
+  assert.match(card, /href="https:\/\/github.com\/example\/demo\/pull\/3"/);
+  const bad = ticketCard({ name: "demo" }, { ...rec, outcome: "not-fixed", reason: "the push was rejected", pullRequest: null });
+  assert.match(bad, /not fixed: the push was rejected/);
+});
+
+test("a listed ticket without a record shows its last unsuccessful fix", async () => {
+  const { listedTicketHtml } = await page();
+  const html = listedTicketHtml({ name: "demo" }, { id: "shire/03", title: "03", state: "awaiting-review", path: null, record: null, lastFix: { outcome: "not-fixed", reason: "the push was rejected", failedRef: null } });
+  assert.match(html, /not fixed: the push was rejected/);
+});
+
+const REC = { id: "shire/05", outcome: "not-fixed", reason: "no commits", startedBy: "fix", attempts: 2, pullRequest: "https://github.com/example/demo/pull/5", tokens: { total: null }, retroTokens: { total: null }, question: null, answered: null, failure: null, runs: [] };
+
+test("after an unsuccessful fix a check-failed ticket still shows its draft, and a look-again one still says look again", async () => {
+  const { ticketCard, listedTicketHtml } = await page();
+  const rec = { ...REC, standing: "check-failed" };
+  const card = ticketCard({ name: "demo" }, rec);
+  assert.match(card, /class="ticket check-failed"/);
+  assert.match(card, />draft pull request</);
+  assert.match(card, /not fixed: no commits/);
+  const listed = listedTicketHtml({ name: "demo" }, { id: "shire/05", title: "05", state: "check-failed", path: null, record: rec });
+  assert.doesNotMatch(listed, /c-check-failed">check failed<[\s\S]*c-check-failed">check failed</, "the list's own chip says it already");
+
+  const html = await readFile(INDEX, "utf8");
+  const src = html.match(/const pullHtml = [\s\S]*?\n};\n/)[0];
+  const pullHtml = new Function("pullLists", "safeUrl", "esc", "mergeBtn", `${src}\nreturn pullHtml;`)(
+    new Map([["demo", { data: { pulls: [{ branch: "b", number: 5, url: "https://github.com/example/demo/pull/5", mergeable: "MERGEABLE" }] } }]]), (u) => u, String, () => "");
+  assert.match(pullHtml({ name: "demo" }, "b", { ...REC, standing: "look-again" }, "shire/05"), /look again/);
+  assert.match(pullHtml({ name: "demo" }, "b", { ...REC, standing: "done" }, "shire/05"), /merges cleanly/);
+});
+
+test("a fixed ticket merged by hand no longer says awaiting review", async () => {
+  const { listedTicketHtml } = await page();
+  const at = (state) => listedTicketHtml({ name: "demo" }, { id: "shire/05", title: "05", state, path: null, record: { ...REC, outcome: "fixed", reason: null } });
+  assert.match(at("awaiting-review"), /awaiting review · fixed/);
+  assert.doesNotMatch(at("done"), /awaiting review/);
+  assert.match(at("done"), />fixed · ran 2 times</);
+});
+
+test("the demo has a fixed ticket", async () => {
+  const { demoTickets, demoTicketList, listedTicketHtml } = await page();
+  const p = { name: "demo", tickets: demoTickets("shire") };
+  const listed = demoTicketList(p).features.flatMap((f) => f.tickets).find((x) => x.lastFix?.outcome === "fixed");
+  assert.equal(listed.id, "shire/10");
+  assert.match(listedTicketHtml(p, listed), /awaiting review · fixed/);
+  const t = demoTickets("shire").find((x) => x.outcome === "fixed");
+  assert.ok(t, "a fixed ticket");
+  assert.equal(t.startedBy, "fix");
+  assert.deepEqual(t.runs.map((r) => r.role), ["implementer", "fixer"]);
+  assert.ok(t.runs.every((r) => r.schemaVersion === 10));
+  assert.equal(t.runs[1].retro.outcome, "done");
+  assert.ok(t.pullRequest);
+  assert.ok(!("note" in t.fix));
+  const html = await readFile(INDEX, "utf8");
+  assert.match(html, /listVersion: 7/);
+});
