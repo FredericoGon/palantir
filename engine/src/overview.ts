@@ -16,7 +16,7 @@ import { claimHolder } from "./adapters/project-claim.ts";
 import { branchExistsOffline, findReadyTickets, listTickets, parseOpenQuestion, parseStatus, PLAN_PIPELINE, planTicket, resumeFor, type Ticket } from "./tickets.ts";
 import { BASE_WORKTREE } from "./watch.ts";
 
-export const TICKETS_SCHEMA_VERSION = 6;
+export const TICKETS_SCHEMA_VERSION = 7;
 
 export const TICKET_STATES = [
   "ready",
@@ -39,6 +39,13 @@ export interface PausedEntry {
   resetsAt: string | null;
 }
 
+/** How a ticket's latest fix ended; never carries the developer's note. */
+export interface LastFix {
+  outcome: "fixed";
+  reason: string | null;
+  failedRef: string | null;
+}
+
 export interface TicketEntry {
   id: string;
   path: string;
@@ -58,6 +65,8 @@ export interface TicketEntry {
   pullRequest: string | null;
   /** Commits on a `branch-kept` ticket's branch beyond the base; null when git could not count them and for every other state. */
   commitsAhead: number | null;
+  /** The ticket's latest fix, when its latest record that isn't `not-fixed` is a `fixed` one; null otherwise. */
+  lastFix: LastFix | null;
 }
 
 export const PLAN_STATES = ["ready", "waiting-for-answer", "answered", "paused", "awaiting-review", "planned"] as const;
@@ -142,6 +151,11 @@ function planInfo(params: PlanInfoParams): { plan: PlanState | null; planPaused:
     return { plan: "ready", planPaused: null };
   }
   return { plan: null, planPaused: null };
+}
+
+/** The ticket's latest fix: only a successful one is known so far, and it is the ticket's latest record. */
+function lastFixOf(record: LatestTicketSummary | undefined): LastFix | null {
+  return record?.outcome === "fixed" ? { outcome: "fixed", reason: null, failedRef: null } : null;
 }
 
 function fallbackTicketEntry(
@@ -253,6 +267,7 @@ export function tickets(options: { cwd: string }): TicketsOverview {
     paused: t.pause ? { role: t.pause.role, limit: t.pause.limit, resetsAt: t.pause.resetsAt } : null,
     pullRequest: state === "check-failed" ? (latestRecords.get(t.id)?.pullRequest ?? null) : null,
     commitsAhead: state === "branch-kept" ? commitsAhead : null,
+    lastFix: lastFixOf(latestRecords.get(t.id)),
   });
   const entries = new Map<string, TicketEntry>();
   for (const t of found.ready) {

@@ -53,24 +53,24 @@ Covers stories 1 (on the same branch and pull request), 2, 3, 5 (`done`, `ready-
 
 **Blocked by:** 01, 02, 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `isengard fix <ticket> --note "<text>"` and `--note-file <path>` run the fixer on the ticket branch; both together are refused; an empty note counts as none; the note file is read first and not deleted
-- [ ] Each refusal 1 to 7 is given, in order, with its message, before any sandbox is made, and `--ignore-quota` lifts only the quota part of rule 7
-- [ ] A missing local branch is created from origin's and one that is behind is fast-forwarded before the run
-- [ ] The fix takes the project's claim with a session started by `fix`, writes live status with the role `fixer`, and runs on the ticket's provider (the primary, with a stale reason, when that one is no longer listed)
-- [ ] The prompt holds the ticket, the spec, the diff against the base and the note labelled `N`; the session is fresh
-- [ ] The retro runs, then the check and its single fix-up when the fixer committed; no reviewer runs
-- [ ] A missing report entry is asked for once in the same session; a still incomplete report ends `not-fixed` with nothing pushed
-- [ ] With the check passing or no check, the commits are pushed (never forced), one summary comment with the marker is posted, and the outcome is `fixed`; with no code change, the summary is posted and the outcome is `fixed`, and a lesson the retro committed is pushed
-- [ ] The retro's prompt after a fix says not to quote the note; a failing retro leaves the outcome as it was
-- [ ] A Question from the fixer ends `not-fixed`, with a reason saying the fixer can't ask yet, and nothing pushed
-- [ ] A failing comment after a successful push leaves the outcome `fixed`, with a warning in the output and the record and the summary's text in the run's log
-- [ ] The note appears in no commit Isengard makes, in no summary comment and not in `isengard tickets`, also when the fake agent quotes it in its report (a line of 20 characters or more becomes "Done as asked in the note.")
-- [ ] Records are schema 10 with `fixed`, `not-fixed`, `startedBy: "fix"` and the `fix` object; schema 9 records still read
-- [ ] `isengard tickets --json` is schema 7 and reports a fixed ticket as `awaiting-review` with `lastFix`; `isengard merge` accepts it; `latestTicketProvider` ignores fixer runs
-- [ ] The usage text and `engine/README.md` describe the command, its refusals, the outcomes and the record and tickets schema changes
-- [ ] Tests in a new `engine/test/fix.test.ts`, with fake agents, the fake publisher, local bare remotes and no sandbox, cover every refusal (checking no agent started), a note-only fix on a `done`, a `ready-for-human` and a `look-again` ticket, a no-change fix (with and without a lesson from the retro), a failing retro, a Question, the report (complete, completed on asking, still incomplete), the failing comment, and the note never leaking
+- [x] `isengard fix <ticket> --note "<text>"` and `--note-file <path>` run the fixer on the ticket branch; both together are refused; an empty note counts as none; the note file is read first and not deleted
+- [x] Each refusal 1 to 7 is given, in order, with its message, before any sandbox is made, and `--ignore-quota` lifts only the quota part of rule 7
+- [x] A missing local branch is created from origin's and one that is behind is fast-forwarded before the run
+- [x] The fix takes the project's claim with a session started by `fix`, writes live status with the role `fixer`, and runs on the ticket's provider (the primary, with a stale reason, when that one is no longer listed)
+- [x] The prompt holds the ticket, the spec, the diff against the base and the note labelled `N`; the session is fresh
+- [x] The retro runs, then the check and its single fix-up when the fixer committed; no reviewer runs
+- [x] A missing report entry is asked for once in the same session; a still incomplete report ends `not-fixed` with nothing pushed
+- [x] With the check passing or no check, the commits are pushed (never forced), one summary comment with the marker is posted, and the outcome is `fixed`; with no code change, the summary is posted and the outcome is `fixed`, and a lesson the retro committed is pushed
+- [x] The retro's prompt after a fix says not to quote the note; a failing retro leaves the outcome as it was
+- [x] A Question from the fixer ends `not-fixed`, with a reason saying the fixer can't ask yet, and nothing pushed
+- [x] A failing comment after a successful push leaves the outcome `fixed`, with a warning in the output and the record and the summary's text in the run's log
+- [x] The note appears in no commit Isengard makes, in no summary comment and not in `isengard tickets`, also when the fake agent quotes it in its report (a line of 20 characters or more becomes "Done as asked in the note.")
+- [x] Records are schema 10 with `fixed`, `not-fixed`, `startedBy: "fix"` and the `fix` object; schema 9 records still read
+- [x] `isengard tickets --json` is schema 7 and reports a fixed ticket as `awaiting-review` with `lastFix`; `isengard merge` accepts it; `latestTicketProvider` ignores fixer runs
+- [x] The usage text and `engine/README.md` describe the command, its refusals, the outcomes and the record and tickets schema changes
+- [x] Tests in a new `engine/test/fix.test.ts`, with fake agents, the fake publisher, local bare remotes and no sandbox, cover every refusal (checking no agent started), a note-only fix on a `done`, a `ready-for-human` and a `look-again` ticket, a no-change fix (with and without a lesson from the retro), a failing retro, a Question, the report (complete, completed on asking, still incomplete), the failing comment, and the note never leaking
 
 ## Comments
 
@@ -79,3 +79,10 @@ Covers stories 1 (on the same branch and pull request), 2, 3, 5 (`done`, `ready-
 - Decision: `lastFix` is on every ticket entry, `null` when the ticket's latest fix record is none, like `commitsAhead`.
 - The spec's "Draft" rule (out of draft, or into draft) only arises on `check-failed` tickets and when the check still fails; both are ticket 06's. A `ready-for-human` pull request is already a draft and stays one here.
 - This is the largest ticket of the feature. Everything it shares with the merger and the pipeline is split out in 01 to 03 so that what is left is the command and its endings.
+- Implementer: the code is in `engine/src/adapters/fix.ts` (the command and its endings), `fix-refusals.ts` (refusals and the note), `fix-run.ts` (the sandbox run, report, retro and check) and `engine/src/core/fix-report.ts` (parsing the report and building the summary), because new modules can't go directly in `engine/src`. `fix.ts` is also where `cli.ts` gets `readNote`.
+- Implementer: `latestTicketProvider` gained an optional `ticketId`, since "the ticket's provider" is that ticket's latest non-merger, non-fixer run; without it, it is still the project's latest, as `isengard run`'s suggestion needs.
+- Implementer: `commentOnPullRequest` now resolves to the comment's URL when the publisher knows it (`gh pr comment` prints it); its type is `Promise<unknown>` so that the existing fakes, which resolve to nothing, stay valid. The URL parsing has only been run against the fake: a human should check on a real pull request that `summaryComment` in the record holds the comment's link.
+- Implementer: every ending that isn't `fixed` puts the local branch back on the starting commit (as the merger does) without a failed-branch ref; ticket 05 adds keeping the commits in a ref. A check that still fails after its fix-up ends `not-fixed` here (nothing pushed), until ticket 06 makes it `check-failed`. A Question from the fixer, or from its check fix-up, ends `not-fixed` too.
+- Implementer: the run record of the fixer has `start: "new"`, with `startReason` when the ticket's provider was no longer listed. The report request and the check fix-up resume the fixer's session; a fix-up that can't resume starts fresh with the fix-up prompt, and has no retro of its own (its record says so).
+- Implementer: rule 3 on a branch deleted on `origin` needed an extra step: a fetch of a missing ref fails and leaves the old remote-tracking ref, so the fix drops that ref when `origin` answers and has no such branch. `isengard merge` has the same gap and is untouched.
+- Implementer: `npx numenor baseline --shrink` removed three stale `src/records.ts` lint entries after my edits; nothing was added to a baseline.

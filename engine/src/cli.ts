@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { answer } from "./answer.ts";
+import { fix, readNote } from "./adapters/fix.ts";
 import { login } from "./login.ts";
 import { merge } from "./merge.ts";
 import { plan } from "./plan.ts";
@@ -110,6 +111,44 @@ async function mergeCommand(rest: string[]): Promise<void> {
   if (result.outcome !== "merged") process.exitCode = 1;
 }
 
+function parseFixArgs(
+  rest: string[],
+  usage: string,
+): { ticket: string; note?: string; noteFile?: string; ignoreQuota: boolean } {
+  const values = new Map<string, string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest.at(i) ?? "";
+    if (arg !== "--note" && arg !== "--note-file") positional.push(arg);
+    else values.set(arg, rest.at(++i) ?? fail(usage, 2));
+  }
+  const ticket = positional.find((a) => !a.startsWith("--"));
+  const unknown = positional.filter((a) => a !== ticket && a !== "--ignore-quota");
+  if (!ticket || unknown.length > 0 || !/^.+\/\d+$/.test(ticket)) fail(usage, 2);
+  const note = values.get("--note");
+  const noteFile = values.get("--note-file");
+  return {
+    ticket,
+    ignoreQuota: positional.includes("--ignore-quota"),
+    ...(note !== undefined ? { note } : {}),
+    ...(noteFile !== undefined ? { noteFile } : {}),
+  };
+}
+
+async function fixCommand(rest: string[]): Promise<void> {
+  const usage = 'Usage: isengard fix <feature>/<NN> [--note "<text>" | --note-file <path>] [--ignore-quota]';
+  const parsed = parseFixArgs(rest, usage);
+  // Read first, before anything else happens: the file is never deleted.
+  const note = readNote(parsed);
+  const result = await fix({
+    cwd: process.cwd(),
+    ticket: parsed.ticket,
+    ...(note !== null ? { note } : {}),
+    ...(parsed.ignoreQuota ? { ignoreQuota: true } : {}),
+  });
+  if (result.outcome !== "fixed") process.exitCode = 1;
+}
+
 async function planCommand(rest: string[]): Promise<void> {
   const usage = "Usage: isengard plan <feature> [--ignore-quota]";
   let ignoreQuota = false;
@@ -138,6 +177,12 @@ if (args[0] === "answer") {
 } else if (args[0] === "merge") {
   try {
     await mergeCommand(args.slice(1));
+  } catch (error) {
+    fail((error as Error).message, 1);
+  }
+} else if (args[0] === "fix") {
+  try {
+    await fixCommand(args.slice(1));
   } catch (error) {
     fail((error as Error).message, 1);
   }
@@ -199,5 +244,5 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else {
-  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate] [--ignore-quota]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature> [--ignore-quota]\n       isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--ignore-quota]\n       isengard tickets [--json]\n       isengard quota [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard login antigravity [--remove]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume] [--ignore-quota]", 2);
+  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate] [--ignore-quota]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature> [--ignore-quota]\n       isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--ignore-quota]\n       isengard fix <feature>/<NN> [--note \"<text>\" | --note-file <path>] [--ignore-quota]\n       isengard tickets [--json]\n       isengard quota [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard login antigravity [--remove]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume] [--ignore-quota]", 2);
 }

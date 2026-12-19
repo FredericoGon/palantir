@@ -17,7 +17,7 @@ export type {
   RunFailure,
 };
 
-export const RECORD_SCHEMA_VERSION = 9;
+export const RECORD_SCHEMA_VERSION = 10;
 export const RECORDS_DIR = ".isengard";
 export const RECORDS_FILE = "runs.jsonl";
 
@@ -33,6 +33,7 @@ export const UNKNOWN_TOKENS: Tokens = { input: null, output: null, cacheRead: nu
 /** How a ticket's pipeline ended: the ticket's own outcome. */
 /** `ready-for-human`: the work is finished but a human check remains, so a draft pull request was opened. */
 /** `merged`, `look-again` and `not-merged` are the outcomes of `isengard merge`; `not-merged` is not `failed`. */
+/** `fixed` and `not-fixed` are the outcomes of `isengard fix`; `not-fixed` is not `failed`, and a ticket keeps the state it had before it. `fixed` is not the check's own `fixed` result. */
 export type TicketOutcome =
   | "done"
   | "ready-for-human"
@@ -44,7 +45,9 @@ export type TicketOutcome =
   | "paused"
   | "merged"
   | "look-again"
-  | "not-merged";
+  | "not-merged"
+  | "fixed"
+  | "not-fixed";
 
 /** The low limit that paused a ticket before a later role started. */
 export interface RecordedLowLimit {
@@ -79,7 +82,7 @@ export interface PausedTicketRecord {
   readonly lowLimit?: RecordedLowLimit;
 }
 
-export type StartedBy = "run" | "answer" | "watch" | "plan" | "merge";
+export type StartedBy = "run" | "answer" | "watch" | "plan" | "merge" | "fix";
 
 /** How one run ended: it committed, it ended without committing, it failed, or it asked a Question. Never a ticket outcome. */
 export type RunOutcome = "committed" | "no-commits" | "failed" | "asked";
@@ -161,8 +164,24 @@ export interface TicketRecord {
   pullRequest: string | null;
   /** The Question the pipeline stopped on, when the outcome is `asked`. */
   question?: { number: number; text: string; role: string };
-  /** Why the pull request was not merged, when the outcome is `not-merged`. */
+  /** Why the pull request was not merged or the ticket not fixed, when the outcome is `not-merged` or `not-fixed`. */
   reason?: string;
+  /** What a fix did; present on the ticket record of an `isengard fix`. */
+  fix?: FixRecord;
+}
+
+/** What `isengard fix` keeps of a fix in the ticket record. The note stays in the local records and goes nowhere else. */
+export interface FixRecord {
+  /** The developer's note, or null when the fix had none. */
+  note: string | null;
+  /** The fixer's report by label, or null when it never gave one. */
+  report: Record<string, { result: string; explanation: string }> | null;
+  /** The ticket branch's commit the fix started from. */
+  startCommit: string;
+  /** The summary comment's URL, when it was posted and GitHub told it. */
+  summaryComment: string | null;
+  /** What went wrong after the push, such as a comment that failed. */
+  warnings: string[];
 }
 
 /** Sandcastle's per-iteration usage figures, added up; unknown when no iteration reported any. */
@@ -232,7 +251,7 @@ export function appendRecord(projectDir: string, record: RunRecord | TicketRecor
   appendFileSync(join(ensureRecordsDir(projectDir), RECORDS_FILE), `${JSON.stringify(record)}\n`);
 }
 
-/** Each ticket's outcome in its latest ticket record, by ticket id. Lines that can't be read are ignored. */
+/** Each ticket's outcome in its latest ticket record that isn't `not-fixed`, by ticket id. Lines that can't be read are ignored. */
 export function lastTicketOutcomes(projectDir: string): Map<string, string> {
   const outcomes = new Map<string, string>();
   let text: string;
@@ -245,7 +264,7 @@ export function lastTicketOutcomes(projectDir: string): Map<string, string> {
     if (!line.trim()) continue;
     try {
       const record = JSON.parse(line);
-      if (record?.kind === "ticket" && typeof record.ticket === "string") outcomes.set(record.ticket, record.outcome);
+      if (record?.kind === "ticket" && typeof record.ticket === "string" && !isNotFixed(record)) outcomes.set(record.ticket, record.outcome);
     } catch {
       // A torn or foreign line says nothing about a ticket.
     }
@@ -258,7 +277,10 @@ export interface LatestTicketSummary {
   readonly pullRequest: string | null;
 }
 
-/** Each ticket's outcome and pull request link in its latest ticket record, by ticket id. Lines that can't be read are ignored. */
+/**
+ * Each ticket's outcome and pull request link in its latest ticket record that isn't `not-fixed` (an unsuccessful fix
+ * leaves the ticket as it was), by ticket id. Lines that can't be read are ignored.
+ */
 export function lastTicketRecords(projectDir: string): Map<string, LatestTicketSummary> {
   const latest = new Map<string, LatestTicketSummary>();
   let text: string;
@@ -275,7 +297,8 @@ export function lastTicketRecords(projectDir: string): Map<string, LatestTicketS
         isJsonObject(parsed) &&
         parsed.kind === "ticket" &&
         typeof parsed.ticket === "string" &&
-        typeof parsed.outcome === "string"
+        typeof parsed.outcome === "string" &&
+        parsed.outcome !== "not-fixed"
       ) {
         latest.set(parsed.ticket, {
           outcome: parsed.outcome,
@@ -371,10 +394,10 @@ export function lastAskedRun(
 }
 
 /**
- * The provider of the most recent run record of a ticket, plans and merges excluded; undefined with none.
- * Lines that can't be read are ignored.
+ * The provider of the most recent run record of a ticket (of the given ticket only, when `ticketId` is given), plans,
+ * merges and fixes excluded; undefined with none. Lines that can't be read are ignored.
  */
-export function latestTicketProvider(projectDir: string): string | undefined {
+export function latestTicketProvider(projectDir: string, ticketId?: string): string | undefined {
   let text: string;
   try {
     text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
@@ -385,9 +408,10 @@ export function latestTicketProvider(projectDir: string): string | undefined {
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
-      const r = JSON.parse(line);
-      if (r?.kind !== "run" || typeof r.provider !== "string" || typeof r.ticket !== "string") continue;
-      if (r.ticket.endsWith("/plan") || r.role === "planner" || r.role === "merger" || r.role === "merge") continue;
+      const r: unknown = JSON.parse(line);
+      if (!isJsonObject(r) || r.kind !== "run" || typeof r.provider !== "string" || typeof r.ticket !== "string") continue;
+      if (ticketId !== undefined && r.ticket !== ticketId) continue;
+      if (r.ticket.endsWith("/plan") || (typeof r.role === "string" && NOT_TICKET_ROLES.has(r.role))) continue;
       found = r.provider;
     } catch {
       // A torn or foreign line says nothing about a run.
@@ -415,7 +439,7 @@ export function latestAttempts(
     try {
       const record = JSON.parse(line);
       if (typeof record?.ticket !== "string") continue;
-      if (record.kind === "ticket") {
+      if (record.kind === "ticket" && !isNotFixed(record)) {
         attempts.set(record.ticket, { outcome: record.outcome, ticketBlob: record.ticketBlob ?? null, retried: false });
       } else if (record.kind === "retry") {
         const attempt = attempts.get(record.ticket);
@@ -458,6 +482,12 @@ export function watchStartsOnDay(projectDir: string, now: Date): number {
 
 const isJsonObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Whether a record is the ticket record of an unsuccessful fix, which leaves the ticket as it was. */
+const isNotFixed = (record: unknown): boolean => isJsonObject(record) && record.outcome === "not-fixed";
+
+/** The roles whose runs say nothing of a ticket's own provider: they run on the primary, or on the provider the ticket already has. */
+const NOT_TICKET_ROLES = new Set(["planner", "merger", "merge", "fixer"]);
 
 function parseRecordedLowLimit(raw: unknown): RecordedLowLimit | undefined {
   if (!isJsonObject(raw)) return undefined;
@@ -542,6 +572,7 @@ export function pausedTicketRecords(projectDir: string): Map<string, PausedTicke
     try {
       const parsed: unknown = JSON.parse(line);
       if (!isJsonObject(parsed) || parsed.kind !== "ticket" || typeof parsed.ticket !== "string") continue;
+      if (parsed.outcome === "not-fixed") continue;
       if (parsed.outcome === "paused") {
         const entry = parsePausedTicketRecord(parsed);
         if (entry) paused.set(parsed.ticket, entry);

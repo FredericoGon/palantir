@@ -122,14 +122,14 @@ describe("isengard plan", () => {
     const all = records();
     const runs = all.filter((r) => r.kind === "run");
     expect(runs.map((r) => [r.ticket, r.role, r.schemaVersion])).toEqual([
-      ["f/plan", "planner", 9],
-      ["f/plan", "reviewer", 9],
+      ["f/plan", "planner", 10],
+      ["f/plan", "reviewer", 10],
     ]);
     const roleFiles = loadRoles();
     expect(runs.map((r) => r.roleHash)).toEqual([hashRoleText(roleFiles.planner!.text), hashRoleText(roleFiles.reviewer!.text)]);
     expect(runs[0]).toMatchObject({ ticketPath: SPEC, branch: BRANCH, retro: { outcome: expect.any(String) } });
     const ticket = all.find((r) => r.kind === "ticket");
-    expect(ticket).toMatchObject({ ticket: "f/plan", outcome: "done", pullRequest: "https://example.test/pull/1", startedBy: "plan", schemaVersion: 9 });
+    expect(ticket).toMatchObject({ ticket: "f/plan", outcome: "done", pullRequest: "https://example.test/pull/1", startedBy: "plan", schemaVersion: 10 });
   });
 
   it("gives the planner the spec and the plan branch in its prompt, and uses Opus with medium effort by default", async () => {
