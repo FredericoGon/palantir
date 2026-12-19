@@ -15,16 +15,16 @@ Covers stories 31, 32 and 33.
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A fix whose agent fails, one that is stopped (Ctrl-C or abort signal), one that hits a limit, one whose report is still incomplete and one whose push is rejected each push nothing and leave the pull request untouched
-- [ ] In each, any commits beyond the starting commit are kept in a failed-branch ref, the local branch is back on the starting commit, the Sandcastle worktree is removed and the branch still exists
-- [ ] A limit hit in the retro leaves the fix's outcome as it was, and its commits are pushed
-- [ ] Each ends `not-fixed` with its reason, never `failed`, and with no pause recorded
-- [ ] A `not-fixed` after each of `done`, `ready-for-human`, `check-failed` and `look-again` leaves `isengard tickets`'s state as it was, with `lastFix` giving the outcome, the reason and the failed-branch ref, and never gives `branch-kept`
-- [ ] The watch doesn't treat a `not-fixed` ticket as needing a human after a failure
-- [ ] The command's output names the reason and the failed-branch ref
-- [ ] Tests in `engine/test/fix.test.ts` cover each ending above, checking origin's branch, the local branch, the failed-branch ref, the comment, the draft state and the record, and the state after each prior state; existing tests in `engine/test/retry.test.ts` and `engine/test/failures.test.ts` still pass
+- [x] A fix whose agent fails, one that is stopped (Ctrl-C or abort signal), one that hits a limit, one whose report is still incomplete and one whose push is rejected each push nothing and leave the pull request untouched
+- [x] In each, any commits beyond the starting commit are kept in a failed-branch ref, the local branch is back on the starting commit, the Sandcastle worktree is removed and the branch still exists
+- [x] A limit hit in the retro leaves the fix's outcome as it was, and its commits are pushed
+- [x] Each ends `not-fixed` with its reason, never `failed`, and with no pause recorded
+- [x] A `not-fixed` after each of `done`, `ready-for-human`, `check-failed` and `look-again` leaves `isengard tickets`'s state as it was, with `lastFix` giving the outcome, the reason and the failed-branch ref, and never gives `branch-kept`
+- [x] The watch doesn't treat a `not-fixed` ticket as needing a human after a failure
+- [x] The command's output names the reason and the failed-branch ref
+- [x] Tests in `engine/test/fix.test.ts` cover each ending above, checking origin's branch, the local branch, the failed-branch ref, the comment, the draft state and the record, and the state after each prior state; existing tests in `engine/test/retry.test.ts` and `engine/test/failures.test.ts` still pass
 
 ## Comments
 

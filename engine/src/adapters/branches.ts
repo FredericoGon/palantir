@@ -26,19 +26,19 @@ export function failedBranchRef(branch: string, at: Date): string {
 }
 
 /**
- * Copies the branch's commits beyond `baseBranch` to a failed-branch ref, and returns that ref, or undefined when
- * the branch holds none. A run's own list of commits can't tell: one that crashed after committing never reports
- * them, so git is asked.
+ * Copies the branch's commits beyond `from` (the base branch, or a fix's starting commit) to a failed-branch ref, and
+ * returns that ref, or undefined when the branch holds none. A run's own list of commits can't tell: one that
+ * crashed after committing never reports them, so git is asked.
  */
-function backUpCommits(
+export function backUpCommits(
   cwd: string,
   branch: string,
-  baseBranch: string,
+  from: string,
   at: Date,
 ): string | undefined {
   let ahead: string;
   try {
-    ahead = git(cwd, "rev-list", "--count", `${baseBranch}..refs/heads/${branch}`);
+    ahead = git(cwd, "rev-list", "--count", `${from}..refs/heads/${branch}`);
   } catch {
     return undefined;
   }

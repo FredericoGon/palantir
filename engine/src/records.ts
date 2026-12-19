@@ -180,7 +180,9 @@ export interface FixRecord {
   startCommit: string;
   /** The summary comment's URL, when it was posted and GitHub told it. */
   summaryComment: string | null;
-  /** What went wrong after the push, such as a comment that failed. */
+  /** Where the commits of an unsuccessful fix were kept (ADR 0015), when it made any; absent on a successful one. */
+  failedRef?: string | null;
+  /** What went wrong after the push, such as a comment that failed, or commits of an unsuccessful fix that couldn't be kept. */
   warnings: string[];
 }
 
@@ -272,14 +274,48 @@ export function lastTicketOutcomes(projectDir: string): Map<string, string> {
   return outcomes;
 }
 
+/** How a ticket's latest fix ended, as `isengard tickets` shows it; never carries the developer's note. */
+export interface LastFixSummary {
+  readonly outcome: "fixed" | "not-fixed";
+  readonly reason: string | null;
+  readonly failedRef: string | null;
+}
+
 export interface LatestTicketSummary {
-  readonly outcome: string;
+  /** Null when the only records of the ticket are unsuccessful fixes, as when its pull request was made on another computer. */
+  readonly outcome: string | null;
   readonly pullRequest: string | null;
+  /** The ticket's latest fix: set by a `fixed` or `not-fixed` record and cleared by any later record of another outcome. */
+  readonly lastFix: LastFixSummary | null;
+}
+
+/** The ticket's latest fix after `parsed`: a `not-fixed` one is added to the state, a `fixed` one is the state. */
+function lastFixAfter(parsed: Record<string, unknown>): LastFixSummary | null {
+  if (parsed.outcome === "fixed") return { outcome: "fixed", reason: null, failedRef: null };
+  if (parsed.outcome !== "not-fixed") return null;
+  const fix = isJsonObject(parsed.fix) ? parsed.fix : {};
+  return {
+    outcome: "not-fixed",
+    reason: typeof parsed.reason === "string" ? parsed.reason : null,
+    failedRef: typeof fix.failedRef === "string" ? fix.failedRef : null,
+  };
+}
+
+/** The summary after one ticket record: an unsuccessful fix leaves the ticket as it was, and only adds its `lastFix`. */
+function summaryAfter(
+  parsed: Record<string, unknown>,
+  outcome: string,
+  before: LatestTicketSummary | undefined,
+): LatestTicketSummary {
+  const lastFix = lastFixAfter(parsed);
+  if (outcome === "not-fixed") return { outcome: null, pullRequest: null, ...before, lastFix };
+  const pullRequest = typeof parsed.pullRequest === "string" ? parsed.pullRequest : null;
+  return { outcome, pullRequest, lastFix };
 }
 
 /**
  * Each ticket's outcome and pull request link in its latest ticket record that isn't `not-fixed` (an unsuccessful fix
- * leaves the ticket as it was), by ticket id. Lines that can't be read are ignored.
+ * leaves the ticket as it was), by ticket id, with the ticket's latest fix. Lines that can't be read are ignored.
  */
 export function lastTicketRecords(projectDir: string): Map<string, LatestTicketSummary> {
   const latest = new Map<string, LatestTicketSummary>();
@@ -293,18 +329,9 @@ export function lastTicketRecords(projectDir: string): Map<string, LatestTicketS
     if (!line.trim()) continue;
     try {
       const parsed: unknown = JSON.parse(line);
-      if (
-        isJsonObject(parsed) &&
-        parsed.kind === "ticket" &&
-        typeof parsed.ticket === "string" &&
-        typeof parsed.outcome === "string" &&
-        parsed.outcome !== "not-fixed"
-      ) {
-        latest.set(parsed.ticket, {
-          outcome: parsed.outcome,
-          pullRequest: typeof parsed.pullRequest === "string" ? parsed.pullRequest : null,
-        });
-      }
+      if (!isJsonObject(parsed) || parsed.kind !== "ticket") continue;
+      if (typeof parsed.ticket !== "string" || typeof parsed.outcome !== "string") continue;
+      latest.set(parsed.ticket, summaryAfter(parsed, parsed.outcome, latest.get(parsed.ticket)));
     } catch {
       // A torn or foreign line says nothing about a ticket.
     }

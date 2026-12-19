@@ -9,6 +9,7 @@ import { fix, readNote, type FixOptions } from "../src/adapters/fix.ts";
 import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
 import { loadConfig } from "../src/config.ts";
 import { tickets } from "../src/overview.ts";
+import { readWatchTicketStates } from "../src/adapters/watch-history.ts";
 import { findReadyTickets } from "../src/tickets.ts";
 import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
 import { appendRecord, RECORD_SCHEMA_VERSION, type RetroRecord } from "../src/records.ts";
@@ -835,6 +836,226 @@ describe("records written before schema 10", () => {
     const entry = tickets({ cwd: dir })
       .features.flatMap((f) => f.tickets)
       .find((t) => t.id === "f/01");
-    expect(entry).toMatchObject({ state: "check-failed", pullRequest: PR_URL, lastFix: null });
+    expect(entry).toMatchObject({ state: "check-failed", pullRequest: PR_URL });
+    expect(entry?.lastFix).toMatchObject({ outcome: "not-fixed", failedRef: null });
+  });
+});
+
+const LIMIT = "echo 'usage limit reached' >&2; exit 1";
+const failedRefs = () => git(dir, "for-each-ref", "--format=%(refname)", "refs/isengard/failed/");
+
+/** The local branch is back on origin's commit, the worktree is gone and the branch still exists. */
+const putBack = (before: string) => {
+  expect(remoteHead()).toBe(before);
+  expect(git(dir, "rev-parse", `refs/heads/${BRANCH}`)).toBe(before);
+  expect(git(dir, "worktree", "list")).not.toContain("sandcastle");
+};
+
+const lastTicket = () =>
+  records()
+    .filter((r) => r.kind === "ticket")
+    .at(-1);
+
+describe("isengard fix putting the branch back", () => {
+  it("keeps the fixer's commits in a failed-branch ref when the agent fails after committing", async () => {
+    pushBranch();
+    const before = remoteHead();
+    const { comments, publisher } = fakePublisher();
+    const result = await go(publisher, { agent: fakeFixer({ fail: true }) });
+    expect(result.outcome).toBe("not-fixed");
+    putBack(before);
+    expect(comments).toEqual([]);
+    const ref = failedRefs();
+    expect(ref).toContain(`refs/isengard/failed/${BRANCH}/`);
+    expect(result.failedRef).toBe(ref);
+    expect(git(dir, "show", `${ref}:fixed.txt`)).toBe("changed");
+    expect(lastTicket()).toMatchObject({ outcome: "not-fixed", fix: { failedRef: ref } });
+    expect(lastTicket()).not.toHaveProperty("pause");
+  });
+
+  it("records no failed-branch ref when the fixer committed nothing", async () => {
+    pushBranch();
+    const result = await go(fakePublisher().publisher, {
+      agent: fakeFixer({ work: "true", fail: true }),
+    });
+    expect(result.outcome).toBe("not-fixed");
+    expect(failedRefs()).toBe("");
+    expect(lastTicket()).toMatchObject({ fix: { failedRef: null } });
+  });
+
+  it("ends not-fixed, with no pause, when a limit is hit in the fixer", async () => {
+    pushBranch();
+    const before = remoteHead();
+    const result = await go(fakePublisher().publisher, {
+      agent: fakeFixer({ work: `${COMMIT}; ${LIMIT}` }),
+    });
+    expect(result.outcome).toBe("not-fixed");
+    putBack(before);
+    expect(failedRefs()).not.toBe("");
+    expect(lastTicket()).toMatchObject({ outcome: "not-fixed" });
+    expect(lastTicket()).not.toHaveProperty("pause");
+  });
+
+  it("leaves the outcome fixed and pushes the commits when a limit is hit in the retro", async () => {
+    pushBranch();
+    const before = remoteHead();
+    const result = await go(fakePublisher().publisher, {
+      agent: fakeFixer({ retro: { shell: LIMIT, text: "" } }),
+    });
+    expect(result.outcome).toBe("fixed");
+    expect(remoteHead()).not.toBe(before);
+    expect(failedRefs()).toBe("");
+  });
+
+  it("ends not-fixed when the fix is stopped, keeping what it committed", async () => {
+    pushBranch();
+    const before = remoteHead();
+    const { comments, publisher } = fakePublisher();
+    const stop = new AbortController();
+    const committed = join(home, "committed");
+    const watching = setInterval(() => {
+      if (existsSync(committed)) stop.abort();
+    }, 20);
+    const result = await go(publisher, {
+      agent: fakeFixer({ work: `${COMMIT}; touch '${committed}'; sleep 5` }),
+      signal: stop.signal,
+    }).finally(() => {
+      clearInterval(watching);
+    });
+    expect(result).toMatchObject({
+      outcome: "not-fixed",
+      reason: "The fix was stopped; nothing was pushed.",
+    });
+    putBack(before);
+    expect(comments).toEqual([]);
+    expect(result.failedRef).toBe(failedRefs());
+    expect(git(dir, "show", `${failedRefs()}:fixed.txt`)).toBe("changed");
+  });
+});
+
+describe("isengard fix putting the branch back after other endings", () => {
+  it("names the last commit in a warning when the commits can't be kept in a ref", async () => {
+    pushBranch();
+    const before = remoteHead();
+    mkdirSync(join(dir, ".git/refs/isengard"), { recursive: true });
+    writeFileSync(join(dir, ".git/refs/isengard/failed"), `${before}\n`);
+    const lines: string[] = [];
+    const result = await go(fakePublisher().publisher, {
+      agent: fakeFixer({ fail: true }),
+      log: (l) => lines.push(l),
+    });
+    putBack(before);
+    expect(result.failedRef).toBeNull();
+    const lost = /the last one is ([0-9a-f]{40})/.exec(result.warnings.join("\n"))?.[1] ?? "";
+    expect(git(dir, "show", `${lost}:fixed.txt`)).toBe("changed");
+    expect(lines.join("\n")).toContain(lost);
+    expect(lines.join("\n")).not.toContain("committed nothing");
+  });
+
+  it("keeps the commits when the report is incomplete or the push is rejected", async () => {
+    pushBranch();
+    const before = remoteHead();
+    const incomplete = await go(fakePublisher().publisher, {
+      agent: fakeFixer({ text: report({}) }),
+    });
+    expect(incomplete.outcome).toBe("not-fixed");
+    putBack(before);
+    expect(incomplete.failedRef).toBeTruthy();
+    writeFileSync(join(remote, "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const rejected = await go(fakePublisher().publisher, { agent: fakeFixer({}) });
+    expect(rejected.reason).toContain("was rejected");
+    putBack(before);
+    expect(rejected.failedRef).toBeTruthy();
+  });
+
+  it("says why in its output and names the failed-branch ref", async () => {
+    pushBranch();
+    const lines: string[] = [];
+    await go(fakePublisher().publisher, {
+      agent: fakeFixer({ fail: true }),
+      log: (l) => lines.push(l),
+    });
+    const out = lines.join("\n");
+    expect(out).toContain("Not fixed: The fixer failed");
+    expect(out).toContain(`refs/isengard/failed/${BRANCH}/`);
+  });
+});
+
+describe("a not-fixed record after each earlier state", () => {
+  const line = (outcome: string, extra: object = {}) => ({
+    schemaVersion: 10,
+    kind: "ticket",
+    session: "s",
+    project: "p",
+    ticket: "f/01",
+    ticketPath: TICKET,
+    branch: BRANCH,
+    startedAt: "t",
+    ticketBlob: null,
+    startedBy: "run",
+    endedAt: "t",
+    outcome,
+    pullRequest: PR_URL,
+    ...extra,
+  });
+  const notFixed = line("not-fixed", {
+    startedBy: "fix",
+    reason: "The fixer failed",
+    fix: { failedRef: "refs/isengard/failed/x/1" },
+  });
+  const entry = () =>
+    tickets({ cwd: dir })
+      .features.flatMap((f) => f.tickets)
+      .find((t) => t.id === "f/01");
+  const write = (...recs: object[]) => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(
+      join(dir, ".isengard/runs.jsonl"),
+      recs.map((r) => `${JSON.stringify(r)}\n`).join(""),
+    );
+  };
+
+  it.each([
+    ["done", "awaiting-review"],
+    ["ready-for-human", "awaiting-review"],
+    ["check-failed", "check-failed"],
+    ["look-again", "awaiting-review"],
+  ])("keeps the state after %s, adding lastFix and never branch-kept", (outcome, state) => {
+    pushBranch();
+    write(line(outcome), notFixed);
+    expect(entry()).toMatchObject({
+      state,
+      lastFix: {
+        outcome: "not-fixed",
+        reason: "The fixer failed",
+        failedRef: "refs/isengard/failed/x/1",
+      },
+    });
+  });
+
+  it("gives a null failedRef when nothing was kept, and drops lastFix once the ticket moves on", () => {
+    pushBranch();
+    write(line("done"), { ...notFixed, fix: { failedRef: null } });
+    expect(entry()?.lastFix).toMatchObject({ failedRef: null });
+    write(line("done"), notFixed, line("check-failed"));
+    expect(entry()?.lastFix).toBeNull();
+  });
+
+  it("is shown as lastFix when the ticket has no earlier record, as on another computer", () => {
+    pushBranch();
+    git(dir, "branch", BRANCH, `origin/${BRANCH}`);
+    write(notFixed);
+    expect(entry()).toMatchObject({
+      state: "awaiting-review",
+      lastFix: { outcome: "not-fixed", reason: "The fixer failed" },
+    });
+  });
+
+  it("is ignored by the watch, so a failed fix is never a ticket needing a human", () => {
+    pushBranch();
+    write(line("check-failed"), notFixed);
+    expect(readWatchTicketStates(dir).get("f/01")?.outcome).toBe("check-failed");
+    write(line("done"), notFixed);
+    expect(readWatchTicketStates(dir).get("f/01")?.outcome).toBe("done");
   });
 });
