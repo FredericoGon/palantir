@@ -414,6 +414,9 @@ test("fix refuses an unknown project, a bad ticket and a bad note, and runs noth
     assert.equal((await post({ project: "fixing", action: "fix", ...body })).status, 400, JSON.stringify(body));
   }
   assert.equal((await post({ project: "fixing", action: "merge", ticket: "feat/02", note: "x" })).status, 400);
+  const long = await post({ project: "fixing", action: "fix", ticket: "feat/02", note: "x".repeat(100001) });
+  assert.equal(long.status, 400);
+  assert.match(long.body.error, /too long/);
   assert.equal((await fixes("fixing")).length, before);
 });
 

@@ -722,7 +722,8 @@ async function runAction(req, res) {
   }
   if (action === "fix") {
     if (typeof ticket !== "string" || !TICKET_ID.test(ticket)) return reply(res, 400, { error: "fix needs a ticket as <feature>/<NN>" });
-    if (note !== undefined && (typeof note !== "string" || note.length > MAX_NOTE)) return reply(res, 400, { error: "note must be text" });
+    if (note !== undefined && typeof note !== "string") return reply(res, 400, { error: "note must be text" });
+    if (note?.length > MAX_NOTE) return reply(res, 400, { error: `the note is too long: at most ${MAX_NOTE} characters` });
   } else if (note !== undefined) return reply(res, 400, { error: "note is only for fix" });
   if (provider !== undefined && (typeof provider !== "string" || !(action === "run" || action === "run-ticket"))) return reply(res, 400, { error: "provider is only for run and run-ticket, as a name" });
   if (action === "plan" && (typeof feature !== "string" || !FEATURE_SLUG.test(feature))) return reply(res, 400, { error: "plan needs a feature" });

@@ -271,3 +271,34 @@ test("both files gate fix at 0.17.0", async () => {
   assert.match(html.match(/const ACTION_NEEDS = .*\n/)[0], /fix: "0\.17\.0"/);
   assert.match(server.match(/const ACTION_NEEDS = .*\n/)[0], /fix: "0\.17\.0"/);
 });
+
+test("the Fix dialog names the open pull request, or a check-failed ticket's draft", async () => {
+  const html = await readFile(INDEX, "utf8");
+  const fixPullUrl = new Function("safeUrl", `${html.match(/const fixPullUrl = [\s\S]*?\n};\n/)[0]}\nreturn fixPullUrl;`)((u) => (/^https:/.test(u ?? "") ? u : null));
+  const pr = (n) => `https://github.com/example/demo/pull/${n}`;
+  const list = { features: [{ tickets: [{ id: "shire/02", branch: "b", record: { pullRequest: pr(1) } }, { id: "shire/06", branch: "c", pullRequest: pr(6) }, { id: "shire/07" }] }] };
+  assert.equal(fixPullUrl(list, [{ branch: "b", url: pr(2) }], "shire/02"), pr(2));
+  assert.equal(fixPullUrl(list, undefined, "shire/06"), pr(6));
+  assert.equal(fixPullUrl(list, [], "shire/07"), null);
+  assert.equal(fixPullUrl(undefined, undefined, "shire/02"), null);
+});
+
+// The dialog's own code, with the page around it stubbed.
+test("a refused fix replaces the dialog's content and stays on the project's card", async () => {
+  const html = await readFile(INDEX, "utf8");
+  const src = html.slice(html.indexOf("const fixDialogHtml = "), html.indexOf("// The open pull request on the ticket's branch or,")) + html.match(/function askFix\([\s\S]*?\n}\n/)[0];
+  const on = {}, status = {}, sent = [], actionReplies = new Map(), pending = new Set();
+  const dlg = { addEventListener: (k, f) => { on[k] = f; }, querySelector: (q) => (q === "#fix-note" ? { value: "a note" } : status), showModal() {}, close() {}, remove() {} };
+  const document = { createElement: () => dlg, body: { append() {} } };
+  const fetchStub = async (url, o) => { sent.push({ url, body: JSON.parse(o.body), status: status.textContent }); return { ok: false, json: async () => ({ error: "Nothing to <fix>." }) }; };
+  const esc = (s) => String(s).replace(/</g, "&lt;");
+  const askFix = new Function("document", "fetch", "esc", "actionReplies", "pendingActions", "ticketLists", "draw", "startingText", `${src}\nreturn askFix;`)(
+    document, fetchStub, esc, actionReplies, pending, new Map(), () => {}, (a, t) => `Starting ${a} ${t}`);
+  askFix({ name: "demo" }, "shire/02", null);
+  await on.click({ target: { closest: () => ({}) } });
+  assert.deepEqual(sent, [{ url: "/action", body: { project: "demo", action: "fix", ticket: "shire/02", note: "a note" }, status: "Starting fix shire/02" }]);
+  assert.match(dlg.innerHTML, /Nothing to &lt;fix>\./);
+  assert.doesNotMatch(dlg.innerHTML, /data-start-fix/);
+  assert.deepEqual(actionReplies.get("demo"), { ok: false, text: "Nothing to <fix>." });
+  assert.equal(pending.size, 0);
+});
