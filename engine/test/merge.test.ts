@@ -885,6 +885,18 @@ Conflicted files:
     });
   });
 
+  it("still records why it started fresh when that fresh run fails", async () => {
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+    await asked(TICKET, fakePublisher().publisher);
+    const file = join(dir, ".isengard/runs.jsonl");
+    writeFileSync(file, readFileSync(file, "utf8").replaceAll('"provider":"claude-code"', '"provider":"antigravity"'));
+    await answer({ cwd: dir, ticket: "f/01", text: "Keep both.", ...options(scripted(() => "exit 1"), fakePublisher().publisher) }).catch(() => undefined);
+    const last = (records() as { kind: string; startReason?: string }[]).filter((r) => r.kind === "run").at(-1);
+    expect(last).toMatchObject({ role: "merger", outcome: "failed", start: "fresh" });
+    expect(String(last?.startReason)).toMatch(/no longer listed/);
+  });
+
   it("is resumed by isengard run, and never merges even when the result is clean", async () => {
     pushBranch();
     moveBase("base.txt", "base moved\n");

@@ -317,11 +317,13 @@ async function runMerger(params: {
           staleReason: resumed?.staleReason,
           signal,
           idle,
-          onStart: () => {
+          onStart: (freshReason) => {
             runStarted = true;
+            if (freshReason) start = "fresh";
+            startReason = freshReason;
           },
         });
-        ({ result, start, startReason } = again);
+        ({ result, start } = again);
       } else {
         runStarted = true;
         result = await sandbox.run({ agent, prompt, name, signal, ...idle });
@@ -446,11 +448,12 @@ function lookAgainComment(cwd: string, ticketId: string, before: string, baseCom
     .map((line) => line.slice(line.indexOf(" ") + 1));
   return withMarker(
     [
-    message || `The base was merged into the branch of ${ticketId}.`,
-    ...(later.length ? ["", "Other commits in this update:", ...later.map((line) => `- ${line}`)] : []),
-    "",
-    `This update holds code you haven't seen. Look again, then merge once more with \`isengard merge ${ticketId}\`.`,
-  ].join("\n"));
+      message || `The base was merged into the branch of ${ticketId}.`,
+      ...(later.length ? ["", "Other commits in this update:", ...later.map((line) => `- ${line}`)] : []),
+      "",
+      `This update holds code you haven't seen. Look again, then merge once more with \`isengard merge ${ticketId}\`.`,
+    ].join("\n"),
+  );
 }
 
 /** Whether the branch after the merger is exactly what Git's own merge of the base gives. */

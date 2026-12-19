@@ -161,9 +161,9 @@ export async function runAfterAnswer(params: {
   staleReason: string | undefined;
   signal: AbortSignal | undefined;
   idle: { idleTimeoutSeconds?: number };
-  /** Called just before an agent is started. */
-  onStart: () => void;
-}): Promise<{ result: SandboxRun; start: RunStart; startReason: string | undefined }> {
+  /** Called just before an agent is started; with the reason when the session is a fresh one, so that a run that fails can record it. */
+  onStart: (freshReason?: string) => void;
+}): Promise<{ result: SandboxRun; start: RunStart }> {
   const { sandbox, agent, name, idle } = params;
   const extra = { ...(params.signal ? { signal: params.signal } : {}), ...idle };
   let unresumable: string | undefined;
@@ -181,13 +181,13 @@ export async function runAfterAnswer(params: {
         ...(params.agentSession ? { resumeSession: params.agentSession } : {}),
         ...extra,
       });
-      return { result, start: "resumed", startReason: undefined };
+      return { result, start: "resumed" };
     } catch (error) {
       if (!(error as Error).message.includes("resumeSession")) throw error;
       unresumable = (error as Error).message;
     }
   }
-  params.onStart();
+  params.onStart(unresumable);
   const result = await sandbox.run({ agent, prompt: params.freshPrompt, name, ...extra });
-  return { result, start: "fresh", startReason: unresumable };
+  return { result, start: "fresh" };
 }
