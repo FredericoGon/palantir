@@ -8,13 +8,16 @@
 
 **Blocked by:** 16
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] Project A, Project B and every other project that uses Isengard pin 0.17.0 exactly, with no configuration change needed to load
-- [ ] `isengard tickets` runs in each without an error and reports schema version 7
-- [ ] Any project listing a provider without default models has a `fixer` model set for it before a fix on that provider
-- [ ] Palantír shows each project as before during the upgrades, with the Fix button only on projects at 0.17.0 or later
+- [x] Project A, Project B and every other project that uses Isengard pin 0.17.0 exactly, with no configuration change needed to load
+- [x] `isengard tickets` runs in each without an error and reports schema version 7
+- [x] Any project listing a provider without default models has a `fixer` model set for it before a fix on that provider
+- [x] Palantír shows each project as before during the upgrades, with the Fix button only on projects at 0.17.0 or later
 
 ## Comments
 
 - This repo is public, so the ticket names only "Project A" and "Project B"; the developer records the others here the same way.
+- Upgraded 2026-12-19: Project A, Project B and the standards kit, the only other projects that use Isengard, pin 0.17.0, each through its own merged pull request. No configuration changed. Every ticket has the same state as on 0.16.0.
+- No project needs a `fixer` model: every provider in use has a default one.
+- Palantír listed the same tickets on 0.16.0 and 0.17.0. None of the projects had an open ticket pull request, so no Fix button was on screen: the page's own button code was run on their live data instead. It gives a working button on 0.17.0, and on 0.16.0 a disabled one that names the version it needs.
