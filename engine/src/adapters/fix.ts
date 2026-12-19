@@ -133,8 +133,8 @@ function remoteHasNoBranch(cwd: string, branch: string): boolean {
   }
 }
 
-async function pullRequestOf(
-  options: FixOptions,
+export async function pullRequestOf(
+  options: Pick<FixOptions, "cwd" | "publisher">,
   ticket: Ticket,
   base: string,
 ): Promise<OpenPullRequest | null> {

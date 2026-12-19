@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +6,7 @@ import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fix, readNote, type FixOptions } from "../src/adapters/fix.ts";
+import { formatFixList, listFix } from "../src/adapters/fix-list.ts";
 import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
 import { loadConfig } from "../src/config.ts";
 import { tickets } from "../src/overview.ts";
@@ -1541,5 +1542,207 @@ describe("isengard fix after an unsuccessful fix of comments", () => {
     await run(replied, {}, calls);
     expect(calls.prompts[0]).toContain("And the test");
     expect(calls.prompts[0]).not.toContain(EARLIER);
+  });
+});
+
+const LISTED: ReviewComments = {
+  account: "dev",
+  threads: [
+    threadOf(
+      "T1",
+      threadComment("RC_1", "Rename this"),
+      threadComment("RC_2", "Not mine", {
+        author: "other",
+        viewerDidAuthor: false,
+      }),
+    ),
+    { ...threadOf("T2", threadComment("RC_3", "Old and done")), isResolved: true },
+    threadOf("T3", threadComment("RC_4", "Fixed before")),
+  ],
+  reviews: [
+    {
+      ...plain("PRR_1", "Looks mostly fine"),
+      state: "COMMENTED",
+      submittedAt: "2026-01-01T00:00:00Z",
+    },
+  ],
+  comments: [
+    plain("IC_1", `Isengard says\n${ISENGARD_MARKER}`),
+    plain("IC_2", "Please add docs", { author: "x", viewerDidAuthor: false }),
+    plain("IC_3", "Handled plain"),
+  ],
+};
+
+const listIt = (
+  review: ReviewComments | Error = LISTED,
+  pr: Partial<OpenPullRequest> | null = {},
+) => listFix({ cwd: dir, ticket: "f/01", publisher: fakePublisher({ review, pr }).publisher });
+
+const handledRecord = (...ids: string[]) =>
+  CHECK_FAILED_LINE("", {
+    outcome: "fixed",
+    startedBy: "fix",
+    check: undefined,
+    fix: { comments: ids.map((id) => ({ id })) },
+  });
+
+describe("isengard fix --list", () => {
+  it("lists what a fix would send and every skipped comment with its reason", async () => {
+    pushBranch();
+    seed(handledRecord("RC_4", "IC_3"));
+    const list = await listIt();
+    expect(list).toMatchObject({
+      schemaVersion: 1,
+      ticket: "f/01",
+      pullRequest: { number: 7, url: PR_URL },
+      account: "dev",
+      checkFailing: false,
+      refusal: null,
+    });
+    expect(list.comments.map((c) => [c.id, c.kind, c.path, c.line])).toEqual([
+      ["RC_1", "thread", "src/a.ts", 10],
+      ["PRR_1", "review", null, null],
+    ]);
+    const reasons = list.skipped.map((c) => [c.id, c.reason]);
+    expect(reasons).toEqual(
+      expect.arrayContaining([
+        ["RC_2", "other-author"],
+        ["RC_3", "resolved"],
+        ["RC_4", "handled"],
+        ["IC_1", "isengard"],
+        ["IC_2", "other-author"],
+        ["IC_3", "handled"],
+      ]),
+    );
+    expect(reasons).toHaveLength(6);
+    expect(list.skipped.find((c) => c.id === "RC_3")).toMatchObject({
+      kind: "thread",
+      path: "src/a.ts",
+    });
+  });
+
+  it("is exactly what the fix sends next", async () => {
+    pushBranch();
+    const list = await listIt();
+    const calls: Calls = { kinds: [], prompts: [] };
+    await go(fakePublisher({ review: LISTED }).publisher, {
+      note: undefined,
+      agent: fakeFixer(
+        {
+          text: report({
+            C1: { result: "changed", explanation: "a" },
+            C2: { result: "changed", explanation: "b" },
+            C3: { result: "changed", explanation: "c" },
+            C4: { result: "changed", explanation: "d" },
+          }),
+        },
+        calls,
+      ),
+    });
+    const prompt = calls.prompts[0] ?? "";
+    for (const c of list.comments) expect(prompt).toContain(c.body);
+    for (const c of list.skipped) expect(prompt).not.toContain(c.body);
+  });
+});
+
+describe("isengard fix --list, refusals and no side effects", () => {
+  it("says whether the failing check output goes, and when a note would lift the refusal", async () => {
+    pushBranch();
+    const nothing = await listIt(reviewOf());
+    expect(nothing).toMatchObject({ comments: [], checkFailing: false, refusal: "nothing-to-fix" });
+    seed(CHECK_FAILED_LINE("expected ok.txt"));
+    const failing = await listIt(reviewOf());
+    expect(failing).toMatchObject({ checkFailing: true, refusal: null });
+  });
+
+  it("gives any other refusal as its message, with the list", async () => {
+    pushBranch();
+    git(dir, "branch", BRANCH, `origin/${BRANCH}`);
+    git(dir, "checkout", "-q", BRANCH);
+    git(dir, "commit", "-q", "--allow-empty", "-m", "mine");
+    git(dir, "checkout", "-q", "main");
+    const list = await listIt();
+    expect(list.refusal).toMatch(/has commits that origin's doesn't/);
+    expect(list.comments).not.toEqual([]);
+    git(dir, "branch", "-q", "-D", BRANCH);
+    writeConfig({
+      providers: [
+        { name: "claude-code" },
+        { name: "codex", agents: { implementer: { model: "m" }, reviewer: { model: "m" } } },
+      ],
+    });
+    appendRecord(dir, {
+      schemaVersion: RECORD_SCHEMA_VERSION,
+      kind: "run",
+      session: "s",
+      project: "p",
+      ticket: "f/01",
+      ticketPath: TICKET,
+      branch: BRANCH,
+      role: "implementer",
+      roleHash: "h",
+      provider: "codex",
+      model: "m",
+      startedAt: "t",
+      endedAt: "t",
+      outcome: "committed",
+      start: "new",
+      tokens: { input: null, output: null, cacheRead: null, cacheWrite: null },
+      commits: [],
+      retro: {
+        outcome: "skipped",
+        tokens: { input: null, output: null, cacheRead: null, cacheWrite: null },
+        commits: [],
+        findings: [],
+      },
+    });
+    expect((await listIt()).refusal).toMatch(/no model for codex/);
+  });
+
+  it("has no list to show without an open pull request, or when the comments can't be read", async () => {
+    pushBranch();
+    await expect(listIt(LISTED, null)).rejects.toThrow(/no open pull request/);
+    await expect(listIt(new Error("gh is down"))).rejects.toThrow(
+      /Cannot read the comments.*gh is down/,
+    );
+    await expect(listFix({ cwd: dir, ticket: "f/plan" })).rejects.toThrow(/Plans can't be fixed/);
+  });
+
+  it("reads and changes nothing, also while another session holds the claim", async () => {
+    pushBranch();
+    holdClaim(dir, "run");
+    const heads = git(dir, "for-each-ref", "--format=%(refname)", "refs/heads/");
+    const list = await listIt();
+    expect(list.refusal).toBeNull();
+    expect(git(dir, "for-each-ref", "--format=%(refname)", "refs/heads/")).toBe(heads);
+    expect(hasRecords()).toBe(false);
+    expect(existsSync(join(dir, ".isengard/status.json"))).toBe(false);
+  });
+});
+
+describe("isengard fix --list in text and on the command line", () => {
+  it("shows the comments with labels, the skipped with reasons, the check and the refusal", async () => {
+    pushBranch();
+    const text = formatFixList(await listIt());
+    expect(text).toMatch(/Would send:\n {2}C1 {2}thread src\/a\.ts:10 by dev: Rename this/);
+    expect(text).toContain("C3  review by dev: Looks mostly fine");
+    expect(text).toContain("thread src/a.ts:10 by other (other-author): Not mine");
+    expect(text).toContain("(isengard)");
+    expect(text).toContain("No failing check output would be sent.");
+    const refused = formatFixList(await listIt(reviewOf()));
+    expect(refused).toMatch(/refused: there is nothing to fix/);
+  });
+
+  it("refuses --list with a note, a note file or --ignore-quota, and --json without --list", () => {
+    const cli = join(import.meta.dirname, "../src/cli.ts");
+    const usage = (...args: string[]) =>
+      spawnSync(process.execPath, [cli, "fix", "f/01", ...args], { cwd: dir, encoding: "utf8" });
+    for (const extra of [["--note", "x"], ["--note-file", "n"], ["--ignore-quota"]]) {
+      const result = usage("--list", ...extra);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain("--list [--json]");
+    }
+    expect(usage("--json").status).toBe(2);
+    expect(hasRecords()).toBe(false);
   });
 });

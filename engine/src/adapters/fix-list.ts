@@ -1,0 +1,169 @@
+import { loadConfig, type Config } from "../config.ts";
+import {
+  chooseComments,
+  type CommentKind,
+  type CommentToSend,
+  type ReviewComments,
+  type SkipReason,
+} from "../core/fix-comments.ts";
+import { ghPublisher, type OpenPullRequest } from "../publisher.ts";
+import type { Ticket } from "../tickets.ts";
+import { latestFailingCheck } from "./fix-check.ts";
+import { earlierFixes } from "./fix-handled.ts";
+import {
+  findFixableTicket,
+  fixerSettings,
+  fixProvider,
+  nothingToFixRefusal,
+  openQuestionRefusal,
+} from "./fix-refusals.ts";
+import { pullRequestOf, type FixOptions } from "./fix.ts";
+import {
+  noPullRequestRefusal,
+  notOnOriginRefusal,
+  originNotAtHeadRefusal,
+  unpushedCommitsRefusal,
+  worktreeRefusal,
+} from "./pull-request-branch.ts";
+
+export const FIX_LIST_SCHEMA_VERSION = 1;
+
+/** What `isengard fix <ticket> --list --json` prints. */
+export interface FixList {
+  schemaVersion: number;
+  ticket: string;
+  pullRequest: { number: number; url: string };
+  account: string;
+  comments: CommentToSend[];
+  skipped: {
+    id: string;
+    kind: CommentKind;
+    path?: string;
+    line?: number | null;
+    author: string;
+    body: string;
+    url: string;
+    reason: SkipReason;
+  }[];
+  checkFailing: boolean;
+  /** `"nothing-to-fix"` when a note would lift the refusal, any other refusal's message, or null. */
+  refusal: string | null;
+}
+
+export type ListOptions = Pick<FixOptions, "cwd" | "ticket" | "publisher">;
+
+/** Refusal 3, which leaves no list to show: the pull request, and origin's branch at its head. */
+function noListRefusal(
+  cwd: string,
+  ticket: Ticket,
+  pr: OpenPullRequest | null,
+): string | undefined {
+  if (!pr) return noPullRequestRefusal(ticket, pr);
+  return notOnOriginRefusal(cwd, ticket) ?? originNotAtHeadRefusal(cwd, ticket, pr);
+}
+
+/** The refusal a fix without a note would meet, in the order of the spec's rules 2, 4, 5, 6 and 7 (the model part). */
+function refusalOf(
+  options: ListOptions,
+  config: Config,
+  ticket: Ticket,
+  commentCount: number,
+): string | null {
+  const { cwd } = options;
+  const early =
+    openQuestionRefusal(cwd, ticket) ??
+    unpushedCommitsRefusal(cwd, ticket, false, { command: "fix", role: "fixer" }) ??
+    worktreeRefusal(cwd, ticket);
+  if (early) return early;
+  if (nothingToFixRefusal(cwd, ticket, null, commentCount)) return "nothing-to-fix";
+  const settings = fixerSettings(config, fixProvider(cwd, config, ticket).provider);
+  return typeof settings === "string" ? settings : null;
+}
+
+/** The comments already handled in an open thread, as skipped ones: they are sent to no one. */
+function handledSkips(read: ReviewComments, chosen: ReturnType<typeof chooseComments>) {
+  return chosen.handledThreads.flatMap((thread) =>
+    thread.comments.map((c) => ({
+      id: c.id,
+      kind: "thread" as const,
+      path: thread.path,
+      line: thread.line,
+      author: read.account,
+      body: c.body,
+      url: c.url,
+      reason: "handled" as const,
+    })),
+  );
+}
+
+/**
+ * What a fix would send, skip and be refused for, spending nothing: no claim, session, record, quota check or local
+ * branch. It fetches origin, which moves only remote-tracking refs. Throws when there is no list to show: no such
+ * ticket, a plan, a kept branch, no open pull request, or comments that can't be read.
+ */
+export async function listFix(options: ListOptions): Promise<FixList> {
+  const { cwd } = options;
+  const config = loadConfig(cwd);
+  const ticket = findFixableTicket(cwd, config, options.ticket);
+  const pr = await pullRequestOf(options, ticket, config.baseBranch);
+  const none = noListRefusal(cwd, ticket, pr);
+  if (none || !pr) throw new Error(none);
+  let read: ReviewComments;
+  try {
+    read = await (options.publisher ?? ghPublisher).readReviewComments({ cwd, number: pr.number });
+  } catch (error) {
+    throw new Error(`Cannot read the comments of ${pr.url}: ${(error as Error).message}`, {
+      cause: error,
+    });
+  }
+  const chosen = chooseComments(read, earlierFixes(cwd, ticket.id).handled);
+  return {
+    schemaVersion: FIX_LIST_SCHEMA_VERSION,
+    ticket: ticket.id,
+    pullRequest: { number: pr.number, url: pr.url },
+    account: read.account,
+    comments: [...chosen.send],
+    skipped: [...chosen.skipped, ...handledSkips(read, chosen)].map(({ path, line, ...rest }) => ({
+      ...rest,
+      ...(path !== null ? { path, line } : {}),
+    })),
+    checkFailing: latestFailingCheck(cwd, ticket.id) !== null,
+    refusal: refusalOf(options, config, ticket, chosen.send.length),
+  };
+}
+
+const placeOf = (c: { path?: string | null; line?: number | null }): string =>
+  c.path ? ` ${c.path}${c.line ? `:${String(c.line)}` : ""}` : "";
+
+const excerpt = (body: string): string => {
+  const line = body.trim().split("\n")[0] ?? "";
+  return line.length > 80 ? `${line.slice(0, 77)}...` : line;
+};
+
+/** The same facts as the JSON, for a person. */
+export function formatFixList(list: FixList): string {
+  const lines = [`${list.ticket}: ${list.pullRequest.url} (signed in as ${list.account})`, ""];
+  lines.push(list.comments.length ? "Would send:" : "Would send no comments.");
+  list.comments.forEach((c, i) => {
+    const outdated = c.outdated ? ", outdated" : "";
+    lines.push(
+      `  C${String(i + 1)}  ${c.kind}${placeOf(c)} by ${c.author}${outdated}: ${excerpt(c.body)}`,
+    );
+  });
+  if (list.skipped.length) lines.push("", "Skipped:");
+  for (const s of list.skipped) {
+    lines.push(`  ${s.kind}${placeOf(s)} by ${s.author} (${s.reason}): ${excerpt(s.body)}`);
+  }
+  lines.push(
+    "",
+    list.checkFailing
+      ? "The latest failing check output would be sent."
+      : "No failing check output would be sent.",
+  );
+  if (list.refusal === "nothing-to-fix") {
+    lines.push("A fix would be refused: there is nothing to fix. Give a note to ask for a change.");
+  } else if (list.refusal) {
+    lines.push(`A fix would be refused: ${list.refusal}`);
+  }
+  return lines.join("\n");
+}
