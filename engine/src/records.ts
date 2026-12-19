@@ -170,10 +170,22 @@ export interface TicketRecord {
   fix?: FixRecord;
 }
 
+/** A comment sent to the fixer, as the record keeps it. */
+export interface FixCommentRecord {
+  label: string;
+  id: string;
+  kind: "thread" | "review" | "comment";
+  path: string | null;
+  line: number | null;
+  url: string;
+}
+
 /** What `isengard fix` keeps of a fix in the ticket record. The note stays in the local records and goes nowhere else. */
 export interface FixRecord {
   /** The developer's note, or null when the fix had none. */
   note: string | null;
+  /** The comments sent to the fixer, by label (`C1`, `C2`, …); later fixes read their ids to know what was handled. Absent in older records. */
+  comments?: FixCommentRecord[];
   /** The fixer's report by label, or null when it never gave one. */
   report: Record<string, { result: string; explanation: string }> | null;
   /** The ticket branch's commit the fix started from. */

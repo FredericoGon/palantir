@@ -18,6 +18,7 @@ import {
   parseFixReport,
   reportRequest,
 } from "../core/fix-report.ts";
+import type { HandledThread, LabelledComment } from "../core/fix-comments.ts";
 import { git, gitOk } from "../git.ts";
 import { writeFinding } from "../home.ts";
 import { withQuotaRecording } from "../quota.ts";
@@ -81,6 +82,12 @@ export interface FixRunParams {
   checkFailed: boolean;
   /** The labels the report has to cover. */
   labels: readonly string[];
+  /** The developer's comments to act on, labelled `C1`, `C2`, … */
+  comments: readonly LabelledComment[];
+  /** Open threads whose comments by the account were all handled before. */
+  handledThreads: readonly HandledThread[];
+  /** Whether an earlier fix of these comments pushed commits and ended `check-failed`. */
+  earlierCheckFailed: boolean;
   signal: AbortSignal | undefined;
   live: { setCheck(check: LiveCheckStatus): void };
   log: (line: string) => void;
@@ -140,6 +147,42 @@ function branchDiff(cwd: string, baseCommit: string, before: string): string {
   }
 }
 
+const where = (c: { path: string | null; line: number | null }): string =>
+  c.path === null ? "" : `\`${c.path}${c.line === null ? "" : `:${String(c.line)}`}\``;
+
+function commentSection(c: LabelledComment): string {
+  const head = [`### \`${c.label}\` (${c.kind})`, where(c)].filter((l) => l !== "").join(" ");
+  const excerpt = c.diffHunk === "" ? [] : ["```diff", c.diffHunk, "```"];
+  const outdated = c.outdated ? ["(The thread is outdated: the line has changed since.)"] : [];
+  return [head, ...outdated, ...excerpt, c.body].join("\n");
+}
+
+function handledSection(t: HandledThread): string {
+  const lines = t.comments.map((c) => `- ${c.body.replaceAll("\n", "\n  ")}`);
+  return [`### ${where(t)}`, ...lines].join("\n");
+}
+
+/** The comments, the threads already handled and what an earlier fix of these comments left. */
+function commentSections(params: FixRunParams): string[] {
+  const sections: string[] = [];
+  if (params.comments.length > 0) {
+    sections.push("## The developer's comments", ...params.comments.map(commentSection));
+  }
+  if (params.earlierCheckFailed) {
+    sections.push(
+      "## An earlier fix of these comments\n\nAn earlier fix of these comments pushed its commits but ended with the project's check failing. Its commits are on the branch.",
+    );
+  }
+  if (params.handledThreads.length > 0) {
+    sections.push(
+      "## Threads already handled, leave alone",
+      "These threads are still open but you dealt with them before. Do not act on them again, and give them no label.",
+      ...params.handledThreads.map(handledSection),
+    );
+  }
+  return sections;
+}
+
 /** The fixer's prompt: the ticket, the spec, the diff and the note under its own heading. */
 function fixerPrompt(params: FixRunParams): string {
   const { options, ticket, baseBranch, baseCommit, before, config, note, failingCheck } = params;
@@ -156,6 +199,7 @@ function fixerPrompt(params: FixRunParams): string {
   );
   const diff = ["```diff", branchDiff(options.cwd, baseCommit, before), "```"].join("\n");
   const sections = [base, `## The branch's diff against \`origin/${baseBranch}\``, diff];
+  sections.push(...commentSections(params));
   if (note !== null) sections.push("## The developer's note (`N`)", note);
   if (failingCheck !== null) {
     sections.push(`## The latest failing check output (\`${CHECK_LABEL}\`)`, failingCheck);

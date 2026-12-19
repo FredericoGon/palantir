@@ -224,3 +224,25 @@ export function chooseComments(read: ReviewComments, handledIds: Iterable<string
     .sort((a, b) => a.group.time - b.group.time || a.index - b.index);
   return { send: ordered.flatMap((o) => o.group.items), handledThreads, skipped: skips };
 }
+
+/** A comment to send with the label the fixer's prompt and report refer to it by. */
+export interface LabelledComment extends CommentToSend {
+  readonly label: string;
+  /** The diff excerpt of a thread comment, as GitHub showed it; empty for other comments. */
+  readonly diffHunk: string;
+}
+
+/** Labels the comments `C1`, `C2`, … in the order given; a thread comment keeps its diff excerpt. */
+export function labelComments(
+  send: readonly CommentToSend[],
+  read: ReviewComments,
+): LabelledComment[] {
+  const hunks = new Map(
+    read.threads.flatMap((t) => t.comments.map((c) => [c.id, c.diffHunk] as const)),
+  );
+  return send.map((c, i) => ({
+    ...c,
+    label: `C${String(i + 1)}`,
+    diffHunk: hunks.get(c.id) ?? "",
+  }));
+}
