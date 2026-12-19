@@ -1,3 +1,4 @@
+import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -489,6 +490,17 @@ Conflicted files:
     expect(again.outcome).toBe("merged");
     expect(second.merges).toHaveLength(1);
     expect(records().filter((r) => r.kind === "run")).toHaveLength(1);
+  });
+
+  it("ends the look-again comment with Isengard's hidden marker", async () => {
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+    const { comments, publisher } = fakePublisher();
+    const resolve = "git merge --no-edit $BASE >/dev/null; echo resolved > work.txt; git add work.txt; git commit -q -m 'Merge base'";
+    const result = await go(publisher, withAgent(fakeMerger({ shell: resolve }, NO_FINDINGS)));
+    expect(result.outcome).toBe("look-again");
+    expect(comments).toHaveLength(1);
+    expect(comments.map((c) => c.body.endsWith(`\n\n${ISENGARD_MARKER}`))).toEqual([true]);
   });
 
   it("ends look-again when the agent also changes a file in a clean merge, and lists the later commit", async () => {
