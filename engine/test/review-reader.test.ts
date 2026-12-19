@@ -25,6 +25,7 @@ const dir = process.env.FAKE_GH_FIXTURES;
 if (process.env.FAKE_GH_FAIL) { process.stderr.write(process.env.FAKE_GH_FAIL + "\\n"); process.exit(1); }
 const query = args.find((a) => a.startsWith("query=")).slice(6);
 const vars = {};
+for (let n = 0; n < args.length; n++) { if (/^\\{(owner|repo)\\}$/.test(args[n].split("=")[1] || "") && args[n - 1] !== "-F") { process.stderr.write("placeholder needs -F\\n"); process.exit(1); } }
 for (const a of args) { const i = a.indexOf("="); if (!a.startsWith("query=") && i > 0 && !a.startsWith("api") ) vars[a.slice(0, i)] = a.slice(i + 1); }
 fs.appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify(vars) + "\\n");
 const kinds = ["thread-comments", "threads", "reviews", "comments"];
@@ -148,8 +149,8 @@ describe("readReviewComments through gh", () => {
     expect(first).toMatchObject({
       first: "2",
       commentsFirst: "2",
-      owner: ":owner",
-      name: ":repo",
+      owner: "{owner}",
+      name: "{repo}",
       number: "7",
     });
     await read();

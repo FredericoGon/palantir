@@ -47,12 +47,14 @@ interface RawThread {
 
 type Variables = Record<string, string | number | null>;
 
-/** Runs one query through `gh api graphql`; `owner` and `name` are filled in by `gh` from the repository. */
+/** Runs one query through `gh api graphql`; `gh` fills `{owner}` and `{repo}` in from the repository. */
 function graphql(cwd: string, query: string, variables: Variables): unknown {
   const args = ["api", "graphql", "-f", `query=${query}`];
   for (const [key, value] of Object.entries(variables)) {
     if (value === null) continue;
-    args.push(typeof value === "number" ? "-F" : "-f", `${key}=${String(value)}`);
+    // Only `-F` fills the `{owner}` and `{repo}` placeholders; the other strings stay raw so a cursor is never converted.
+    const typed = typeof value === "number" || value.startsWith("{");
+    args.push(typed ? "-F" : "-f", `${key}=${String(value)}`);
   }
   const out = execFileSync("gh", args, {
     cwd,
@@ -65,8 +67,8 @@ function graphql(cwd: string, query: string, variables: Variables): unknown {
 }
 
 const repositoryVariables = (number: number): Variables => ({
-  owner: ":owner",
-  name: ":repo",
+  owner: "{owner}",
+  name: "{repo}",
   number,
 });
 

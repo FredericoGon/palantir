@@ -24,7 +24,5 @@
 
 - Decision: if the fixtures show that ticket 07's input type needs a change (a field named differently, a missing value), adjust the type and ticket 07's function here, keeping its tests passing.
 
-## Comments
-
 - Ticket 07's input type needed no change: a whole-file thread gets `line: null` and `originalLine: null` in the reader, and `chooseComments` already sends `line: null`.
-- The reader passes `owner` and `name` as `:owner` and `:repo`, which `gh api` fills in from the repository. The real `gh` was not run here (no network); the fixtures are real GitHub responses from ticket 08, but a human should run `readReviewComments` once against a real pull request.
+- The reader passes `owner` and `name` as `{owner}` and `{repo}` through `-F`, which `gh api` fills in from the repository. The real `gh` was not run here (no network); the fixtures are real GitHub responses from ticket 08, but a human should run `readReviewComments` once against a real pull request.
