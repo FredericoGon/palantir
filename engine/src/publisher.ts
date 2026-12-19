@@ -43,8 +43,8 @@ export interface Publisher extends PullRequestOpener {
   mergePullRequest(request: { cwd: string; number: number; head: string }): Promise<void>;
   /** Takes the pull request out of draft. */
   markPullRequestReady(request: { cwd: string; number: number }): Promise<void>;
-  /** Adds one comment to the pull request. */
-  commentOnPullRequest(request: { cwd: string; number: number; body: string }): Promise<void>;
+  /** Adds one comment to the pull request. Resolves to the comment's URL (a string) when the publisher knows it. */
+  commentOnPullRequest(request: { cwd: string; number: number; body: string }): Promise<unknown>;
 }
 
 interface RollupItem {
@@ -104,7 +104,8 @@ export const ghPublisher: Publisher = {
 
   async commentOnPullRequest({ cwd, number, body }) {
     try {
-      execFileSync("gh", ["pr", "comment", String(number), "--body", body], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      const out = execFileSync("gh", ["pr", "comment", String(number), "--body", body], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      return /https?:\/\/\S+/.exec(out)?.[0];
     } catch (error) {
       throw new Error(reasonOf(error));
     }

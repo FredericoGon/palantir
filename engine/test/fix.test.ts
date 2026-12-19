@@ -1,0 +1,840 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
+import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { fix, readNote, type FixOptions } from "../src/adapters/fix.ts";
+import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
+import { loadConfig } from "../src/config.ts";
+import { tickets } from "../src/overview.ts";
+import { findReadyTickets } from "../src/tickets.ts";
+import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
+import { appendRecord, RECORD_SCHEMA_VERSION, type RetroRecord } from "../src/records.ts";
+import { holdClaim } from "./hold-claim.ts";
+
+let dir: string;
+let remote: string;
+let home: string;
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+const TICKET = ".scratch/f/issues/01-first.md";
+const BRANCH = "sandcastle/f/01-first";
+const PR_URL = "https://example.test/pull/7";
+const NOTE = "Rename the helper to something that says what it does";
+const ticketText = (status: string) =>
+  `# 01: First\n\n**What to build:** a\n\n**Blocked by:** None\n\n**Status:** ${status}\n`;
+
+interface Comment {
+  number: number;
+  body: string;
+}
+
+function fakePublisher(
+  options: { pr?: Partial<OpenPullRequest> | null; failComment?: boolean } = {},
+) {
+  const comments: Comment[] = [];
+  const publisher: Publisher = {
+    openPullRequest: () => Promise.reject(new Error("not used")),
+    findOpenPullRequest: ({ cwd, branch }) =>
+      Promise.resolve(
+        options.pr === null
+          ? null
+          : {
+              number: 7,
+              url: PR_URL,
+              draft: false,
+              checks: [],
+              ...options.pr,
+              head: options.pr?.head ?? git(cwd, "rev-parse", `origin/${branch}`),
+            },
+      ),
+    commentOnPullRequest: ({ number, body }) => {
+      if (options.failComment) return Promise.reject(new Error("GitHub is down"));
+      comments.push({ number, body });
+      return Promise.resolve(`${PR_URL}#issuecomment-1`);
+    },
+    markPullRequestReady: () => Promise.reject(new Error("not used")),
+    mergePullRequest: () => Promise.resolve(),
+  };
+  return { comments, publisher };
+}
+
+interface Rec {
+  kind: string;
+  checkFixUp?: boolean;
+  retro?: object;
+  [key: string]: unknown;
+}
+
+const records = (): Rec[] =>
+  readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l) as Rec);
+const quiet = (): void => undefined;
+const hasRecords = () => existsSync(join(dir, ".isengard/runs.jsonl"));
+const remoteHead = () => git(remote, "--git-dir", remote, "rev-parse", BRANCH);
+
+/** Publishes the ticket branch as an agent would have: on origin, no local branch. */
+function pushBranch(status = "done") {
+  git(dir, "checkout", "-q", "-b", BRANCH);
+  writeFileSync(join(dir, TICKET), ticketText(status));
+  writeFileSync(join(dir, "work.txt"), "work\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "work");
+  git(dir, "push", "-q", "origin", BRANCH);
+  git(dir, "checkout", "-q", "main");
+  git(dir, "branch", "-q", "-D", BRANCH);
+}
+
+const writeConfig = (config: object) => {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify(config));
+};
+
+// Lines shaped like the real `claude -p --output-format stream-json --verbose` output (Claude Code 2.1.330).
+const streamLines = (session: string, text: string) => [
+  JSON.stringify({
+    type: "system",
+    subtype: "init",
+    cwd: "/work",
+    session_id: session,
+    model: "claude-opus-5-5",
+    permissionMode: "default",
+  }),
+  JSON.stringify({
+    type: "assistant",
+    message: {
+      role: "assistant",
+      type: "message",
+      content: [{ type: "text", text }],
+      usage: { input_tokens: 1, output_tokens: 1 },
+    },
+    parent_tool_use_id: null,
+    session_id: session,
+  }),
+  JSON.stringify({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    session_id: session,
+    usage: {
+      input_tokens: 1,
+      output_tokens: 2,
+      cache_read_input_tokens: 3,
+      cache_creation_input_tokens: 4,
+    },
+    result: text,
+  }),
+];
+
+const report = (entries: Record<string, { result: string; explanation: string }>) =>
+  `Done.\n<fix-report>\n${JSON.stringify(entries)}\n</fix-report>`;
+const NOTE_DONE = report({ N: { result: "changed", explanation: "Renamed the helper." } });
+const NO_FINDINGS = `<retro>\n${JSON.stringify({ findings: [], failedCommands: [] })}\n</retro>`;
+const LESSON = `<retro>\n${JSON.stringify({ findings: [{ kind: "project-lesson", summary: "Tests run with vitest", detail: "Use npm test." }], failedCommands: [] })}\n</retro>`;
+const COMMIT = "echo changed > fixed.txt; git add fixed.txt; git commit -qm 'Rename the helper'";
+
+interface Script {
+  /** Shell run by the fixer's work step, then the text it ends with. */
+  work?: string;
+  text?: string;
+  fail?: boolean;
+  /** The reply to being asked for the report again. */
+  ask?: string;
+  retro?: { shell?: string; text: string };
+  fixUp?: string;
+}
+
+interface Calls {
+  kinds: string[];
+  prompts: string[];
+}
+
+const kindOf = (prompt: string, resumed: boolean): string => {
+  if (!resumed) return "work";
+  if (prompt.startsWith("Your report is incomplete")) return "ask";
+  return prompt.includes("Isengard ran the project's check") ? "fixup" : "retro";
+};
+
+const stepsOf = (script: Script) => ({
+  work: { shell: script.work ?? COMMIT, text: script.text ?? NOTE_DONE },
+  ask: { shell: "true", text: script.ask ?? "" },
+  retro: { shell: script.retro?.shell ?? "true", text: script.retro?.text ?? NO_FINDINGS },
+  fixup: { shell: script.fixUp ?? "true", text: "fixed the check" },
+});
+
+const sessionStorage = {
+  captureToHost: () => Promise.resolve(),
+  resumeIntoSandbox: () => Promise.resolve(),
+  readHostSession: () => Promise.resolve(undefined),
+  existsOnHost: () => Promise.resolve(true),
+  hostSessionFilePath: () => undefined,
+  findByIdOnHost: () => Promise.resolve({ path: "/fake", searchedRoot: "/fake" }),
+};
+
+/** A fake fixer: one scripted work step, then the steps that resume its session: the report request, the retro and the check's fix-up. */
+function fakeFixer(
+  script: Script,
+  calls: Calls = { kinds: [], prompts: [] },
+): (role: string) => AgentProvider {
+  const scratch = mkdtempSync(join(tmpdir(), "isengard-fix-agent-"));
+  let count = 0;
+  return () => ({
+    ...claudeCode("opus"),
+    name: "claude-code",
+    env: {},
+    captureSessions: false,
+    sessionStorage,
+    buildPrintCommand: ({ prompt, resumeSession }) => {
+      const kind = kindOf(prompt, resumeSession !== undefined);
+      calls.kinds.push(kind);
+      calls.prompts.push(prompt);
+      const steps = stepsOf(script);
+      const step = new Map(Object.entries(steps)).get(kind) ?? steps.work;
+      const file = join(scratch, `stream-${String(count++)}`);
+      writeFileSync(
+        file,
+        streamLines(`s-${kind}`, step.text)
+          .map((l) => `${l}\n`)
+          .join(""),
+      );
+      const exit = kind === "work" && script.fail ? "; exit 1" : "";
+      const run = `${step.shell}; cat '${file}'${exit}`;
+      return { command: `sh -c '${run.replaceAll("'", "'\\''")}'` };
+    },
+  });
+}
+
+const noAgent = (): AgentProvider => {
+  throw new Error("no agent expected");
+};
+
+const go = (publisher: Publisher, extra: Partial<FixOptions> = {}) =>
+  fix({
+    cwd: dir,
+    ticket: "f/01",
+    note: NOTE,
+    publisher,
+    log: quiet,
+    warn: quiet,
+    sandbox: noSandbox(),
+    ...extra,
+  });
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "isengard-fix-"));
+  remote = mkdtempSync(join(tmpdir(), "isengard-fix-remote-"));
+  home = mkdtempSync(join(tmpdir(), "isengard-fix-home-"));
+  process.env.ISENGARD_HOME = home;
+  git(remote, "init", "-q", "--bare", "-b", "main");
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "config", "user.email", "t@example.com");
+  git(dir, "config", "user.name", "Test");
+  git(dir, "remote", "add", "origin", remote);
+  mkdirSync(join(dir, ".scratch/f/issues"), { recursive: true });
+  writeFileSync(join(dir, TICKET), ticketText("ready-for-agent"));
+  writeFileSync(join(dir, ".scratch/f/spec.md"), "# Spec\n\nThe feature.\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "ticket");
+  git(dir, "push", "-q", "-u", "origin", "main");
+});
+
+afterEach(() => {
+  delete process.env.ISENGARD_HOME;
+  for (const path of [dir, remote, home]) rmSync(path, { recursive: true, force: true });
+});
+
+describe("the note", () => {
+  it("counts an empty or whitespace-only note as none, and refuses both forms together", () => {
+    expect(readNote({ note: "  \n " })).toBeNull();
+    expect(readNote({ note: NOTE })).toBe(NOTE);
+    expect(() => readNote({ note: "a", noteFile: "b" })).toThrow(/not both/);
+  });
+
+  it("reads the note file, and never deletes it", () => {
+    const file = join(home, "note.txt");
+    writeFileSync(file, `${NOTE}\n`);
+    expect(readNote({ noteFile: file })).toBe(`${NOTE}\n`);
+    expect(existsSync(file)).toBe(true);
+    writeFileSync(file, "  \n");
+    expect(readNote({ noteFile: file })).toBeNull();
+    expect(() => readNote({ noteFile: join(home, "missing.txt") })).toThrow(
+      /Cannot read the note file/,
+    );
+  });
+});
+
+const refuses = async (
+  message: RegExp,
+  extra: Partial<FixOptions> = {},
+  pr: { pr?: Partial<OpenPullRequest> | null } = {},
+) => {
+  const { comments, publisher } = fakePublisher(pr);
+  await expect(go(publisher, { agent: noAgent, ...extra })).rejects.toThrow(message);
+  expect(hasRecords()).toBe(false);
+  expect(comments).toEqual([]);
+};
+
+describe("isengard fix refusals", () => {
+  it("refuses a missing ticket, a plan and a kept branch", async () => {
+    await refuses(/No ticket f\/09/, { ticket: "f/09" });
+    await refuses(/Plans can't be fixed yet/, { ticket: "f/plan" });
+    pushBranch();
+    appendRecord(dir, {
+      schemaVersion: RECORD_SCHEMA_VERSION,
+      kind: "ticket",
+      session: "s",
+      project: "p",
+      ticket: "f/01",
+      ticketPath: TICKET,
+      branch: BRANCH,
+      startedAt: "t",
+      ticketBlob: null,
+      startedBy: "run",
+      endedAt: "t",
+      outcome: "failed",
+      pullRequest: null,
+    });
+    await expect(go(fakePublisher().publisher, { agent: noAgent })).rejects.toThrow(
+      /kept branch.*isengard retry f\/01/,
+    );
+  });
+
+  it("refuses an open Question, pointing at isengard answer", async () => {
+    pushBranch("needs-info");
+    writeFileSync(join(dir, "q.txt"), "x");
+    git(dir, "checkout", "-q", BRANCH);
+    writeFileSync(
+      join(dir, TICKET),
+      `${ticketText("needs-info")}\n## Questions\n\n### Question 1\n\n**What**: x\n`,
+    );
+    git(dir, "commit", "-qam", "ask");
+    git(dir, "push", "-q", "origin", BRANCH);
+    git(dir, "checkout", "-q", "main");
+    git(dir, "branch", "-q", "-D", BRANCH);
+    await refuses(/open Question.*isengard answer f\/01/);
+  });
+
+  it("refuses without a pull request, a branch on origin, or origin's branch at the pull request's head", async () => {
+    await refuses(/no open pull request/, {}, { pr: null });
+    pushBranch();
+    await expect(
+      go(fakePublisher({ pr: { head: "0".repeat(40) } }).publisher, { agent: noAgent }),
+    ).rejects.toThrow(/not at the pull request's head/);
+    git(remote, "--git-dir", remote, "branch", "-q", "-D", BRANCH);
+    await refuses(/is not on origin/, {}, { pr: { head: "0".repeat(40) } });
+  });
+
+  it("refuses a local branch with commits origin lacks, and a branch checked out elsewhere", async () => {
+    pushBranch();
+    git(dir, "checkout", "-q", "-b", BRANCH, `origin/${BRANCH}`);
+    await refuses(/is checked out in .*Check out another branch/);
+    writeFileSync(join(dir, "mine.txt"), "mine\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "mine");
+    git(dir, "checkout", "-q", "main");
+    await refuses(/commits that origin's doesn't. Push them or delete the branch/);
+  });
+});
+
+describe("isengard fix refusals about what there is to fix", () => {
+  it("refuses when there is nothing to fix: no note and the ticket is not check-failed", async () => {
+    pushBranch();
+    await refuses(/nothing to fix/, { note: "  " });
+  });
+
+  it("refuses when the fixer has no model for the ticket's provider, and when the quota is low unless it is ignored", async () => {
+    pushBranch();
+    writeConfig({
+      providers: [
+        { name: "claude-code" },
+        { name: "codex", agents: { implementer: { model: "m" }, reviewer: { model: "m" } } },
+      ],
+    });
+    appendRecord(dir, {
+      schemaVersion: RECORD_SCHEMA_VERSION,
+      kind: "run",
+      session: "s",
+      project: "p",
+      ticket: "f/01",
+      ticketPath: TICKET,
+      branch: BRANCH,
+      role: "implementer",
+      roleHash: "h",
+      provider: "codex",
+      model: "m",
+      startedAt: "t",
+      endedAt: "t",
+      outcome: "committed",
+      start: "new",
+      tokens: { input: null, output: null, cacheRead: null, cacheWrite: null },
+      commits: [],
+      retro: {
+        outcome: "skipped",
+        tokens: { input: null, output: null, cacheRead: null, cacheWrite: null },
+        commits: [],
+        findings: [],
+      },
+    });
+    const before = readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8");
+    await expect(go(fakePublisher().publisher, { agent: noAgent })).rejects.toThrow(
+      /no model for codex.*"fixer" setting/,
+    );
+    expect(readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")).toBe(before);
+    writeConfig({});
+    const low = {
+      provider: "claude-code",
+      limits: [
+        { label: "5-hour", remaining: 0.02, resetsAt: null, readAt: "2026-12-15T14:55:00.000Z" },
+      ],
+    };
+    const quota = { readQuota: () => low, now: () => new Date("2026-12-15T15:00:00Z") };
+    await expect(go(fakePublisher().publisher, { agent: noAgent, ...quota })).rejects.toThrow(
+      /claude-code's 5-hour is at 2%/,
+    );
+    const result = await go(fakePublisher().publisher, {
+      agent: fakeFixer({}),
+      ignoreQuota: true,
+      ...quota,
+    });
+    expect(result.outcome).toBe("fixed");
+  });
+
+  it("refuses, without a providers list, a fixer whose settings name another provider than the project's", async () => {
+    pushBranch();
+    const codex = { provider: "codex", model: "m" };
+    writeConfig({ pipeline: ["implementer"], agents: { implementer: codex } });
+    await refuses(/no model for codex.*top-level `agents`/);
+    writeConfig({ pipeline: ["implementer"], agents: { implementer: codex, fixer: codex } });
+    const result = await go(fakePublisher().publisher, {
+      agent: fakeFixer({}),
+      ignoreQuota: true,
+      providerRefusal: () => undefined,
+    });
+    expect(result.outcome).toBe("fixed");
+  });
+
+  it("refuses while another session holds the project's claim", async () => {
+    pushBranch();
+    holdClaim(dir, "run");
+    await refuses(/A session is running in this project/);
+  });
+});
+
+describe("isengard fix with a note", () => {
+  it.each([["done"], ["ready-for-human"]])(
+    "fixes a %s ticket: pushes, posts one summary with the marker, records fixed",
+    async (status) => {
+      pushBranch(status);
+      const before = remoteHead();
+      const calls: Calls = { kinds: [], prompts: [] };
+      const { comments, publisher } = fakePublisher();
+      const result = await go(publisher, { agent: fakeFixer({}, calls) });
+      expect(result).toMatchObject({ outcome: "fixed", pullRequest: PR_URL, warnings: [] });
+      expect(calls.kinds).toEqual(["work", "retro"]);
+      expect(calls.prompts[0]).toContain("# Role: fixer");
+      expect(calls.prompts[0]).toContain("**What to build:** a");
+      expect(calls.prompts[0]).toContain("The feature.");
+      expect(calls.prompts[0]).toContain("+work");
+      expect(calls.prompts[0]).toMatch(
+        /## The developer's note \(`N`\)\n\nRename the helper to something/,
+      );
+      expect(remoteHead()).not.toBe(before);
+      expect(remoteHead()).toBe(git(dir, "rev-parse", BRANCH));
+      expect(comments).toHaveLength(1);
+      expect(comments[0]?.body).toContain("### From the developer's note");
+      expect(comments[0]?.body).toContain("Renamed the helper.");
+      expect(comments[0]?.body.endsWith(`\n\n${ISENGARD_MARKER}`)).toBe(true);
+      expect(git(dir, "show", `${BRANCH}:${TICKET}`)).toContain(`**Status:** ${status}`);
+      const all = records();
+      expect(all.filter((r) => r.kind === "run")).toHaveLength(1);
+      expect(all[0]).toMatchObject({
+        role: "fixer",
+        provider: "claude-code",
+        outcome: "committed",
+        start: "new",
+        retro: { outcome: "done" },
+      });
+      expect(all.at(-1)).toMatchObject({
+        schemaVersion: 10,
+        kind: "ticket",
+        startedBy: "fix",
+        outcome: "fixed",
+        pullRequest: PR_URL,
+        fix: {
+          note: NOTE,
+          startCommit: before,
+          summaryComment: `${PR_URL}#issuecomment-1`,
+          warnings: [],
+          report: { N: { result: "changed" } },
+        },
+      });
+      expect(git(dir, "worktree", "list")).not.toContain("sandcastle");
+    },
+  );
+});
+
+describe("isengard fix on other tickets", () => {
+  it("fixes a look-again ticket, creates a missing local branch and fast-forwards one that is behind", async () => {
+    pushBranch();
+    appendRecord(dir, {
+      schemaVersion: RECORD_SCHEMA_VERSION,
+      kind: "ticket",
+      session: "s",
+      project: "p",
+      ticket: "f/01",
+      ticketPath: TICKET,
+      branch: BRANCH,
+      startedAt: "t",
+      ticketBlob: null,
+      startedBy: "merge",
+      endedAt: "t",
+      outcome: "look-again",
+      pullRequest: PR_URL,
+    });
+    git(dir, "branch", BRANCH, `origin/${BRANCH}~0`);
+    git(dir, "checkout", "-q", BRANCH);
+    writeFileSync(join(dir, "later.txt"), "later\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "later");
+    git(dir, "push", "-q", "origin", BRANCH);
+    git(dir, "reset", "-q", "--hard", "HEAD~1");
+    git(dir, "checkout", "-q", "main");
+    const result = await go(fakePublisher().publisher, { agent: fakeFixer({}) });
+    expect(result.outcome).toBe("fixed");
+    expect(git(dir, "show", `${BRANCH}:later.txt`)).toBe("later");
+    expect(remoteHead()).toBe(git(dir, "rev-parse", BRANCH));
+  });
+
+  it("reports the ticket as awaiting review with lastFix, never shows the note, and lets merge accept it", async () => {
+    pushBranch();
+    await go(fakePublisher().publisher, { agent: fakeFixer({}) });
+    const entry = tickets({ cwd: dir })
+      .features.flatMap((f) => f.tickets)
+      .find((t) => t.id === "f/01");
+    expect(entry).toMatchObject({
+      state: "awaiting-review",
+      lastFix: { outcome: "fixed", reason: null, failedRef: null },
+    });
+    expect(JSON.stringify(tickets({ cwd: dir }))).not.toContain(NOTE);
+    const { merge } = await import("../src/merge.ts");
+    const merged = await merge({
+      cwd: dir,
+      ticket: "f/01",
+      publisher: fakePublisher().publisher,
+      log: quiet,
+      warn: quiet,
+    });
+    expect(merged.outcome).toBe("merged");
+  });
+});
+
+describe("isengard fix and the ticket's provider", () => {
+  it("runs on the primary provider with the usual reason when the ticket's provider is no longer listed", async () => {
+    pushBranch();
+    const tokens = { input: null, output: null, cacheRead: null, cacheWrite: null };
+    const retro: RetroRecord = { outcome: "skipped", tokens, commits: [], findings: [] };
+    appendRecord(dir, {
+      schemaVersion: RECORD_SCHEMA_VERSION,
+      kind: "run",
+      session: "s",
+      project: "p",
+      ticket: "f/01",
+      ticketPath: TICKET,
+      branch: BRANCH,
+      role: "implementer",
+      roleHash: "h",
+      provider: "antigravity",
+      model: "m",
+      startedAt: "t",
+      endedAt: "t",
+      outcome: "committed",
+      start: "new",
+      tokens,
+      commits: [],
+      retro,
+    });
+    const result = await go(fakePublisher().publisher, { agent: fakeFixer({}) });
+    expect(result.outcome).toBe("fixed");
+    const run = records().find((r) => r.role === "fixer");
+    expect(run).toMatchObject({ provider: "claude-code", start: "new" });
+    expect(run?.startReason).toMatch(/antigravity.*no longer listed/);
+  });
+});
+
+describe("isengard fix after a note", () => {
+  it("is skipped by a run and the watch as awaiting review once fixed", async () => {
+    pushBranch();
+    await go(fakePublisher().publisher, { agent: fakeFixer({}) });
+    const config = loadConfig(dir);
+    const found = findReadyTickets(dir, config, { offline: true });
+    expect(found.ready).toEqual([]);
+    expect(found.skipped).toMatchObject([{ kind: "awaiting-review" }]);
+    expect(found.skipped[0]?.reason).toContain("awaiting review");
+  });
+
+  it("posts the explanation and counts as fixed when no code changed, pushing nothing without a lesson", async () => {
+    pushBranch();
+    writeConfig({ check: ["true"] });
+    const before = remoteHead();
+    const { comments, publisher } = fakePublisher();
+    const text = report({
+      N: { result: "no-change", explanation: "The helper is already named well." },
+    });
+    const result = await go(publisher, { agent: fakeFixer({ work: "true", text }) });
+    expect(result.outcome).toBe("fixed");
+    expect(remoteHead()).toBe(before);
+    expect(comments[0]?.body).toContain("No change needed. The helper is already named well.");
+    expect(comments[0]?.body).toContain("No code changed, so the project's check was not run.");
+  });
+
+  it("pushes the lesson the retro committed when no code changed", async () => {
+    pushBranch();
+    const before = remoteHead();
+    const retro = {
+      shell: "echo lesson > lesson.md; git add lesson.md; git commit -qm 'Add a lesson'",
+      text: LESSON,
+    };
+    const text = report({ N: { result: "no-change", explanation: "Nothing to change." } });
+    const result = await go(fakePublisher().publisher, {
+      agent: fakeFixer({ work: "true", text, retro }),
+    });
+    expect(result.outcome).toBe("fixed");
+    expect(remoteHead()).not.toBe(before);
+    expect(git(remote, "--git-dir", remote, "show", `${BRANCH}:lesson.md`)).toBe("lesson");
+  });
+
+  it("tells the retro not to quote the note, and leaves the outcome fixed when the retro fails", async () => {
+    pushBranch();
+    const calls: Calls = { kinds: [], prompts: [] };
+    const result = await go(fakePublisher().publisher, {
+      agent: fakeFixer({ retro: { text: "no tag here" } }, calls),
+    });
+    expect(result.outcome).toBe("fixed");
+    expect(calls.prompts.at(1)).toMatch(/Do not quote the developer's note in a lesson/);
+    expect(records().find((r) => r.kind === "run")?.retro).toMatchObject({ outcome: "failed" });
+  });
+});
+
+describe("isengard fix endings", () => {
+  const unchanged = (before: string) => {
+    expect(remoteHead()).toBe(before);
+    expect(git(dir, "rev-parse", BRANCH)).toBe(before);
+    expect(git(dir, "worktree", "list")).not.toContain("sandcastle");
+  };
+
+  it("ends not-fixed, pushing and posting nothing, when the agent fails", async () => {
+    pushBranch();
+    const before = remoteHead();
+    const { comments, publisher } = fakePublisher();
+    const result = await go(publisher, {
+      agent: fakeFixer({ work: `${COMMIT}; echo dirty > d.txt`, fail: true }),
+    });
+    expect(result.outcome).toBe("not-fixed");
+    expect(result.reason).toContain("The fixer failed");
+    unchanged(before);
+    expect(comments).toEqual([]);
+    expect(records().at(-1)).toMatchObject({
+      kind: "ticket",
+      outcome: "not-fixed",
+      startedBy: "fix",
+    });
+    expect(records().at(-1)?.reason).toContain("failed");
+    expect(records().find((r) => r.kind === "run")).toMatchObject({
+      outcome: "failed",
+      retro: { outcome: "skipped" },
+    });
+  });
+
+  it("ends not-fixed when the fixer asks a Question, saying it can't ask yet", async () => {
+    pushBranch();
+    const before = remoteHead();
+    const ask = `printf '\\n## Questions\\n\\n### Question 1\\n\\n**What**: which name?\\n' >> ${TICKET}; sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET}; git commit -qam ask`;
+    const result = await go(fakePublisher().publisher, { agent: fakeFixer({ work: ask }) });
+    expect(result.outcome).toBe("not-fixed");
+    expect(result.reason).toMatch(/asked a Question.*can't take Questions yet/);
+    unchanged(before);
+    expect(records().find((r) => r.kind === "run")).toMatchObject({
+      outcome: "asked",
+      question: 1,
+    });
+  });
+
+  it("ends not-fixed when a push is rejected, putting the local branch back", async () => {
+    pushBranch();
+    const before = remoteHead();
+    writeFileSync(join(remote, "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const { comments, publisher } = fakePublisher();
+    const result = await go(publisher, { agent: fakeFixer({}) });
+    expect(result.outcome).toBe("not-fixed");
+    expect(result.reason).toContain("was rejected");
+    unchanged(before);
+    expect(comments).toEqual([]);
+  });
+
+  it("keeps the outcome fixed when the comment fails, with a warning, the record and the summary in the log", async () => {
+    pushBranch();
+    const lines: string[] = [];
+    const warnings: string[] = [];
+    const result = await go(fakePublisher({ failComment: true }).publisher, {
+      agent: fakeFixer({}),
+      log: (l) => lines.push(l),
+      warn: (w) => warnings.push(w),
+    });
+    expect(result.outcome).toBe("fixed");
+    expect(result.warnings.join()).toContain("GitHub is down");
+    expect(warnings.join("\n")).toContain("Could not comment on the pull request");
+    expect(lines.join("\n")).toContain("### From the developer's note");
+    expect(records().at(-1)).toMatchObject({ outcome: "fixed", fix: { summaryComment: null } });
+    expect(JSON.stringify(records().at(-1)?.fix)).toContain("GitHub is down");
+    expect(remoteHead()).toBe(git(dir, "rev-parse", BRANCH));
+  });
+});
+
+describe("isengard fix and the project's check", () => {
+  const CHECK = { check: ["test -f ok.txt"] };
+
+  it("pushes when the check passes, and runs no reviewer", async () => {
+    pushBranch();
+    writeConfig(CHECK);
+    const calls: Calls = { kinds: [], prompts: [] };
+    const { comments, publisher } = fakePublisher();
+    const result = await go(publisher, {
+      agent: fakeFixer({ work: `touch ok.txt; ${COMMIT}` }, calls),
+    });
+    expect(result.outcome).toBe("fixed");
+    expect(calls.kinds).toEqual(["work", "retro"]);
+    expect(comments[0]?.body).toContain("The project's check passed.");
+    expect(records().at(-1)).toMatchObject({ check: { outcome: "passed" } });
+  });
+
+  it("gives the check one fix-up by the fixer, recorded as such, and pushes when it then passes", async () => {
+    pushBranch();
+    writeConfig(CHECK);
+    const calls: Calls = { kinds: [], prompts: [] };
+    const fixUp = "touch ok.txt; git add ok.txt; git commit -qm 'Make the check pass'";
+    const { comments, publisher } = fakePublisher();
+    const result = await go(publisher, { agent: fakeFixer({ fixUp }, calls) });
+    expect(result.outcome).toBe("fixed");
+    expect(calls.kinds).toEqual(["work", "retro", "fixup"]);
+    expect(comments[0]?.body).toContain("passed after one fix-up");
+    expect(
+      records()
+        .filter((r) => r.kind === "run")
+        .map((r) => r.checkFixUp),
+    ).toEqual([undefined, true]);
+    expect(records().at(-1)).toMatchObject({ check: { outcome: "fixed" } });
+  });
+
+  it("runs no check when the fixer committed nothing, and ends not-fixed with nothing pushed when the check still fails", async () => {
+    pushBranch();
+    writeConfig(CHECK);
+    const before = remoteHead();
+    const calls: Calls = { kinds: [], prompts: [] };
+    const none = await go(fakePublisher().publisher, { agent: fakeFixer({ work: "true" }, calls) });
+    expect(none.outcome).toBe("fixed");
+    expect(calls.kinds).toEqual(["work", "retro"]);
+    const result = await go(fakePublisher().publisher, { agent: fakeFixer({}) });
+    expect(result.outcome).toBe("not-fixed");
+    expect(result.reason).toContain("test -f ok.txt");
+    expect(remoteHead()).toBe(before);
+    expect(records().at(-1)).toMatchObject({ outcome: "not-fixed", check: { outcome: "failed" } });
+  });
+});
+
+describe("isengard fix and the report", () => {
+  it("asks the same session once for a missing entry, and uses what it answers", async () => {
+    pushBranch();
+    const calls: Calls = { kinds: [], prompts: [] };
+    const { comments, publisher } = fakePublisher();
+    const result = await go(publisher, {
+      agent: fakeFixer({ text: "I renamed it.", ask: NOTE_DONE }, calls),
+    });
+    expect(result.outcome).toBe("fixed");
+    expect(calls.kinds).toEqual(["work", "ask", "retro"]);
+    expect(calls.prompts[1]).toMatch(/no <fix-report> tag.*each of N/);
+    expect(comments[0]?.body).toContain("Renamed the helper.");
+  });
+
+  it("ends not-fixed with nothing pushed when the report is still incomplete after asking once", async () => {
+    pushBranch();
+    const before = remoteHead();
+    const calls: Calls = { kinds: [], prompts: [] };
+    const { comments, publisher } = fakePublisher();
+    const result = await go(publisher, {
+      agent: fakeFixer({ text: "I renamed it.", ask: "still no report" }, calls),
+    });
+    expect(result.outcome).toBe("not-fixed");
+    expect(result.reason).toContain("still incomplete");
+    expect(calls.kinds).toEqual(["work", "ask"]);
+    expect(remoteHead()).toBe(before);
+    expect(git(dir, "rev-parse", BRANCH)).toBe(before);
+    expect(comments).toEqual([]);
+  });
+});
+
+describe("isengard fix and the note", () => {
+  it("never lets the note into a commit Isengard makes, the summary or isengard tickets, even when the report quotes it", async () => {
+    pushBranch();
+    const quoted = report({ N: { result: "changed", explanation: `You said: ${NOTE}. Done.` } });
+    const { comments, publisher } = fakePublisher();
+    await go(publisher, { agent: fakeFixer({ text: quoted }) });
+    expect(comments[0]?.body).toContain("Done as asked in the note.");
+    expect(comments[0]?.body).not.toContain(NOTE);
+    expect(git(dir, "log", "--format=%B", `main..${BRANCH}`)).not.toContain(NOTE);
+    expect(JSON.stringify(tickets({ cwd: dir }))).not.toContain(NOTE);
+  });
+
+  it("keeps a short quoted line, since only lines of 20 characters or more count", async () => {
+    pushBranch();
+    const short = report({ N: { result: "changed", explanation: "Renamed the helper." } });
+    const { comments, publisher } = fakePublisher();
+    await go(publisher, {
+      agent: fakeFixer({ text: short }),
+      note: "Rename it\nRenamed the helper.",
+    });
+    expect(comments[0]?.body).toContain("Renamed the helper.");
+  });
+});
+
+describe("records written before schema 10", () => {
+  it("still read: a schema 9 record gives the ticket's state, and a not-fixed record is passed over", () => {
+    pushBranch();
+    const line = {
+      schemaVersion: 9,
+      kind: "ticket",
+      session: "s",
+      project: "p",
+      ticket: "f/01",
+      ticketPath: TICKET,
+      branch: BRANCH,
+      startedAt: "t",
+      ticketBlob: null,
+      startedBy: "run",
+      endedAt: "t",
+      outcome: "check-failed",
+      pullRequest: PR_URL,
+    };
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    const notFixed = {
+      ...line,
+      schemaVersion: 10,
+      startedBy: "fix",
+      outcome: "not-fixed",
+      reason: "no",
+    };
+    writeFileSync(
+      join(dir, ".isengard/runs.jsonl"),
+      `${JSON.stringify(line)}\n${JSON.stringify(notFixed)}\n`,
+    );
+    const entry = tickets({ cwd: dir })
+      .features.flatMap((f) => f.tickets)
+      .find((t) => t.id === "f/01");
+    expect(entry).toMatchObject({ state: "check-failed", pullRequest: PR_URL, lastFix: null });
+  });
+});

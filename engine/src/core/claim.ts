@@ -1,6 +1,6 @@
 export const CLAIM_SCHEMA_VERSION = 1;
 
-export type ClaimCommand = "run" | "plan" | "merge" | "watch" | "answer";
+export type ClaimCommand = "run" | "plan" | "merge" | "watch" | "answer" | "fix";
 
 /** What the claim file holds: who took the project and when. No paths, hostnames or user names. */
 export interface Claim {

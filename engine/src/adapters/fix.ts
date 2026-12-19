@@ -1,0 +1,411 @@
+import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
+import { randomUUID } from "node:crypto";
+import { basename } from "node:path";
+import { buildSummary, NOTE_LABEL } from "../core/fix-report.ts";
+import type { ClaimHandle } from "../core/claim.ts";
+import { loadConfig, type Config } from "../config.ts";
+import { git, gitOk } from "../git.ts";
+import { ghPublisher, type OpenPullRequest, type Publisher } from "../publisher.ts";
+import { appendRecord, RECORD_SCHEMA_VERSION, type FixRecord } from "../records.ts";
+import type { AgentSettings, ProviderName } from "../roles.ts";
+import { checkProvider, ownInterrupts } from "../session.ts";
+import { StatusWriter, type WatchSection } from "../status.ts";
+import type { Ticket } from "../tickets.ts";
+import {
+  branchRefusal,
+  findFixableTicket,
+  fixerSettings,
+  fixProvider,
+  normalizeNote,
+  nothingToFixRefusal,
+  openQuestionRefusal,
+  quotaRefusal,
+} from "./fix-refusals.ts";
+import { runFixer, type FixerRun } from "./fix-run.ts";
+import { restoreBranch, updateLocalBranch } from "./pull-request-branch.ts";
+import { underClaim } from "./project-claim.ts";
+import type { QuotaReader } from "./run-failure.ts";
+
+export { readNote } from "./fix-refusals.ts";
+
+export interface FixOptions {
+  /** The project's root directory. */
+  cwd: string;
+  /** `<feature>/<NN>` */
+  ticket: string;
+  /** The developer's note; an empty or whitespace-only one counts as none. */
+  note?: string | undefined;
+  /** `--ignore-quota`: skip the quota check before starting the fixer. */
+  ignoreQuota?: boolean;
+  /** Why a provider cannot run now, or undefined; replaces the real check of `agy` and the sign-in, for tests. */
+  providerRefusal?: (provider: ProviderName) => string | undefined;
+  /** The claim the caller already holds for this fix; without it, and without `watch`, the fix takes its own. */
+  claim?: ClaimHandle;
+  watch?: WatchSection;
+  /** Ends the fix as a stopped one when aborted; a caller that has none gets Ctrl-C. */
+  signal?: AbortSignal;
+  log?: (line: string) => void;
+  warn?: (line: string) => void;
+  publisher?: Publisher;
+  statusRefreshMs?: number;
+  /** Overrides, for tests: the agent the fixer runs with, the sandbox and the folder of role files. */
+  agent?: (role: string, settings: AgentSettings) => AgentProvider;
+  sandbox?: SandboxProvider;
+  rolesDir?: string;
+  now?: () => Date;
+  readQuota?: QuotaReader;
+  idleTimeoutSeconds?: number;
+  checkTimeoutSeconds?: number;
+}
+
+export interface FixResult {
+  ticket: string;
+  outcome: "fixed" | "not-fixed";
+  pullRequest: string;
+  /** Why the ticket was not fixed, when the outcome is `not-fixed`. */
+  reason?: string;
+  /** What went wrong after the push; the fix has happened all the same. */
+  warnings: string[];
+}
+
+/**
+ * Fixes a ticket's open pull request: runs the fixer on the ticket branch with the developer's note, then its retro
+ * and the project's check, pushes and posts one summary comment. Refuses, starting nothing and writing no record, when
+ * there is nothing to fix or the branch isn't in a state to be changed. Anything after that is recorded as `fixed` or
+ * `not-fixed`.
+ */
+export async function fix(options: FixOptions): Promise<FixResult> {
+  const log = options.log ?? console.log;
+  const { cwd } = options;
+  const config = loadConfig(cwd, options.rolesDir);
+  const ticket = findFixableTicket(cwd, config, options.ticket);
+  return underClaim(
+    cwd,
+    "fix",
+    log,
+    options.claim !== undefined || options.watch !== undefined,
+    () => fixClaimed(options, config, ticket),
+  );
+}
+
+/** What a refused fix found: everything the run needs. */
+interface Ready {
+  pr: OpenPullRequest;
+  provider: ProviderName;
+  settings: AgentSettings;
+  staleReason: string | undefined;
+}
+
+/** Whether `origin` answers and has no such branch: only then is a remote-tracking ref of it stale. */
+function remoteHasNoBranch(cwd: string, branch: string): boolean {
+  try {
+    return git(cwd, "ls-remote", "--heads", "origin", branch) === "";
+  } catch {
+    return false;
+  }
+}
+
+async function pullRequestOf(
+  options: FixOptions,
+  ticket: Ticket,
+  base: string,
+): Promise<OpenPullRequest | null> {
+  const { cwd } = options;
+  try {
+    git(cwd, "fetch", "--quiet", "origin", base);
+  } catch (error) {
+    throw new Error(`Cannot fetch ${base} from origin: ${(error as Error).message}`, {
+      cause: error,
+    });
+  }
+  const fetched = gitOk(
+    cwd,
+    "fetch",
+    "--quiet",
+    "origin",
+    `+refs/heads/${ticket.branch}:refs/remotes/origin/${ticket.branch}`,
+  );
+  // A branch deleted on origin leaves its remote-tracking ref behind; it would pass for a branch that is still there.
+  if (!fetched && remoteHasNoBranch(cwd, ticket.branch)) {
+    gitOk(cwd, "update-ref", "-d", `refs/remotes/origin/${ticket.branch}`);
+  }
+  try {
+    return await (options.publisher ?? ghPublisher).findOpenPullRequest({
+      cwd,
+      branch: ticket.branch,
+    });
+  } catch (error) {
+    throw new Error(
+      `Cannot look up the pull request of ${ticket.branch}: ${(error as Error).message}`,
+      { cause: error },
+    );
+  }
+}
+
+/** Refusals 2 to 7, in order, all before a sandbox is made. Throws the first. */
+async function refuseOrPrepare(
+  options: FixOptions,
+  config: Config,
+  ticket: Ticket,
+  note: string | null,
+): Promise<Ready> {
+  const { cwd } = options;
+  const pr = await pullRequestOf(options, ticket, config.baseBranch);
+  const refusal =
+    openQuestionRefusal(cwd, ticket) ??
+    branchRefusal(cwd, ticket, pr) ??
+    nothingToFixRefusal(cwd, ticket, note);
+  if (refusal || !pr) throw new Error(refusal);
+  const { provider, staleReason } = fixProvider(cwd, config, ticket);
+  const settings = fixerSettings(config, provider);
+  if (typeof settings === "string") throw new Error(settings);
+  checkProvider(options, provider);
+  const quota = quotaRefusal({
+    cwd,
+    config,
+    provider,
+    model: settings.model,
+    ignoreQuota: options.ignoreQuota === true,
+    now: options.now ? options.now() : new Date(),
+    readQuota: options.readQuota,
+  });
+  if (quota) throw new Error(quota);
+  return { pr, provider, settings, staleReason };
+}
+
+/** Pushes the branch as it is, never forcing it. A rejected push puts the local branch back and says why. */
+function pushBranch(cwd: string, branch: string, before: string): string | undefined {
+  try {
+    git(cwd, "push", "--quiet", "origin", `refs/heads/${branch}:refs/heads/${branch}`);
+    return undefined;
+  } catch (error) {
+    restoreBranch(cwd, branch, before);
+    return `Pushing ${branch} was rejected: ${(error as Error).message}`;
+  }
+}
+
+/** Posts the summary comment. A failure is a warning: the push has happened, so the fix has too. */
+async function postSummary(params: {
+  options: FixOptions;
+  pr: OpenPullRequest;
+  summary: string;
+  log: (line: string) => void;
+  warn: (line: string) => void;
+}): Promise<{ url: string | null; warning?: string }> {
+  const { options, pr, summary } = params;
+  try {
+    const url: unknown = await (options.publisher ?? ghPublisher).commentOnPullRequest({
+      cwd: options.cwd,
+      number: pr.number,
+      body: summary,
+    });
+    return { url: typeof url === "string" ? url : null };
+  } catch (error) {
+    const warning = `Could not comment on the pull request: ${(error as Error).message}`;
+    params.warn(`Warning: ${warning}`);
+    params.log(`The summary comment that could not be posted:\n${summary}`);
+    return { url: null, warning };
+  }
+}
+
+interface Ended {
+  outcome: FixResult["outcome"];
+  reason?: string;
+  summaryComment: string | null;
+  warnings: string[];
+}
+
+/** What happens once the fixer has run: nothing is pushed unless it succeeded; then the push, then the comment. */
+async function conclude(params: {
+  options: FixOptions;
+  pr: OpenPullRequest;
+  ticket: Ticket;
+  note: string | null;
+  labels: readonly string[];
+  before: string;
+  ran: FixerRun;
+  log: (line: string) => void;
+  warn: (line: string) => void;
+}): Promise<Ended> {
+  const { options, ticket, ran, before } = params;
+  const { cwd } = options;
+  const notFixed = (reason: string): Ended => {
+    restoreBranch(cwd, ticket.branch, before);
+    return { outcome: "not-fixed", reason, summaryComment: null, warnings: [] };
+  };
+  if (ran.failure || ran.report === null)
+    return notFixed(ran.failure ?? "The fixer gave no report; nothing was pushed.");
+  if (ran.after !== before) {
+    const rejected = pushBranch(cwd, ticket.branch, before);
+    if (rejected)
+      return { outcome: "not-fixed", reason: rejected, summaryComment: null, warnings: [] };
+  }
+  const summary = buildSummary({
+    report: ran.report,
+    labels: params.labels,
+    note: params.note,
+    check: ran.check,
+  });
+  const posted = await postSummary({
+    options,
+    pr: params.pr,
+    summary,
+    log: params.log,
+    warn: params.warn,
+  });
+  return {
+    outcome: "fixed",
+    summaryComment: posted.url,
+    warnings: posted.warning ? [posted.warning] : [],
+  };
+}
+
+/** The ticket file's blob id on the base ref, or null when it can't be read. */
+function blobOnBase(cwd: string, base: string, ticket: Ticket): string | null {
+  try {
+    return git(cwd, "rev-parse", `origin/${base}:${ticket.path}`);
+  } catch {
+    return null;
+  }
+}
+
+/** The ticket record of the fix: what it did, and the note, which stays in the local records. */
+function writeTicketRecord(params: {
+  options: FixOptions;
+  ticket: Ticket;
+  pr: OpenPullRequest;
+  session: string;
+  startedAt: string;
+  ticketBlob: string | null;
+  before: string;
+  note: string | null;
+  ran: FixerRun;
+  ended: Ended;
+}): void {
+  const { options, ticket, pr, ran, ended } = params;
+  const fix: FixRecord = {
+    note: params.note,
+    report: ran.report,
+    startCommit: params.before,
+    summaryComment: ended.summaryComment,
+    warnings: ended.warnings,
+  };
+  appendRecord(options.cwd, {
+    schemaVersion: RECORD_SCHEMA_VERSION,
+    kind: "ticket",
+    session: params.session,
+    project: basename(options.cwd),
+    ticket: ticket.id,
+    ticketPath: ticket.path,
+    branch: ticket.branch,
+    startedAt: params.startedAt,
+    ticketBlob: params.ticketBlob,
+    startedBy: "fix",
+    endedAt: new Date().toISOString(),
+    outcome: ended.outcome,
+    pullRequest: pr.url,
+    ...(ran.checkRecord ? { check: ran.checkRecord } : {}),
+    ...(ended.reason ? { reason: ended.reason } : {}),
+    fix,
+  });
+}
+
+/** Brings the local branch to origin's, and says where the fix starts and which commit of the base it works against. */
+function startingPoint(
+  cwd: string,
+  ticket: Ticket,
+  base: string,
+): { before: string; baseCommit: string } {
+  updateLocalBranch(cwd, ticket.branch);
+  return {
+    before: git(cwd, "rev-parse", `refs/heads/${ticket.branch}`),
+    baseCommit: git(cwd, "rev-parse", `origin/${base}`),
+  };
+}
+
+async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): Promise<FixResult> {
+  const log = options.log ?? console.log;
+  const warn = options.warn ?? console.warn;
+  const { cwd } = options;
+  const note = normalizeNote(options.note);
+  const { pr, provider, settings, staleReason } = await refuseOrPrepare(
+    options,
+    config,
+    ticket,
+    note,
+  );
+
+  const startedAt = new Date().toISOString();
+  const session = randomUUID();
+  const base = config.baseBranch;
+  const labels = note === null ? [] : [NOTE_LABEL];
+  const ticketBlob = blobOnBase(cwd, base, ticket);
+  const { before, baseCommit } = startingPoint(cwd, ticket, base);
+  const interrupts = ownInterrupts(
+    { cwd, dryRun: false, ...(options.signal ? { signal: options.signal } : {}) },
+    log,
+    true,
+  );
+  const status = new StatusWriter(
+    cwd,
+    session,
+    [ticket],
+    [],
+    options.statusRefreshMs,
+    options.watch,
+  );
+  let ended: Ended;
+  try {
+    log(`\n=== Fixing ${ticket.path} (${pr.url})`);
+    status.startTicket(ticket, ["fixer"]);
+    status.setRole("fixer", "working");
+    const ran = await runFixer({
+      options,
+      config,
+      ticket,
+      provider,
+      settings,
+      staleReason,
+      baseBranch: base,
+      baseCommit,
+      before,
+      session,
+      note,
+      labels,
+      signal: interrupts.options.signal,
+      live: status,
+      log,
+      warn,
+    });
+    ended = await conclude({ options, pr, ticket, note, labels, before, ran, log, warn });
+    status.setRole("fixer", ended.outcome === "fixed" ? "done" : "failed");
+    writeTicketRecord({
+      options,
+      ticket,
+      pr,
+      session,
+      startedAt,
+      ticketBlob,
+      before,
+      note,
+      ran,
+      ended,
+    });
+    status.finishTicket(ticket, ended.outcome, pr.url);
+  } finally {
+    interrupts.release();
+    status.end();
+  }
+  log(ended.outcome === "fixed" ? `Fixed ${pr.url}.` : `Not fixed: ${ended.reason ?? ""}`);
+  return resultOf(ticket, pr, ended);
+}
+
+function resultOf(ticket: Ticket, pr: OpenPullRequest, ended: Ended): FixResult {
+  return {
+    ticket: ticket.id,
+    outcome: ended.outcome,
+    pullRequest: pr.url,
+    ...(ended.reason ? { reason: ended.reason } : {}),
+    warnings: ended.warnings,
+  };
+}

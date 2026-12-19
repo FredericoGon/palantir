@@ -96,6 +96,8 @@ export async function runRetro(params: {
   skipReason?: string;
   /** Aborted when the session is stopped at once; no retro runs after that. */
   signal?: AbortSignal;
+  /** Added to the retro prompt, for what only this role's retro needs to be told. */
+  promptExtra?: string;
 }): Promise<RetroRun> {
   const skipped = (reason: string): RetroRun => ({
     record: { outcome: "skipped", reason, tokens: { ...UNKNOWN_TOKENS }, commits: [], findings: [] },
@@ -107,7 +109,7 @@ export async function runRetro(params: {
   if (!params.sessionId) return skipped("the run's agent session id was not captured, so the session cannot be resumed");
 
   let sessionId: string = params.sessionId;
-  let prompt = retroPrompt();
+  let prompt = params.promptExtra ? `${retroPrompt()}\n\n${params.promptExtra}` : retroPrompt();
   let tokens: Tokens | undefined;
   const commits: string[] = [];
   let problem = "";

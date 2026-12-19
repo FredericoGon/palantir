@@ -1,0 +1,510 @@
+import { createSandbox, type AgentProvider, type SandboxProvider } from "@ai-hero/sandcastle";
+import { basename } from "node:path";
+import {
+  buildAgent,
+  buildSandbox,
+  hasAttributionPreference,
+  readyCommands,
+  withRunTotals,
+  withSessionId,
+  withSignInLink,
+} from "../agents.ts";
+import type { Config } from "../config.ts";
+import {
+  type FixCheck,
+  type FixReport,
+  missingLabels,
+  parseFixReport,
+  reportRequest,
+} from "../core/fix-report.ts";
+import { git, gitOk } from "../git.ts";
+import { writeFinding } from "../home.ts";
+import { withQuotaRecording } from "../quota.ts";
+import {
+  appendRecord,
+  RECORD_SCHEMA_VERSION,
+  sumUsage,
+  UNKNOWN_TOKENS,
+  type CheckRecord,
+  type RetroRecord,
+  type RunFailure,
+  type RunOutcome,
+  type RunRecord,
+  type Tokens,
+} from "../records.ts";
+import { runRetro } from "../retro.ts";
+import {
+  buildPrompt,
+  hashRoleText,
+  loadRoles,
+  type AgentSettings,
+  type ProviderName,
+} from "../roles.ts";
+import type { LiveCheckStatus } from "../status.ts";
+import { openQuestionOnBranch, type OpenQuestion, type Ticket } from "../tickets.ts";
+import { runCheckWithFixUp, type FixUpRun } from "./check-fixup.ts";
+import { withOwnCommitList } from "./commits.ts";
+import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./run-failure.ts";
+
+type Sandbox = Awaited<ReturnType<typeof createSandbox>>;
+
+/** What the run needs from the command that starts it: the options a test may replace, and where to say things. */
+export interface FixRunOptions {
+  cwd: string;
+  rolesDir?: string | undefined;
+  agent?: ((role: string, settings: AgentSettings) => AgentProvider) | undefined;
+  sandbox?: SandboxProvider | undefined;
+  now?: (() => Date) | undefined;
+  readQuota?: QuotaReader | undefined;
+  idleTimeoutSeconds?: number | undefined;
+  checkTimeoutSeconds?: number | undefined;
+}
+
+export interface FixRunParams {
+  options: FixRunOptions;
+  config: Config;
+  ticket: Ticket;
+  provider: ProviderName;
+  settings: AgentSettings;
+  /** Why the ticket's provider was replaced by the primary, when it was. */
+  staleReason: string | undefined;
+  baseBranch: string;
+  baseCommit: string;
+  /** The ticket branch's commit the fix starts from. */
+  before: string;
+  session: string;
+  note: string | null;
+  /** The labels the report has to cover. */
+  labels: readonly string[];
+  signal: AbortSignal | undefined;
+  live: { setCheck(check: LiveCheckStatus): void };
+  log: (line: string) => void;
+  warn: (line: string) => void;
+}
+
+export interface FixerRun {
+  /** Why the fix failed, when it did: nothing is pushed then. */
+  failure?: string;
+  report: FixReport | null;
+  check: FixCheck;
+  checkRecord?: CheckRecord;
+  /** The branch after the fixer, its retro and the check's fix-up. */
+  after: string;
+}
+
+/** One agent run in the sandbox, as far as the fix needs to know it. */
+interface AgentRun {
+  startedAt: string;
+  endedAt: string;
+  stdout: string;
+  sessionId: string | undefined;
+  commits: string[];
+  tokens: Tokens;
+  outcome: RunOutcome;
+  failure?: string;
+  runFailure?: RunFailure;
+  asked?: OpenQuestion;
+}
+
+const NO_RETRO: RetroRecord = {
+  outcome: "skipped",
+  reason: "the run did not start",
+  tokens: { ...UNKNOWN_TOKENS },
+  commits: [],
+  findings: [],
+};
+
+const RETRO_EXTRA =
+  "This was a fix after a review. Do not quote the developer's note in a lesson: lessons you commit are pushed with the branch and reach GitHub. Describe what you learned in your own words.";
+
+const MAX_DIFF = 100_000;
+
+/** The branch's diff against the base, cut to a size a prompt can hold. */
+function branchDiff(cwd: string, baseCommit: string, before: string): string {
+  try {
+    const diff = git(cwd, "diff", `${baseCommit}...${before}`);
+    return diff.length > MAX_DIFF
+      ? `${diff.slice(0, MAX_DIFF)}\n… (the diff goes on; read the rest with git)`
+      : diff;
+  } catch {
+    try {
+      return `(the diff is too large to include; this is its summary)\n${git(cwd, "diff", "--stat", `${baseCommit}...${before}`)}`;
+    } catch (error) {
+      return `(the diff could not be read: ${(error as Error).message})`;
+    }
+  }
+}
+
+/** The fixer's prompt: the ticket, the spec, the diff and the note under its own heading. */
+function fixerPrompt(params: FixRunParams): string {
+  const { options, ticket, baseBranch, baseCommit, before, config, note } = params;
+  const base = buildPrompt(
+    "fixer",
+    {
+      projectDir: options.cwd,
+      ticket,
+      baseBranch,
+      ticketText: git(options.cwd, "show", `${before}:${ticket.path}`),
+      check: config.check,
+    },
+    options.rolesDir,
+  );
+  const diff = ["```diff", branchDiff(options.cwd, baseCommit, before), "```"].join("\n");
+  const sections = [base, `## The branch's diff against \`origin/${baseBranch}\``, diff];
+  if (note !== null) sections.push("## The developer's note (`N`)", note);
+  return sections.join("\n\n");
+}
+
+function attribution(cwd: string, baseBranch: string): boolean {
+  try {
+    return hasAttributionPreference(git(cwd, "show", `origin/${baseBranch}:.claude/settings.json`));
+  } catch {
+    return false;
+  }
+}
+
+async function openSandbox(params: FixRunParams): Promise<Sandbox> {
+  const { options, config, ticket, provider, baseBranch, warn } = params;
+  const sigintBefore = new Set(process.listeners("SIGINT"));
+  const builtByIsengard = options.sandbox === undefined;
+  const ready = readyCommands(provider, config.setup, builtByIsengard);
+  const created = await createSandbox({
+    branch: ticket.branch,
+    baseBranch,
+    sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider)),
+    cwd: options.cwd,
+    ...(ready.length ? { hooks: { sandbox: { onSandboxReady: ready } } } : {}),
+    ...(config.copyToWorktree.length ? { copyToWorktree: config.copyToWorktree } : {}),
+  });
+  // Isengard owns Ctrl-C here; Sandcastle's own handler would exit the process at once.
+  for (const listener of process.listeners("SIGINT")) {
+    if (!sigintBefore.has(listener)) process.off("SIGINT", listener);
+  }
+  return withSignInLink(withOwnCommitList(created, warn), provider, builtByIsengard);
+}
+
+/** One agent run: fresh, or resuming `resumeSession`. It never throws; a failure is in the result. */
+async function executeAgent(
+  params: FixRunParams,
+  baseAgent: AgentProvider,
+  sandbox: Sandbox,
+  run: { prompt: string; name: string; resumeSession?: string },
+): Promise<AgentRun> {
+  const { options, ticket, signal } = params;
+  const clock = () => options.now?.() ?? new Date();
+  const stream = withSessionId(baseAgent);
+  const signals = withFailureSignals(stream.agent);
+  const { agent, tokens } = withRunTotals(withQuotaRecording(signals.agent, clock));
+  const startedAt = clock().toISOString();
+  const idle =
+    options.idleTimeoutSeconds !== undefined
+      ? { idleTimeoutSeconds: options.idleTimeoutSeconds }
+      : {};
+  try {
+    const result = await sandbox.run({
+      agent,
+      prompt: run.prompt,
+      name: run.name,
+      ...(run.resumeSession ? { resumeSession: run.resumeSession } : {}),
+      ...(signal ? { signal } : {}),
+      ...idle,
+    });
+    const commits = result.commits.map((c) => c.sha);
+    const asked = openQuestionOnBranch(options.cwd, ticket.branch, ticket);
+    return {
+      startedAt,
+      endedAt: clock().toISOString(),
+      stdout: result.stdout,
+      sessionId: [result.iterations.at(-1)?.sessionId, stream.sessionId()].find(Boolean),
+      commits,
+      tokens: tokens() ?? sumUsage(result.iterations),
+      outcome: asked ? "asked" : commits.length > 0 ? "committed" : "no-commits",
+      ...(asked ? { asked } : {}),
+    };
+  } catch (error) {
+    return failedRun(params, { error, agent, startedAt, stream, signals, tokens: tokens() });
+  }
+}
+
+/** The result of a run that threw: why it failed, in the words a record and a reason use. */
+function failedRun(
+  params: FixRunParams,
+  failed: {
+    error: unknown;
+    agent: AgentProvider;
+    startedAt: string;
+    stream: { sessionId: () => string | undefined };
+    signals: { signals: () => ReturnType<ReturnType<typeof withFailureSignals>["signals"]> };
+    tokens: Tokens | undefined;
+  },
+): AgentRun {
+  const { options, settings, signal } = params;
+  const endedAt = options.now?.() ?? new Date();
+  const runFailure = resolveRunFailure({
+    error: failed.error,
+    provider: failed.agent.name,
+    model: settings.model,
+    aborted: signal?.aborted === true,
+    started: true,
+    endedAt,
+    signals: failed.signals.signals(),
+    ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+  });
+  return {
+    startedAt: failed.startedAt,
+    endedAt: endedAt.toISOString(),
+    stdout: "",
+    sessionId: failed.stream.sessionId(),
+    commits: [],
+    tokens: failed.tokens ?? { ...UNKNOWN_TOKENS },
+    outcome: "failed",
+    runFailure,
+    failure: signal?.aborted
+      ? "The fix was stopped; nothing was pushed."
+      : `The fixer failed: ${(failed.error as Error).message}`,
+  };
+}
+
+function writeRunRecord(
+  params: FixRunParams,
+  run: AgentRun,
+  extra: { retro: RetroRecord; checkFixUp?: true },
+): void {
+  const { options, ticket, settings, provider, session, staleReason } = params;
+  const record: RunRecord = {
+    schemaVersion: RECORD_SCHEMA_VERSION,
+    kind: "run",
+    session,
+    project: basename(options.cwd),
+    ticket: ticket.id,
+    ticketPath: ticket.path,
+    branch: ticket.branch,
+    role: "fixer",
+    roleHash: hashRoleText(
+      new Map(Object.entries(loadRoles(options.rolesDir))).get("fixer")?.text ?? "",
+    ),
+    provider,
+    model: settings.model,
+    startedAt: run.startedAt,
+    endedAt: run.endedAt,
+    outcome: run.failure ? "failed" : run.outcome,
+    ...(run.runFailure ? { failure: run.runFailure } : {}),
+    ...(run.asked ? { question: run.asked.number } : {}),
+    start: "new",
+    ...(staleReason && !extra.checkFixUp ? { startReason: staleReason } : {}),
+    ...(extra.checkFixUp ? { checkFixUp: true as const } : {}),
+    ...(run.sessionId ? { agentSession: run.sessionId } : {}),
+    tokens: run.tokens,
+    commits: run.commits,
+    retro: extra.retro,
+  };
+  appendRecord(options.cwd, record);
+}
+
+/**
+ * The fixer's report: from its reply, and when an entry is missing or the reply can't be read, once more from the
+ * same session. The report is `null` when it is still incomplete.
+ */
+async function reportFrom(
+  params: FixRunParams,
+  baseAgent: AgentProvider,
+  sandbox: Sandbox,
+  main: AgentRun,
+): Promise<FixReport | null> {
+  if (params.labels.length === 0) return {};
+  const first = parseFixReport(main.stdout);
+  let missing = missingLabels(first.report, params.labels);
+  if (missing.length === 0) return first.report;
+  if (!main.sessionId || !baseAgent.sessionStorage) return null;
+  const name = `fixer-${params.ticket.feature}-${params.ticket.number}-report`;
+  const asked = await executeAgent(params, baseAgent, sandbox, {
+    prompt: reportRequest(missing, first.problem),
+    name,
+    resumeSession: main.sessionId,
+  });
+  if (asked.failure) return null;
+  const merged = { ...first.report, ...parseFixReport(asked.stdout).report };
+  missing = missingLabels(merged, params.labels);
+  return missing.length === 0 ? merged : null;
+}
+
+function writeFindings(
+  params: FixRunParams,
+  retro: Awaited<ReturnType<typeof runRetro>>,
+  startedAt: string,
+  changedBranch: boolean,
+): void {
+  const { options, ticket, session, warn } = params;
+  const source = {
+    role: "fixer",
+    project: basename(options.cwd),
+    ticket: ticket.id,
+    session,
+    startedAt,
+  };
+  for (const finding of retro.output?.findings ?? []) {
+    if (finding.kind === "project-lesson" && changedBranch) continue;
+    try {
+      writeFinding(finding.kind, finding, source);
+    } catch (error) {
+      warn(`Could not write the ${finding.kind} "${finding.summary}": ${(error as Error).message}`);
+    }
+  }
+}
+
+const skipReasonFor = (main: AgentRun, report: FixReport | null): string | undefined =>
+  main.runFailure?.kind === "limit-reached"
+    ? "limit reached"
+    : main.failure
+      ? "the run failed"
+      : main.asked
+        ? "the run asked a Question; the retro runs when the work ends"
+        : report === null
+          ? "the report was incomplete"
+          : undefined;
+
+/** The project's check for the fixer's commits, with its one fix-up by the fixer. */
+async function checkFixerCommits(
+  params: FixRunParams,
+  baseAgent: AgentProvider,
+  sandbox: Sandbox,
+  main: AgentRun,
+): Promise<{ failure?: string; check: FixCheck; record?: CheckRecord }> {
+  const { options, config, ticket, signal } = params;
+  if (!config.check) return { check: "none" };
+  if (main.commits.length === 0) return { check: "not-run" };
+  let fixUpFailure: string | undefined;
+  const runFixUp = async (prompt: string): Promise<FixUpRun> => {
+    const name = `fixer-${ticket.feature}-${ticket.number}`;
+    const run = await executeAgent(params, baseAgent, sandbox, {
+      prompt,
+      name,
+      ...(main.sessionId ? { resumeSession: main.sessionId } : {}),
+    });
+    writeRunRecord(params, run, {
+      checkFixUp: true,
+      retro: { ...NO_RETRO, reason: "the check's fix-up has no retro of its own" },
+    });
+    fixUpFailure =
+      run.failure ??
+      (run.asked
+        ? "The fixer asked a Question while fixing the check, and a fix can't take Questions yet."
+        : undefined);
+    return { stopped: fixUpFailure !== undefined, commits: run.commits };
+  };
+  const result = await runCheckWithFixUp({
+    sandbox,
+    commands: config.check,
+    ticket,
+    live: params.live,
+    log: params.log,
+    ...(options.checkTimeoutSeconds !== undefined
+      ? { checkTimeoutSeconds: options.checkTimeoutSeconds }
+      : {}),
+    ...(signal ? { signal } : {}),
+    runFixUp,
+  });
+  const record = result.record;
+  if (fixUpFailure) return { failure: fixUpFailure, check: "failed", record };
+  return {
+    check: result.passed ? (record.outcome === "fixed" ? "fixed" : "passed") : "failed",
+    record,
+  };
+}
+
+const checkFailureText = (record: CheckRecord | undefined): string => {
+  const commands = (record?.attempts.at(-1)?.commands ?? [])
+    .filter((c) => c.timedOut || c.exitCode !== 0)
+    .map((c) => c.command);
+  return `The project's check still fails after one fix-up${commands.length ? `: ${commands.join(", ")}` : ""}; nothing was pushed.`;
+};
+
+/** Why the fix ends before its check, when it does. */
+function endingFailure(
+  params: FixRunParams,
+  main: AgentRun,
+  report: FixReport | null,
+): string | undefined {
+  if (main.failure) return main.failure;
+  if (main.asked) {
+    return "The fixer asked a Question, and a fix can't take Questions yet; nothing was pushed.";
+  }
+  if (params.signal?.aborted) return "The fix was stopped; nothing was pushed.";
+  if (report === null) {
+    return `The fixer's report is still incomplete after asking once (it needs an entry for ${params.labels.join(", ")}); nothing was pushed.`;
+  }
+  return undefined;
+}
+
+async function workInSandbox(
+  params: FixRunParams,
+  baseAgent: AgentProvider,
+  sandbox: Sandbox,
+): Promise<Omit<FixerRun, "after">> {
+  const name = `fixer-${params.ticket.feature}-${params.ticket.number}`;
+  const main = await executeAgent(params, baseAgent, sandbox, {
+    prompt: fixerPrompt(params),
+    name,
+  });
+  const report =
+    main.failure || main.asked ? null : await reportFrom(params, baseAgent, sandbox, main);
+  const skipReason = skipReasonFor(main, report);
+  const retro = await runRetro({
+    enabled: params.config.retro,
+    sandbox,
+    agent: baseAgent,
+    sessionId: main.sessionId,
+    name,
+    ...(params.signal ? { signal: params.signal } : {}),
+    promptExtra: RETRO_EXTRA,
+    ...(skipReason ? { skipReason } : {}),
+  });
+  writeFindings(params, retro, main.startedAt, retro.record.commits.length > 0);
+  writeRunRecord(params, main, { retro: retro.record });
+  const ending = endingFailure(params, main, report);
+  if (ending) return { failure: ending, report, check: "not-run" };
+  const checked = await checkFixerCommits(params, baseAgent, sandbox, main);
+  const failure =
+    checked.failure ?? (checked.check === "failed" ? checkFailureText(checked.record) : undefined);
+  return {
+    report,
+    check: checked.check,
+    ...(checked.record ? { checkRecord: checked.record } : {}),
+    ...(failure ? { failure } : {}),
+  };
+}
+
+/** Runs the fixer, its retro and the project's check in a Sandcastle sandbox on the ticket branch, and writes the run records. */
+export async function runFixer(params: FixRunParams): Promise<FixerRun> {
+  const { options, ticket, settings, baseBranch, before } = params;
+  const baseAgent = options.agent
+    ? options.agent("fixer", settings)
+    : buildAgent("fixer", settings, attribution(options.cwd, baseBranch));
+  let sandbox: Sandbox | undefined;
+  let outcome: Omit<FixerRun, "after">;
+  try {
+    sandbox = await openSandbox(params);
+    outcome = await workInSandbox(params, baseAgent, sandbox);
+  } catch (error) {
+    outcome = {
+      failure: `The fixer could not run: ${(error as Error).message}`,
+      report: null,
+      check: "not-run",
+    };
+  }
+  try {
+    await sandbox?.close();
+  } catch (error) {
+    outcome.failure ??= `Could not close the sandbox: ${(error as Error).message}`;
+  }
+  const after = gitOk(
+    options.cwd,
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    `refs/heads/${ticket.branch}`,
+  )
+    ? git(options.cwd, "rev-parse", `refs/heads/${ticket.branch}`)
+    : before;
+  return { ...outcome, after };
+}

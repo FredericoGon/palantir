@@ -171,7 +171,7 @@ describe("passing check", () => {
     expect(requirePr(requests).draft).toBeUndefined();
 
     const record = requireRecord();
-    expect(record.schemaVersion).toBe(9);
+    expect(record.schemaVersion).toBe(10);
     expect(record.outcome).toBe("done");
     expect(record.check?.outcome).toBe("passed");
     const cmds = record.check?.attempts.at(0)?.commands ?? [];
@@ -482,11 +482,13 @@ const LEGACY_RECORDS = [
     pullRequest: null,
     pause: { role: "reviewer", provider: "claude-code" },
   },
+  { schemaVersion: 9, kind: "ticket", ticket: "a/09", outcome: "look-again", pullRequest: null },
+  { schemaVersion: 10, kind: "ticket", ticket: "a/09", outcome: "not-fixed", pullRequest: null },
 ];
 
-describe("record schema version 9 compatibility", () => {
-  it("uses schemaVersion 9 and still reads records of versions 1 to 8", () => {
-    expect(RECORD_SCHEMA_VERSION).toBe(9);
+describe("record schema version 10 compatibility", () => {
+  it("uses schemaVersion 10 and still reads records of versions 1 to 9", () => {
+    expect(RECORD_SCHEMA_VERSION).toBe(10);
     mkdirSync(join(dir, ".isengard"), { recursive: true });
     writeFileSync(
       join(dir, ".isengard/runs.jsonl"),
@@ -503,6 +505,7 @@ describe("record schema version 9 compatibility", () => {
       outcomes.get("a/06"),
       outcomes.get("a/07"),
       outcomes.get("a/08"),
+      outcomes.get("a/09"),
     ]).toEqual([
       "done",
       "blocked",
@@ -512,6 +515,7 @@ describe("record schema version 9 compatibility", () => {
       "ready-for-human",
       "merged",
       "paused",
+      "look-again",
     ]);
     expect(openQuestionRecords(dir).get("a/04")).toEqual({
       number: 1,

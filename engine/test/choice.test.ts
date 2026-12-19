@@ -255,17 +255,20 @@ describe("run(): a ticket resumed after a Question", () => {
 });
 
 describe("the latest ticket's provider", () => {
-  it("is that of the most recent run record, plans and merges excluded", () => {
+  it("is that of the most recent run record, plans, merges and fixes excluded", () => {
     expect(latestTicketProvider(dir)).toBeUndefined();
     const lines = [
       { kind: "run", ticket: "f/01", role: "implementer", provider: "antigravity" },
       { kind: "run", ticket: "f/01", role: "merger", provider: "claude-code" },
+      { kind: "run", ticket: "f/01", role: "fixer", provider: "codex" },
       { kind: "run", ticket: "f/plan", role: "planner", provider: "claude-code" },
       { kind: "ticket", ticket: "f/02", provider: "claude-code" },
     ];
     mkdirSync(join(dir, ".isengard"), { recursive: true });
     writeFileSync(join(dir, ".isengard/runs.jsonl"), `${lines.map((l) => JSON.stringify(l)).join("\n")}\nnot json\n`);
     expect(latestTicketProvider(dir)).toBe("antigravity");
+    expect(latestTicketProvider(dir, "f/01")).toBe("antigravity");
+    expect(latestTicketProvider(dir, "f/02")).toBeUndefined();
   });
 });
 
