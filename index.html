@@ -481,10 +481,11 @@ const lastAction = (run) => {
 const fmtNum = (n) => (n === null || n === undefined ? "—" : n.toLocaleString());
 const fmtTokens = (t) => (!t || t.total === null ? "—" : `${fmtNum(t.total)} tokens (${fmtNum(t.output)} out)`);
 const fmtDur = (ms) => (ms === null || ms === undefined ? "—" : ms < 60e3 ? `${Math.round(ms / 1e3)}s` : `${Math.round(ms / 60e3)}m`);
-const OUTCOME_WORDS = { merged: "merged", "look-again": "look again", "not-merged": "not merged", "no-commits": "no changes", "check-failed": "check failed" };
+const OUTCOME_WORDS = { merged: "merged", "look-again": "look again", "not-merged": "not merged", "no-commits": "no changes", "check-failed": "check failed", fixed: "awaiting review · fixed", "not-fixed": "not fixed" };
 const MERGE_OUTCOMES = new Set(["merged", "look-again", "not-merged"]);
+const FIX_OUTCOMES = new Set(["fixed", "not-fixed"]);
 // "(merge)" only where the outcome doesn't say it already, as in "asked (merge)".
-const outcomeWord = (t) => (OUTCOME_WORDS[t.outcome] ?? t.outcome) + (t.outcome === "paused" && t.pause?.role ? ` at ${t.pause.role}` : "") + (t.outcome === "not-merged" && !t.failure && t.reason ? `: ${t.reason}` : "") + (t.startedBy === "merge" && !MERGE_OUTCOMES.has(t.outcome) ? " (merge)" : "");
+const outcomeWord = (t) => (OUTCOME_WORDS[t.outcome] ?? t.outcome) + (t.outcome === "paused" && t.pause?.role ? ` at ${t.pause.role}` : "") + (t.outcome === "not-merged" && !t.failure && t.reason ? `: ${t.reason}` : "") + (t.outcome === "not-fixed" && !t.failure && t.reason ? `: ${t.reason}` : "") + (t.startedBy === "merge" && !MERGE_OUTCOMES.has(t.outcome) ? " (merge)" : "") + (t.startedBy === "fix" && !FIX_OUTCOMES.has(t.outcome) ? " (fix)" : "");
 const runWord = (o) => (o === "no-commits" ? "no changes" : o);
 const fmtResetTime = (iso, now = new Date()) => {
   if (!iso) return "";
@@ -682,9 +683,10 @@ const listedTicketHtml = (p, t) => {
   const pull = keptBranchHtml(t) || (t.state === "awaiting-review" ? pullHtml(p, t.branch, t.record, t.id)
     : checkFailedPr && !safeUrl(t.record?.pullRequest) ? `<div class="row pull"><a href="${esc(checkFailedPr)}" target="_blank" rel="noopener noreferrer">draft pull request</a></div>`
     : "");
+  const lastFixWhy = !t.record && t.lastFix?.outcome === "not-fixed" ? `<div class="muted">not fixed${t.lastFix.reason ? `: ${esc(t.lastFix.reason)}` : ""}</div>` : "";
   const fallbackPause = !t.record && t.paused ? `<div class="failure t-paused">${esc(lowLimitLine(t.paused))}</div>` : "";
   const listedChip = t.state === "paused" || t.state === "check-failed";
-  return t.record ? ticketCard(p, t.record, listedChip && t.record.outcome === t.state).replace('<div class="row">', head + why + pull + '<div class="row">') : `<div class="ticket${listedChip ? ` ${t.state}` : ""}">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}${fallbackPause}<div class="muted">has not run</div>${pull}</div>`;
+  return t.record ? ticketCard(p, t.record, listedChip && t.record.outcome === t.state).replace('<div class="row">', head + why + pull + '<div class="row">') : `<div class="ticket${listedChip ? ` ${t.state}` : ""}">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}${fallbackPause}<div class="muted">has not run</div>${lastFixWhy}${pull}</div>`;
 };
 // ---- actions: each a call to the project's own Isengard through POST /action ----
 const ACTION_NEEDS = { run: null, "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: "0.8.0", merge: "0.10.0" };
@@ -1078,7 +1080,7 @@ const DEMO_ROLES = ["planner", "worker", "reviewer", "tester", "merger", "fixer"
 function demoTickets(feat) {
   const tk = (i, o, c, w) => ({ input: i, output: o, cacheRead: c, cacheWrite: w, total: i === null ? null : i + o + c + w });
   // Fake role hashes. Ticket 02's implementer changes hash between its two runs (the role text changed).
-  const hashes = { implementer: "5812b4d53758", reviewer: "e35b317bf4ac" };
+  const hashes = { implementer: "5812b4d53758", reviewer: "e35b317bf4ac", fixer: "3c0e9a7d5b21" };
   const run = (role, outcome, durationMs, tokens, retro = null) => ({ role, model: "opus", outcome, durationMs, tokens, retro, roleHash: retro && tokens.total !== null ? hashes[role] ?? null : null, schemaVersion: retro && tokens.total !== null ? 6 : retro ? 3 : tokens.total === null ? 1 : 2 });
   const retro = (outcome, tokens, findings = [], reason = null) => ({ outcome, reason, tokens, commits: [], findings });
   const asked = (start, startReason = null) => ({ ...run("implementer", "asked", 200e3, tk(700, 1500, 30000, 3000), retro("skipped", tk(null, null, null, null), [], "the run asked a Question; the retro runs when the work ends")), start, startReason, question: 1 });
@@ -1107,13 +1109,18 @@ function demoTickets(feat) {
         { ...run("reviewer", "no-commits", 150e3, tk(300, 1100, 19000, 2000), retro("done", rt)), schemaVersion: 9 },
         { ...run("reviewer", "committed", 120e3, tk(300, 1100, 19000, 2000), retro("done", rt)), start: "resumed", schemaVersion: 9 },
       ], retroTokens: tk(300, 1800, 60000, 4500) },
+    { id: `${feat}/10`, outcome: "fixed", check: "passed", startedBy: "fix", attempts: 2, pullRequest: "https://github.com/example/demo/pull/10", tokens: tk(2300, 8200, 130000, 14000),
+      runs: [
+        { ...run("implementer", "committed", 430e3, tk(900, 3600, 58000, 6500), retro("done", rt)), schemaVersion: 10 },
+        { ...run("fixer", "committed", 300e3, tk(1400, 4600, 72000, 7500), retro("done", rt)), schemaVersion: 10, startedBy: "fix" },
+      ], retroTokens: tk(200, 1200, 40000, 3000), fix: { comments: 2, summaryComment: "https://github.com/example/demo/pull/10#issuecomment-1", failedRef: null, warnings: [] } },
     { id: `${feat}/09`, outcome: "failed", failure: { kind: "went-silent", message: "Agent idle for 600 seconds — no output received.", limit: null, resetsAt: null }, attempts: 1, pullRequest: null, tokens: tk(1100, 4200, 66000, 7500),
       runs: [
         { ...run("implementer", "committed", 450e3, tk(900, 3600, 58000, 6500), retro("done", rt)), schemaVersion: 9 },
         { ...run("reviewer", "failed", 180e3, tk(200, 600, 8000, 1000), retro("skipped", tk(null, null, null, null), [], "run failed")), schemaVersion: 9, failure: { kind: "went-silent", message: "Agent idle for 600 seconds — no output received.", limit: null, resetsAt: null } },
       ], retroTokens: rt },
   ];
-  for (const t of tickets) { t.question ??= null; t.answered ??= null; t.failure ??= null; t.lowLimit ??= null; t.pause ??= null; t.check ??= null; }
+  for (const t of tickets) { t.question ??= null; t.answered ??= null; t.failure ??= null; t.lowLimit ??= null; t.pause ??= null; t.check ??= null; t.fix ??= null; }
   return tickets;
 }
 // Cycles running, ended and lost sessions across the fake projects.
@@ -1133,7 +1140,7 @@ function demoTicketList(p) {
   });
   const planLimitReset = new Date(Date.now() + 90 * 60e3).toISOString();
   const planLimitFailure = { kind: "limit-reached", limit: "5-hour third-party", resetsAt: planLimitReset, message: "antigravity reported an error:\n5-hour third-party usage limit reached. Resets in 1h30m." };
-  return { source: "isengard", listVersion: 6, providers: ["claude-code", "antigravity"], note: null, base: "main", features: [
+  return { source: "isengard", listVersion: 7, providers: ["claude-code", "antigravity"], note: null, base: "main", features: [
     { slug: `${feat}-next`, specPath: `.scratch/${feat}-next/spec.md`, specStatus: "ready-for-planner", plan: "ready", planPaused: null, planRun: null, tickets: [] },
     { slug: `${feat}-paused`, specPath: `.scratch/${feat}-paused/spec.md`, specStatus: "ready-for-planner", plan: "paused", planPaused: { role: "reviewer", limit: "5-hour third-party", resetsAt: planLimitReset }, planRun: { id: `${feat}-paused/plan`, outcome: "paused", pause: { role: "reviewer", provider: "claude-code", question: null }, failure: planLimitFailure, lowLimit: null, attempts: 1, pullRequest: null, tokens: { total: 40000, output: 3000, input: 8, cacheRead: 30000, cacheWrite: 7000 }, retroTokens: { total: null }, question: null, answered: null, runs: [
       { role: "planner", model: "opus", outcome: "committed", start: "new", durationMs: 46e3, roleHash: "747949df0685", tokens: { total: 40000, output: 3000, input: 8, cacheRead: 30000, cacheWrite: 7000 }, retro: null },
@@ -1147,6 +1154,7 @@ function demoTicketList(p) {
       row(5, "answered", null), row(6, "ready", null), ...(pausedRec ? [row(7, "paused", null)] : []),
       ...(checkFailedRec ? [row(8, "check-failed", `check failed; see draft pull request ${checkFailedRec.pullRequest}`)] : []),
       { ...row(9, "branch-kept", `failed after committing; branch sandcastle/${feat}/09-demo kept with 3 commits, no pull request. Run \`isengard retry ${feat}/09\` to start over.`), branch: `sandcastle/${feat}/09-demo`, commitsAhead: 3 },
+      { ...row(10, "awaiting-review", "its branch is waiting for review", "done"), lastFix: { outcome: "fixed", reason: null, failedRef: null } },
     ] },
     { slug: `${feat}-later`, specPath: `.scratch/${feat}-later/spec.md`, tickets: [
       { id: `${feat}-later/01`, path: `.scratch/${feat}-later/issues/01.md`, title: "01: Waits for the demo", status: "ready-for-agent", blockedBy: [`${feat}/06`], ready: false, state: "blocked", reason: `blocked by ${feat}/06`, record: null },
