@@ -20,7 +20,7 @@ Covers stories 34, 36 and 37.
 
 **Blocked by:** 13
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] The Fix button shows beside Merge on tickets with an open pull request and on `check-failed` tickets, only while nothing is alive in the project, and only with Isengard 0.17.0 or later in both files' `ACTION_NEEDS`
 - [x] The dialog has a note box and a start button, and shows a refusal from the start in the page
