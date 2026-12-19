@@ -5,8 +5,10 @@ import { buildSummary, CHECK_LABEL, failingCommandNames, NOTE_LABEL } from "../c
 import {
   chooseComments,
   labelComments,
+  type ChosenComments,
   type HandledThread,
   type LabelledComment,
+  type ReviewComments,
 } from "../core/fix-comments.ts";
 import type { ClaimHandle } from "../core/claim.ts";
 import { loadConfig, type Config } from "../config.ts";
@@ -34,7 +36,7 @@ import {
   quotaRefusal,
 } from "./fix-refusals.ts";
 import { latestFailingCheck } from "./fix-check.ts";
-import { earlierFixes } from "./fix-handled.ts";
+import { earlierFixes, type EarlierFixes } from "./fix-handled.ts";
 import { runFixer, type FixerRun } from "./fix-run.ts";
 import { backUpCommits } from "./branches.ts";
 import {
@@ -133,8 +135,8 @@ function remoteHasNoBranch(cwd: string, branch: string): boolean {
   }
 }
 
-async function pullRequestOf(
-  options: FixOptions,
+export async function pullRequestOf(
+  options: Pick<FixOptions, "cwd" | "publisher">,
   ticket: Ticket,
   base: string,
 ): Promise<OpenPullRequest | null> {
@@ -170,14 +172,17 @@ async function pullRequestOf(
   }
 }
 
-/** The developer's comments on the pull request, chosen and labelled. A failing read refuses the fix, with `gh`'s message, also when there is a note. */
-async function chooseFor(
-  options: FixOptions,
+/**
+ * Reads the pull request's comments and chooses among them, for a fix and for `--list` alike. A failing read throws
+ * with `gh`'s message, also when there is a note.
+ */
+export async function readAndChoose(
+  options: Pick<FixOptions, "cwd" | "publisher">,
   ticket: Ticket,
   pr: OpenPullRequest,
-): Promise<Pick<Ready, "comments" | "handledThreads" | "earlierCheckFailed">> {
+): Promise<{ read: ReviewComments; chosen: ChosenComments; earlier: EarlierFixes }> {
   const { cwd } = options;
-  let read;
+  let read: ReviewComments;
   try {
     read = await (options.publisher ?? ghPublisher).readReviewComments({ cwd, number: pr.number });
   } catch (error) {
@@ -186,7 +191,16 @@ async function chooseFor(
     });
   }
   const earlier = earlierFixes(cwd, ticket.id);
-  const chosen = chooseComments(read, earlier.handled);
+  return { read, chosen: chooseComments(read, earlier.handled), earlier };
+}
+
+/** The developer's comments on the pull request, chosen and labelled. */
+async function chooseFor(
+  options: FixOptions,
+  ticket: Ticket,
+  pr: OpenPullRequest,
+): Promise<Pick<Ready, "comments" | "handledThreads" | "earlierCheckFailed">> {
+  const { read, chosen, earlier } = await readAndChoose(options, ticket, pr);
   const comments = labelComments(chosen.send, read);
   return {
     comments,

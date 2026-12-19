@@ -279,6 +279,7 @@ The first Ctrl-C stops the watch after the current ticket (at once when it is id
     isengard stop [--now]          # stop the session or watch alive in the project (see "Stopping")
     isengard merge <feature>/<NN> [--head <sha>] [--ignore-quota]   # merge a ticket's pull request (see "Merge")
     isengard fix <feature>/<NN> [--note "<text>" | --note-file <path>] [--ignore-quota]   # change a ticket's pull request after a review (see "Fix")
+    isengard fix <feature>/<NN> --list [--json]   # show what a fix would send, without spending anything (see "Fix")
 
 ### Choosing a provider
 
@@ -428,6 +429,45 @@ A fix is refused, before a sandbox is made, an agent started or a record written
 5. the branch is checked out in a worktree that isn't Sandcastle's, or in a Sandcastle worktree with uncommitted changes;
 6. the pull request's comments can't be read (the message is `gh`'s, and a note doesn't lift this), or there is nothing to fix: no note, no unhandled comment of yours, and the ticket is not `check-failed`;
 7. the fixer has no model for the ticket's provider (the message names the `fixer` setting to add; without a `providers` list, a fixer set to another provider than the project's counts as none), or the provider's quota is too low (see "Quota"); `--ignore-quota` lifts only the quota part.
+
+`isengard fix <feature>/<NN> --list [--json]` shows what a fix would send, without spending anything: it takes no claim, starts no session or agent, writes no record or live status, checks no quota and doesn't create or move the local branch (it fetches `origin`, which moves only remote-tracking refs). It uses the same reading and choosing as the fix, with the same handled comments, so the list is exactly what the next fix would send. The text form shows each comment to send with its label, kind, place and author, each skipped one with its reason, whether the failing check output would be sent, and the refusal a fix without a note would meet. `--list` with `--note`, `--note-file` or `--ignore-quota` is a usage error (exit 2). When there is no list to show (no such ticket, a plan, a kept branch, no open pull request, `origin`'s branch missing or not at its head, or comments that can't be read) it prints the message and exits 1, with no JSON. Every other refusal goes in `refusal`, with exit 0; the quota is never one, as `--list` checks none.
+
+`--list --json` prints one object:
+
+```json
+{
+  "schemaVersion": 1,
+  "ticket": "example/01-first",
+  "pullRequest": { "number": 12, "url": "https://github.com/example/repo/pull/12" },
+  "account": "octocat",
+  "comments": [
+    {
+      "id": "PRRC_1",
+      "kind": "thread",
+      "path": "src/a.ts",
+      "line": 10,
+      "outdated": false,
+      "author": "octocat",
+      "body": "...",
+      "url": "..."
+    }
+  ],
+  "skipped": [
+    {
+      "id": "IC_1",
+      "kind": "comment",
+      "author": "someone",
+      "body": "...",
+      "url": "...",
+      "reason": "other-author"
+    }
+  ],
+  "checkFailing": false,
+  "refusal": null
+}
+```
+
+`schemaVersion` is 1 and changes only when a field's meaning changes. `kind` is `thread`, `review` or `comment`. A skipped thread comment also has `path` and `line`. The skip `reason` is `other-author`, `isengard`, `resolved` or `handled` (a comment a fix has handled, including the comments of an open thread that is left alone). `checkFailing` says whether the failing check output would be sent. `refusal` is `null`, `"nothing-to-fix"` (the refusal a note would lift) or the message of any other refusal: an open Question, local commits `origin` lacks, a branch checked out elsewhere, no fixer model for the ticket's provider, or an Antigravity that can't run (no `agy`, or no sign-in).
 
 A fix takes the project's claim with a session started by `fix`, so another session or watch refuses it, and writes live status with the role `fixer`. It runs one agent, in a fresh session (never the implementer's), on the ticket's provider, or on the primary provider, recorded with the usual reason in `startReason`, when that one is no longer listed. Its prompt holds the ticket, the spec, the branch's diff against the base, your comments, labelled `C1`, `C2`, … by time with a thread's comments together, each with its path, line and the diff excerpt GitHub shows with it, the threads already handled, whether the last fix of any of these comments ended `check-failed`, the note under its own heading, labelled `N`, and, when the ticket's last check failed, the latest failing check output, labelled `K`: it comes from the latest ticket record that has a check and isn't `not-fixed`, so it is sent also with a note and after an unsuccessful fix. A bare `isengard fix <ticket>` on a `check-failed` ticket runs with only `K`. The fixer ends with a report: for each label, `changed`, `no-change` or `disagreed` and an explanation. If an entry is missing or the report can't be read, Isengard asks the same session for it once; a report still incomplete ends the fix as `not-fixed`. The retro runs next, and a retro that fails never fails the fix. Then, when the fixer committed and the project has a `check`, the check runs with its single fix-up by the fixer (recorded as a run with `checkFixUp: true`). No reviewer runs, and no commits means no check, unless the ticket is `check-failed`: then the check runs all the same and decides.
 

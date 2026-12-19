@@ -33,16 +33,20 @@ Covers story 6.
 
 **Blocked by:** 10
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `isengard fix <ticket> --list` prints the comments to send, the skipped ones with their reasons, whether the check output goes, and any refusal
-- [ ] `--list --json` prints the object above, with `schemaVersion: 1`, and `"nothing-to-fix"` as the refusal a note would lift
-- [ ] `--list` takes no claim, writes no record or live status, checks no quota, starts no agent and leaves the local branch as it was, also while another session holds the claim
-- [ ] The comments listed are exactly those the fix sends next, with the same labels
-- [ ] Tests in `engine/test/fix.test.ts` cover the text and JSON forms, each skip reason, `checkFailing`, the `nothing-to-fix` refusal, another refusal given as its message, a claim held by another session, and no record written
+- [x] `isengard fix <ticket> --list` prints the comments to send, the skipped ones with their reasons, whether the check output goes, and any refusal
+- [x] `--list --json` prints the object above, with `schemaVersion: 1`, and `"nothing-to-fix"` as the refusal a note would lift
+- [x] `--list` takes no claim, writes no record or live status, checks no quota, starts no agent and leaves the local branch as it was, also while another session holds the claim
+- [x] The comments listed are exactly those the fix sends next, with the same labels
+- [x] Tests in `engine/test/fix.test.ts` cover the text and JSON forms, each skip reason, `checkFailing`, the `nothing-to-fix` refusal, another refusal given as its message, a claim held by another session, and no record written
 
 ## Comments
 
 - Decision: when there is no list to show (refusals 1 and 3: no such ticket, a plan, a kept branch, no open pull request; or the comments can't be read), `--list` exits non-zero with the message and prints no JSON; Palantír shows that message in place of the list. Every other refusal (an open Question, rules 4 and 5, nothing to fix, no fixer model for the provider) goes in `refusal` with exit code 0. The spec's JSON has a non-null `pullRequest`, which these cases can't fill.
 - Decision: `--list` fetches from origin, which updates only remote-tracking refs, so that rules 3 and 4 are judged against origin as the fix would; it doesn't create or fast-forward the local branch.
 - Decision: the quota part of rule 7 is never in `refusal`, as `--list` checks no quota; the missing fixer model is.
+- Decision: handled comments of an open thread that a fix leaves alone are listed under `skipped` with reason `handled` (author is the signed-in account), so every comment the reading saw appears either in `comments` or in `skipped`.
+- Decision: a skipped thread comment also carries `path` and `line` (an addition to the spec's example, which shows a plain comment).
+- Not checked against real `gh` output: `--list` uses the same reader as the fix, tested with the fake publisher (run on real pull requests in review).
+- Found in review: `refusal` also gives the reason an Antigravity provider can't run, as the fix would. The text form replaces control and text-direction characters, since comments are other people's text. The fix and `--list` share one function that reads and chooses the comments.
