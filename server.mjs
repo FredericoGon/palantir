@@ -645,6 +645,25 @@ async function pullList(url, res) {
   reply(res, 200, { project: name, pulls, reason: null, fetchedAt: new Date(at).toISOString(), cached: false });
 }
 
+// ---------- GET /fix-list: what a fix would send, from the project's own `isengard fix <ticket> --list --json` ----------
+// Read-only: it takes no claim and starts no agent. Isengard exits non-zero when there is no list to show, and its message is the error.
+async function fixList(url, res) {
+  const name = url.searchParams.get("project");
+  const ticket = url.searchParams.get("ticket");
+  if (typeof ticket !== "string" || !TICKET_ID.test(ticket)) return reply(res, 400, { error: "ticket must be <feature>/<NN>" });
+  if (!(await knownProject(name))) return reply(res, 404, { error: `unknown project ${name}` });
+  const bin = join(ROOT, name, "node_modules", ".bin", "isengard");
+  try { await stat(bin); } catch { return reply(res, 409, { error: `${name} has no Isengard installed (node_modules/.bin/isengard)`, noIsengard: true }); }
+  const version = await installedVersion(name);
+  if (!versionAtLeast(version, ACTION_NEEDS.fix)) return reply(res, 409, { error: `fix needs Isengard ${ACTION_NEEDS.fix} or newer; ${name} has ${version ?? "an unknown version"}`, needs: ACTION_NEEDS.fix, isengardVersion: version });
+  const r = await runAttached(bin, ["fix", ticket, "--list", "--json"], join(ROOT, name));
+  if (r.code !== 0) return reply(res, 409, { error: (r.err || r.out).trim() || `isengard exited with ${r.code ?? "an error"}` });
+  let list;
+  try { list = JSON.parse(r.out); } catch { list = null; }
+  if (!list || typeof list !== "object" || Array.isArray(list)) return reply(res, 409, { error: "isengard fix --list gave an answer Palantír could not read" });
+  reply(res, 200, list);
+}
+
 // ---------- POST /action: start, stop and retry work, each a call to the project's own Isengard ----------
 // What each action needs, as the oldest Isengard that has it.
 const ACTION_NEEDS = { run: "0.0.0", "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: PLAN_NEEDS, merge: "0.10.0", fix: "0.17.0" };
@@ -768,6 +787,7 @@ createServer(async (req, res) => {
   if (req.method === "GET" && req.url.startsWith("/tickets?")) { await ticketList(new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/quota?")) { await quotaReport(new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/pulls?")) { await pullList(new URL(req.url, "http://localhost"), res); return; }
+  if (req.method === "GET" && req.url.startsWith("/fix-list?")) { await fixList(new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/ideas?")) { await ideaList(new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/file?")) { await serveFile(new URL(req.url, "http://localhost"), res); return; }
   if (req.url.startsWith("/state")) {

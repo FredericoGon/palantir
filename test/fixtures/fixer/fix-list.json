@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "ticket": "f/01",
+  "pullRequest": {
+    "number": 7,
+    "url": "https://github.com/example/demo/pull/7"
+  },
+  "account": "dev-one",
+  "comments": [
+    {
+      "id": "PRRC_example1",
+      "kind": "thread",
+      "path": "sample/greet.js",
+      "line": null,
+      "outdated": false,
+      "author": "dev-one",
+      "body": "Test comment: \"Here I add a request to change some behavior on this file.\"",
+      "url": "https://github.com/dev-one/sample-project/pull/7#discussion_r1001"
+    },
+    {
+      "id": "PRR_example1",
+      "kind": "review",
+      "path": null,
+      "line": null,
+      "outdated": false,
+      "author": "dev-one",
+      "body": "Test comment: \"Here I add an overall comment over the entire commit saying why I don't approve it.\"",
+      "url": "https://github.com/dev-one/sample-project/pull/7#pullrequestreview-1007"
+    },
+    {
+      "id": "PRRC_example2",
+      "kind": "thread",
+      "path": "sample/greet.js",
+      "line": 6,
+      "outdated": false,
+      "author": "dev-one",
+      "body": "Test comment: \"Here I add an request to change this specific line\"",
+      "url": "https://github.com/dev-one/sample-project/pull/7#discussion_r1002"
+    },
+    {
+      "id": "PRRC_example6",
+      "kind": "thread",
+      "path": "sample/greet.js",
+      "line": 6,
+      "outdated": false,
+      "author": "dev-one",
+      "body": "Test comment: a reply in my own thread, with one more detail.",
+      "url": "https://github.com/dev-one/sample-project/pull/7#discussion_r1013"
+    },
+    {
+      "id": "PRRC_example4",
+      "kind": "thread",
+      "path": "sample/greet.js",
+      "line": 14,
+      "outdated": true,
+      "author": "dev-one",
+      "body": "Test comment: rename this parameter.",
+      "url": "https://github.com/dev-one/sample-project/pull/7#discussion_r1004"
+    },
+    {
+      "id": "IC_example1",
+      "kind": "comment",
+      "path": null,
+      "line": null,
+      "outdated": false,
+      "author": "dev-one",
+      "body": "Test comment: a plain comment on the conversation.",
+      "url": "https://github.com/dev-one/sample-project/pull/7#issuecomment-1011"
+    }
+  ],
+  "skipped": [
+    {
+      "id": "PRRC_example3",
+      "kind": "thread",
+      "author": "dev-one",
+      "body": "Test comment: two spaces in a row would be counted as a word.",
+      "url": "https://github.com/dev-one/sample-project/pull/7#discussion_r1003",
+      "reason": "resolved",
+      "path": "sample/count.js",
+      "line": 4
+    },
+    {
+      "id": "IC_example2",
+      "kind": "comment",
+      "author": "dev-one",
+      "body": "Test comment with the hidden marker.\n\n<!-- isengard -->",
+      "url": "https://github.com/dev-one/sample-project/pull/7#issuecomment-1012",
+      "reason": "isengard"
+    }
+  ],
+  "checkFailing": false,
+  "refusal": null
+}
