@@ -79,7 +79,7 @@ The project's settings live in the committed file `.isengard/config.json`. Every
       "maxTickets": 3
     }
 
-`agents` changes a role's agent settings (`provider`, `model`, `effort`, `tools`, `mcpServers`), never its instructions. `sandbox` is one of `bwrap`, `docker`, `podman`, `seatbelt`, `no-sandbox`. Put no secrets in the file. Run records go to `.isengard/`, which ignores its own contents.
+`agents` changes a role's agent settings (`provider`, `model`, `effort`, `tools`, `mcpServers`), never its instructions. `sandbox` is one of `bwrap`, `docker`, `podman`, `seatbelt`, `no-sandbox`. `setup` is a list of shell commands run in the sandbox from the repository root before any agent starts, one at a time and in order: each starts after the one before has succeeded, in a shell of its own (a `cd` or a variable does not carry over), and the first failure stops the rest and fails the run, naming the command. Put no secrets in the file. Run records go to `.isengard/`, which ignores its own contents.
 
 ### Credentials
 

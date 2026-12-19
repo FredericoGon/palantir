@@ -1,5 +1,5 @@
 import { withQuotaRecording } from "./quota.ts";
-import { createSandbox, type AgentProvider, type SandboxProvider } from "@ai-hero/sandcastle";
+import type { AgentProvider, Sandbox, SandboxProvider } from "@ai-hero/sandcastle";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withSignInLink, withRunTotals, withSessionId } from "./agents.ts";
@@ -7,6 +7,7 @@ import { commitStatus, isSandcastleWorktree, noPullRequestRefusal, notOnOriginRe
 import { withMarker } from "./core/pull-request-marker.ts";
 import { withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
+import { createReadySandbox } from "./adapters/ready-sandbox.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
@@ -270,7 +271,7 @@ async function runMerger(params: {
   let runFailure: RunFailure | undefined;
   let endedAt: Date | undefined;
   let runStarted = false;
-  let sandbox: Awaited<ReturnType<typeof createSandbox>> | undefined;
+  let sandbox: Sandbox | undefined;
   let retro: Awaited<ReturnType<typeof runRetro>> | undefined;
   let asked: OpenQuestion | undefined;
   let start: RunStart = "new";
@@ -278,16 +279,13 @@ async function runMerger(params: {
   try {
     const sigintBefore = new Set(process.listeners("SIGINT"));
     const builtByIsengard = options.sandbox === undefined;
-    const created = await createSandbox({
+    const created = await createReadySandbox({
       branch: ticket.branch,
       baseBranch,
       sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider)),
       cwd,
-      hooks: readyCommands(provider, config.setup, builtByIsengard).length
-        ? { sandbox: { onSandboxReady: readyCommands(provider, config.setup, builtByIsengard) } }
-        : undefined,
       copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
-    });
+    }, readyCommands(provider, config.setup, builtByIsengard));
     sandbox = withSignInLink(withOwnCommitList(created, warn), provider, builtByIsengard);
     // Isengard owns Ctrl-C here; Sandcastle's own handler would exit the process at once.
     for (const listener of process.listeners("SIGINT")) {

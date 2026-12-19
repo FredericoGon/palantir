@@ -1,6 +1,6 @@
 import { askProviders, ChoiceError, resumeProvider, suggest, ticketsNeedingChoice, type Terminal } from "./choice.ts";
 import { formatQuotas, readQuotas, withQuotaRecording, type QuotaReport } from "./quota.ts";
-import { createSandbox, type AgentProvider, type SandboxProvider } from "@ai-hero/sandcastle";
+import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { antigravityRefusal, buildAgent, hasAttributionPreference, buildSandbox, readyCommands, withSignInLink, withRunTotals, withSessionId } from "./agents.ts";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
@@ -8,6 +8,7 @@ import { loadConfig, type Config } from "./config.ts";
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { checkFixUpPrompt, runProjectCheck } from "./adapters/check-fixup.ts";
+import { createReadySandbox } from "./adapters/ready-sandbox.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { readWatchTicketStates } from "./adapters/watch-history.ts";
 import {
@@ -884,16 +885,13 @@ export async function runTicket(
   try {
     const sigintBefore = new Set(process.listeners("SIGINT"));
     const builtByIsengard = options.sandbox === undefined;
-    const created = await createSandbox({
+    const created = await createReadySandbox({
       branch: ticket.branch,
       baseBranch,
       sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider)),
       cwd,
-      hooks: readyCommands(provider, config.setup, builtByIsengard).length
-        ? { sandbox: { onSandboxReady: readyCommands(provider, config.setup, builtByIsengard) } }
-        : undefined,
       copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
-    });
+    }, readyCommands(provider, config.setup, builtByIsengard));
     const sandbox = withSignInLink(withOwnCommitList(created, warn), provider, builtByIsengard);
     // A watch owns Ctrl-C (the first stops after the ticket, the second aborts it), but Sandcastle's own handler
     // exits the process at once; the sandbox is closed below as the abort unwinds.
