@@ -374,6 +374,16 @@ describe("isengard fix refusals", () => {
   });
 });
 
+const LOW_QUOTA = {
+  readQuota: () => ({
+    provider: "claude-code",
+    limits: [
+      { label: "5-hour", remaining: 0.02, resetsAt: null, readAt: "2026-12-15T14:55:00.000Z" },
+    ],
+  }),
+  now: () => new Date("2026-12-15T15:00:00Z"),
+};
+
 describe("isengard fix refusals about what there is to fix", () => {
   it("refuses when there is nothing to fix: no note and the ticket is not check-failed", async () => {
     pushBranch();
@@ -419,13 +429,7 @@ describe("isengard fix refusals about what there is to fix", () => {
     );
     expect(readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")).toBe(before);
     writeConfig({});
-    const low = {
-      provider: "claude-code",
-      limits: [
-        { label: "5-hour", remaining: 0.02, resetsAt: null, readAt: "2026-12-15T14:55:00.000Z" },
-      ],
-    };
-    const quota = { readQuota: () => low, now: () => new Date("2026-12-15T15:00:00Z") };
+    const quota = LOW_QUOTA;
     await expect(go(fakePublisher().publisher, { agent: noAgent, ...quota })).rejects.toThrow(
       /claude-code's 5-hour is at 2%/,
     );
@@ -1756,7 +1760,9 @@ describe("isengard fix --list in text and on the command line", () => {
   });
 });
 
-const ASK = `${COMMIT}; printf '\\n## Questions\\n\\n### Question 1\\n\\n**What**: which name?\\n' >> ${TICKET}; sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET}; git commit -qam ask`;
+const NEEDS_INFO = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET}; git commit -qam ask`;
+const ASK = `${COMMIT}; printf '\\n## Questions\\n\\n### Question 1\\n\\n**What**: which name?\\n' >> ${TICKET}; ${NEEDS_INFO}`;
+const ASK_AGAIN = `printf '\\n### Question 2\\n\\n**What**: which folder?\\n' >> ${TICKET}; ${NEEDS_INFO}`;
 const MORE = "echo more > more.txt; git add more.txt; git commit -qm 'Use the answer'";
 const BOTH_DONE = report({
   C1: { result: "changed", explanation: "Docs added." },
@@ -1779,6 +1785,43 @@ async function askFirst(extra: Partial<FixOptions> = {}) {
   const result = await go(first.publisher, { agent: fakeFixer({ work: ASK, text: "" }), ...extra });
   return { result, first };
 }
+
+/** A fixer's Question that was answered without resuming it. */
+async function answeredFix() {
+  await askFirst();
+  await answer({
+    cwd: dir,
+    ticket: "f/01",
+    text: ANSWER,
+    noResume: true,
+    ...answerOptions(noAgent, fakePublisher().publisher),
+  });
+}
+
+describe("isengard fix --list after the fixer's Question", () => {
+  const both = () =>
+    reviewOf(plain("IC_1", "Please add docs, edited"), plain("IC_2", "A newer remark"));
+
+  it("is refused while the Question is open", async () => {
+    await askFirst();
+    expect((await listIt(both())).refusal).toMatch(/open Question/);
+  });
+
+  it("lists the saved comments once it is answered, with no refusal, as the fix carries on with them", async () => {
+    await answeredFix();
+    const list = await listIt(both());
+    expect(list).toMatchObject({ refusal: null, skipped: [] });
+    expect(list.comments).toEqual([
+      expect.objectContaining({ id: "IC_1", author: "dev", body: "Please add docs" }),
+    ]);
+    const result = await go(fakePublisher({ review: both() }).publisher, {
+      note: undefined,
+      agent: fakeFixer({ work: MORE, text: BOTH_DONE }),
+    });
+    expect(result.outcome).toBe("fixed");
+    expect((lastTicket()?.fix as { comments: unknown[] }).comments).toHaveLength(1);
+  });
+});
 
 describe("isengard fix asking a Question", () => {
   it("commits the Question locally only, leaving origin and the pull request alone, and keeps the inputs in the record", async () => {
@@ -1915,20 +1958,10 @@ describe("isengard answer resuming a fixer", () => {
 });
 
 describe("isengard run and a watch resuming a fixer", () => {
-  const answered = async () => {
-    await askFirst();
-    await answer({
-      cwd: dir,
-      ticket: "f/01",
-      text: ANSWER,
-      noResume: true,
-      ...answerOptions(noAgent, fakePublisher().publisher),
-    });
-  };
   const agent = () => fakeFixer({ work: MORE, text: BOTH_DONE });
 
   it("resumes through isengard run, holding the claim and recording startedBy run", async () => {
-    await answered();
+    await answeredFix();
     const { publisher, comments } = withDocs();
     await run({ cwd: dir, dryRun: false, ...answerOptions(agent(), publisher) });
     expect(lastTicket()).toMatchObject({
@@ -1940,16 +1973,44 @@ describe("isengard run and a watch resuming a fixer", () => {
     expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
   });
 
-  it("resumes through a watch, recording startedBy watch and counting the start", async () => {
-    await answered();
+  it("resumes through a watch, recording startedBy watch", async () => {
+    await answeredFix();
     const { publisher } = withDocs();
     const sleep = () => Promise.resolve();
     await watch({ cwd: dir, maxChecks: 1, sleep, ...answerOptions(agent(), publisher) });
     expect(lastTicket()).toMatchObject({ outcome: "fixed", startedBy: "watch" });
   });
 
+  it("keeps to the watch's daily cap, and to the quota, leaving the answer for later", async () => {
+    await answeredFix();
+    seed(
+      ...records(),
+      CHECK_FAILED_LINE("", {
+        ticket: "f/09",
+        startedBy: "watch",
+        startedAt: new Date().toISOString(),
+      }),
+    );
+    const before = records();
+    const logs: string[] = [];
+    const held = {
+      cwd: dir,
+      ...answerOptions(noAgent, withDocs().publisher),
+      log: (line: string) => logs.push(line),
+    };
+    const sleep = () => Promise.resolve();
+    await watch({ ...held, maxChecks: 1, maxTicketsPerDay: 1, sleep });
+    expect(logs.join("\n")).toContain("daily cap of 1 reached");
+    await run({ ...held, dryRun: false, ...LOW_QUOTA });
+    expect(logs.join("\n")).toContain("claude-code's 5-hour is at 2%");
+    expect(records()).toEqual(before);
+    const more = answerOptions(agent(), withDocs().publisher);
+    await watch({ cwd: dir, maxChecks: 1, maxTicketsPerDay: 2, sleep, ...more });
+    expect(lastTicket()).toMatchObject({ outcome: "fixed", startedBy: "watch" });
+  });
+
   it("leaves a resumed fix that failed to a developer: a watch doesn't try it again", async () => {
-    await answered();
+    await answeredFix();
     const sleep = () => Promise.resolve();
     const failing = fakeFixer({ work: "true", fail: true });
     await watch({ cwd: dir, maxChecks: 1, sleep, ...answerOptions(failing, withDocs().publisher) });
@@ -2027,6 +2088,30 @@ describe("the state after a failed resumed fix", () => {
     });
     expect(lastTicket()).toMatchObject({ outcome: "not-fixed" });
     expect(entry()).toMatchObject({ state, lastFix: { outcome: "not-fixed" } });
+  });
+
+  it("is the one before the first Question, after a resumed fix that asked again", async () => {
+    pushBranch();
+    const before = remoteHead();
+    seed(prior("check-failed"));
+    await go(fakePublisher().publisher, { agent: fakeFixer({ work: ASK, text: "" }) });
+    const resumeWith = (agent: (role: string) => AgentProvider) =>
+      answer({
+        cwd: dir,
+        ticket: "f/01",
+        text: ANSWER,
+        ...answerOptions(agent, fakePublisher().publisher),
+      });
+    await resumeWith(fakeFixer({ work: ASK_AGAIN, text: "" }));
+    expect(lastTicket()).toMatchObject({
+      outcome: "asked",
+      question: { number: 2 },
+      fix: { note: NOTE, startCommit: before, checkFailed: true },
+    });
+    await resumeWith(fakeFixer({ work: "true", fail: true }));
+    expect(lastTicket()).toMatchObject({ outcome: "not-fixed", fix: { startCommit: before } });
+    putBack(before);
+    expect(entry()).toMatchObject({ state: "check-failed" });
   });
 
   it("still runs a bare fix on the check-failed ticket with its check output", async () => {

@@ -138,7 +138,7 @@ interface Ready {
 }
 
 /** A fixer's answered Question and what it saved: the fix carries on with these. */
-interface Resuming {
+export interface Resuming {
   saved: AskedFix;
   answer: string;
   agentSession: string | undefined;
@@ -146,7 +146,7 @@ interface Resuming {
 }
 
 /** The fixer's answered Question on the local branch, with what its fix saved; undefined when there is none to resume. */
-function resumingOf(cwd: string, ticket: Ticket): Resuming | undefined {
+export function resumingOf(cwd: string, ticket: Ticket): Resuming | undefined {
   const asker = resumeFor(cwd, cwd, ticket);
   if (asker?.role !== "fixer") return undefined;
   const saved = askedFix(cwd, ticket.id);
@@ -264,6 +264,18 @@ async function commentsFor(
   return chosen;
 }
 
+/** The provider a fix runs on: the one that asked, for a fix that carries on after its Question, or the ticket's. */
+export function providerFor(
+  cwd: string,
+  config: Config,
+  ticket: Ticket,
+  resume: Resuming | undefined,
+): { provider: ProviderName; staleReason?: string } {
+  if (!resume) return fixProvider(cwd, config, ticket);
+  const { provider } = resume;
+  return resumeProvider(config.providers, provider === undefined ? undefined : { provider });
+}
+
 /** Refusal 7: the provider the fix runs on has a fixer model, can run and has quota. Returns what the run needs of it. */
 function refuseProvider(
   options: FixOptions,
@@ -272,12 +284,7 @@ function refuseProvider(
   resume: Resuming | undefined,
 ): Pick<Ready, "provider" | "settings" | "staleReason"> {
   const { cwd } = options;
-  const { provider, staleReason } = resume
-    ? resumeProvider(
-        config.providers,
-        resume.provider === undefined ? undefined : { provider: resume.provider },
-      )
-    : fixProvider(cwd, config, ticket);
+  const { provider, staleReason } = providerFor(cwd, config, ticket, resume);
   const settings = fixerSettings(config, provider);
   if (typeof settings === "string") throw new Error(settings);
   checkProvider(options, provider);
@@ -447,7 +454,8 @@ function restoreOriginStatus(params: {
 }): string | undefined {
   const { cwd } = params.options;
   const { ticket, restoreStatus } = params;
-  if (restoreStatus === undefined) return undefined;
+  // Empty when origin's ticket has no status: then there is none to put back.
+  if (restoreStatus === undefined || restoreStatus === "") return undefined;
   if (statusOnBranch(cwd, `refs/heads/${ticket.branch}`, ticket) === restoreStatus)
     return undefined;
   try {

@@ -52,3 +52,5 @@ Covers stories 19, 29, 30 and 31 (a resumed fix that fails).
 - Decision: `isengard fix --note` on a ticket with an answered fixer Question is refused (the saved note is used), rather than silently ignored.
 - Decision: the role file's "except to restore it after an answer" was dropped; Isengard restores the status itself.
 - Tests for asking, answering, `run`, a watch, comments added meanwhile, the restored status, a failed resumed fix (not retried by a watch) and the state after one for each prior state are in `engine/test/fix.test.ts`.
+- Review: `isengard fix --list` after an answered Question lists the saved comments the fix carries on with, instead of the current ones and a refusal about unpushed commits; comments written since are in neither list.
+- Review: an origin ticket without a status leaves nothing to restore. Tests added for the daily cap, a low quota, and a resumed fix that asks a second Question and then fails.
