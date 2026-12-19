@@ -1,15 +1,16 @@
 import { loadConfig, type Config } from "../config.ts";
-import {
-  chooseComments,
-  type CommentKind,
-  type CommentToSend,
-  type ReviewComments,
-  type SkipReason,
+import type {
+  ChosenComments,
+  CommentKind,
+  CommentToSend,
+  ReviewComments,
+  SkipReason,
 } from "../core/fix-comments.ts";
-import { ghPublisher, type OpenPullRequest } from "../publisher.ts";
+import type { OpenPullRequest } from "../publisher.ts";
+import type { ProviderName } from "../roles.ts";
+import { checkProvider } from "../session.ts";
 import type { Ticket } from "../tickets.ts";
 import { latestFailingCheck } from "./fix-check.ts";
-import { earlierFixes } from "./fix-handled.ts";
 import {
   findFixableTicket,
   fixerSettings,
@@ -17,7 +18,7 @@ import {
   nothingToFixRefusal,
   openQuestionRefusal,
 } from "./fix-refusals.ts";
-import { pullRequestOf, type FixOptions } from "./fix.ts";
+import { pullRequestOf, readAndChoose, type FixOptions } from "./fix.ts";
 import {
   noPullRequestRefusal,
   notOnOriginRefusal,
@@ -50,7 +51,7 @@ export interface FixList {
   refusal: string | null;
 }
 
-export type ListOptions = Pick<FixOptions, "cwd" | "ticket" | "publisher">;
+export type ListOptions = Pick<FixOptions, "cwd" | "ticket" | "publisher" | "providerRefusal">;
 
 /** Refusal 3, which leaves no list to show: the pull request, and origin's branch at its head. */
 function noListRefusal(
@@ -62,7 +63,17 @@ function noListRefusal(
   return notOnOriginRefusal(cwd, ticket) ?? originNotAtHeadRefusal(cwd, ticket, pr);
 }
 
-/** The refusal a fix without a note would meet, in the order of the spec's rules 2, 4, 5, 6 and 7 (the model part). */
+/** Why the provider can't run now (Antigravity without `agy` or a sign-in), as the fix would say it, or null. */
+function cannotRun(options: ListOptions, provider: ProviderName): string | null {
+  try {
+    checkProvider(options, provider);
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+/** The refusal a fix without a note would meet, in the order of the spec's rules 2, 4, 5, 6 and 7 (all but the quota). */
 function refusalOf(
   options: ListOptions,
   config: Config,
@@ -76,12 +87,13 @@ function refusalOf(
     worktreeRefusal(cwd, ticket);
   if (early) return early;
   if (nothingToFixRefusal(cwd, ticket, null, commentCount)) return "nothing-to-fix";
-  const settings = fixerSettings(config, fixProvider(cwd, config, ticket).provider);
-  return typeof settings === "string" ? settings : null;
+  const { provider } = fixProvider(cwd, config, ticket);
+  const settings = fixerSettings(config, provider);
+  return typeof settings === "string" ? settings : cannotRun(options, provider);
 }
 
 /** The comments already handled in an open thread, as skipped ones: they are sent to no one. */
-function handledSkips(read: ReviewComments, chosen: ReturnType<typeof chooseComments>) {
+function handledSkips(read: ReviewComments, chosen: ChosenComments) {
   return chosen.handledThreads.flatMap((thread) =>
     thread.comments.map((c) => ({
       id: c.id,
@@ -108,15 +120,7 @@ export async function listFix(options: ListOptions): Promise<FixList> {
   const pr = await pullRequestOf(options, ticket, config.baseBranch);
   const none = noListRefusal(cwd, ticket, pr);
   if (none || !pr) throw new Error(none);
-  let read: ReviewComments;
-  try {
-    read = await (options.publisher ?? ghPublisher).readReviewComments({ cwd, number: pr.number });
-  } catch (error) {
-    throw new Error(`Cannot read the comments of ${pr.url}: ${(error as Error).message}`, {
-      cause: error,
-    });
-  }
-  const chosen = chooseComments(read, earlierFixes(cwd, ticket.id).handled);
+  const { read, chosen } = await readAndChoose(options, ticket, pr);
   return {
     schemaVersion: FIX_LIST_SCHEMA_VERSION,
     ticket: ticket.id,
@@ -139,6 +143,9 @@ const excerpt = (body: string): string => {
   const line = body.trim().split("\n")[0] ?? "";
   return line.length > 80 ? `${line.slice(0, 77)}...` : line;
 };
+
+/** A line without control or text-direction characters: the comments are other people's text, shown in a terminal. */
+const printable = (line: string): string => line.replace(/[\p{Cc}\p{Bidi_Control}]/gu, " ");
 
 /** The same facts as the JSON, for a person. */
 export function formatFixList(list: FixList): string {
@@ -165,5 +172,5 @@ export function formatFixList(list: FixList): string {
   } else if (list.refusal) {
     lines.push(`A fix would be refused: ${list.refusal}`);
   }
-  return lines.join("\n");
+  return lines.map(printable).join("\n");
 }

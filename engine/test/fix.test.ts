@@ -1642,6 +1642,11 @@ describe("isengard fix --list", () => {
     const prompt = calls.prompts[0] ?? "";
     for (const c of list.comments) expect(prompt).toContain(c.body);
     for (const c of list.skipped) expect(prompt).not.toContain(c.body);
+    const sent = records().at(-1)?.fix as { comments: { label: string; id: string }[] };
+    expect(sent.comments.map((c) => [c.label, c.id])).toEqual(
+      list.comments.map((c, i) => [`C${String(i + 1)}`, c.id]),
+    );
+    expect(list.comments).toHaveLength(4);
   });
 });
 
@@ -1699,6 +1704,14 @@ describe("isengard fix --list, refusals and no side effects", () => {
     expect((await listIt()).refusal).toMatch(/no model for codex/);
   });
 
+  it("gives the reason the provider can't run", async () => {
+    pushBranch();
+    const { publisher } = fakePublisher({ review: LISTED });
+    const providerRefusal = () => "Run `isengard login antigravity`.";
+    const list = await listFix({ cwd: dir, ticket: "f/01", publisher, providerRefusal });
+    expect(list.refusal).toBe("Run `isengard login antigravity`.");
+  });
+
   it("has no list to show without an open pull request, or when the comments can't be read", async () => {
     pushBranch();
     await expect(listIt(LISTED, null)).rejects.toThrow(/no open pull request/);
@@ -1731,6 +1744,13 @@ describe("isengard fix --list in text and on the command line", () => {
     expect(text).toContain("No failing check output would be sent.");
     const refused = formatFixList(await listIt(reviewOf()));
     expect(refused).toMatch(/refused: there is nothing to fix/);
+  });
+
+  it("keeps control characters in a comment away from the terminal", async () => {
+    pushBranch();
+    const body = "Red \u001b[31mtext\u202e\rhidden";
+    const text = formatFixList(await listIt(reviewOf(plain("IC_1", body))));
+    expect(text).toContain("C1  comment by dev: Red  [31mtext  hidden");
   });
 
   it("refuses --list with a note, a note file or --ignore-quota, and --json without --list", () => {

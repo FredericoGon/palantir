@@ -48,4 +48,5 @@ Covers story 6.
 - Decision: the quota part of rule 7 is never in `refusal`, as `--list` checks no quota; the missing fixer model is.
 - Decision: handled comments of an open thread that a fix leaves alone are listed under `skipped` with reason `handled` (author is the signed-in account), so every comment the reading saw appears either in `comments` or in `skipped`.
 - Decision: a skipped thread comment also carries `path` and `line` (an addition to the spec's example, which shows a plain comment).
-- Not checked against real `gh` output: `--list` uses the same reader as the fix, tested with the fake publisher; a human should run it once on a real pull request.
+- Not checked against real `gh` output: `--list` uses the same reader as the fix, tested with the fake publisher (run on real pull requests in review).
+- Found in review: `refusal` also gives the reason an Antigravity provider can't run, as the fix would. The text form replaces control and text-direction characters, since comments are other people's text. The fix and `--list` share one function that reads and chooses the comments.
