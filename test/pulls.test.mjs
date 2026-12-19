@@ -108,9 +108,9 @@ test("an unknown project is refused", async () => {
 // The page's chip, taken from index.html and run against the real fixtures.
 async function pullHtmlWith(pulls, reason) {
   const html = await readFile(INDEX, "utf8");
-  const src = html.match(/const mergeBtn = .*\n/)[0] + html.match(/const pullHtml = [\s\S]*?\n};\n/)[0];
+  const src = html.match(/const mergeBtn = .*\n/)[0] + html.match(/const fixBtn = .*\n/)[0] + html.match(/const pullHtml = [\s\S]*?\n};\n/)[0];
   const isAlive = (p) => p.alive === true;
-  const actionBtn = (p, action, label, { ticket, data }) => `<button data-act="${action}" data-ticket="${ticket}" data-head="${data.head ?? ""}" data-draft="${data.draft ?? ""}">${label}</button>`;
+  const actionBtn = (p, action, label, { ticket, data = {} }) => `<button data-act="${action}" data-ticket="${ticket}" data-head="${data.head ?? ""}" data-draft="${data.draft ?? ""}">${label}</button>`;
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const safeUrl = (u) => (/^https:\/\//.test(u ?? "") ? u : null);
   const pullLists = new Map([["demo", { data: { pulls, reason } }]]);

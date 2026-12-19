@@ -204,8 +204,8 @@ test("after an unsuccessful fix a check-failed ticket still shows its draft, and
 
   const html = await readFile(INDEX, "utf8");
   const src = html.match(/const pullHtml = [\s\S]*?\n};\n/)[0];
-  const pullHtml = new Function("pullLists", "safeUrl", "esc", "mergeBtn", `${src}\nreturn pullHtml;`)(
-    new Map([["demo", { data: { pulls: [{ branch: "b", number: 5, url: "https://github.com/example/demo/pull/5", mergeable: "MERGEABLE" }] } }]]), (u) => u, String, () => "");
+  const pullHtml = new Function("pullLists", "safeUrl", "esc", "mergeBtn", "fixBtn", `${src}\nreturn pullHtml;`)(
+    new Map([["demo", { data: { pulls: [{ branch: "b", number: 5, url: "https://github.com/example/demo/pull/5", mergeable: "MERGEABLE" }] } }]]), (u) => u, String, () => "", () => "");
   assert.match(pullHtml({ name: "demo" }, "b", { ...REC, standing: "look-again" }, "shire/05"), /look again/);
   assert.match(pullHtml({ name: "demo" }, "b", { ...REC, standing: "done" }, "shire/05"), /merges cleanly/);
 });
@@ -234,4 +234,40 @@ test("the demo has a fixed ticket", async () => {
   assert.ok(!("note" in t.fix));
   const html = await readFile(INDEX, "utf8");
   assert.match(html, /listVersion: 7/);
+});
+
+// The Fix button, from the page's own source.
+async function buttons() {
+  const html = await readFile(INDEX, "utf8");
+  const src = html.match(/const fixBtn = .*\n/)[0] + html.match(/const ticketActionsHtml = [\s\S]*?\n};\n/)[0] + html.match(/const actionBlock = [\s\S]*?\n};\n/)[0] + html.match(/const actionBtn = [\s\S]*?\n};\n/)[0] + html.match(/const versionAtLeast = [\s\S]*?\n};\n/)[0] + html.match(/const ACTION_NEEDS = .*\n/)[0];
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const pullSrc = html.match(/const pullHtml = [\s\S]*?\n};\n/)[0] + html.match(/const mergeBtn = .*\n/)[0];
+  const run = new Function("esc", "isAlive", "pendingActions", "safeUrl", "pullLists", `${src}\n${pullSrc}\nreturn { ticketActionsHtml, pullHtml, fixBtn };`);
+  const pulls = new Map([["demo", { data: { pulls: [{ branch: "b", number: 5, url: "https://github.com/example/demo/pull/5", mergeable: "MERGEABLE" }] } }]]);
+  return run(esc, (p) => p.alive === true, new Set(), (u) => u, pulls);
+}
+const proj = (over) => ({ name: "demo", isengardInstalled: true, isengardVersion: "0.17.0", ...over });
+
+test("the Fix button sits beside Merge on an open pull request, and on check-failed tickets", async () => {
+  const { pullHtml, ticketActionsHtml } = await buttons();
+  const pull = pullHtml(proj(), "b", { outcome: "done" }, "shire/02");
+  assert.match(pull, /data-act="merge"[\s\S]*data-act="fix" data-project="demo" data-ticket="shire\/02"/);
+  assert.match(pullHtml(proj(), "nope", null, "shire/02"), /^((?!data-act="fix").)*$/s, "no open pull request, no button");
+  assert.match(ticketActionsHtml(proj(), { id: "shire/06", state: "check-failed" }), /data-act="fix"/);
+  assert.doesNotMatch(ticketActionsHtml(proj(), { id: "shire/06", state: "paused" }), /data-act="fix"/);
+  assert.doesNotMatch(pullHtml(proj(), "b", { outcome: "done" }, "shire/plan"), /data-act="fix"/, "a plan can't be fixed");
+});
+
+test("the Fix button is hidden while work is alive, and disabled before Isengard 0.17.0", async () => {
+  const { pullHtml, ticketActionsHtml } = await buttons();
+  assert.doesNotMatch(pullHtml(proj({ alive: true }), "b", null, "shire/02"), /data-act="fix"/);
+  assert.equal(ticketActionsHtml(proj({ alive: true }), { id: "shire/06", state: "check-failed" }), "");
+  const old = pullHtml(proj({ isengardVersion: "0.16.0" }), "b", null, "shire/02");
+  assert.match(old, /data-act="fix"[^>]* disabled title="needs Isengard 0.17.0; installed 0.16.0"/);
+});
+
+test("both files gate fix at 0.17.0", async () => {
+  const html = await readFile(INDEX, "utf8"), server = await readFile(SERVER, "utf8");
+  assert.match(html.match(/const ACTION_NEEDS = .*\n/)[0], /fix: "0\.17\.0"/);
+  assert.match(server.match(/const ACTION_NEEDS = .*\n/)[0], /fix: "0\.17\.0"/);
 });
