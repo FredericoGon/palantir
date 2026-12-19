@@ -67,7 +67,7 @@ export interface FixResult {
   reason?: string;
   /** Where the commits of an unsuccessful fix were kept; null when it had made none. */
   failedRef?: string | null;
-  /** What went wrong after the push; the fix has happened all the same. */
+  /** What went wrong after the push, the fix having happened all the same, or while keeping an unsuccessful fix's commits. */
   warnings: string[];
 }
 
@@ -222,12 +222,25 @@ interface Ended {
 /**
  * Puts the branch back where the fix started: the commits beyond that commit are first kept in a failed-branch ref
  * (ADR 0015), whose name is returned, then the local branch is reset and the Sandcastle worktree removed. The branch
- * itself stays, since it has an open pull request.
+ * itself stays, since it has an open pull request. Commits that couldn't be kept give a warning naming the last one,
+ * which git still holds for a while.
  */
-function putBack(cwd: string, branch: string, before: string, at: Date): string | undefined {
-  const failedRef = backUpCommits(cwd, branch, before, at);
+function putBack(
+  cwd: string,
+  branch: string,
+  before: string,
+  at: Date,
+): { failedRef: string | null; warnings: string[] } {
+  const head = git(cwd, "rev-parse", `refs/heads/${branch}`);
+  const failedRef = backUpCommits(cwd, branch, before, at) ?? null;
   restoreBranch(cwd, branch, before);
-  return failedRef;
+  const lost = failedRef === null && head !== before;
+  return {
+    failedRef,
+    warnings: lost
+      ? [`The fix's commits could not be kept in a ref; the last one is ${head}.`]
+      : [],
+  };
 }
 
 /** What happens once the fixer has run: nothing is pushed unless it succeeded; then the push, then the comment. */
@@ -245,8 +258,8 @@ async function conclude(params: {
   const { options, ticket, ran, before } = params;
   const { cwd } = options;
   const notFixed = (reason: string): Ended => {
-    const failedRef = putBack(cwd, ticket.branch, before, options.now?.() ?? new Date()) ?? null;
-    return { outcome: "not-fixed", reason, failedRef, summaryComment: null, warnings: [] };
+    const kept = putBack(cwd, ticket.branch, before, options.now?.() ?? new Date());
+    return { outcome: "not-fixed", reason, summaryComment: null, ...kept };
   };
   if (ran.failure || ran.report === null)
     return notFixed(ran.failure ?? "The fixer gave no report; nothing was pushed.");
@@ -418,7 +431,7 @@ async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): 
 function notFixedLine(ended: Ended): string {
   const kept = ended.failedRef
     ? `Its commits are kept in ${ended.failedRef}.`
-    : "It had committed nothing to keep.";
+    : (ended.warnings[0] ?? "It had committed nothing to keep.");
   return `Not fixed: ${ended.reason ?? ""}\nThe pull request and the ticket are as they were. ${kept}`;
 }
 

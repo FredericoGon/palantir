@@ -182,7 +182,7 @@ export interface FixRecord {
   summaryComment: string | null;
   /** Where the commits of an unsuccessful fix were kept (ADR 0015), when it made any; absent on a successful one. */
   failedRef?: string | null;
-  /** What went wrong after the push, such as a comment that failed. */
+  /** What went wrong after the push, such as a comment that failed, or commits of an unsuccessful fix that couldn't be kept. */
   warnings: string[];
 }
 
@@ -282,7 +282,8 @@ export interface LastFixSummary {
 }
 
 export interface LatestTicketSummary {
-  readonly outcome: string;
+  /** Null when the only records of the ticket are unsuccessful fixes, as when its pull request was made on another computer. */
+  readonly outcome: string | null;
   readonly pullRequest: string | null;
   /** The ticket's latest fix: set by a `fixed` or `not-fixed` record and cleared by any later record of another outcome. */
   readonly lastFix: LastFixSummary | null;
@@ -305,9 +306,9 @@ function summaryAfter(
   parsed: Record<string, unknown>,
   outcome: string,
   before: LatestTicketSummary | undefined,
-): LatestTicketSummary | undefined {
+): LatestTicketSummary {
   const lastFix = lastFixAfter(parsed);
-  if (outcome === "not-fixed") return before && { ...before, lastFix };
+  if (outcome === "not-fixed") return { outcome: null, pullRequest: null, ...before, lastFix };
   const pullRequest = typeof parsed.pullRequest === "string" ? parsed.pullRequest : null;
   return { outcome, pullRequest, lastFix };
 }
@@ -330,8 +331,7 @@ export function lastTicketRecords(projectDir: string): Map<string, LatestTicketS
       const parsed: unknown = JSON.parse(line);
       if (!isJsonObject(parsed) || parsed.kind !== "ticket") continue;
       if (typeof parsed.ticket !== "string" || typeof parsed.outcome !== "string") continue;
-      const summary = summaryAfter(parsed, parsed.outcome, latest.get(parsed.ticket));
-      if (summary) latest.set(parsed.ticket, summary);
+      latest.set(parsed.ticket, summaryAfter(parsed, parsed.outcome, latest.get(parsed.ticket)));
     } catch {
       // A torn or foreign line says nothing about a ticket.
     }

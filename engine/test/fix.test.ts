@@ -911,17 +911,47 @@ describe("isengard fix putting the branch back", () => {
     pushBranch();
     const before = remoteHead();
     const { comments, publisher } = fakePublisher();
+    const stop = new AbortController();
+    const committed = join(home, "committed");
+    const watching = setInterval(() => {
+      if (existsSync(committed)) stop.abort();
+    }, 20);
     const result = await go(publisher, {
-      agent: fakeFixer({ work: `${COMMIT}; sleep 1` }),
-      signal: AbortSignal.abort(),
+      agent: fakeFixer({ work: `${COMMIT}; touch '${committed}'; sleep 5` }),
+      signal: stop.signal,
+    }).finally(() => {
+      clearInterval(watching);
     });
-    expect(result.outcome).toBe("not-fixed");
+    expect(result).toMatchObject({
+      outcome: "not-fixed",
+      reason: "The fix was stopped; nothing was pushed.",
+    });
     putBack(before);
     expect(comments).toEqual([]);
+    expect(result.failedRef).toBe(failedRefs());
+    expect(git(dir, "show", `${failedRefs()}:fixed.txt`)).toBe("changed");
   });
 });
 
 describe("isengard fix putting the branch back after other endings", () => {
+  it("names the last commit in a warning when the commits can't be kept in a ref", async () => {
+    pushBranch();
+    const before = remoteHead();
+    mkdirSync(join(dir, ".git/refs/isengard"), { recursive: true });
+    writeFileSync(join(dir, ".git/refs/isengard/failed"), `${before}\n`);
+    const lines: string[] = [];
+    const result = await go(fakePublisher().publisher, {
+      agent: fakeFixer({ fail: true }),
+      log: (l) => lines.push(l),
+    });
+    putBack(before);
+    expect(result.failedRef).toBeNull();
+    const lost = /the last one is ([0-9a-f]{40})/.exec(result.warnings.join("\n"))?.[1] ?? "";
+    expect(git(dir, "show", `${lost}:fixed.txt`)).toBe("changed");
+    expect(lines.join("\n")).toContain(lost);
+    expect(lines.join("\n")).not.toContain("committed nothing");
+  });
+
   it("keeps the commits when the report is incomplete or the push is rejected", async () => {
     pushBranch();
     const before = remoteHead();
@@ -1009,6 +1039,16 @@ describe("a not-fixed record after each earlier state", () => {
     expect(entry()?.lastFix).toMatchObject({ failedRef: null });
     write(line("done"), notFixed, line("check-failed"));
     expect(entry()?.lastFix).toBeNull();
+  });
+
+  it("is shown as lastFix when the ticket has no earlier record, as on another computer", () => {
+    pushBranch();
+    git(dir, "branch", BRANCH, `origin/${BRANCH}`);
+    write(notFixed);
+    expect(entry()).toMatchObject({
+      state: "awaiting-review",
+      lastFix: { outcome: "not-fixed", reason: "The fixer failed" },
+    });
   });
 
   it("is ignored by the watch, so a failed fix is never a ticket needing a human", () => {
