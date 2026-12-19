@@ -1,10 +1,10 @@
 import { withQuotaRecording } from "./quota.ts";
 import { createSandbox, type AgentProvider, type SandboxProvider } from "@ai-hero/sandcastle";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import { buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withSignInLink, withRunTotals, withSessionId } from "./agents.ts";
+import { commitStatus, isSandcastleWorktree, noPullRequestRefusal, notOnOriginRefusal, originNotAtHeadRefusal, restoreBranch, runAfterAnswer, unpushedCommitsRefusal, updateLocalBranch, worktreeRefusal, worktrees } from "./adapters/pull-request-branch.ts";
+import { withMarker } from "./core/pull-request-marker.ts";
 import { withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
@@ -95,19 +95,6 @@ function checkGitVersion(cwd: string): void {
   }
 }
 
-/** The worktrees of the repository, each with the branch it has checked out (when it has one). */
-function worktrees(cwd: string): { path: string; branch?: string }[] {
-  const found: { path: string; branch?: string }[] = [];
-  for (const block of git(cwd, "worktree", "list", "--porcelain").split("\n\n")) {
-    const path = block.match(/^worktree (.+)$/m)?.[1];
-    if (!path) continue;
-    found.push({ path, branch: block.match(/^branch refs\/heads\/(.+)$/m)?.[1] });
-  }
-  return found;
-}
-
-const isSandcastleWorktree = (path: string) => path.includes("/.sandcastle/worktrees/");
-
 /** Why the pull request cannot be merged now, or undefined when it can; changes nothing. */
 function refusal(
   cwd: string,
@@ -119,29 +106,20 @@ function refusal(
 ): string | undefined {
   const { branch } = ticket;
   const remoteBranch = `origin/${branch}`;
-  if (!pr) return `${ticket.id} has no open pull request for branch ${branch}.`;
+  const noPr = noPullRequestRefusal(ticket, pr);
+  if (noPr || !pr) return noPr;
   if (openQuestionRecords(cwd).has(ticket.id) || openQuestionOnBranch(cwd, remoteBranch, ticket)) {
     return `${ticket.id} has an open Question. Answer it with \`isengard answer ${ticket.id}\` first.`;
   }
-  if (!gitOk(cwd, "rev-parse", "--verify", "--quiet", remoteBranch)) return `Branch ${branch} is not on origin.`;
-  const hasLocal = gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`);
-  if (hasLocal && git(cwd, "rev-list", "--count", `${remoteBranch}..refs/heads/${branch}`) !== "0") {
-    // The merger's Question and its answer are local commits on purpose: that is a resume.
-    if (!resuming) return `The local branch ${branch} has commits that origin's doesn't. Push them or delete the branch, then merge again.`;
-    if (!gitOk(cwd, "merge-base", "--is-ancestor", remoteBranch, `refs/heads/${branch}`)) {
-      return `The local branch ${branch} and origin's have diverged since the merger asked. Delete the local branch, then merge again.`;
-    }
-  }
-  for (const tree of worktrees(cwd).filter((w) => w.branch === branch)) {
-    if (!isSandcastleWorktree(tree.path)) return `Branch ${branch} is checked out in ${tree.path}. Check out another branch there first.`;
-    if (git(tree.path, "status", "--porcelain") !== "") return `Branch ${branch} is checked out in the Sandcastle worktree ${tree.path}, which has uncommitted changes.`;
-  }
+  const rule4 = notOnOriginRefusal(cwd, ticket) ?? unpushedCommitsRefusal(cwd, ticket, resuming, { command: "merge", role: "merger" });
+  if (rule4) return rule4;
+  const rule5 = worktreeRefusal(cwd, ticket);
+  if (rule5) return rule5;
   if (head !== undefined && (head.length < 7 || !pr.head.startsWith(head))) {
     return `The pull request's head is ${pr.head}, not ${head}: it changed since you looked. Look at it again, then merge.`;
   }
-  if (git(cwd, "rev-parse", remoteBranch) !== pr.head) {
-    return `origin/${branch} is not at the pull request's head ${pr.head}; try again in a moment.`;
-  }
+  const atHead = originNotAtHeadRefusal(cwd, ticket, pr);
+  if (atHead) return atHead;
   const status = statusOnBranch(cwd, remoteBranch, ticket);
   if (ticket.plan) {
     if (status !== "planned") return `The spec of ${ticket.id} has status ${status || "missing"} on ${branch}, not planned.`;
@@ -153,14 +131,6 @@ function refusal(
   const bad = pr.checks.find((c) => c.state === "failed") ?? pr.checks.find((c) => c.state === "pending");
   if (bad) return `The check ${bad.name} on the pull request ${bad.state === "failed" ? "failed" : "is still running"}.`;
   return undefined;
-}
-
-/** Brings the local branch to `origin`'s, creating it when missing, without touching the developer's checkout. */
-function updateLocalBranch(cwd: string, branch: string): void {
-  const remoteBranch = `origin/${branch}`;
-  const checkedOut = worktrees(cwd).find((w) => w.branch === branch);
-  if (checkedOut) git(checkedOut.path, "reset", "--hard", "--quiet", remoteBranch);
-  else git(cwd, "branch", "--force", branch, remoteBranch);
 }
 
 /**
@@ -203,36 +173,6 @@ function cleanUp(cwd: string, branch: string, base: string, head: string, log: (
 }
 
 
-/**
- * Commits the ticket's status line on its local branch from a temporary worktree, as `isengard answer` does, and
- * returns the new head. Nothing is pushed.
- */
-function commitStatus(cwd: string, ticket: Ticket, status: string, message: string): string {
-  for (const tree of worktrees(cwd).filter((w) => w.branch === ticket.branch && isSandcastleWorktree(w.path))) {
-    gitOk(cwd, "worktree", "remove", "--force", tree.path);
-  }
-  gitOk(cwd, "worktree", "prune");
-  const worktree = mkdtempSync(join(tmpdir(), `isengard-status-${basename(cwd)}-`));
-  try {
-    try {
-      git(cwd, "worktree", "add", "--quiet", worktree, ticket.branch);
-    } catch (error) {
-      throw new Error(`Cannot open branch ${ticket.branch} in a temporary worktree: ${(error as Error).message}`);
-    }
-    const file = join(worktree, ticket.path);
-    writeFileSync(
-      file,
-      readFileSync(file, "utf8").replace(/^(\*{0,2}Status(?::\*{0,2}|\*{1,2}:)[ \t]*)(.*)$/im, (_all, prefix: string) => `${prefix}${status}`),
-    );
-    git(worktree, "add", "--", ticket.path);
-    git(worktree, "commit", "--quiet", "-m", message);
-    return git(worktree, "rev-parse", "HEAD");
-  } finally {
-    if (!gitOk(cwd, "worktree", "remove", "--force", worktree)) rmSync(worktree, { recursive: true, force: true });
-    gitOk(cwd, "worktree", "prune");
-  }
-}
-
 /** Commits the ticket's status as `done` on its branch and pushes it. Returns the new head; a rejected push puts the local branch back on `tip`. */
 function commitDone(cwd: string, ticket: Ticket, tip: string): string {
   const commit = commitStatus(cwd, ticket, "done", `Mark ${ticket.id} done: the developer did the remaining check`);
@@ -265,15 +205,6 @@ async function mergeAfterPush(publisher: Publisher, request: { cwd: string; numb
       await sleep(1000);
     }
   }
-}
-
-/** Removes every worktree that has the branch checked out, then puts the branch back on `commit`. */
-function restoreBranch(cwd: string, branch: string, commit: string): void {
-  for (const tree of worktrees(cwd).filter((w) => w.branch === branch && isSandcastleWorktree(w.path))) {
-    gitOk(cwd, "worktree", "remove", "--force", tree.path);
-  }
-  gitOk(cwd, "worktree", "prune");
-  git(cwd, "branch", "--force", branch, commit);
 }
 
 /** A merger's answered Question, for the merger to pick up from. */
@@ -376,26 +307,23 @@ async function runMerger(params: {
           `Then redo the merge from the start: the merge you abandoned to ask is gone. ${baseSection.split("\n\n")[1]}`,
           `Answering set the ticket's status to its ready status; put its status line back to \`${resume.originStatus}\`, which is what it is on \`origin\`. If you still cannot go on, abandon the merge with \`git merge --abort\` and ask a new Question.`,
         ].join("\n\n");
-        let unresumable: string | undefined;
-        if (resumed?.staleReason) unresumable = resumed.staleReason;
-        else if (!agent.sessionStorage) unresumable = `${agent.name} cannot resume a session`;
-        else if (!resume.agentSession) unresumable = "no agent session was captured for the run that asked";
-        if (!unresumable) {
-          try {
+        const again = await runAfterAnswer({
+          sandbox,
+          agent,
+          name,
+          resumePrompt: answerPrompt,
+          freshPrompt: `${prompt}\n\n${answerPrompt}`,
+          agentSession: resume.agentSession,
+          staleReason: resumed?.staleReason,
+          signal,
+          idle,
+          onStart: (freshReason) => {
             runStarted = true;
-            result = await sandbox.run({ agent, prompt: answerPrompt, name, resumeSession: resume.agentSession, signal, ...idle });
-            start = "resumed";
-          } catch (error) {
-            if (!/resumeSession/.test((error as Error).message)) throw error;
-            unresumable = (error as Error).message;
-          }
-        }
-        if (!result) {
-          start = "fresh";
-          startReason = unresumable;
-          runStarted = true;
-          result = await sandbox.run({ agent, prompt: `${prompt}\n\n${answerPrompt}`, name, signal, ...idle });
-        }
+            if (freshReason) start = "fresh";
+            startReason = freshReason;
+          },
+        });
+        ({ result, start } = again);
       } else {
         runStarted = true;
         result = await sandbox.run({ agent, prompt, name, signal, ...idle });
@@ -518,12 +446,14 @@ function lookAgainComment(cwd: string, ticketId: string, before: string, baseCom
     .split("\n")
     .filter((line) => line && !(mergeCommit && line.startsWith(mergeCommit)))
     .map((line) => line.slice(line.indexOf(" ") + 1));
-  return [
-    message || `The base was merged into the branch of ${ticketId}.`,
-    ...(later.length ? ["", "Other commits in this update:", ...later.map((line) => `- ${line}`)] : []),
-    "",
-    `This update holds code you haven't seen. Look again, then merge once more with \`isengard merge ${ticketId}\`.`,
-  ].join("\n");
+  return withMarker(
+    [
+      message || `The base was merged into the branch of ${ticketId}.`,
+      ...(later.length ? ["", "Other commits in this update:", ...later.map((line) => `- ${line}`)] : []),
+      "",
+      `This update holds code you haven't seen. Look again, then merge once more with \`isengard merge ${ticketId}\`.`,
+    ].join("\n"),
+  );
 }
 
 /** Whether the branch after the merger is exactly what Git's own merge of the base gives. */

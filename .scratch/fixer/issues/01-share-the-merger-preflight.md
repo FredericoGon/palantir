@@ -14,15 +14,19 @@ Covers story 15 (in part: the marker).
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Rules 3 to 5, `updateLocalBranch`, the status restore, the branch restore and the session resume live in one shared module outside `merge.ts`, and `merge.ts` uses them
-- [ ] Each of rules 3 to 5 can be called on its own, and the merger still checks them in its current order with its current messages
-- [ ] The merger's "look again" comment ends with `<!-- isengard -->`, taken from a constant in `engine/src/core/`
-- [ ] No lint violation moved with the code is left in the new module, and `npm run check` passes in `engine/`
-- [ ] Every existing test in `engine/test/merge.test.ts` and `engine/test/answer.test.ts` passes unchanged, and a new test checks the marker on a posted "look again" comment through `isengard merge` with the fake publisher
+- [x] Rules 3 to 5, `updateLocalBranch`, the status restore, the branch restore and the session resume live in one shared module outside `merge.ts`, and `merge.ts` uses them
+- [x] Each of rules 3 to 5 can be called on its own, and the merger still checks them in its current order with its current messages
+- [x] The merger's "look again" comment ends with `<!-- isengard -->`, taken from a constant in `engine/src/core/`
+- [x] No lint violation moved with the code is left in the new module, and `npm run check` passes in `engine/`
+- [x] Every existing test in `engine/test/merge.test.ts` and `engine/test/answer.test.ts` passes unchanged, and a new test checks the marker on a posted "look again" comment through `isengard merge` with the fake publisher
 
 ## Comments
 
 - Decision: the shared module goes under `engine/src/adapters/` (the spec only says "a shared module"); `npm run check` rejects new files directly in `engine/src`. A name such as `adapters/pull-request-branch.ts` fits, but the implementer may choose.
 - Decision: the marker is added here rather than with the fixer's summary, because the spec's merger test "plus one for the marker" belongs with the merger's code, and the merger ships it in the same release.
+
+- Implementer: rule 3 is three functions (`noPullRequestRefusal`, `notOnOriginRefusal`, `originNotAtHeadRefusal`), because the merger interleaves its Question, rule 4, rule 5 and head checks between them. `unpushedCommitsRefusal` takes `{ command, role }` so each command keeps its own wording ("then merge again", "since the merger asked"). `runAfterAnswer` takes both prompts and an `onStart` callback; the caller keeps its own record fields.
+- Implementer: `withMarker` in `core/pull-request-marker.ts` appends the marker after a blank line; ticket 04 and 07 can use it and `ISENGARD_MARKER`.
+- Implementer: ran `numenor baseline --shrink`, which only removed entries for code that left `merge.ts`.
