@@ -203,10 +203,18 @@ const isPlanId = (id) => typeof id === "string" && /^[^/]+\/plan$/.test(id);
 const runNameOf = (r) => `${r.role}-${String(r.ticket).replace("/", "-")}`.toLowerCase();
 const runOutcomeStatus = { committed: "done", "no-commits": "done", failed: "failed", asked: "asked" };
 
+// The outcome a ticket stands at after one more record, as Isengard's own list derives it: an unsuccessful fix leaves the ticket as it
+// was, and one that carried on after its own Question leaves it as it was before the fix that asked.
+const standAt = (t, r) => {
+  const fix = r.fix && typeof r.fix === "object" ? r.fix : null;
+  if (r.outcome === "asked" && fix && fix.resumed !== true) t.beforeAsked = t.standing;
+  if (r.outcome !== "not-fixed") t.standing = r.outcome ?? null;
+  else if (fix?.resumed === true) t.standing = t.beforeAsked ?? null;
+};
 function buildTickets(records) {
   const byTicket = new Map();
   const entry = (r) => {
-    if (!byTicket.has(r.ticket)) byTicket.set(r.ticket, { id: r.ticket, plan: isPlanId(r.ticket), ticketPath: r.ticketPath ?? null, branch: null, outcome: null, reason: null, failure: null, lowLimit: null, pause: null, check: null, fix: null, startedBy: null, pullRequest: null, attempts: 0, runs: [], lastEnd: "" });
+    if (!byTicket.has(r.ticket)) byTicket.set(r.ticket, { id: r.ticket, plan: isPlanId(r.ticket), ticketPath: r.ticketPath ?? null, branch: null, outcome: null, standing: null, reason: null, failure: null, lowLimit: null, pause: null, check: null, fix: null, startedBy: null, pullRequest: null, attempts: 0, runs: [], lastEnd: "" });
     return byTicket.get(r.ticket);
   };
   for (const r of records) {
@@ -216,7 +224,7 @@ function buildTickets(records) {
     t.branch ??= r.branch ?? null;
     if (r.kind === "ticket") {
       t.attempts++;
-      if (!t.outcomeAt || (r.endedAt ?? "") >= t.outcomeAt) { t.outcome = r.outcome ?? null; t.reason = r.reason ?? null; t.failure = failureOf(r); t.lowLimit = lowLimitOf(r); t.pause = pauseOf(r); t.check = checkOf(r); t.fix = fixOf(r); t.outcomeSession = r.session ?? null; t.startedBy = r.startedBy ?? null; t.pullRequest = r.pullRequest ?? t.pullRequest; t.outcomeAt = r.endedAt ?? ""; }
+      if (!t.outcomeAt || (r.endedAt ?? "") >= t.outcomeAt) { t.outcome = r.outcome ?? null; standAt(t, r); t.reason = r.reason ?? null; t.failure = failureOf(r); t.lowLimit = lowLimitOf(r); t.pause = pauseOf(r); t.check = checkOf(r); t.fix = fixOf(r); t.outcomeSession = r.session ?? null; t.startedBy = r.startedBy ?? null; t.pullRequest = r.pullRequest ?? t.pullRequest; t.outcomeAt = r.endedAt ?? ""; }
       continue;
     }
     const v1 = r.kind !== "run";
@@ -240,7 +248,7 @@ function buildTickets(records) {
       retro: v1 ? null : retroOf(r),
     });
   }
-  return [...byTicket.values()].sort((a, b) => b.lastEnd.localeCompare(a.lastEnd)).map(({ lastEnd, outcomeAt, outcomeSession, lastV1End, ...t }) => {
+  return [...byTicket.values()].sort((a, b) => b.lastEnd.localeCompare(a.lastEnd)).map(({ lastEnd, outcomeAt, outcomeSession, lastV1End, beforeAsked, ...t }) => {
     t.runs.sort((a, b) => (a.startedAt ?? "").localeCompare(b.startedAt ?? ""));
     // A failed merge or fix records `not-merged` or `not-fixed` on its ticket record and the failure on its own run record.
     if ((t.outcome === "failed" || t.outcome === "not-merged" || t.outcome === "not-fixed") && !t.failure && outcomeSession) {

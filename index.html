@@ -485,7 +485,7 @@ const OUTCOME_WORDS = { merged: "merged", "look-again": "look again", "not-merge
 const MERGE_OUTCOMES = new Set(["merged", "look-again", "not-merged"]);
 const FIX_OUTCOMES = new Set(["fixed", "not-fixed"]);
 // "(merge)" only where the outcome doesn't say it already, as in "asked (merge)".
-const outcomeWord = (t) => (OUTCOME_WORDS[t.outcome] ?? t.outcome) + (t.outcome === "paused" && t.pause?.role ? ` at ${t.pause.role}` : "") + (t.outcome === "not-merged" && !t.failure && t.reason ? `: ${t.reason}` : "") + (t.outcome === "not-fixed" && !t.failure && t.reason ? `: ${t.reason}` : "") + (t.startedBy === "merge" && !MERGE_OUTCOMES.has(t.outcome) ? " (merge)" : "") + (t.startedBy === "fix" && !FIX_OUTCOMES.has(t.outcome) ? " (fix)" : "");
+const outcomeWord = (t) => (t.outcome === "fixed" && t.pastReview ? "fixed" : OUTCOME_WORDS[t.outcome] ?? t.outcome) + (t.outcome === "paused" && t.pause?.role ? ` at ${t.pause.role}` : "") + (t.outcome === "not-merged" && !t.failure && t.reason ? `: ${t.reason}` : "") + (t.outcome === "not-fixed" && !t.failure && t.reason ? `: ${t.reason}` : "") + (t.startedBy === "merge" && !MERGE_OUTCOMES.has(t.outcome) ? " (merge)" : "") + (t.startedBy === "fix" && !FIX_OUTCOMES.has(t.outcome) ? " (fix)" : "");
 const runWord = (o) => (o === "no-commits" ? "no changes" : o);
 const fmtResetTime = (iso, now = new Date()) => {
   if (!iso) return "";
@@ -601,9 +601,11 @@ const keptBranchHtml = (t) => {
 };
 const ticketCard = (p, t, listed = false) => {
   const pr = safeUrl(t.pullRequest);
-  const borderCls = t.question ? " asking" : t.outcome === "paused" ? " paused" : t.outcome === "check-failed" ? " check-failed" : "";
-  return `<div class="ticket${borderCls}"><div class="row"><b>${esc(t.id)}</b>${t.outcome === "paused" && !listed ? `<span class="chip c-paused">paused</span>` : ""}${t.outcome === "check-failed" && !listed ? `<span class="chip c-check-failed">check failed</span>` : ""}${t.question ? `<span class="chip c-stalled">open question</span>` : ""}${t.answered ? answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`)) : ""}${checkMarkerHtml(t)}<span class="muted">${t.outcome ? esc(outcomeWord(t)) : "in progress"}${t.attempts ? ` · ran ${t.attempts === 1 ? "once" : `${t.attempts} times`}` : ""}</span></div>
-    ${failureHtml(p, t)}<div class="row"><span>${esc(fmtTokens(t.tokens))}${t.retroTokens?.total != null ? ` <span class="muted">+ ${esc(fmtTokens(t.retroTokens))} in retros</span>` : ""}</span>${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">${t.outcome === "check-failed" ? "draft pull request" : "pull request"}</a>` : `<span class="muted">no pull request</span>`}</div>
+  // An unsuccessful fix leaves the ticket as it was: `standing` is the outcome from before it.
+  const checkFailed = (t.standing ?? t.outcome) === "check-failed";
+  const borderCls = t.question ? " asking" : t.outcome === "paused" ? " paused" : checkFailed ? " check-failed" : "";
+  return `<div class="ticket${borderCls}"><div class="row"><b>${esc(t.id)}</b>${t.outcome === "paused" && !listed ? `<span class="chip c-paused">paused</span>` : ""}${checkFailed && !listed ? `<span class="chip c-check-failed">check failed</span>` : ""}${t.question ? `<span class="chip c-stalled">open question</span>` : ""}${t.answered ? answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`)) : ""}${checkMarkerHtml(t)}<span class="muted">${t.outcome ? esc(outcomeWord(t)) : "in progress"}${t.attempts ? ` · ran ${t.attempts === 1 ? "once" : `${t.attempts} times`}` : ""}</span></div>
+    ${failureHtml(p, t)}<div class="row"><span>${esc(fmtTokens(t.tokens))}${t.retroTokens?.total != null ? ` <span class="muted">+ ${esc(fmtTokens(t.retroTokens))} in retros</span>` : ""}</span>${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">${checkFailed ? "draft pull request" : "pull request"}</a>` : `<span class="muted">no pull request</span>`}</div>
     ${t.question ? questionHtml(p, t.question) : ""}${t.runs.map((r) => `<details class="run"><summary>${esc(r.role)} · ${esc(r.model ?? "?")} · ${esc(runWord(r.outcome))}${startWord(r) ? ` · ${esc(startWord(r))}` : ""} · ${fmtDur(r.durationMs)} · ${esc(fmtTokens(r.tokens))}${r.roleHash ? ` <span class="muted" title="role hash">· ${esc(r.roleHash)}</span>` : ""}</summary>
       <div class="muted">input ${fmtNum(r.tokens.input)} · output ${fmtNum(r.tokens.output)} · cache read ${fmtNum(r.tokens.cacheRead)} · cache write ${fmtNum(r.tokens.cacheWrite)}</div></details>${retroHtml(r.retro)}`).join("")}</div>`;
 };
@@ -657,7 +659,7 @@ const pullHtml = (p, branch, rec, id) => {
   if (!pr) return `<div class="row pull"><span class="muted">no open pull request for this branch</span></div>`;
   const url = safeUrl(pr.url), link = url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">#${esc(pr.number)}</a>` : `#${esc(pr.number)}`;
   let chip;
-  if (rec?.outcome === "look-again") chip = ["asked", "look again"];
+  if ((rec?.standing ?? rec?.outcome) === "look-again") chip = ["asked", "look again"];
   else if (pr.draft) chip = ["stalled", "draft: a check is left"];
   else if (pr.mergeable === "MERGEABLE") chip = ["done", "merges cleanly"];
   else if (pr.mergeable === "CONFLICTING") chip = ["failed", "conflicts"];
@@ -686,7 +688,9 @@ const listedTicketHtml = (p, t) => {
   const lastFixWhy = !t.record && t.lastFix?.outcome === "not-fixed" ? `<div class="muted">not fixed${t.lastFix.reason ? `: ${esc(t.lastFix.reason)}` : ""}</div>` : "";
   const fallbackPause = !t.record && t.paused ? `<div class="failure t-paused">${esc(lowLimitLine(t.paused))}</div>` : "";
   const listedChip = t.state === "paused" || t.state === "check-failed";
-  return t.record ? ticketCard(p, t.record, listedChip && t.record.outcome === t.state).replace('<div class="row">', head + why + pull + '<div class="row">') : `<div class="ticket${listedChip ? ` ${t.state}` : ""}">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}${fallbackPause}<div class="muted">has not run</div>${lastFixWhy}${pull}</div>`;
+  // A fixed ticket whose pull request was merged by hand has no later record: only the list knows it's past review.
+  const rec = t.record?.outcome === "fixed" && t.state && t.state !== "awaiting-review" ? { ...t.record, pastReview: true } : t.record;
+  return rec ? ticketCard(p, rec, listedChip && (rec.standing ?? rec.outcome) === t.state).replace('<div class="row">', head + why + pull + '<div class="row">') : `<div class="ticket${listedChip ? ` ${t.state}` : ""}">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}${fallbackPause}<div class="muted">has not run</div>${lastFixWhy}${pull}</div>`;
 };
 // ---- actions: each a call to the project's own Isengard through POST /action ----
 const ACTION_NEEDS = { run: null, "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: "0.8.0", merge: "0.10.0" };

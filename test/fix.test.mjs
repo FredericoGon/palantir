@@ -43,6 +43,12 @@ const RECORDS = [
   { schemaVersion: 10, ...runRecord("shire/03", 5, "fixer", { outcome: "failed", failure: { kind: "went-silent", message: "Agent idle for 600 seconds", limit: null, resetsAt: null } }) },
   { schemaVersion: 10, ...ticketRecord("shire/03", 5, { startedBy: "fix", outcome: "not-fixed", reason: "the fixer failed", fix: fixBody({ failedRef: "refs/isengard/failed/x" }) }) },
   { schemaVersion: 10, ...ticketRecord("shire/04", 6, { startedBy: "fix", outcome: "not-fixed", reason: "the push was rejected", fix: fixBody() }) },
+  // Unsuccessful fixes on a "look again" ticket and on a check-failed one, the second after the fixer's own Question.
+  { schemaVersion: 9, ...ticketRecord("shire/05", 1, { startedBy: "merge", outcome: "look-again" }) },
+  { schemaVersion: 10, ...ticketRecord("shire/05", 2, { startedBy: "fix", outcome: "not-fixed", reason: "no commits", fix: fixBody() }) },
+  { schemaVersion: 10, ...ticketRecord("shire/06", 1, { outcome: "check-failed" }) },
+  { schemaVersion: 10, ...ticketRecord("shire/06", 2, { startedBy: "fix", outcome: "asked", fix: fixBody() }) },
+  { schemaVersion: 10, ...ticketRecord("shire/06", 3, { startedBy: "answer", outcome: "not-fixed", reason: "no commits", fix: fixBody({ resumed: true }) }) },
 ];
 const list = (version, withLastFix) => ({
   schemaVersion: version, base: "main", source: "local", providers: ["claude-code"],
@@ -110,6 +116,15 @@ test("a not-fixed record takes the fixer run's failure when it has none of its o
   assert.equal(t["shire/04"].failure, null);
 });
 
+test("an unsuccessful fix keeps the outcome the ticket stood at, also after its own Question", async () => {
+  const s = await getJson("/state");
+  const t = Object.fromEntries(s.projects.find((p) => p.name === "v7").tickets.map((x) => [x.id, x]));
+  assert.deepEqual([t["shire/02"].standing, t["shire/03"].standing, t["shire/04"].standing], ["fixed", "done", null]);
+  assert.deepEqual([t["shire/05"].outcome, t["shire/05"].standing], ["not-fixed", "look-again"]);
+  assert.deepEqual([t["shire/06"].outcome, t["shire/06"].standing], ["not-fixed", "check-failed"]);
+  assert.ok(!("beforeAsked" in t["shire/06"]));
+});
+
 test("the note never reaches the page", async () => {
   for (const path of ["/state", "/tickets?project=v7", "/tickets?project=v6"]) {
     const text = await getText(path);
@@ -172,6 +187,34 @@ test("a listed ticket without a record shows its last unsuccessful fix", async (
   const { listedTicketHtml } = await page();
   const html = listedTicketHtml({ name: "demo" }, { id: "shire/03", title: "03", state: "awaiting-review", path: null, record: null, lastFix: { outcome: "not-fixed", reason: "the push was rejected", failedRef: null } });
   assert.match(html, /not fixed: the push was rejected/);
+});
+
+const REC = { id: "shire/05", outcome: "not-fixed", reason: "no commits", startedBy: "fix", attempts: 2, pullRequest: "https://github.com/example/demo/pull/5", tokens: { total: null }, retroTokens: { total: null }, question: null, answered: null, failure: null, runs: [] };
+
+test("after an unsuccessful fix a check-failed ticket still shows its draft, and a look-again one still says look again", async () => {
+  const { ticketCard, listedTicketHtml } = await page();
+  const rec = { ...REC, standing: "check-failed" };
+  const card = ticketCard({ name: "demo" }, rec);
+  assert.match(card, /class="ticket check-failed"/);
+  assert.match(card, />draft pull request</);
+  assert.match(card, /not fixed: no commits/);
+  const listed = listedTicketHtml({ name: "demo" }, { id: "shire/05", title: "05", state: "check-failed", path: null, record: rec });
+  assert.doesNotMatch(listed, /c-check-failed">check failed<[\s\S]*c-check-failed">check failed</, "the list's own chip says it already");
+
+  const html = await readFile(INDEX, "utf8");
+  const src = html.match(/const pullHtml = [\s\S]*?\n};\n/)[0];
+  const pullHtml = new Function("pullLists", "safeUrl", "esc", "mergeBtn", `${src}\nreturn pullHtml;`)(
+    new Map([["demo", { data: { pulls: [{ branch: "b", number: 5, url: "https://github.com/example/demo/pull/5", mergeable: "MERGEABLE" }] } }]]), (u) => u, String, () => "");
+  assert.match(pullHtml({ name: "demo" }, "b", { ...REC, standing: "look-again" }, "shire/05"), /look again/);
+  assert.match(pullHtml({ name: "demo" }, "b", { ...REC, standing: "done" }, "shire/05"), /merges cleanly/);
+});
+
+test("a fixed ticket merged by hand no longer says awaiting review", async () => {
+  const { listedTicketHtml } = await page();
+  const at = (state) => listedTicketHtml({ name: "demo" }, { id: "shire/05", title: "05", state, path: null, record: { ...REC, outcome: "fixed", reason: null } });
+  assert.match(at("awaiting-review"), /awaiting review · fixed/);
+  assert.doesNotMatch(at("done"), /awaiting review/);
+  assert.match(at("done"), />fixed · ran 2 times</);
 });
 
 test("the demo has a fixed ticket", async () => {

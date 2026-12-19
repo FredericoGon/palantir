@@ -28,3 +28,5 @@ Covers stories 24 (in Palantír), 32 (in Palantír) and 38.
 - Decision: the server strips `fix.note` rather than relying on the page not showing it, since the spec says "The note isn't shown" and the page should never hold it.
 - New helpers used by `ticketCard` or `listedTicketHtml` go between `openQuestionCount` and `ticketCard`, as `docs/agents/lessons.md` says, so the root tests' slices keep working.
 - Done: `server.mjs` reads `fix` from ticket records as counts, summary URL, failed ref and warnings only (no note), takes the fixer run's failure for `not-fixed`, and forwards `lastFix` in `mergeTicket`. `index.html` words `fixed` and `not-fixed`, shows a listed ticket's `lastFix` when it has no record, and the demo has `shire/10` (list version 7). The fixer's character (`boromir`) was already there.
+- Review: the server adds `standing`, the outcome a ticket stood at before an unsuccessful fix (as `isengard tickets` derives it), so a `not-fixed` no longer hides "look again" beside the Merge button or a check-failed ticket's draft link.
+- Review: a fixed ticket the list no longer has as awaiting review (merged by hand on GitHub) reads "fixed".
