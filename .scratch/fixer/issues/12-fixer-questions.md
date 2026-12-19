@@ -1,0 +1,46 @@
+# 12: The fixer asks a Question, and the same fix carries on
+
+**What to build:** the fixer asks a Question as any role does (ADR 0007), and once it is answered, through `isengard answer`, `isengard run` or a watch, the same fix carries on with the same comments and note. See the spec's "Questions", and the resume rules of "Refusals" (rules 2 and 4) and "The run" (**Session**). Use the terms Question, Answer and Watch from `CONTEXT.md`.
+
+**Asking** (the "Question" row of the endings):
+
+- The fixer's work so far, and its Question, are committed on the local branch. Nothing is pushed, and the pull request is untouched: no comment, no draft change.
+- The ticket record (outcome `asked`, with the `question`) keeps the labelled comments and the note in its `fix` object, and the starting commit.
+- The retro waits until the work ends, as for other roles.
+
+**Answering:**
+
+- `isengard answer` (`engine/src/answer.ts`) hands the answer to `fix()` when the asking role is `fixer`, as it does for the merger, and skips the preflight that expects a new ticket branch. Answering sets the ticket file to `ready-for-agent`, as for any Question.
+- `isengard run` and the watch (`engine/src/session.ts`, `engine/src/watch.ts`) hand a resumable fixer to `fix()`, as they hand the merger's to `merge()`, counted against the same cap and quota. The fix records `startedBy` `answer`, `run` or `watch`.
+
+**The resumed fix:**
+
+- Uses the saved comments and note; comments written since then wait for the next fix.
+- Resumes the fixer's agent session (the shared resume from ticket 01), with a fresh session as the fallback; the fallback prompt adds the Question and its answer to the fix's prompt.
+- The fixer gets its own answer wording, not the shared prompt that says to mark the ticket done: read the answer, carry on with the fix, don't change the ticket's status.
+- Refusal 2 doesn't apply, and refusal 4 allows the fixer's own unpushed commits (the shared rule's resume case, ticket 01), refusing only when the local branch and origin's have diverged.
+- When the fix ends, the status the ticket has on origin's branch is restored on the branch by a commit (the shared status restore, ticket 01), as the merger does. That commit's message doesn't quote the note.
+- It then ends as any fix (tickets 04 to 06). If it fails, the commits from before the Question are put back and kept in the failed-branch ref too (from the asking fix's starting commit).
+- A resumed fix that ends `not-fixed` isn't tried again by a watch; a developer starts it.
+- `isengard tickets` shows the asking fix's ticket as waiting for an answer, then answered, like other Questions.
+
+Covers stories 19, 29, 30 and 31 (a resumed fix that fails).
+
+**Blocked by:** 11
+
+**Status:** ready-for-agent
+
+- [ ] A fixer's Question is committed on the local branch only; origin's branch and the pull request are untouched; the record keeps the comments, the note and the starting commit
+- [ ] `isengard answer <ticket>` resumes the fix through `fix()`, without the new-branch preflight, with the saved comments and note
+- [ ] `isengard run` and the watch resume an answered fixer through `fix()`, within the same cap and quota as the merger's resumes
+- [ ] The resumed fix resumes the fixer's session, or starts fresh with the Question and answer in the prompt, and uses the fixer's own answer wording
+- [ ] Comments written after the Question are not sent by the resumed fix, and are sent by the next one
+- [ ] After the resumed fix, the ticket's status on the branch is origin's again, and the restore commit doesn't quote the note
+- [ ] A resumed fix that fails puts back the commits from before the Question, keeps them in the failed-branch ref and ends `not-fixed`; a watch doesn't retry it
+- [ ] `engine/README.md` describes a fixer's Question and how it resumes
+- [ ] Tests in `engine/test/fix.test.ts` (and `engine/test/answer.test.ts`, `engine/test/watch.test.ts` where they fit) cover asking, answering by `isengard answer`, by `isengard run` and by a watch, comments added meanwhile, the restored status, and a failed resumed fix not retried by a watch
+
+## Comments
+
+- Blocked by 11, the last comments ticket, to keep the spec's "Delivery order" (comments, then Questions); the saved comments come from ticket 10.
+- Decision: the restore commit's message is the merger's form ("Restore the status of <ticket> to <status> after the fixer's Question").

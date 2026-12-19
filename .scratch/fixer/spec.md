@@ -1,6 +1,6 @@
 # Spec: Fixer
 
-**Status:** ready-for-planner
+**Status:** planned
 
 Idea #62. The decision behind it is ADR 0018. It builds on ADR 0003 (Isengard is the only writer), ADR 0007 (Questions), ADR 0009 (Palantír actions call Isengard commands), ADR 0011 (merger), ADR 0012 (one provider per ticket), ADR 0013 (claim), ADR 0014 (quota), ADR 0015 (failed-branch refs) and ADR 0016 (project check). It uses the terms Fixer, Note, Fixed, Session, Awaiting review, Question, Claim, Watch, Ticket record, Failed-branch ref and Kept branch in `CONTEXT.md`.
 
