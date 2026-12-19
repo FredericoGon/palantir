@@ -405,6 +405,20 @@ describe("isengard fix refusals about what there is to fix", () => {
     expect(result.outcome).toBe("fixed");
   });
 
+  it("refuses, without a providers list, a fixer whose settings name another provider than the project's", async () => {
+    pushBranch();
+    const codex = { provider: "codex", model: "m" };
+    writeConfig({ pipeline: ["implementer"], agents: { implementer: codex } });
+    await refuses(/no model for codex.*top-level `agents`/);
+    writeConfig({ pipeline: ["implementer"], agents: { implementer: codex, fixer: codex } });
+    const result = await go(fakePublisher().publisher, {
+      agent: fakeFixer({}),
+      ignoreQuota: true,
+      providerRefusal: () => undefined,
+    });
+    expect(result.outcome).toBe("fixed");
+  });
+
   it("refuses while another session holds the project's claim", async () => {
     pushBranch();
     holdClaim(dir, "run");

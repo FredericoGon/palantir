@@ -113,14 +113,15 @@ export function fixProvider(
   );
 }
 
-/** The fixer's settings for a provider, or the refusal that names the setting to add. */
+/**
+ * The fixer's settings for a provider, or the refusal that names the setting to add. Without a `providers` key the
+ * settings can come from the role file and name another provider; its agent can't run in this one's sandbox.
+ */
 export function fixerSettings(config: Config, provider: ProviderName): AgentSettings | string {
   const forProvider = new Map(Object.entries(config.providerAgents)).get(provider);
   const settings = forProvider ? new Map(Object.entries(forProvider)).get("fixer") : undefined;
-  return (
-    settings ??
-    `The fixer has no model for ${provider}, this ticket's provider. Add a "fixer" setting with a "model" to that provider's \`agents\` in .isengard/config.json.`
-  );
+  if (settings?.provider === provider) return settings;
+  return `The fixer has no model for ${provider}, this ticket's provider. Add a "fixer" setting with a "model" to that provider's \`agents\` (or, without a \`providers\` list, with a "provider" and a "model" to the top-level \`agents\`) in .isengard/config.json.`;
 }
 
 /** Refusal 7, the quota part: why the provider's quota is too low for the fixer's model, unless `ignoreQuota`. */
