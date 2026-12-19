@@ -23,7 +23,7 @@ Covers stories 34, 36 and 37.
 **Status:** ready-for-human
 
 - [x] The Fix button shows beside Merge on tickets with an open pull request and on `check-failed` tickets, only while nothing is alive in the project, and only with Isengard 0.17.0 or later in both files' `ACTION_NEEDS`
-- [ ] The dialog has a note box and a start button, and shows a refusal from the start in the page
+- [x] The dialog has a note box and a start button, and shows a refusal from the start in the page
 - [x] `POST /action` with `fix` accepts only known projects and valid ticket ids, passes the own-page check, and starts `isengard fix <ticket>` detached with the merger's wait
 - [x] A note goes to `--note-file` in a new mode-0600 file inside a private temporary directory, never to `--note` or a URL, and is never logged
 - [x] The directory is removed once the start has been answered or the process has ended, whichever is first; no note means no file and no `--note-file`
@@ -36,4 +36,5 @@ Covers stories 34, 36 and 37.
 - Blocked by 13 because both change the ticket chips and demo data in `index.html`, and to keep Palantír after Questions in the spec's order.
 - Decision: the Fix button is not offered on a plan's pull request (`<feature>/plan`), since plans can't be fixed yet.
 - Decision: the server removes the note's folder in the same step that answers the start (after the start's wait, or when the process ends first), before replying.
-- The dialog was only checked through its helpers' source and the demo's stubbed start; a human should open it by eye on the demo (Fix button, note box, a refusal replacing the content).
+- Review: the dialog was opened in a browser, against a stand-in Isengard 0.17.0 that refuses and on the demo. The note box, the start, the refusal in the dialog and the note file's removal all work.
+- Review: a refusal was lost when the dialog was closed during the start, so it now stays on the project's card too. The dialog says that the fix is starting, names a `check-failed` ticket's draft from the ticket list, and an overlong note gets its own message.
