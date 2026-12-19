@@ -29,7 +29,12 @@ import {
 import { latestFailingCheck } from "./fix-check.ts";
 import { runFixer, type FixerRun } from "./fix-run.ts";
 import { backUpCommits } from "./branches.ts";
-import { restoreBranch, updateLocalBranch } from "./pull-request-branch.ts";
+import {
+  isSandcastleWorktree,
+  restoreBranch,
+  updateLocalBranch,
+  worktrees,
+} from "./pull-request-branch.ts";
 import { underClaim } from "./project-claim.ts";
 import type { QuotaReader } from "./run-failure.ts";
 
@@ -249,12 +254,30 @@ function putBack(
   };
 }
 
+/**
+ * A warning when the fixer left uncommitted changes: Sandcastle then keeps its worktree. The check saw those changes
+ * but the pull request doesn't have them, so a check that passed says nothing certain about the branch.
+ */
+function uncommittedWarning(cwd: string, branch: string): string | undefined {
+  const left = worktrees(cwd).find(
+    (w) =>
+      w.branch === branch &&
+      isSandcastleWorktree(w.path) &&
+      git(w.path, "status", "--porcelain") !== "",
+  );
+  return left
+    ? `The fixer left uncommitted changes in ${left.path}; the check saw them but the pull request doesn't have them.`
+    : undefined;
+}
+
 /** Changes the pull request's draft state after the push and the comment; a failure is a warning, never a different outcome. */
 async function settleDraft(params: {
   options: FixOptions;
   pr: OpenPullRequest;
   ticket: Ticket;
   checkFailed: boolean;
+  /** Whether the fixer left uncommitted changes, so that a passing check doesn't vouch for the branch. */
+  uncommitted: boolean;
   warn: (line: string) => void;
 }): Promise<string | undefined> {
   const { options, pr, ticket } = params;
@@ -265,6 +288,7 @@ async function settleDraft(params: {
       if (!pr.draft) await publisher.convertToDraft(request);
     } else if (
       pr.draft &&
+      !params.uncommitted &&
       statusOnBranch(options.cwd, `refs/heads/${ticket.branch}`, ticket) === "done"
     ) {
       await publisher.markPullRequestReady(request);
@@ -315,18 +339,21 @@ async function conclude(params: {
     log: params.log,
     warn: params.warn,
   });
+  const uncommitted = uncommittedWarning(cwd, ticket.branch);
+  if (uncommitted) params.warn(`Warning: ${uncommitted}`);
   const checkFailed = ran.check === "failed";
   const draftWarning = await settleDraft({
     options,
     pr: params.pr,
     ticket,
     checkFailed,
+    uncommitted: uncommitted !== undefined,
     warn: params.warn,
   });
   return {
     outcome: checkFailed ? "check-failed" : "fixed",
     summaryComment: posted.url,
-    warnings: [posted.warning, draftWarning].filter((w) => w !== undefined),
+    warnings: [posted.warning, uncommitted, draftWarning].filter((w) => w !== undefined),
   };
 }
 
@@ -493,7 +520,7 @@ async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): 
 function endLine(ended: Ended, url: string): string {
   if (ended.outcome === "fixed") return `Fixed ${url}.`;
   if (ended.outcome === "check-failed") {
-    return `The project's check still fails; the commits are pushed and ${url} is a draft.`;
+    return `The project's check still fails; what the fixer committed is pushed to ${url}.`;
   }
   return notFixedLine(ended);
 }

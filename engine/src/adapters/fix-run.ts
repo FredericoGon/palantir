@@ -330,6 +330,8 @@ async function reportFrom(
     name,
     resumeSession: main.sessionId,
   });
+  // What it commits while answering is the fixer's work too, so the check has to see it.
+  main.commits.push(...asked.commits);
   if (asked.failure) return null;
   const merged = { ...first.report, ...parseFixReport(asked.stdout).report };
   missing = missingLabels(merged, params.labels);

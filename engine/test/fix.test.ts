@@ -1250,11 +1250,14 @@ describe("isengard fix when the check still fails or nothing changes on a check-
     expect(failed.outcome).toBe("check-failed");
     expect(remoteHead()).toBe(before);
     const passes = "touch ok.txt";
-    const fixed = await go(fakePublisher().publisher, {
+    const draft = fakePublisher({ pr: { draft: true } });
+    const fixed = await go(draft.publisher, {
       ...bare,
       agent: fakeFixer({ work: passes, ...SAY }),
     });
     expect(fixed.outcome).toBe("fixed");
+    expect(fixed.warnings[0]).toContain("left uncommitted changes");
+    expect(draft.isDraft()).toBe(true);
     expect(records().at(-1)).toMatchObject({ outcome: "fixed", check: { outcome: "passed" } });
   });
 
