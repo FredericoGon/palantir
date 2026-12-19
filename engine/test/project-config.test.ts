@@ -6,7 +6,7 @@ import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildAgent, hasAttributionPreference } from "../src/agents.ts";
-import { loadConfig } from "../src/config.ts";
+import { loadConfig, type Config } from "../src/config.ts";
 import type { PullRequestOpener } from "../src/publisher.ts";
 import { loadRoles, type AgentSettings } from "../src/roles.ts";
 import { RECORDS_DIR, RECORDS_FILE } from "../src/records.ts";
@@ -204,6 +204,7 @@ describe("project config: mistakes are caught before anything runs", () => {
     ["a pipeline naming an unknown role", { pipeline: ["implementer", "wizard"] }, new RegExp(`unknown role "wizard". Available roles: ${Object.keys(loadRoles()).join(", ")}`)],
     ["agent settings for an unknown role", { agents: { wizard: { model: "x" } } }, /unknown role "wizard"/],
     ["a pipeline naming the merger", { pipeline: ["implementer", "merger"] }, /merger cannot be part of "pipeline".*isengard merge/],
+    ["a pipeline naming the fixer", { pipeline: ["implementer", "fixer"] }, /fixer cannot be part of "pipeline".*isengard fix/],
     ["an unknown top-level key", { colour: "red" }, /unknown key "colour"/],
     ["an unknown agent key", { agents: { reviewer: { temperature: 1 } } }, /unknown key "agents.reviewer.temperature"/],
     ["a wrong type for the model", { agents: { reviewer: { model: 3 } } }, /"agents.reviewer.model" must be a non-empty string/],
@@ -230,6 +231,8 @@ describe("project config: mistakes are caught before anything runs", () => {
     });
   }
 });
+
+const fixerOf = (config: Config, provider: string): AgentSettings | undefined => new Map(Object.entries(config.providerAgents)).get(provider)?.fixer;
 
 describe("project config: providers", () => {
   const load = (config: unknown) => {
@@ -291,6 +294,30 @@ describe("project config: providers", () => {
     expect(config.providerAgents["codex"]!.implementer).toEqual({ provider: "codex", model: "gpt-5" });
     expect(config.providerAgents["codex"]!.planner).toBeUndefined();
     expect(config.providerAgents["claude-code"]!.planner!.model).toBe("opus");
+  });
+
+  it("resolves the fixer's settings for every listed provider, which a project can override", () => {
+    const config = load({
+      providers: [
+        { name: "claude-code", agents: { fixer: { effort: "high" } } },
+        { name: "antigravity", agents: { fixer: { model: "gemini-x" } } },
+        { name: "codex", agents: { implementer: { model: "m" }, reviewer: { model: "m" }, fixer: { model: "gpt-5" } } },
+      ],
+    });
+    expect(fixerOf(config, "claude-code")).toEqual({ provider: "claude-code", model: "opus", effort: "high" });
+    expect(fixerOf(config, "antigravity")).toEqual({ provider: "antigravity", model: "gemini-x" });
+    expect(fixerOf(config, "codex")).toEqual({ provider: "codex", model: "gpt-5" });
+    const defaults = load({ providers: [{ name: "claude-code" }, { name: "antigravity" }] });
+    expect(fixerOf(defaults, "claude-code")).toEqual({ provider: "claude-code", model: "opus", effort: "medium" });
+    expect(fixerOf(defaults, "antigravity")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
+  });
+
+  it("still loads a provider with no default fixer model, leaving its fixer settings absent", () => {
+    const config = load({ providers: [{ name: "claude-code" }, { name: "codex", agents: { implementer: { model: "m" }, reviewer: { model: "m" } } }] });
+    expect(fixerOf(config, "codex")).toBeUndefined();
+    expect(fixerOf(config, "claude-code")).toBeDefined();
+    const everyRole = { implementer: { model: "m" }, reviewer: { model: "m" }, planner: { model: "m" }, merger: { model: "m" } };
+    expect(fixerOf(load({ providers: [{ name: "codex", agents: everyRole }] }), "codex")).toBeUndefined();
   });
 
   it("keeps no settings from an earlier load", () => {

@@ -21,6 +21,7 @@ export const ANTIGRAVITY_DEFAULT_MODELS: Record<string, string> = {
   reviewer: "claude-sonnet-5-5-medium",
   planner: "claude-opus-5-5-medium",
   merger: "claude-opus-5-5-medium",
+  fixer: "claude-opus-5-5-medium",
 };
 
 export interface AntigravityOptions {

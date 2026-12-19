@@ -20,17 +20,20 @@ Covers stories 18, 19, 21, 22 (the role's rules) and 39.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `engine/roles/fixer.md` exists with the merger's sections in the same order, the defaults Opus and medium effort for Claude Code, and every rule above
-- [ ] The role file says how to write the structured report, with one entry per label (`changed`, `no-change` or `disagreed`, and a sentence or two)
-- [ ] A project with `fixer` in `pipeline` is refused with a message saying it runs only through `isengard fix`
-- [ ] With several providers listed, the fixer's settings are resolved for each of them, and a project can override its model and effort per provider
-- [ ] `ANTIGRAVITY_DEFAULT_MODELS` has an entry for `fixer`
-- [ ] A project listing a provider with no default model for the fixer and no `fixer` setting still loads, and the missing model can be told apart for that provider
-- [ ] Tests in `engine/test/project-config.test.ts` cover the pipeline refusal, settings for every provider, an override, and the project with a provider lacking a default model; `engine/test/role-files.test.ts` passes with the new role file
+- [x] `engine/roles/fixer.md` exists with the merger's sections in the same order, the defaults Opus and medium effort for Claude Code, and every rule above
+- [x] The role file says how to write the structured report, with one entry per label (`changed`, `no-change` or `disagreed`, and a sentence or two)
+- [x] A project with `fixer` in `pipeline` is refused with a message saying it runs only through `isengard fix`
+- [x] With several providers listed, the fixer's settings are resolved for each of them, and a project can override its model and effort per provider
+- [x] `ANTIGRAVITY_DEFAULT_MODELS` has an entry for `fixer`
+- [x] A project listing a provider with no default model for the fixer and no `fixer` setting still loads, and the missing model can be told apart for that provider
+- [x] Tests in `engine/test/project-config.test.ts` cover the pipeline refusal, settings for every provider, an override, and the project with a provider lacking a default model; `engine/test/role-files.test.ts` passes with the new role file
 
 ## Comments
 
 - Decision: the report is written as JSON inside a `<fix-report>` tag in the agent's final output, the way the retro writes `<retro>` (see `parseRetro` in `engine/src/retro.ts`): an object keyed by label, each value `{ "result": "changed" | "no-change" | "disagreed", "explanation": "…" }`. The spec says only "a structured report"; this follows the one structured output Isengard already parses. Ticket 04 parses it.
 - Decision: the Antigravity default is the merger's model, `claude-opus-5-5-medium`, matching the Claude Code default of Opus at medium effort.
+
+- Decision: a provider with no fixer model is left out of `providerAgents[provider]` (no `fixer` key), so `providerAgents[p].fixer === undefined` tells it apart; a fixer setting for it (top-level on the primary, or in its entry's `agents`) makes it resolve, or fail if still without a model.
+- Decision: the unknown-role messages in `run.test.ts` now list `fixer` among the available roles.

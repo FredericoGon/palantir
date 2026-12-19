@@ -25,7 +25,7 @@ const edit = (file: string, change: (text: string) => string) => {
 describe("role files", () => {
   it("are the available roles, with includes replaced", () => {
     const all = loadRoles();
-    expect(Object.keys(all)).toEqual(["implementer", "merger", "planner", "reviewer"]);
+    expect(Object.keys(all)).toEqual(["fixer", "implementer", "merger", "planner", "reviewer"]);
     for (const { text } of Object.values(all)) {
       expect(text).not.toContain("{{include");
       expect(text).toContain("### Question <n>");
