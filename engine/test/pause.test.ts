@@ -112,6 +112,8 @@ function fakePublisher(
     },
     mergePullRequest: () => Promise.resolve(),
     markPullRequestReady: () => Promise.resolve(),
+    readReviewComments: () =>
+      Promise.resolve({ account: "dev", threads: [], reviews: [], comments: [] }),
     convertToDraft: () => Promise.resolve(),
     commentOnPullRequest: () => Promise.resolve(),
   };

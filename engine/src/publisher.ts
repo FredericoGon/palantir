@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { git } from "./git.ts";
+import type { ReviewComments } from "./core/fix-comments.ts";
+import { readReviewComments } from "./adapters/review-reader.ts";
 
 export interface PullRequestRequest {
   /** Directory of the project's git repository. */
@@ -45,6 +47,11 @@ export interface Publisher extends PullRequestOpener {
   markPullRequestReady(request: { cwd: string; number: number }): Promise<void>;
   /** Turns the pull request into a draft. Rejects with `gh`'s reason, as some GitHub plans don't support it. */
   convertToDraft(request: { cwd: string; number: number }): Promise<void>;
+  /**
+   * The signed-in account and the pull request's review threads, reviews and plain comments, each list read to its last
+   * page. `pageSize` is for tests; the default is GitHub's largest. Rejects with `gh`'s reason.
+   */
+  readReviewComments(request: { cwd: string; number: number; pageSize?: number }): Promise<ReviewComments>;
   /** Adds one comment to the pull request. Resolves to the comment's URL (a string) when the publisher knows it. */
   commentOnPullRequest(request: { cwd: string; number: number; body: string }): Promise<unknown>;
 }
@@ -129,6 +136,14 @@ export const ghPublisher: Publisher = {
         stdio: ["ignore", "pipe", "pipe"],
       });
       return Promise.resolve();
+    } catch (error) {
+      return Promise.reject(new Error(reasonOf(error), { cause: error }));
+    }
+  },
+
+  readReviewComments({ cwd, number, pageSize }) {
+    try {
+      return Promise.resolve(readReviewComments(cwd, number, pageSize));
     } catch (error) {
       return Promise.reject(new Error(reasonOf(error), { cause: error }));
     }

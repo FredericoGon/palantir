@@ -71,6 +71,8 @@ function fakePublisher(
       draft = false;
       return Promise.resolve();
     },
+    readReviewComments: () =>
+      Promise.resolve({ account: "dev", threads: [], reviews: [], comments: [] }),
     convertToDraft: () => {
       if (options.failDraft) return Promise.reject(new Error("Drafts are not supported"));
       events.push("draft");
