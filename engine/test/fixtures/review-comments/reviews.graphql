@@ -1,0 +1,24 @@
+query ($owner: String!, $name: String!, $number: Int!, $first: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviews(first: $first, after: $after) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          id
+          body
+          state
+          submittedAt
+          url
+          createdAt
+          viewerDidAuthor
+          author {
+            login
+          }
+        }
+      }
+    }
+  }
+}

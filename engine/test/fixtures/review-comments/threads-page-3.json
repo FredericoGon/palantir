@@ -1,0 +1,51 @@
+{
+  "data": {
+    "viewer": {
+      "login": "dev-one"
+    },
+    "repository": {
+      "pullRequest": {
+        "reviewThreads": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "cursor-7"
+          },
+          "nodes": [
+            {
+              "id": "PRRT_example5",
+              "path": "sample/count.js",
+              "line": 8,
+              "originalLine": 8,
+              "subjectType": "LINE",
+              "isResolved": false,
+              "isOutdated": false,
+              "comments": {
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": "cursor-8"
+                },
+                "nodes": [
+                  {
+                    "id": "PRRC_example5",
+                    "body": "Test comment: in a review that isn't submitted.",
+                    "url": "https://github.com/dev-one/sample-project/pull/7#discussion_r1005",
+                    "createdAt": "2026-12-19T10:19:40Z",
+                    "viewerDidAuthor": true,
+                    "diffHunk": "@@ -0,0 +1,9 @@\n+// Sample code for trying out review comments. Not part of Palantír.\n+\n+export function countWords(text) {\n+  return text.split(\" \").length;\n+}\n+\n+export function countLines(text) {\n+  return text.split(\"\\n\").length;",
+                    "author": {
+                      "login": "dev-one"
+                    },
+                    "pullRequestReview": {
+                      "id": "PRR_example4",
+                      "state": "PENDING"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

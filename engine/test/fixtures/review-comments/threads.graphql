@@ -1,0 +1,52 @@
+query (
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $first: Int!
+  $commentsFirst: Int!
+  $after: String
+) {
+  viewer {
+    login
+  }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: $first, after: $after) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          id
+          path
+          line
+          originalLine
+          subjectType
+          isResolved
+          isOutdated
+          comments(first: $commentsFirst) {
+            pageInfo {
+              hasNextPage
+              endCursor
+            }
+            nodes {
+              id
+              body
+              url
+              createdAt
+              viewerDidAuthor
+              diffHunk
+              author {
+                login
+              }
+              pullRequestReview {
+                id
+                state
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

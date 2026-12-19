@@ -133,7 +133,7 @@ Rules 3 to 5 are the merger's, now private to `engine/src/merge.ts`. Move them, 
 
 The `Publisher` interface (`engine/src/publisher.ts`) gains two methods, both using `gh`:
 
-- `readReviewComments(pullRequest)`, through `gh api graphql`. It returns the signed-in account, the review threads (`id`, `path`, `line`, `originalLine`, `isResolved`, `isOutdated`, and their comments), the reviews (`id`, `body`, `state`, `submittedAt`) and the plain comments. Every item carries its author, `url`, `createdAt` and `viewerDidAuthor`. All lists are read to their last page, including the comments inside a thread.
+- `readReviewComments(pullRequest)`, through `gh api graphql`. It returns the signed-in account, the review threads (`id`, `path`, `line`, `originalLine`, `subjectType`, `isResolved`, `isOutdated`, and their comments), the reviews (`id`, `body`, `state`, `submittedAt`) and the plain comments. Every item carries its author, `url`, `createdAt` and `viewerDidAuthor`. All lists are read to their last page, including the comments inside a thread. A comment on a whole file (`subjectType: FILE`) has no line, although GitHub gives line 1.
 - `convertToDraft(pullRequest)`, through `gh pr ready <number> --undo`.
 
 If reading the comments fails, the fix is refused with `gh`'s message, also when there is a note: otherwise comments would be silently left out.
@@ -229,7 +229,7 @@ The typed note comes first, end to end: the command, the run, its endings and th
 Tests check behaviour through the commands and Palantír's endpoints, not private helpers. Engine tests use the existing fakes: fake agents, a fake publisher, local bare remotes and no sandbox.
 
 - **Choosing comments** (pure function): the account's and others' comments; resolved, outdated and handled threads; a reply to a handled thread; pending reviews; empty review bodies; comments with the marker; an old "look again" comment without it.
-- **`gh` output:** the GraphQL reader is tested against real responses saved as fixtures, with more than one page. An agent in a sandbox can't produce these, so that ticket is blocked until a developer captures them on the throwaway project and commits them. Account names, repository names, ids and URLs in them are replaced with made-up ones.
+- **`gh` output:** the GraphQL reader is tested against real responses saved as fixtures, with more than one page. An agent in a sandbox can't produce these, so that ticket is blocked until a developer captures them on a test pull request and commits them. Account names, repository names, ids and URLs in them are replaced with made-up ones.
 - **Configuration:** a project listing a provider with no default model still loads after the upgrade, and only a fix on that provider is refused.
 - **`isengard fix`:** every refusal, checking that no agent was started; a note only; comments only; both; a bare fix on a `check-failed` ticket; and every row of the endings table, checking origin's branch, the local branch, the failed-branch ref, the comment, the draft state and the record.
 - **After the push:** a failing comment and a failing draft change each leave the outcome as it was, with a warning.
@@ -255,6 +255,6 @@ A developer checks the dialog, the chips and the summary comment by eye, on the 
 ## Release and Upgrades
 
 1. Ship as Isengard 0.17.0, following `docs/releasing.md`. A developer publishes it.
-2. Before publishing, a developer runs a trial on a throwaway GitHub project with a pull request that has real line threads (one outdated, one resolved), a review summary, a plain comment, and a comment from another account. It covers a fix from comments, one from a note only, a second fix after a reply in a handled thread, a check that still fails, and an answered Question, from both the command line and Palantír.
+2. Before publishing, a developer runs a trial on a throwaway GitHub project with a pull request that has real line threads (one outdated, one resolved), a comment on a whole file, a review summary and a plain comment. It covers a fix from comments, one from a note only, a second fix after a reply in a handled thread, a check that still fails, and an answered Question, from both the command line and Palantír.
 3. Upgrade Project A, Project B and the remaining projects that use Isengard. No configuration change is needed to upgrade. A project listing a provider without default models sets the `fixer` model before fixing that provider's tickets.
 4. Palantír works with projects on older versions throughout, without the Fix button.

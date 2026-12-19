@@ -1,0 +1,26 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "comments": {
+          "pageInfo": {
+            "hasNextPage": true,
+            "endCursor": "cursor-12"
+          },
+          "nodes": [
+            {
+              "id": "IC_example1",
+              "body": "Test comment: a plain comment on the conversation.",
+              "url": "https://github.com/dev-one/sample-project/pull/7#issuecomment-1011",
+              "createdAt": "2026-12-19T10:19:30Z",
+              "viewerDidAuthor": true,
+              "author": {
+                "login": "dev-one"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "comments": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "cursor-13"
+          },
+          "nodes": [
+            {
+              "id": "IC_example2",
+              "body": "Test comment with the hidden marker.\n\n<!-- isengard -->",
+              "url": "https://github.com/dev-one/sample-project/pull/7#issuecomment-1012",
+              "createdAt": "2026-12-19T10:19:31Z",
+              "viewerDidAuthor": true,
+              "author": {
+                "login": "dev-one"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

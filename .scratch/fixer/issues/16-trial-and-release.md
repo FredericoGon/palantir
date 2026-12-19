@@ -5,7 +5,7 @@
 In the spec's order:
 
 1. Ship as 0.17.0, following `docs/releasing.md`; a developer publishes it.
-2. Before publishing, run the trial with the merged `engine/` build (`ISENGARD_HOME` set to a scratch folder), on a throwaway GitHub project with a pull request that has real line threads (one outdated, one resolved), a review summary, a plain comment, and a comment from another account. The trial covers, from both the command line and Palantír:
+2. Before publishing, run the trial with the merged `engine/` build (`ISENGARD_HOME` set to a scratch folder), on a throwaway GitHub project with a pull request that has real line threads (one outdated, one resolved), a comment on a whole file, a review summary and a plain comment. The trial covers, from both the command line and Palantír:
    - a fix from comments;
    - a fix from a note only;
    - a second fix after a reply in a handled thread;

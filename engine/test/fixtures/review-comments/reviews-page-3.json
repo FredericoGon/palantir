@@ -1,0 +1,28 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "reviews": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "cursor-11"
+          },
+          "nodes": [
+            {
+              "id": "PRR_example3",
+              "body": "",
+              "state": "COMMENTED",
+              "submittedAt": "2026-12-19T10:19:29Z",
+              "url": "https://github.com/dev-one/sample-project/pull/7#pullrequestreview-1010",
+              "createdAt": "2026-12-19T10:19:29Z",
+              "viewerDidAuthor": true,
+              "author": {
+                "login": "dev-one"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

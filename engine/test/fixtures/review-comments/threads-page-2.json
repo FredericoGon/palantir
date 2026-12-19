@@ -1,0 +1,83 @@
+{
+  "data": {
+    "viewer": {
+      "login": "dev-one"
+    },
+    "repository": {
+      "pullRequest": {
+        "reviewThreads": {
+          "pageInfo": {
+            "hasNextPage": true,
+            "endCursor": "cursor-4"
+          },
+          "nodes": [
+            {
+              "id": "PRRT_example3",
+              "path": "sample/count.js",
+              "line": 4,
+              "originalLine": 4,
+              "subjectType": "LINE",
+              "isResolved": true,
+              "isOutdated": false,
+              "comments": {
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": "cursor-5"
+                },
+                "nodes": [
+                  {
+                    "id": "PRRC_example3",
+                    "body": "Test comment: two spaces in a row would be counted as a word.",
+                    "url": "https://github.com/dev-one/sample-project/pull/7#discussion_r1003",
+                    "createdAt": "2026-12-19T10:19:28Z",
+                    "viewerDidAuthor": true,
+                    "diffHunk": "@@ -0,0 +1,9 @@\n+// Sample code for trying out review comments. Not part of Palantír.\n+\n+export function countWords(text) {\n+  return text.split(\" \").length;",
+                    "author": {
+                      "login": "dev-one"
+                    },
+                    "pullRequestReview": {
+                      "id": "PRR_example2",
+                      "state": "COMMENTED"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_example4",
+              "path": "sample/greet.js",
+              "line": null,
+              "originalLine": 14,
+              "subjectType": "LINE",
+              "isResolved": false,
+              "isOutdated": true,
+              "comments": {
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": "cursor-6"
+                },
+                "nodes": [
+                  {
+                    "id": "PRRC_example4",
+                    "body": "Test comment: rename this parameter.",
+                    "url": "https://github.com/dev-one/sample-project/pull/7#discussion_r1004",
+                    "createdAt": "2026-12-19T10:19:29Z",
+                    "viewerDidAuthor": true,
+                    "diffHunk": "@@ -0,0 +1,15 @@\n+// Sample code for trying out review comments. Not part of Palantír.\n+\n+export function greet(name) {\n+  const trimmed = name.trim();\n+  return \"Hello, \" + trimmed + \"!\";\n+}\n+\n+export function farewell(name) {\n+  const trimmed = name.trim();\n+  return \"Goodbye, \" + trimmed + \"!\";\n+}\n+\n+export function shout(text) {\n+  return text.toUpperCase() + \"!\";",
+                    "author": {
+                      "login": "dev-one"
+                    },
+                    "pullRequestReview": {
+                      "id": "PRR_example3",
+                      "state": "COMMENTED"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

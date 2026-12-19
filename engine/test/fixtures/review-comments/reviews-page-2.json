@@ -1,0 +1,40 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "reviews": {
+          "pageInfo": {
+            "hasNextPage": true,
+            "endCursor": "cursor-10"
+          },
+          "nodes": [
+            {
+              "id": "PRR_example5",
+              "body": "",
+              "state": "COMMENTED",
+              "submittedAt": "2026-12-19T10:19:27Z",
+              "url": "https://github.com/dev-one/sample-project/pull/7#pullrequestreview-1008",
+              "createdAt": "2026-12-19T10:19:27Z",
+              "viewerDidAuthor": true,
+              "author": {
+                "login": "dev-one"
+              }
+            },
+            {
+              "id": "PRR_example2",
+              "body": "",
+              "state": "COMMENTED",
+              "submittedAt": "2026-12-19T10:19:28Z",
+              "url": "https://github.com/dev-one/sample-project/pull/7#pullrequestreview-1009",
+              "createdAt": "2026-12-19T10:19:28Z",
+              "viewerDidAuthor": true,
+              "author": {
+                "login": "dev-one"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "data": {
+    "node": {
+      "comments": {
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": "cursor-14"
+        },
+        "nodes": [
+          {
+            "id": "PRRC_example6",
+            "body": "Test comment: a reply in my own thread, with one more detail.",
+            "url": "https://github.com/dev-one/sample-project/pull/7#discussion_r1013",
+            "createdAt": "2026-12-19T10:19:27Z",
+            "viewerDidAuthor": true,
+            "diffHunk": "@@ -0,0 +1,15 @@\n+// Sample code for trying out review comments. Not part of Palantír.\n+\n+export function greet(name) {\n+  const trimmed = name.trim();\n+  return \"Hello, \" + trimmed + \"!\";\n+}",
+            "author": {
+              "login": "dev-one"
+            },
+            "pullRequestReview": {
+              "id": "PRR_example5",
+              "state": "COMMENTED"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

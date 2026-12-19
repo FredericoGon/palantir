@@ -1,0 +1,27 @@
+query ($thread: ID!, $first: Int!, $after: String) {
+  node(id: $thread) {
+    ... on PullRequestReviewThread {
+      comments(first: $first, after: $after) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          id
+          body
+          url
+          createdAt
+          viewerDidAuthor
+          diffHunk
+          author {
+            login
+          }
+          pullRequestReview {
+            id
+            state
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "data": {
+    "viewer": {
+      "login": "dev-one"
+    },
+    "repository": {
+      "pullRequest": {
+        "reviewThreads": {
+          "pageInfo": {
+            "hasNextPage": true,
+            "endCursor": "cursor-1"
+          },
+          "nodes": [
+            {
+              "id": "PRRT_example1",
+              "path": "sample/greet.js",
+              "line": 1,
+              "originalLine": 1,
+              "subjectType": "FILE",
+              "isResolved": false,
+              "isOutdated": false,
+              "comments": {
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": "cursor-2"
+                },
+                "nodes": [
+                  {
+                    "id": "PRRC_example1",
+                    "body": "Test comment: \"Here I add a request to change some behavior on this file.\"",
+                    "url": "https://github.com/dev-one/sample-project/pull/7#discussion_r1001",
+                    "createdAt": "2026-12-19T08:46:51Z",
+                    "viewerDidAuthor": true,
+                    "diffHunk": "",
+                    "author": {
+                      "login": "dev-one"
+                    },
+                    "pullRequestReview": {
+                      "id": "PRR_example1",
+                      "state": "COMMENTED"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_example2",
+              "path": "sample/greet.js",
+              "line": 6,
+              "originalLine": 6,
+              "subjectType": "LINE",
+              "isResolved": false,
+              "isOutdated": false,
+              "comments": {
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "cursor-3"
+                },
+                "nodes": [
+                  {
+                    "id": "PRRC_example2",
+                    "body": "Test comment: \"Here I add an request to change this specific line\"",
+                    "url": "https://github.com/dev-one/sample-project/pull/7#discussion_r1002",
+                    "createdAt": "2026-12-19T08:47:28Z",
+                    "viewerDidAuthor": true,
+                    "diffHunk": "@@ -0,0 +1,15 @@\n+// Sample code for trying out review comments. Not part of Palantír.\n+\n+export function greet(name) {\n+  const trimmed = name.trim();\n+  return \"Hello, \" + trimmed + \"!\";\n+}",
+                    "author": {
+                      "login": "dev-one"
+                    },
+                    "pullRequestReview": {
+                      "id": "PRR_example1",
+                      "state": "COMMENTED"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}
