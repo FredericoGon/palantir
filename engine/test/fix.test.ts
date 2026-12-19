@@ -109,7 +109,8 @@ const records = (): Rec[] =>
     .map((l) => JSON.parse(l) as Rec);
 const quiet = (): void => undefined;
 const hasRecords = () => existsSync(join(dir, ".isengard/runs.jsonl"));
-const remoteHead = () => git(remote, "--git-dir", remote, "rev-parse", BRANCH);
+const remoteGit = (...args: string[]) => git(remote, "--git-dir", remote, ...args);
+const remoteHead = () => remoteGit("rev-parse", BRANCH);
 
 /** Publishes the ticket branch as an agent would have: on origin, no local branch. */
 function pushBranch(status = "done") {
@@ -358,7 +359,7 @@ describe("isengard fix refusals", () => {
     await expect(
       go(fakePublisher({ pr: { head: "0".repeat(40) } }).publisher, { agent: noAgent }),
     ).rejects.toThrow(/not at the pull request's head/);
-    git(remote, "--git-dir", remote, "branch", "-q", "-D", BRANCH);
+    remoteGit("branch", "-q", "-D", BRANCH);
     await refuses(/is not on origin/, {}, { pr: { head: "0".repeat(40) } });
   });
 
@@ -642,7 +643,7 @@ describe("isengard fix after a note", () => {
     });
     expect(result.outcome).toBe("fixed");
     expect(remoteHead()).not.toBe(before);
-    expect(git(remote, "--git-dir", remote, "show", `${BRANCH}:lesson.md`)).toBe("lesson");
+    expect(remoteGit("show", `${BRANCH}:lesson.md`)).toBe("lesson");
   });
 
   it("tells the retro not to quote the note, and leaves the outcome fixed when the retro fails", async () => {
@@ -1906,10 +1907,10 @@ describe("isengard answer resuming a fixer", () => {
     ).toMatchObject({ start: "resumed" });
     expect(later.comments).toHaveLength(1);
     expect(later.comments[0]?.body).not.toContain("newer remark");
-    expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
-    const message = git(remote, "log", "-1", "--format=%s", BRANCH);
+    expect(remoteGit("show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+    const message = remoteGit("log", "-1", "--format=%s", BRANCH);
     expect(message).toBe("Restore the status of f/01 to done after the fixer's Question");
-    expect(git(remote, "log", "--format=%B", BRANCH)).not.toContain(NOTE);
+    expect(remoteGit("log", "--format=%B", BRANCH)).not.toContain(NOTE);
     expect(git(dir, "rev-parse", `refs/heads/${BRANCH}`)).toBe(remoteHead());
   });
 
@@ -1970,7 +1971,7 @@ describe("isengard run and a watch resuming a fixer", () => {
       fix: { resumed: true },
     });
     expect(comments).toHaveLength(1);
-    expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+    expect(remoteGit("show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
   });
 
   it("resumes through a watch, recording startedBy watch", async () => {
