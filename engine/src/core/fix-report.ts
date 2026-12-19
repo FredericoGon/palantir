@@ -118,6 +118,8 @@ export function buildSummary(params: {
   check: FixCheck;
   /** The commands that failed, named in the check's line when the check still fails. */
   failing?: readonly string[];
+  /** The URL of each comment by its label; a comment's entry links to it. */
+  commentUrls?: ReadonlyMap<string, string>;
 }): string {
   const byLabel = new Map(Object.entries(params.report));
   const entries = params.labels.flatMap((label) => {
@@ -127,13 +129,23 @@ export function buildSummary(params: {
       params.note !== null && quotesNote(params.note, entry.explanation)
         ? AS_ASKED
         : entry.explanation;
-    return [`### ${HEADINGS.get(label) ?? label}`, `${RESULT_WORDS[entry.result]} ${explanation}`];
+    return [
+      entryHeading(label, params.commentUrls),
+      `${RESULT_WORDS[entry.result]} ${explanation}`,
+    ];
   });
   return withMarker(
     ["## Fix summary", ...entries, "### Check", checkLine(params.check, params.failing ?? [])].join(
       "\n\n",
     ),
   );
+}
+
+function entryHeading(label: string, urls: ReadonlyMap<string, string> | undefined): string {
+  const fixed = HEADINGS.get(label);
+  if (fixed) return `### ${fixed}`;
+  const url = urls?.get(label);
+  return url ? `### [Comment ${label}](${url})` : `### Comment ${label}`;
 }
 
 function checkLine(check: FixCheck, failing: readonly string[]): string {

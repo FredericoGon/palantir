@@ -12,6 +12,7 @@ import { tickets } from "../src/overview.ts";
 import { readWatchTicketStates } from "../src/adapters/watch-history.ts";
 import { findReadyTickets } from "../src/tickets.ts";
 import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
+import type { ReviewComments } from "../src/core/fix-comments.ts";
 import { appendRecord, RECORD_SCHEMA_VERSION, type RetroRecord } from "../src/records.ts";
 import { holdClaim } from "./hold-claim.ts";
 
@@ -39,6 +40,8 @@ function fakePublisher(
     pr?: Partial<OpenPullRequest> | null;
     failComment?: boolean;
     failDraft?: boolean;
+    /** What the comments read returns, or the error it fails with. */
+    review?: ReviewComments | Error;
   } = {},
 ) {
   const comments: Comment[] = [];
@@ -72,7 +75,11 @@ function fakePublisher(
       return Promise.resolve();
     },
     readReviewComments: () =>
-      Promise.resolve({ account: "dev", threads: [], reviews: [], comments: [] }),
+      options.review instanceof Error
+        ? Promise.reject(options.review)
+        : Promise.resolve(
+            options.review ?? { account: "dev", threads: [], reviews: [], comments: [] },
+          ),
     convertToDraft: () => {
       if (options.failDraft) return Promise.reject(new Error("Drafts are not supported"));
       events.push("draft");
@@ -293,7 +300,7 @@ describe("the note", () => {
 const refuses = async (
   message: RegExp,
   extra: Partial<FixOptions> = {},
-  pr: { pr?: Partial<OpenPullRequest> | null } = {},
+  pr: { pr?: Partial<OpenPullRequest> | null; review?: ReviewComments | Error } = {},
 ) => {
   const { comments, publisher } = fakePublisher(pr);
   await expect(go(publisher, { agent: noAgent, ...extra })).rejects.toThrow(message);
@@ -1279,5 +1286,260 @@ describe("isengard fix when the check still fails or nothing changes on a check-
       outcome: "check-failed",
       fix: { warnings: [result.warnings[0]] },
     });
+  });
+});
+
+const plain = (id: string, body: string, extra: object = {}) => ({
+  id,
+  author: "dev",
+  body,
+  url: `https://example.test/c/${id}`,
+  createdAt: "2026-01-01T00:00:00Z",
+  viewerDidAuthor: true,
+  ...extra,
+});
+const threadComment = (id: string, body: string, extra: object = {}) => ({
+  ...plain(id, body, extra),
+  reviewId: null,
+  reviewState: null,
+  diffHunk: "@@ -1 +1 @@\n-old line\n+new line",
+});
+const threadOf = (id: string, ...comments: ReturnType<typeof threadComment>[]) => ({
+  id,
+  path: "src/a.ts",
+  line: 10,
+  originalLine: 10,
+  isResolved: false,
+  isOutdated: false,
+  comments,
+});
+const reviewOf = (...items: ReturnType<typeof plain>[]): ReviewComments => ({
+  account: "dev",
+  threads: [],
+  reviews: [],
+  comments: items,
+});
+const C_DONE = report({
+  C1: { result: "changed", explanation: "Renamed it." },
+  C2: { result: "no-change", explanation: "Already handled." },
+});
+
+describe("isengard fix with comments", () => {
+  it("sends only the account's comments, labelled with path, line and diff excerpt, and answers each in the summary", async () => {
+    pushBranch();
+    const review: ReviewComments = {
+      ...reviewOf(
+        plain("IC_1", "Please add docs"),
+        plain("IC_2", "Someone else's remark", { viewerDidAuthor: false, author: "x" }),
+        plain("IC_3", `Isengard's own\n\n${ISENGARD_MARKER}`),
+      ),
+      threads: [
+        threadOf("T1", threadComment("RC_1", "Rename this")),
+        { ...threadOf("T2", threadComment("RC_2", "Resolved one")), isResolved: true },
+      ],
+    };
+    const calls: Calls = { kinds: [], prompts: [] };
+    const { comments, publisher } = fakePublisher({ review });
+    const result = await go(publisher, {
+      note: undefined,
+      agent: fakeFixer({ text: C_DONE }, calls),
+    });
+    expect(result.outcome).toBe("fixed");
+    const prompt = calls.prompts[0] ?? "";
+    expect(prompt).toMatch(/### `C1` \(thread\) `src\/a.ts:10`/);
+    expect(prompt).toContain("+new line");
+    expect(prompt).toContain("Rename this");
+    expect(prompt).toMatch(/### `C2` \(comment\)\nPlease add docs/);
+    for (const hidden of ["Someone else's", "Isengard's own", "Resolved one"]) {
+      expect(prompt).not.toContain(hidden);
+    }
+    expect(prompt).not.toContain("(`N`)");
+    const body = comments[0]?.body ?? "";
+    expect(body).toContain("### [Comment C1](https://example.test/c/RC_1)");
+    expect(body).toContain("### [Comment C2](https://example.test/c/IC_1)");
+    expect(body).not.toContain("replied");
+    const fixRecord = records().at(-1)?.fix as { comments: object[] };
+    expect(fixRecord.comments).toEqual([
+      {
+        label: "C1",
+        id: "RC_1",
+        kind: "thread",
+        path: "src/a.ts",
+        line: 10,
+        url: "https://example.test/c/RC_1",
+      },
+      {
+        label: "C2",
+        id: "IC_1",
+        kind: "comment",
+        path: null,
+        line: null,
+        url: "https://example.test/c/IC_1",
+      },
+    ]);
+  });
+
+  it("sends the comments with a note and the check, and asks for an entry for every label", async () => {
+    pushBranch();
+    const calls: Calls = { kinds: [], prompts: [] };
+    const { comments, publisher } = fakePublisher({ review: reviewOf(plain("IC_1", "Add docs")) });
+    const text = report({ C1: { result: "changed", explanation: "Docs added." } });
+    await go(publisher, { agent: fakeFixer({ text, ask: NOTE_DONE }, calls) });
+    expect(calls.kinds).toEqual(["work", "ask", "retro"]);
+    expect(calls.prompts[1]).toContain("N");
+    expect(comments[0]?.body).toMatch(/Comment C1[\s\S]*From the developer's note/);
+  });
+});
+
+describe("the diff excerpt of a comment", () => {
+  it("keeps code fences in the excerpt from ending its block", async () => {
+    pushBranch();
+    const calls: Calls = { kinds: [], prompts: [] };
+    const comment = {
+      ...threadComment("RC_1", "Name the language"),
+      diffHunk: "@@ -1 +1 @@\n+```",
+    };
+    const text = report({ C1: { result: "changed", explanation: "Named it." } });
+    await go(
+      fakePublisher({ review: { ...reviewOf(), threads: [threadOf("T1", comment)] } }).publisher,
+      {
+        note: undefined,
+        agent: fakeFixer({ text }, calls),
+      },
+    );
+    expect(calls.prompts[0]).toContain("````diff\n@@ -1 +1 @@\n+```\n````\nName the language");
+  });
+});
+
+describe("isengard fix refusals with comments", () => {
+  it("refuses as nothing to fix when only others' comments exist", async () => {
+    pushBranch();
+    const review = reviewOf(plain("IC_1", "Not mine", { viewerDidAuthor: false }));
+    await refuses(/nothing to fix/, { note: undefined }, { review });
+  });
+
+  it("refuses with gh's message when the comments can't be read, also with a note", async () => {
+    pushBranch();
+    await refuses(
+      /Cannot read the comments.*gh is not signed in/,
+      {},
+      { review: new Error("gh is not signed in") },
+    );
+  });
+});
+
+describe("isengard fix after an earlier fix", () => {
+  const first = async () => {
+    const review: ReviewComments = {
+      ...reviewOf(plain("IC_1", "Add docs")),
+      threads: [threadOf("T1", threadComment("RC_1", "Rename this"))],
+    };
+    const done = await go(fakePublisher({ review }).publisher, {
+      note: undefined,
+      agent: fakeFixer({ text: C_DONE }),
+    });
+    expect(done.outcome).toBe("fixed");
+    return review;
+  };
+
+  it("leaves a handled thread alone, sends nothing again, and sends the thread again after a reply", async () => {
+    pushBranch();
+    const review = await first();
+    await expect(
+      go(fakePublisher({ review }).publisher, { note: undefined, agent: noAgent }),
+    ).rejects.toThrow(/nothing to fix/);
+    const calls: Calls = { kinds: [], prompts: [] };
+    const reply = threadComment("RC_2", "Also rename the test", {
+      createdAt: "2026-01-02T00:00:00Z",
+    });
+    const replied: ReviewComments = {
+      ...review,
+      threads: [threadOf("T1", threadComment("RC_1", "Rename this"), reply)],
+    };
+    const text = report({
+      C1: { result: "changed", explanation: "a" },
+      C2: { result: "changed", explanation: "b" },
+    });
+    await go(fakePublisher({ review: replied }).publisher, {
+      note: undefined,
+      agent: fakeFixer({ text }, calls),
+    });
+    const prompt = calls.prompts[0] ?? "";
+    expect(prompt).toContain("Rename this");
+    expect(prompt).toContain("Also rename the test");
+    expect(prompt).not.toContain("Add docs");
+    expect(prompt).not.toContain("Threads already handled");
+  });
+
+  it("lists a handled thread under already handled, with a note to fix", async () => {
+    pushBranch();
+    const review = await first();
+    const calls: Calls = { kinds: [], prompts: [] };
+    await go(fakePublisher({ review }).publisher, { agent: fakeFixer({}, calls) });
+    const prompt = calls.prompts[0] ?? "";
+    expect(prompt).toMatch(
+      /## Threads already handled, leave alone[\s\S]*`src\/a.ts:10`[\s\S]*Rename this/,
+    );
+    expect(prompt).not.toContain("### `C1`");
+  });
+});
+
+const EARLIER = "An earlier fix of these comments ended with the project's check failing";
+
+describe("isengard fix after an unsuccessful fix of comments", () => {
+  const review = reviewOf(plain("IC_1", "Add docs"));
+  const tryFix = (agent: ReturnType<typeof fakeFixer>) =>
+    go(fakePublisher({ review }).publisher, { note: undefined, agent });
+
+  it("sends the comments again after a not-fixed", async () => {
+    pushBranch();
+    expect((await tryFix(fakeFixer({ fail: true }))).outcome).toBe("not-fixed");
+    const calls: Calls = { kinds: [], prompts: [] };
+    const text = report({ C1: { result: "changed", explanation: "Docs." } });
+    expect((await tryFix(fakeFixer({ text }, calls))).outcome).toBe("fixed");
+    expect(calls.prompts[0]).toContain("Add docs");
+    expect(calls.prompts[0]).not.toContain("An earlier fix of these comments");
+  });
+
+  it("sends them again after a check-failed, saying how the earlier fix ended", async () => {
+    pushBranch();
+    writeConfig({ check: ["test -f ok.txt"] });
+    const text = report({ C1: { result: "changed", explanation: "Docs." } });
+    expect((await tryFix(fakeFixer({ text }))).outcome).toBe("check-failed");
+    const calls: Calls = { kinds: [], prompts: [] };
+    await tryFix(fakeFixer({ text, work: MAKE_PASS }, calls));
+    expect(calls.prompts[0]).toContain("Add docs");
+    expect(calls.prompts[0]).toContain(EARLIER);
+  });
+
+  it("no longer speaks of a check-failed fix once a later one fixed the comments", async () => {
+    pushBranch();
+    writeConfig({ check: ["test -f ok.txt"] });
+    const before: ReviewComments = {
+      ...reviewOf(),
+      threads: [threadOf("T1", threadComment("RC_1", "Rename this"))],
+    };
+    const text = report({
+      C1: { result: "changed", explanation: "a" },
+      C2: { result: "changed", explanation: "b" },
+      K: { result: "changed", explanation: "c" },
+    });
+    const run = (given: ReviewComments, script: object, calls?: Calls) =>
+      go(fakePublisher({ review: given }).publisher, {
+        note: undefined,
+        agent: fakeFixer({ text, ...script }, calls),
+      });
+    expect((await run(before, {})).outcome).toBe("check-failed");
+    expect((await run(before, { work: MAKE_PASS })).outcome).toBe("fixed");
+    const replied: ReviewComments = {
+      ...before,
+      threads: [
+        threadOf("T1", threadComment("RC_1", "Rename this"), threadComment("RC_2", "And the test")),
+      ],
+    };
+    const calls: Calls = { kinds: [], prompts: [] };
+    await run(replied, {}, calls);
+    expect(calls.prompts[0]).toContain("And the test");
+    expect(calls.prompts[0]).not.toContain(EARLIER);
   });
 });

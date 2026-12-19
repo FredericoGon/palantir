@@ -2,6 +2,12 @@ import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { buildSummary, CHECK_LABEL, failingCommandNames, NOTE_LABEL } from "../core/fix-report.ts";
+import {
+  chooseComments,
+  labelComments,
+  type HandledThread,
+  type LabelledComment,
+} from "../core/fix-comments.ts";
 import type { ClaimHandle } from "../core/claim.ts";
 import { loadConfig, type Config } from "../config.ts";
 import { git, gitOk } from "../git.ts";
@@ -10,6 +16,7 @@ import {
   appendRecord,
   lastTicketRecords,
   RECORD_SCHEMA_VERSION,
+  type FixCommentRecord,
   type FixRecord,
 } from "../records.ts";
 import type { AgentSettings, ProviderName } from "../roles.ts";
@@ -27,6 +34,7 @@ import {
   quotaRefusal,
 } from "./fix-refusals.ts";
 import { latestFailingCheck } from "./fix-check.ts";
+import { earlierFixes } from "./fix-handled.ts";
 import { runFixer, type FixerRun } from "./fix-run.ts";
 import { backUpCommits } from "./branches.ts";
 import {
@@ -83,7 +91,7 @@ export interface FixResult {
 }
 
 /**
- * Fixes a ticket's open pull request: runs the fixer on the ticket branch with the developer's note, then its retro
+ * Fixes a ticket's open pull request: runs the fixer on the ticket branch with the developer's comments and note, then its retro
  * and the project's check, pushes and posts one summary comment. Refuses, starting nothing and writing no record, when
  * there is nothing to fix or the branch isn't in a state to be changed. Anything after that is recorded as `fixed` or
  * `not-fixed`.
@@ -108,6 +116,12 @@ interface Ready {
   provider: ProviderName;
   settings: AgentSettings;
   staleReason: string | undefined;
+  /** The comments to send, labelled in order. */
+  comments: LabelledComment[];
+  /** The open threads whose comments by the account were all handled before. */
+  handledThreads: HandledThread[];
+  /** Whether the latest fix of any of these comments ended `check-failed`. */
+  earlierCheckFailed: boolean;
 }
 
 /** Whether `origin` answers and has no such branch: only then is a remote-tracking ref of it stale. */
@@ -156,6 +170,31 @@ async function pullRequestOf(
   }
 }
 
+/** The developer's comments on the pull request, chosen and labelled. A failing read refuses the fix, with `gh`'s message, also when there is a note. */
+async function chooseFor(
+  options: FixOptions,
+  ticket: Ticket,
+  pr: OpenPullRequest,
+): Promise<Pick<Ready, "comments" | "handledThreads" | "earlierCheckFailed">> {
+  const { cwd } = options;
+  let read;
+  try {
+    read = await (options.publisher ?? ghPublisher).readReviewComments({ cwd, number: pr.number });
+  } catch (error) {
+    throw new Error(`Cannot read the comments of ${pr.url}: ${(error as Error).message}`, {
+      cause: error,
+    });
+  }
+  const earlier = earlierFixes(cwd, ticket.id);
+  const chosen = chooseComments(read, earlier.handled);
+  const comments = labelComments(chosen.send, read);
+  return {
+    comments,
+    handledThreads: [...chosen.handledThreads],
+    earlierCheckFailed: comments.some((c) => earlier.checkFailed.has(c.id)),
+  };
+}
+
 /** Refusals 2 to 7, in order, all before a sandbox is made. Throws the first. */
 async function refuseOrPrepare(
   options: FixOptions,
@@ -165,11 +204,11 @@ async function refuseOrPrepare(
 ): Promise<Ready> {
   const { cwd } = options;
   const pr = await pullRequestOf(options, ticket, config.baseBranch);
-  const refusal =
-    openQuestionRefusal(cwd, ticket) ??
-    branchRefusal(cwd, ticket, pr) ??
-    nothingToFixRefusal(cwd, ticket, note);
-  if (refusal || !pr) throw new Error(refusal);
+  const early = openQuestionRefusal(cwd, ticket) ?? branchRefusal(cwd, ticket, pr);
+  if (early || !pr) throw new Error(early);
+  const chosen = await chooseFor(options, ticket, pr);
+  const refusal = nothingToFixRefusal(cwd, ticket, note, chosen.comments.length);
+  if (refusal) throw new Error(refusal);
   const { provider, staleReason } = fixProvider(cwd, config, ticket);
   const settings = fixerSettings(config, provider);
   if (typeof settings === "string") throw new Error(settings);
@@ -184,7 +223,7 @@ async function refuseOrPrepare(
     readQuota: options.readQuota,
   });
   if (quota) throw new Error(quota);
-  return { pr, provider, settings, staleReason };
+  return { pr, provider, settings, staleReason, ...chosen };
 }
 
 /** Pushes the branch as it is, never forcing it. Returns why when the push was rejected. */
@@ -308,6 +347,7 @@ async function conclude(params: {
   ticket: Ticket;
   note: string | null;
   labels: readonly string[];
+  comments: readonly LabelledComment[];
   before: string;
   ran: FixerRun;
   log: (line: string) => void;
@@ -331,6 +371,7 @@ async function conclude(params: {
     note: params.note,
     check: ran.check,
     failing: failingCommandNames(ran.checkRecord),
+    commentUrls: new Map(params.comments.map((c) => [c.label, c.url])),
   });
   const posted = await postSummary({
     options,
@@ -366,6 +407,10 @@ function blobOnBase(cwd: string, base: string, ticket: Ticket): string | null {
   }
 }
 
+function commentRecord(c: LabelledComment): FixCommentRecord {
+  return { label: c.label, id: c.id, kind: c.kind, path: c.path, line: c.line, url: c.url };
+}
+
 /** The ticket record of the fix: what it did, and the note, which stays in the local records. */
 function writeTicketRecord(params: {
   options: FixOptions;
@@ -376,12 +421,14 @@ function writeTicketRecord(params: {
   ticketBlob: string | null;
   before: string;
   note: string | null;
+  comments: readonly LabelledComment[];
   ran: FixerRun;
   ended: Ended;
 }): void {
   const { options, ticket, pr, ran, ended } = params;
   const fix: FixRecord = {
     note: params.note,
+    comments: params.comments.map(commentRecord),
     report: ran.report,
     startCommit: params.before,
     summaryComment: ended.summaryComment,
@@ -426,12 +473,14 @@ function checkInputs(
   cwd: string,
   ticket: Ticket,
   note: string | null,
+  comments: readonly LabelledComment[],
 ): { failingCheck: string | null; checkFailed: boolean; labels: string[] } {
   const failingCheck = latestFailingCheck(cwd, ticket.id);
   return {
     failingCheck,
     checkFailed: lastTicketRecords(cwd).get(ticket.id)?.outcome === "check-failed",
     labels: [
+      ...comments.map((c) => c.label),
       ...(note === null ? [] : [NOTE_LABEL]),
       ...(failingCheck === null ? [] : [CHECK_LABEL]),
     ],
@@ -443,17 +492,13 @@ async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): 
   const warn = options.warn ?? console.warn;
   const { cwd } = options;
   const note = normalizeNote(options.note);
-  const { pr, provider, settings, staleReason } = await refuseOrPrepare(
-    options,
-    config,
-    ticket,
-    note,
-  );
+  const ready = await refuseOrPrepare(options, config, ticket, note);
+  const { pr, provider, settings, staleReason, comments } = ready;
 
   const startedAt = new Date().toISOString();
   const session = randomUUID();
   const base = config.baseBranch;
-  const { failingCheck, checkFailed, labels } = checkInputs(cwd, ticket, note);
+  const { failingCheck, checkFailed, labels } = checkInputs(cwd, ticket, note, comments);
   const ticketBlob = blobOnBase(cwd, base, ticket);
   const { before, baseCommit } = startingPoint(cwd, ticket, base);
   const interrupts = ownInterrupts(
@@ -489,25 +534,18 @@ async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): 
       failingCheck,
       checkFailed,
       labels,
+      comments,
+      handledThreads: ready.handledThreads,
+      earlierCheckFailed: ready.earlierCheckFailed,
       signal: interrupts.options.signal,
       live: status,
       log,
       warn,
     });
-    ended = await conclude({ options, pr, ticket, note, labels, before, ran, log, warn });
+    ended = await conclude({ options, pr, ticket, note, labels, comments, before, ran, log, warn });
     status.setRole("fixer", ended.outcome === "not-fixed" ? "failed" : "done");
-    writeTicketRecord({
-      options,
-      ticket,
-      pr,
-      session,
-      startedAt,
-      ticketBlob,
-      before,
-      note,
-      ran,
-      ended,
-    });
+    const written = { options, ticket, pr, session, startedAt, ticketBlob, before, note };
+    writeTicketRecord({ ...written, comments, ran, ended });
     status.finishTicket(ticket, ended.outcome, pr.url);
   } finally {
     interrupts.release();

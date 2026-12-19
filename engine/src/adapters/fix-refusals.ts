@@ -89,15 +89,16 @@ export function branchRefusal(
   );
 }
 
-/** Refusal 6: with no comments read yet, a note or a `check-failed` ticket is what there is to fix. */
+/** Refusal 6: there is nothing to fix without a note, an unhandled comment of the account, or a `check-failed` ticket. */
 export function nothingToFixRefusal(
   cwd: string,
   ticket: Ticket,
   note: string | null,
+  commentCount: number,
 ): string | undefined {
-  if (note !== null) return undefined;
+  if (note !== null || commentCount > 0) return undefined;
   if (lastTicketRecords(cwd).get(ticket.id)?.outcome === "check-failed") return undefined;
-  return `There is nothing to fix in ${ticket.id}: give the change you want with --note "<text>" or --note-file <path>.`;
+  return `There is nothing to fix in ${ticket.id}: it has no unhandled comment of yours on the pull request. Give the change you want with --note "<text>" or --note-file <path>.`;
 }
 
 /** The provider a fix runs on: the ticket's own, or the primary with the usual reason when that one is no longer listed. */

@@ -14,19 +14,23 @@ Covers stories 1, 11, 12, 13, 14, 15, 16 (alongside comments) and 20.
 
 **Blocked by:** 07, 09
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `isengard fix <ticket>` with no note runs on a ticket with unhandled comments by the account, and is refused as "nothing to fix" when there are none and the ticket isn't `check-failed`
-- [ ] A failing comment read refuses the fix with `gh`'s message, also with a note, before any sandbox is made
-- [ ] The prompt holds each sent comment with its label, path, line and diff excerpt, the handled threads under "already handled, leave alone", the note and the check output when present
-- [ ] Others' comments, Isengard's own comments and resolved threads never reach the prompt
-- [ ] After a `fixed` fix, a second fix doesn't send its reviews and plain comments again, and leaves its still-open threads alone unless the account replied; after a `check-failed` or `not-fixed` fix, they are sent again
-- [ ] When an earlier fix of these comments ended `check-failed` after pushing, the prompt says so
-- [ ] The summary comment has one entry per comment, linking to it, plus the note's and the check's entries and the marker; no thread is replied to or resolved
-- [ ] The ticket record's `fix` object holds the labelled comments with their ids
-- [ ] Tests in `engine/test/fix.test.ts`, with the fake publisher returning comments, cover comments only, comments and a note, the "nothing to fix" refusal, a failing read with a note, a second fix after a `fixed` one (with and without a reply in a handled thread), comments sent again after `not-fixed`, and the summary's entries
+- [x] `isengard fix <ticket>` with no note runs on a ticket with unhandled comments by the account, and is refused as "nothing to fix" when there are none and the ticket isn't `check-failed`
+- [x] A failing comment read refuses the fix with `gh`'s message, also with a note, before any sandbox is made
+- [x] The prompt holds each sent comment with its label, path, line and diff excerpt, the handled threads under "already handled, leave alone", the note and the check output when present
+- [x] Others' comments, Isengard's own comments and resolved threads never reach the prompt
+- [x] After a `fixed` fix, a second fix doesn't send its reviews and plain comments again, and leaves its still-open threads alone unless the account replied; after a `check-failed` or `not-fixed` fix, they are sent again
+- [x] When an earlier fix of these comments ended `check-failed` after pushing, the prompt says so
+- [x] The summary comment has one entry per comment, linking to it, plus the note's and the check's entries and the marker; no thread is replied to or resolved
+- [x] The ticket record's `fix` object holds the labelled comments with their ids
+- [x] Tests in `engine/test/fix.test.ts`, with the fake publisher returning comments, cover comments only, comments and a note, the "nothing to fix" refusal, a failing read with a note, a second fix after a `fixed` one (with and without a reply in a handled thread), comments sent again after `not-fixed`, and the summary's entries
 
 ## Comments
 
 - Decision: the order of labels follows ticket 07's output order (by time, a thread's comments together), so that `C1`… are stable between `--list` and the fix.
 - Decision: the diff excerpt is the thread comment's `diffHunk` from GitHub when present, since the line may have moved since (outdated threads).
+- Decision: a handled thread's comments go to the prompt as bullet lists under "Threads already handled, leave alone" without labels, so the report needs no entry for them.
+- Decision: the summary heads each comment's entry "Comment C<n>" as a link to the comment; the earlier-`check-failed` note is based on the comment ids in `check-failed` fix records.
+- Real `gh` output was not run here: the reader (ticket 09) is tested against saved fixtures; this ticket uses the fake publisher only.
+- Found in review: a `fixed` fix settles an earlier `check-failed` one, so a later reply in the thread no longer brings up the failed check. The prompt says the earlier fix's commits, "if any", are on the branch, since it may have made none.
