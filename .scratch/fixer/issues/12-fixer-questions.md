@@ -30,21 +30,25 @@ Covers stories 19, 29, 30 and 31 (a resumed fix that fails).
 
 **Blocked by:** 11
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A fixer's Question is committed on the local branch only; origin's branch and the pull request are untouched; the record keeps the comments, the note and the starting commit
-- [ ] `isengard answer <ticket>` resumes the fix through `fix()`, without the new-branch preflight, with the saved comments and note
-- [ ] `isengard run` and the watch resume an answered fixer through `fix()`, within the same cap and quota as the merger's resumes
-- [ ] The resumed fix resumes the fixer's session, or starts fresh with the Question and answer in the prompt, and uses the fixer's own answer wording
-- [ ] Comments written after the Question are not sent by the resumed fix, and are sent by the next one
-- [ ] After the resumed fix, the ticket's status on the branch is origin's again, and the restore commit doesn't quote the note
-- [ ] A resumed fix that fails puts back the commits from before the Question, keeps them in the failed-branch ref and ends `not-fixed`; a watch doesn't retry it
-- [ ] After a resumed fix ends `not-fixed`, a ticket that was `check-failed` or `look-again` before the fix that asked is reported so again, and a bare fix on the `check-failed` one still runs with its check output
-- [ ] The fixer's answer prompt says not to quote the note
-- [ ] `engine/README.md` describes a fixer's Question and how it resumes
-- [ ] Tests in `engine/test/fix.test.ts` (and `engine/test/answer.test.ts`, `engine/test/watch.test.ts` where they fit) cover asking, answering by `isengard answer`, by `isengard run` and by a watch, comments added meanwhile, the restored status, a failed resumed fix not retried by a watch, and the state after one for each prior state
+- [x] A fixer's Question is committed on the local branch only; origin's branch and the pull request are untouched; the record keeps the comments, the note and the starting commit
+- [x] `isengard answer <ticket>` resumes the fix through `fix()`, without the new-branch preflight, with the saved comments and note
+- [x] `isengard run` and the watch resume an answered fixer through `fix()`, within the same cap and quota as the merger's resumes
+- [x] The resumed fix resumes the fixer's session, or starts fresh with the Question and answer in the prompt, and uses the fixer's own answer wording
+- [x] Comments written after the Question are not sent by the resumed fix, and are sent by the next one
+- [x] After the resumed fix, the ticket's status on the branch is origin's again, and the restore commit doesn't quote the note
+- [x] A resumed fix that fails puts back the commits from before the Question, keeps them in the failed-branch ref and ends `not-fixed`; a watch doesn't retry it
+- [x] After a resumed fix ends `not-fixed`, a ticket that was `check-failed` or `look-again` before the fix that asked is reported so again, and a bare fix on the `check-failed` one still runs with its check output
+- [x] The fixer's answer prompt says not to quote the note
+- [x] `engine/README.md` describes a fixer's Question and how it resumes
+- [x] Tests in `engine/test/fix.test.ts` (and `engine/test/answer.test.ts`, `engine/test/watch.test.ts` where they fit) cover asking, answering by `isengard answer`, by `isengard run` and by a watch, comments added meanwhile, the restored status, a failed resumed fix not retried by a watch, and the state after one for each prior state
 
 ## Comments
 
 - Blocked by 11, the last comments ticket, to keep the spec's "Delivery order" (comments, then Questions); the saved comments come from ticket 10.
 - Decision: the restore commit's message is the merger's form ("Restore the status of <ticket> to <status> after the fixer's Question").
+- Decision: a resumed fix saves nothing new in a record but the asked record's `fix` object, which now also keeps each comment's text, the threads left alone, `earlierCheckFailed` and `checkFailed`, so that a fresh session after the answer can have the same prompt. A fix that resumes is marked `fix.resumed`; that is how the state derivation passes over the `asked` record of the fix that asked.
+- Decision: `isengard fix --note` on a ticket with an answered fixer Question is refused (the saved note is used), rather than silently ignored.
+- Decision: the role file's "except to restore it after an answer" was dropped; Isengard restores the status itself.
+- Tests for asking, answering, `run`, a watch, comments added meanwhile, the restored status, a failed resumed fix (not retried by a watch) and the state after one for each prior state are in `engine/test/fix.test.ts`.

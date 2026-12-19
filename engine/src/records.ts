@@ -178,6 +178,21 @@ export interface FixCommentRecord {
   path: string | null;
   line: number | null;
   url: string;
+  /** What the comment said, kept so that a fix resumed after a Question can start fresh with it. Absent in older records. */
+  body?: string;
+  /** Whether its thread was outdated. */
+  outdated?: boolean;
+  /** The diff lines GitHub shows above it. */
+  diffHunk?: string;
+}
+
+/** A thread already handled that the fixer was told to leave alone, as the record keeps it. */
+export interface FixHandledThreadRecord {
+  id: string;
+  path: string;
+  line: number | null;
+  outdated: boolean;
+  comments: { id: string; body: string; url: string }[];
 }
 
 /** What `isengard fix` keeps of a fix in the ticket record. The note stays in the local records and goes nowhere else. */
@@ -188,8 +203,14 @@ export interface FixRecord {
   comments?: FixCommentRecord[];
   /** The fixer's report by label, or null when it never gave one. */
   report: Record<string, { result: string; explanation: string }> | null;
-  /** The ticket branch's commit the fix started from. */
+  /** The ticket branch's commit the fix started from; a resumed fix keeps the asking fix's. */
   startCommit: string;
+  /** What the fix was given besides the comments, kept for a resume after its Question: the threads left alone, an earlier `check-failed` fix and whether the ticket was `check-failed`. */
+  handledThreads?: FixHandledThreadRecord[];
+  earlierCheckFailed?: boolean;
+  checkFailed?: boolean;
+  /** Whether this fix carried on after its own Question: an unsuccessful one then passes over the `asked` record of the fix that asked. */
+  resumed?: boolean;
   /** The summary comment's URL, when it was posted and GitHub told it. */
   summaryComment: string | null;
   /** Where the commits of an unsuccessful fix were kept (ADR 0015), when it made any; absent on a successful one. */
@@ -313,6 +334,14 @@ function lastFixAfter(parsed: Record<string, unknown>): LastFixSummary | null {
   };
 }
 
+/** Whether a ticket record is a fix that asked a Question. */
+const isAskedFix = (parsed: Record<string, unknown>): boolean =>
+  parsed.outcome === "asked" && isJsonObject(parsed.fix) && parsed.fix.resumed !== true;
+
+/** Whether a ticket record is an unsuccessful fix that carried on after its own Question: the state is then the one before the fix that asked. */
+const isResumedNotFixed = (parsed: Record<string, unknown>): boolean =>
+  parsed.outcome === "not-fixed" && isJsonObject(parsed.fix) && parsed.fix.resumed === true;
+
 /** The summary after one ticket record: an unsuccessful fix leaves the ticket as it was, and only adds its `lastFix`. */
 function summaryAfter(
   parsed: Record<string, unknown>,
@@ -331,6 +360,7 @@ function summaryAfter(
  */
 export function lastTicketRecords(projectDir: string): Map<string, LatestTicketSummary> {
   const latest = new Map<string, LatestTicketSummary>();
+  const beforeAsked = new Map<string, LatestTicketSummary | undefined>();
   let text: string;
   try {
     text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
@@ -343,7 +373,10 @@ export function lastTicketRecords(projectDir: string): Map<string, LatestTicketS
       const parsed: unknown = JSON.parse(line);
       if (!isJsonObject(parsed) || parsed.kind !== "ticket") continue;
       if (typeof parsed.ticket !== "string" || typeof parsed.outcome !== "string") continue;
-      latest.set(parsed.ticket, summaryAfter(parsed, parsed.outcome, latest.get(parsed.ticket)));
+      const before = latest.get(parsed.ticket);
+      if (isAskedFix(parsed)) beforeAsked.set(parsed.ticket, before);
+      const base = isResumedNotFixed(parsed) ? beforeAsked.get(parsed.ticket) : before;
+      latest.set(parsed.ticket, summaryAfter(parsed, parsed.outcome, base));
     } catch {
       // A torn or foreign line says nothing about a ticket.
     }

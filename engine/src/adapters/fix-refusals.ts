@@ -74,17 +74,21 @@ export function openQuestionRefusal(cwd: string, ticket: Ticket): string | undef
     : undefined;
 }
 
-/** Refusals 3 to 5, in order: the pull request and origin's branch, the local branch's own commits, and where the branch is checked out. */
+/**
+ * Refusals 3 to 5, in order: the pull request and origin's branch, the local branch's own commits, and where the branch
+ * is checked out. When `resuming` after the fixer's Question, its own unpushed commits are allowed.
+ */
 export function branchRefusal(
   cwd: string,
   ticket: Ticket,
   pr: OpenPullRequest | null,
+  resuming = false,
 ): string | undefined {
   if (!pr) return noPullRequestRefusal(ticket, pr);
   return (
     notOnOriginRefusal(cwd, ticket) ??
     originNotAtHeadRefusal(cwd, ticket, pr) ??
-    unpushedCommitsRefusal(cwd, ticket, false, { command: "fix", role: "fixer" }) ??
+    unpushedCommitsRefusal(cwd, ticket, resuming, { command: "fix", role: "fixer" }) ??
     worktreeRefusal(cwd, ticket)
   );
 }

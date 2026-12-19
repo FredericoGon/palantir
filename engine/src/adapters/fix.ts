@@ -11,6 +11,7 @@ import {
   type ReviewComments,
 } from "../core/fix-comments.ts";
 import type { ClaimHandle } from "../core/claim.ts";
+import { resumeProvider } from "../choice.ts";
 import { loadConfig, type Config } from "../config.ts";
 import { git, gitOk } from "../git.ts";
 import { ghPublisher, type OpenPullRequest, type Publisher } from "../publisher.ts";
@@ -20,11 +21,12 @@ import {
   RECORD_SCHEMA_VERSION,
   type FixCommentRecord,
   type FixRecord,
+  type StartedBy,
 } from "../records.ts";
 import type { AgentSettings, ProviderName } from "../roles.ts";
 import { checkProvider, ownInterrupts } from "../session.ts";
 import { StatusWriter, type WatchSection } from "../status.ts";
-import { statusOnBranch, type Ticket } from "../tickets.ts";
+import { resumeFor, statusOnBranch, type Ticket } from "../tickets.ts";
 import {
   branchRefusal,
   findFixableTicket,
@@ -36,10 +38,11 @@ import {
   quotaRefusal,
 } from "./fix-refusals.ts";
 import { latestFailingCheck } from "./fix-check.ts";
-import { earlierFixes, type EarlierFixes } from "./fix-handled.ts";
-import { runFixer, type FixerRun } from "./fix-run.ts";
+import { askedFix, earlierFixes, type AskedFix, type EarlierFixes } from "./fix-handled.ts";
+import { runFixer, type FixerRun, type FixResume } from "./fix-run.ts";
 import { backUpCommits } from "./branches.ts";
 import {
+  commitStatus,
   isSandcastleWorktree,
   restoreBranch,
   updateLocalBranch,
@@ -58,32 +61,38 @@ export interface FixOptions {
   /** The developer's note; an empty or whitespace-only one counts as none. */
   note?: string | undefined;
   /** `--ignore-quota`: skip the quota check before starting the fixer. */
-  ignoreQuota?: boolean;
+  ignoreQuota?: boolean | undefined;
+  /** What started the fix, as its ticket record says; `fix` when absent. `answer`, `run` and `watch` resume a fixer's Question. */
+  startedBy?: StartedBy | undefined;
+  /** The caller has checked the quota already, as `answer`, `run` and a watch do before they resume. */
+  quotaChecked?: boolean | undefined;
   /** Why a provider cannot run now, or undefined; replaces the real check of `agy` and the sign-in, for tests. */
-  providerRefusal?: (provider: ProviderName) => string | undefined;
+  providerRefusal?: ((provider: ProviderName) => string | undefined) | undefined;
   /** The claim the caller already holds for this fix; without it, and without `watch`, the fix takes its own. */
-  claim?: ClaimHandle;
-  watch?: WatchSection;
+  claim?: ClaimHandle | undefined;
+  watch?: WatchSection | undefined;
   /** Ends the fix as a stopped one when aborted; a caller that has none gets Ctrl-C. */
-  signal?: AbortSignal;
-  log?: (line: string) => void;
-  warn?: (line: string) => void;
-  publisher?: Publisher;
-  statusRefreshMs?: number;
+  signal?: AbortSignal | undefined;
+  log?: ((line: string) => void) | undefined;
+  warn?: ((line: string) => void) | undefined;
+  publisher?: Publisher | undefined;
+  statusRefreshMs?: number | undefined;
   /** Overrides, for tests: the agent the fixer runs with, the sandbox and the folder of role files. */
-  agent?: (role: string, settings: AgentSettings) => AgentProvider;
-  sandbox?: SandboxProvider;
-  rolesDir?: string;
-  now?: () => Date;
-  readQuota?: QuotaReader;
-  idleTimeoutSeconds?: number;
-  checkTimeoutSeconds?: number;
+  agent?: ((role: string, settings: AgentSettings) => AgentProvider) | undefined;
+  sandbox?: SandboxProvider | undefined;
+  rolesDir?: string | undefined;
+  now?: (() => Date) | undefined;
+  readQuota?: QuotaReader | undefined;
+  idleTimeoutSeconds?: number | undefined;
+  checkTimeoutSeconds?: number | undefined;
 }
 
 export interface FixResult {
   ticket: string;
-  outcome: "fixed" | "check-failed" | "not-fixed";
+  outcome: "fixed" | "check-failed" | "not-fixed" | "asked";
   pullRequest: string;
+  /** The Question the fixer asked, when the outcome is `asked`: it is committed on the local branch and nothing is pushed. */
+  question?: { number: number; text: string };
   /** Why the ticket was not fixed, when the outcome is `not-fixed`. */
   reason?: string;
   /** Where the commits of an unsuccessful fix were kept; null when it had made none. */
@@ -124,6 +133,30 @@ interface Ready {
   handledThreads: HandledThread[];
   /** Whether the latest fix of any of these comments ended `check-failed`. */
   earlierCheckFailed: boolean;
+  /** Set when the fix carries on after its own Question. */
+  resume?: Resuming;
+}
+
+/** A fixer's answered Question and what it saved: the fix carries on with these. */
+interface Resuming {
+  saved: AskedFix;
+  answer: string;
+  agentSession: string | undefined;
+  provider: string | undefined;
+}
+
+/** The fixer's answered Question on the local branch, with what its fix saved; undefined when there is none to resume. */
+function resumingOf(cwd: string, ticket: Ticket): Resuming | undefined {
+  const asker = resumeFor(cwd, cwd, ticket);
+  if (asker?.role !== "fixer") return undefined;
+  const saved = askedFix(cwd, ticket.id);
+  if (saved?.question.number !== asker.question) return undefined;
+  return {
+    saved,
+    answer: asker.answer,
+    agentSession: asker.agentSession,
+    provider: asker.provider,
+  };
 }
 
 /** Whether `origin` answers and has no such branch: only then is a remote-tracking ref of it stale. */
@@ -209,7 +242,64 @@ async function chooseFor(
   };
 }
 
-/** Refusals 2 to 7, in order, all before a sandbox is made. Throws the first. */
+/** What a fix is given: the saved comments of a resumed one, or the pull request's own, which can leave nothing to fix. */
+async function commentsFor(
+  options: FixOptions,
+  ticket: Ticket,
+  pr: OpenPullRequest,
+  note: string | null,
+  resume: Resuming | undefined,
+): Promise<Pick<Ready, "comments" | "handledThreads" | "earlierCheckFailed">> {
+  if (resume) {
+    const { saved } = resume;
+    return {
+      comments: saved.comments,
+      handledThreads: saved.handledThreads,
+      earlierCheckFailed: saved.earlierCheckFailed,
+    };
+  }
+  const chosen = await chooseFor(options, ticket, pr);
+  const refusal = nothingToFixRefusal(options.cwd, ticket, note, chosen.comments.length);
+  if (refusal) throw new Error(refusal);
+  return chosen;
+}
+
+/** Refusal 7: the provider the fix runs on has a fixer model, can run and has quota. Returns what the run needs of it. */
+function refuseProvider(
+  options: FixOptions,
+  config: Config,
+  ticket: Ticket,
+  resume: Resuming | undefined,
+): Pick<Ready, "provider" | "settings" | "staleReason"> {
+  const { cwd } = options;
+  const { provider, staleReason } = resume
+    ? resumeProvider(
+        config.providers,
+        resume.provider === undefined ? undefined : { provider: resume.provider },
+      )
+    : fixProvider(cwd, config, ticket);
+  const settings = fixerSettings(config, provider);
+  if (typeof settings === "string") throw new Error(settings);
+  checkProvider(options, provider);
+  const quota = options.quotaChecked
+    ? undefined
+    : quotaRefusal({
+        cwd,
+        config,
+        provider,
+        model: settings.model,
+        ignoreQuota: options.ignoreQuota === true,
+        now: options.now ? options.now() : new Date(),
+        readQuota: options.readQuota,
+      });
+  if (quota) throw new Error(quota);
+  return { provider, settings, staleReason };
+}
+
+/**
+ * Refusals 2 to 7, in order, all before a sandbox is made. Throws the first. A fix that carries on after its Question
+ * skips refusal 2, allows the fixer's own unpushed commits in refusal 4, and skips 6: it has its saved comments and note.
+ */
 async function refuseOrPrepare(
   options: FixOptions,
   config: Config,
@@ -217,27 +307,20 @@ async function refuseOrPrepare(
   note: string | null,
 ): Promise<Ready> {
   const { cwd } = options;
+  const resume = resumingOf(cwd, ticket);
+  if (resume && note !== null) {
+    throw new Error(
+      `${ticket.id} has an answered Question, which \`isengard fix\` resumes with the comments and note saved before it. Run it without --note.`,
+    );
+  }
   const pr = await pullRequestOf(options, ticket, config.baseBranch);
-  const early = openQuestionRefusal(cwd, ticket) ?? branchRefusal(cwd, ticket, pr);
+  const early =
+    (resume ? undefined : openQuestionRefusal(cwd, ticket)) ??
+    branchRefusal(cwd, ticket, pr, resume !== undefined);
   if (early || !pr) throw new Error(early);
-  const chosen = await chooseFor(options, ticket, pr);
-  const refusal = nothingToFixRefusal(cwd, ticket, note, chosen.comments.length);
-  if (refusal) throw new Error(refusal);
-  const { provider, staleReason } = fixProvider(cwd, config, ticket);
-  const settings = fixerSettings(config, provider);
-  if (typeof settings === "string") throw new Error(settings);
-  checkProvider(options, provider);
-  const quota = quotaRefusal({
-    cwd,
-    config,
-    provider,
-    model: settings.model,
-    ignoreQuota: options.ignoreQuota === true,
-    now: options.now ? options.now() : new Date(),
-    readQuota: options.readQuota,
-  });
-  if (quota) throw new Error(quota);
-  return { pr, provider, settings, staleReason, ...chosen };
+  const chosen = await commentsFor(options, ticket, pr, note, resume);
+  const runsOn = refuseProvider(options, config, ticket, resume);
+  return { pr, ...runsOn, ...chosen, ...(resume ? { resume } : {}) };
 }
 
 /** Pushes the branch as it is, never forcing it. Returns why when the push was rejected. */
@@ -279,6 +362,8 @@ interface Ended {
   reason?: string;
   /** Where the commits of an unsuccessful fix were kept; null when it had made none. Absent on a successful fix. */
   failedRef?: string | null;
+  /** The Question the fixer asked, when the outcome is `asked`. */
+  question?: { number: number; text: string; role: string };
   summaryComment: string | null;
   warnings: string[];
 }
@@ -354,6 +439,30 @@ async function settleDraft(params: {
   }
 }
 
+/** After the fixer's Question the status is the answer's; puts back the one origin's branch has. Returns why it couldn't. */
+function restoreOriginStatus(params: {
+  options: FixOptions;
+  ticket: Ticket;
+  restoreStatus?: string;
+}): string | undefined {
+  const { cwd } = params.options;
+  const { ticket, restoreStatus } = params;
+  if (restoreStatus === undefined) return undefined;
+  if (statusOnBranch(cwd, `refs/heads/${ticket.branch}`, ticket) === restoreStatus)
+    return undefined;
+  try {
+    commitStatus(
+      cwd,
+      ticket,
+      restoreStatus,
+      `Restore the status of ${ticket.id} to ${restoreStatus} after the fixer's Question`,
+    );
+    return undefined;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
 /** What happens once the fixer has run: nothing is pushed unless it succeeded; then the push, the comment, the draft state. */
 async function conclude(params: {
   options: FixOptions;
@@ -362,7 +471,10 @@ async function conclude(params: {
   note: string | null;
   labels: readonly string[];
   comments: readonly LabelledComment[];
+  /** The ticket branch's commit the fix started from; a resumed fix keeps the asking fix's. */
   before: string;
+  /** The status the ticket has on origin's branch, to put back after the fixer's Question; set when the fix is a resumed one. */
+  restoreStatus?: string;
   ran: FixerRun;
   log: (line: string) => void;
   warn: (line: string) => void;
@@ -373,9 +485,22 @@ async function conclude(params: {
     const kept = putBack(cwd, ticket.branch, before, options.now?.() ?? new Date());
     return { outcome: "not-fixed", reason, summaryComment: null, ...kept };
   };
+  if (ran.asked) {
+    const { number, text } = ran.asked;
+    return {
+      outcome: "asked",
+      question: { number, text, role: "fixer" },
+      summaryComment: null,
+      warnings: [],
+    };
+  }
   if (ran.failure || ran.report === null)
     return notFixed(ran.failure ?? "The fixer gave no report; nothing was pushed.");
-  if (ran.after !== before) {
+  // Read before the status restore, which removes a Sandcastle worktree that still holds the fixer's uncommitted changes.
+  const uncommitted = uncommittedWarning(cwd, ticket.branch);
+  const restored = restoreOriginStatus(params);
+  if (restored) return notFixed(restored);
+  if (params.restoreStatus !== undefined || ran.after !== params.pr.head) {
     const rejected = pushBranch(cwd, ticket.branch);
     if (rejected) return notFixed(rejected);
   }
@@ -394,7 +519,6 @@ async function conclude(params: {
     log: params.log,
     warn: params.warn,
   });
-  const uncommitted = uncommittedWarning(cwd, ticket.branch);
   if (uncommitted) params.warn(`Warning: ${uncommitted}`);
   const checkFailed = ran.check === "failed";
   const draftWarning = await settleDraft({
@@ -421,8 +545,28 @@ function blobOnBase(cwd: string, base: string, ticket: Ticket): string | null {
   }
 }
 
-function commentRecord(c: LabelledComment): FixCommentRecord {
-  return { label: c.label, id: c.id, kind: c.kind, path: c.path, line: c.line, url: c.url };
+/** The comment as the record keeps it; with its text too when the fix asked a Question, so that a fresh session after the answer can have it. */
+function commentRecord(c: LabelledComment, withText: boolean): FixCommentRecord {
+  const own = { label: c.label, id: c.id, kind: c.kind, path: c.path, line: c.line, url: c.url };
+  return withText ? { ...own, body: c.body, outdated: c.outdated, diffHunk: c.diffHunk } : own;
+}
+
+/** What a fix that asks a Question saves besides its comments, for the resume. */
+function savedInputs(
+  ready: Ready,
+  checkFailed: boolean,
+): Pick<FixRecord, "handledThreads" | "earlierCheckFailed" | "checkFailed"> {
+  return {
+    handledThreads: ready.handledThreads.map((t) => ({
+      id: t.id,
+      path: t.path,
+      line: t.line,
+      outdated: t.outdated,
+      comments: t.comments.map((c) => ({ id: c.id, body: c.body, url: c.url })),
+    })),
+    earlierCheckFailed: ready.earlierCheckFailed,
+    checkFailed,
+  };
 }
 
 /** The ticket record of the fix: what it did, and the note, which stays in the local records. */
@@ -438,11 +582,17 @@ function writeTicketRecord(params: {
   comments: readonly LabelledComment[];
   ran: FixerRun;
   ended: Ended;
+  ready: Ready;
+  startedBy: StartedBy;
+  checkFailed: boolean;
 }): void {
   const { options, ticket, pr, ran, ended } = params;
+  const asked = ended.outcome === "asked";
   const fix: FixRecord = {
     note: params.note,
-    comments: params.comments.map(commentRecord),
+    comments: params.comments.map((c) => commentRecord(c, asked)),
+    ...(asked ? savedInputs(params.ready, params.checkFailed) : {}),
+    ...(params.ready.resume ? { resumed: true } : {}),
     report: ran.report,
     startCommit: params.before,
     summaryComment: ended.summaryComment,
@@ -459,25 +609,33 @@ function writeTicketRecord(params: {
     branch: ticket.branch,
     startedAt: params.startedAt,
     ticketBlob: params.ticketBlob,
-    startedBy: "fix",
+    startedBy: params.startedBy,
     endedAt: new Date().toISOString(),
     outcome: ended.outcome,
     pullRequest: pr.url,
     ...(ran.checkRecord ? { check: ran.checkRecord } : {}),
     ...(ended.reason ? { reason: ended.reason } : {}),
+    ...(ended.question ? { question: ended.question } : {}),
     fix,
   });
 }
 
-/** Brings the local branch to origin's, and says where the fix starts and which commit of the base it works against. */
+/**
+ * Where the fix starts. A fresh fix brings the local branch to origin's. One that carries on after the fixer's Question
+ * keeps the local branch, where the Question and its answer are, and puts the branch back to the asking fix's starting
+ * commit when it fails.
+ */
 function startingPoint(
   cwd: string,
   ticket: Ticket,
   base: string,
-): { before: string; baseCommit: string } {
-  updateLocalBranch(cwd, ticket.branch);
+  resume: Resuming | undefined,
+): { head: string; before: string; baseCommit: string } {
+  if (!resume) updateLocalBranch(cwd, ticket.branch);
+  const head = git(cwd, "rev-parse", `refs/heads/${ticket.branch}`);
   return {
-    before: git(cwd, "rev-parse", `refs/heads/${ticket.branch}`),
+    head,
+    before: resume ? resume.saved.startCommit : head,
     baseCommit: git(cwd, "rev-parse", `origin/${base}`),
   };
 }
@@ -487,17 +645,44 @@ function checkInputs(
   cwd: string,
   ticket: Ticket,
   note: string | null,
-  comments: readonly LabelledComment[],
+  ready: Ready,
 ): { failingCheck: string | null; checkFailed: boolean; labels: string[] } {
   const failingCheck = latestFailingCheck(cwd, ticket.id);
   return {
     failingCheck,
-    checkFailed: lastTicketRecords(cwd).get(ticket.id)?.outcome === "check-failed",
+    checkFailed: ready.resume
+      ? ready.resume.saved.checkFailed
+      : lastTicketRecords(cwd).get(ticket.id)?.outcome === "check-failed",
     labels: [
-      ...comments.map((c) => c.label),
+      ...ready.comments.map((c) => c.label),
       ...(note === null ? [] : [NOTE_LABEL]),
       ...(failingCheck === null ? [] : [CHECK_LABEL]),
     ],
+  };
+}
+
+/** What the run needs of a fix that carries on after its Question. */
+function resumeOf(ready: Ready): FixResume | undefined {
+  const { resume } = ready;
+  return resume
+    ? {
+        question: resume.saved.question,
+        answer: resume.answer,
+        agentSession: resume.agentSession,
+      }
+    : undefined;
+}
+
+/** What the fix is given and where it starts, worked out before anything runs. */
+function fixInputs(cwd: string, config: Config, ticket: Ticket, ready: Ready, note: string | null) {
+  const base = config.baseBranch;
+  return {
+    ...checkInputs(cwd, ticket, note, ready),
+    ticketBlob: blobOnBase(cwd, base, ticket),
+    originStatus: ready.resume
+      ? (statusOnBranch(cwd, `origin/${ticket.branch}`, ticket) ?? "")
+      : undefined,
+    ...startingPoint(cwd, ticket, base, ready.resume),
   };
 }
 
@@ -505,16 +690,13 @@ async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): 
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
   const { cwd } = options;
-  const note = normalizeNote(options.note);
-  const ready = await refuseOrPrepare(options, config, ticket, note);
+  const ready = await refuseOrPrepare(options, config, ticket, normalizeNote(options.note));
   const { pr, provider, settings, staleReason, comments } = ready;
-
+  const note = ready.resume ? ready.resume.saved.note : normalizeNote(options.note);
   const startedAt = new Date().toISOString();
   const session = randomUUID();
-  const base = config.baseBranch;
-  const { failingCheck, checkFailed, labels } = checkInputs(cwd, ticket, note, comments);
-  const ticketBlob = blobOnBase(cwd, base, ticket);
-  const { before, baseCommit } = startingPoint(cwd, ticket, base);
+  const inputs = fixInputs(cwd, config, ticket, ready, note);
+  const { failingCheck, checkFailed, labels, head, before, baseCommit } = inputs;
   const interrupts = ownInterrupts(
     { cwd, dryRun: false, ...(options.signal ? { signal: options.signal } : {}) },
     log,
@@ -540,9 +722,9 @@ async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): 
       provider,
       settings,
       staleReason,
-      baseBranch: base,
+      baseBranch: config.baseBranch,
       baseCommit,
-      before,
+      before: head,
       session,
       note,
       failingCheck,
@@ -551,26 +733,45 @@ async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): 
       comments,
       handledThreads: ready.handledThreads,
       earlierCheckFailed: ready.earlierCheckFailed,
+      resume: resumeOf(ready),
       signal: interrupts.options.signal,
       live: status,
       log,
       warn,
     });
-    ended = await conclude({ options, pr, ticket, note, labels, comments, before, ran, log, warn });
+    const restoreStatus = inputs.originStatus;
+    const concluding = { options, pr, ticket, note, labels, comments, before, ran, log, warn };
+    ended = await conclude({
+      ...concluding,
+      ...(restoreStatus !== undefined ? { restoreStatus } : {}),
+    });
     status.setRole("fixer", ended.outcome === "not-fixed" ? "failed" : "done");
-    const written = { options, ticket, pr, session, startedAt, ticketBlob, before, note };
-    writeTicketRecord({ ...written, comments, ran, ended });
+    const written = {
+      options,
+      ticket,
+      pr,
+      session,
+      startedAt,
+      ticketBlob: inputs.ticketBlob,
+      before,
+      note,
+    };
+    const startedBy = options.startedBy ?? "fix";
+    writeTicketRecord({ ...written, comments, ran, ended, ready, checkFailed, startedBy });
     status.finishTicket(ticket, ended.outcome, pr.url);
   } finally {
     interrupts.release();
     status.end();
   }
-  log(endLine(ended, pr.url));
+  log(endLine(ended, pr.url, ticket.id));
   return resultOf(ticket, pr, ended);
 }
 
-function endLine(ended: Ended, url: string): string {
+function endLine(ended: Ended, url: string, ticketId: string): string {
   if (ended.outcome === "fixed") return `Fixed ${url}.`;
+  if (ended.outcome === "asked") {
+    return `The fixer asked Question ${String(ended.question?.number ?? 0)}; nothing was pushed and the pull request is untouched. Answer it with \`isengard answer ${ticketId}\`.`;
+  }
   if (ended.outcome === "check-failed") {
     return `The project's check still fails; what the fixer committed is pushed to ${url}.`;
   }
@@ -590,6 +791,9 @@ function resultOf(ticket: Ticket, pr: OpenPullRequest, ended: Ended): FixResult 
     outcome: ended.outcome,
     pullRequest: pr.url,
     ...(ended.reason ? { reason: ended.reason } : {}),
+    ...(ended.question
+      ? { question: { number: ended.question.number, text: ended.question.text } }
+      : {}),
     ...(ended.failedRef !== undefined ? { failedRef: ended.failedRef } : {}),
     warnings: ended.warnings,
   };

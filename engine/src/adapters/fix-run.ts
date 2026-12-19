@@ -32,6 +32,7 @@ import {
   type RunFailure,
   type RunOutcome,
   type RunRecord,
+  type RunStart,
   type Tokens,
 } from "../records.ts";
 import { runRetro } from "../retro.ts";
@@ -46,6 +47,7 @@ import type { LiveCheckStatus } from "../status.ts";
 import { openQuestionOnBranch, type OpenQuestion, type Ticket } from "../tickets.ts";
 import { runCheckWithFixUp, type FixUpRun } from "./check-fixup.ts";
 import { withOwnCommitList } from "./commits.ts";
+import { runAfterAnswer } from "./pull-request-branch.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./run-failure.ts";
 
 type Sandbox = Awaited<ReturnType<typeof createSandbox>>;
@@ -60,6 +62,15 @@ export interface FixRunOptions {
   readQuota?: QuotaReader | undefined;
   idleTimeoutSeconds?: number | undefined;
   checkTimeoutSeconds?: number | undefined;
+}
+
+/** The fixer's answered Question, for the run to carry on from. */
+export interface FixResume {
+  question: { number: number; text: string };
+  /** What the developer answered. */
+  answer: string;
+  /** The agent session of the run that asked, when one was captured. */
+  agentSession: string | undefined;
 }
 
 export interface FixRunParams {
@@ -88,6 +99,8 @@ export interface FixRunParams {
   handledThreads: readonly HandledThread[];
   /** Whether the latest fix of any of these comments ended `check-failed`. */
   earlierCheckFailed: boolean;
+  /** Set when the fix carries on after its own Question. */
+  resume?: FixResume | undefined;
   signal: AbortSignal | undefined;
   live: { setCheck(check: LiveCheckStatus): void };
   log: (line: string) => void;
@@ -97,6 +110,8 @@ export interface FixRunParams {
 export interface FixerRun {
   /** Why the fix failed, when it did: nothing is pushed then. */
   failure?: string;
+  /** The Question the fixer asked: it is committed on the local branch, and nothing is pushed. */
+  asked?: OpenQuestion;
   report: FixReport | null;
   check: FixCheck;
   checkRecord?: CheckRecord;
@@ -116,6 +131,8 @@ interface AgentRun {
   failure?: string;
   runFailure?: RunFailure;
   asked?: OpenQuestion;
+  start: RunStart;
+  startReason?: string;
 }
 
 const NO_RETRO: RetroRecord = {
@@ -214,6 +231,25 @@ function fixerPrompt(params: FixRunParams): string {
   return sections.join("\n\n");
 }
 
+/** What the fixer is told after its Question was answered: carry on, and leave the ticket's status and the note alone. */
+function answerPrompt(params: FixRunParams, resume: FixResume): string {
+  const { ticket } = params;
+  return [
+    `A human answered Question ${String(resume.question.number)} in \`${ticket.path}\`, on branch \`${ticket.branch}\`. Read the answer under that Question in the ticket.`,
+    "Then carry on with the fix, with the same comments and note as before: what you committed before asking is on the branch.",
+    "Answering set the ticket's status to its ready status. Do not change the ticket's status: Isengard puts it back when the fix ends. Never quote the developer's note, in a commit, a Question or the report. If you still cannot go on, ask a new Question.",
+  ].join("\n\n");
+}
+
+/** The Question and its answer, for a fresh session that never saw them. */
+function questionAndAnswer(resume: FixResume): string {
+  return [
+    "## The Question you asked and its answer",
+    `Question ${String(resume.question.number)}:\n\n${resume.question.text}`,
+    `Answer:\n\n${resume.answer}`,
+  ].join("\n\n");
+}
+
 function attribution(cwd: string, baseBranch: string): boolean {
   try {
     return hasAttributionPreference(git(cwd, "show", `origin/${baseBranch}:.claude/settings.json`));
@@ -247,9 +283,15 @@ async function executeAgent(
   params: FixRunParams,
   baseAgent: AgentProvider,
   sandbox: Sandbox,
-  run: { prompt: string; name: string; resumeSession?: string },
+  run: {
+    prompt: string;
+    name: string;
+    resumeSession?: string;
+    /** Run as the fixer carrying on after its Question: resume its session, or start fresh with `freshPrompt`. */
+    afterAnswer?: { freshPrompt: string; agentSession: string | undefined };
+  },
 ): Promise<AgentRun> {
-  const { options, ticket, signal } = params;
+  const { options, ticket } = params;
   const clock = () => options.now?.() ?? new Date();
   const stream = withSessionId(baseAgent);
   const signals = withFailureSignals(stream.agent);
@@ -259,15 +301,11 @@ async function executeAgent(
     options.idleTimeoutSeconds !== undefined
       ? { idleTimeoutSeconds: options.idleTimeoutSeconds }
       : {};
+  const begun: { start: RunStart; reason?: string } = { start: "new" };
   try {
-    const result = await sandbox.run({
-      agent,
-      prompt: run.prompt,
-      name: run.name,
-      ...(run.resumeSession ? { resumeSession: run.resumeSession } : {}),
-      ...(signal ? { signal } : {}),
-      ...idle,
-    });
+    const sent = await send(params, sandbox, agent, run, idle, begun);
+    const { result } = sent;
+    begun.start = sent.start;
     const commits = result.commits.map((c) => c.sha);
     const asked = openQuestionOnBranch(options.cwd, ticket.branch, ticket);
     return {
@@ -279,10 +317,58 @@ async function executeAgent(
       tokens: tokens() ?? sumUsage(result.iterations),
       outcome: asked ? "asked" : commits.length > 0 ? "committed" : "no-commits",
       ...(asked ? { asked } : {}),
+      start: begun.start,
+      ...(begun.reason ? { startReason: begun.reason } : {}),
     };
   } catch (error) {
-    return failedRun(params, { error, agent, startedAt, stream, signals, tokens: tokens() });
+    return failedRun(params, {
+      error,
+      agent,
+      startedAt,
+      stream,
+      signals,
+      tokens: tokens(),
+      begun,
+    });
   }
+}
+
+/** Sends the prompt to the agent: after an answer through the shared resume, otherwise as one plain run. */
+async function send(
+  params: FixRunParams,
+  sandbox: Sandbox,
+  agent: AgentProvider,
+  run: Parameters<typeof executeAgent>[3],
+  idle: { idleTimeoutSeconds?: number },
+  begun: { start: RunStart; reason?: string },
+): Promise<{ result: Awaited<ReturnType<Sandbox["run"]>>; start: RunStart }> {
+  const { signal, resume, staleReason } = params;
+  if (!run.afterAnswer || !resume) {
+    const result = await sandbox.run({
+      agent,
+      prompt: run.prompt,
+      name: run.name,
+      ...(run.resumeSession ? { resumeSession: run.resumeSession } : {}),
+      ...(signal ? { signal } : {}),
+      ...idle,
+    });
+    return { result, start: "new" };
+  }
+  return runAfterAnswer({
+    sandbox,
+    agent,
+    name: run.name,
+    resumePrompt: run.prompt,
+    freshPrompt: run.afterAnswer.freshPrompt,
+    agentSession: run.afterAnswer.agentSession,
+    staleReason,
+    signal,
+    idle,
+    onStart: (freshReason) => {
+      begun.start = freshReason ? "fresh" : "resumed";
+      if (freshReason) begun.reason = freshReason;
+    },
+  });
 }
 
 /** The result of a run that threw: why it failed, in the words a record and a reason use. */
@@ -295,6 +381,7 @@ function failedRun(
     stream: { sessionId: () => string | undefined };
     signals: { signals: () => ReturnType<ReturnType<typeof withFailureSignals>["signals"]> };
     tokens: Tokens | undefined;
+    begun: { start: RunStart; reason?: string };
   },
 ): AgentRun {
   const { options, settings, signal } = params;
@@ -317,6 +404,8 @@ function failedRun(
     commits: [],
     tokens: failed.tokens ?? { ...UNKNOWN_TOKENS },
     outcome: "failed",
+    start: failed.begun.start,
+    ...(failed.begun.reason ? { startReason: failed.begun.reason } : {}),
     runFailure,
     failure: signal?.aborted
       ? "The fix was stopped; nothing was pushed."
@@ -349,8 +438,12 @@ function writeRunRecord(
     outcome: run.failure ? "failed" : run.outcome,
     ...(run.runFailure ? { failure: run.runFailure } : {}),
     ...(run.asked ? { question: run.asked.number } : {}),
-    start: "new",
-    ...(staleReason && !extra.checkFixUp ? { startReason: staleReason } : {}),
+    start: run.start,
+    ...(run.startReason
+      ? { startReason: run.startReason }
+      : staleReason && !extra.checkFixUp && run.start === "new"
+        ? { startReason: staleReason }
+        : {}),
     ...(extra.checkFixUp ? { checkFixUp: true as const } : {}),
     ...(run.sessionId ? { agentSession: run.sessionId } : {}),
     tokens: run.tokens,
@@ -480,14 +573,37 @@ function endingFailure(
   report: FixReport | null,
 ): string | undefined {
   if (main.failure) return main.failure;
-  if (main.asked) {
-    return "The fixer asked a Question, and a fix can't take Questions yet; nothing was pushed.";
-  }
   if (params.signal?.aborted) return "The fix was stopped; nothing was pushed.";
   if (report === null) {
     return `The fixer's report is still incomplete after asking once (it needs an entry for ${params.labels.join(", ")}); nothing was pushed.`;
   }
   return undefined;
+}
+
+/** The fixer's first run: the fix's prompt, or after an answer the answer's own wording with the fix's prompt as the fresh one's base. */
+function mainRun(params: FixRunParams, name: string): Parameters<typeof executeAgent>[3] {
+  const { resume } = params;
+  if (!resume) return { prompt: fixerPrompt(params), name };
+  const answer = answerPrompt(params, resume);
+  return {
+    prompt: answer,
+    name,
+    afterAnswer: {
+      freshPrompt: [fixerPrompt(params), questionAndAnswer(resume), answer].join("\n\n"),
+      agentSession: resume.agentSession,
+    },
+  };
+}
+
+/** How the fix ends before its check, when it does: with the Question the fixer asked, or with why it failed. */
+function earlyEnd(
+  params: FixRunParams,
+  main: AgentRun,
+  report: FixReport | null,
+): Omit<FixerRun, "after"> | undefined {
+  if (main.asked && !main.failure) return { asked: main.asked, report: null, check: "not-run" };
+  const ending = endingFailure(params, main, report);
+  return ending ? { failure: ending, report, check: "not-run" } : undefined;
 }
 
 async function workInSandbox(
@@ -496,10 +612,7 @@ async function workInSandbox(
   sandbox: Sandbox,
 ): Promise<Omit<FixerRun, "after">> {
   const name = `fixer-${params.ticket.feature}-${params.ticket.number}`;
-  const main = await executeAgent(params, baseAgent, sandbox, {
-    prompt: fixerPrompt(params),
-    name,
-  });
+  const main = await executeAgent(params, baseAgent, sandbox, mainRun(params, name));
   const report =
     main.failure || main.asked ? null : await reportFrom(params, baseAgent, sandbox, main);
   const skipReason = skipReasonFor(main, report);
@@ -515,8 +628,8 @@ async function workInSandbox(
   });
   writeFindings(params, retro, main.startedAt, retro.record.commits.length > 0);
   writeRunRecord(params, main, { retro: retro.record });
-  const ending = endingFailure(params, main, report);
-  if (ending) return { failure: ending, report, check: "not-run" };
+  const early = earlyEnd(params, main, report);
+  if (early) return early;
   const checked = await checkFixerCommits(params, baseAgent, sandbox, main);
   const failure =
     checked.failure ??

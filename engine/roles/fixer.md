@@ -30,7 +30,7 @@ The ticket, the feature spec, the branch's diff against the base, the labelled r
 
 - Quote the developer's note: not in a commit message, a Question, the report or a lesson, because all of them can reach GitHub. Describe what you did in your own words.
 - Merge or rebase the base branch into the ticket branch.
-- Change the ticket's status, except to ask a Question or to restore it after an answer.
+- Change the ticket's status, except to ask a Question. After a Question is answered, Isengard puts the status back itself.
 - Push, use `gh`, comment on the pull request, or switch branches. Isengard does that after you finish.
 
 ## Done when

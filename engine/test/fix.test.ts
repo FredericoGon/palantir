@@ -5,11 +5,14 @@ import { join } from "node:path";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { answer } from "../src/answer.ts";
 import { fix, readNote, type FixOptions } from "../src/adapters/fix.ts";
 import { formatFixList, listFix } from "../src/adapters/fix-list.ts";
 import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
 import { loadConfig } from "../src/config.ts";
 import { tickets } from "../src/overview.ts";
+import { run } from "../src/session.ts";
+import { watch } from "../src/watch.ts";
 import { readWatchTicketStates } from "../src/adapters/watch-history.ts";
 import { findReadyTickets } from "../src/tickets.ts";
 import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
@@ -185,7 +188,7 @@ interface Calls {
 }
 
 const kindOf = (prompt: string, resumed: boolean): string => {
-  if (!resumed) return "work";
+  if (!resumed || prompt.startsWith("A human answered Question")) return "work";
   if (prompt.startsWith("Your report is incomplete")) return "ask";
   return prompt.includes("Isengard ran the project's check") ? "fixup" : "retro";
 };
@@ -677,20 +680,6 @@ describe("isengard fix endings", () => {
     expect(records().find((r) => r.kind === "run")).toMatchObject({
       outcome: "failed",
       retro: { outcome: "skipped" },
-    });
-  });
-
-  it("ends not-fixed when the fixer asks a Question, saying it can't ask yet", async () => {
-    pushBranch();
-    const before = remoteHead();
-    const ask = `printf '\\n## Questions\\n\\n### Question 1\\n\\n**What**: which name?\\n' >> ${TICKET}; sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET}; git commit -qam ask`;
-    const result = await go(fakePublisher().publisher, { agent: fakeFixer({ work: ask }) });
-    expect(result.outcome).toBe("not-fixed");
-    expect(result.reason).toMatch(/asked a Question.*can't take Questions yet/);
-    unchanged(before);
-    expect(records().find((r) => r.kind === "run")).toMatchObject({
-      outcome: "asked",
-      question: 1,
     });
   });
 
@@ -1764,5 +1753,298 @@ describe("isengard fix --list in text and on the command line", () => {
     }
     expect(usage("--json").status).toBe(2);
     expect(hasRecords()).toBe(false);
+  });
+});
+
+const ASK = `${COMMIT}; printf '\\n## Questions\\n\\n### Question 1\\n\\n**What**: which name?\\n' >> ${TICKET}; sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET}; git commit -qam ask`;
+const MORE = "echo more > more.txt; git add more.txt; git commit -qm 'Use the answer'";
+const BOTH_DONE = report({
+  C1: { result: "changed", explanation: "Docs added." },
+  N: { result: "changed", explanation: "Renamed the helper." },
+});
+const ANSWER = "Call it renamed.";
+const withDocs = () => fakePublisher({ review: reviewOf(plain("IC_1", "Please add docs")) });
+const answerOptions = (agent: (role: string) => AgentProvider, publisher: Publisher) => ({
+  agent,
+  sandbox: noSandbox(),
+  publisher,
+  log: quiet,
+  warn: quiet,
+});
+
+/** A fix with a note and one comment that asks its Question; the local branch holds its work and the Question. */
+async function askFirst(extra: Partial<FixOptions> = {}) {
+  pushBranch();
+  const first = withDocs();
+  const result = await go(first.publisher, { agent: fakeFixer({ work: ASK, text: "" }), ...extra });
+  return { result, first };
+}
+
+describe("isengard fix asking a Question", () => {
+  it("commits the Question locally only, leaving origin and the pull request alone, and keeps the inputs in the record", async () => {
+    pushBranch();
+    const before = remoteHead();
+    const { comments, events, publisher } = withDocs();
+    const result = await go(publisher, { agent: fakeFixer({ work: ASK, text: "" }) });
+    expect(result).toMatchObject({ outcome: "asked", question: { number: 1 } });
+    expect(remoteHead()).toBe(before);
+    expect([comments, events]).toEqual([[], []]);
+    expect(git(dir, "rev-list", "--count", `${before}..refs/heads/${BRANCH}`)).toBe("2");
+    expect(git(dir, "show", `refs/heads/${BRANCH}:${TICKET}`)).toContain("needs-info");
+    const record = lastTicket();
+    expect(record).toMatchObject({
+      outcome: "asked",
+      startedBy: "fix",
+      question: { number: 1, role: "fixer" },
+      fix: { note: NOTE, startCommit: before, comments: [{ label: "C1", id: "IC_1" }] },
+    });
+    expect(records().find((r) => r.kind === "run")).toMatchObject({
+      role: "fixer",
+      outcome: "asked",
+      retro: { outcome: "skipped" },
+    });
+  });
+
+  it("is shown by isengard tickets as waiting for an answer, then answered", async () => {
+    await askFirst();
+    const state = () =>
+      tickets({ cwd: dir })
+        .features.flatMap((f) => f.tickets)
+        .find((t) => t.id === "f/01")?.state;
+    expect(state()).toBe("waiting-for-answer");
+    await answer({
+      cwd: dir,
+      ticket: "f/01",
+      text: ANSWER,
+      noResume: true,
+      ...answerOptions(noAgent, fakePublisher().publisher),
+    });
+    expect(state()).toBe("answered");
+  });
+
+  it("refuses a bare fix while the Question is open", async () => {
+    await askFirst();
+    await expect(go(fakePublisher().publisher, { agent: noAgent })).rejects.toThrow(
+      /open Question/,
+    );
+  });
+});
+
+describe("isengard answer resuming a fixer", () => {
+  const resume = (agent: (role: string) => AgentProvider, publisher: Publisher) =>
+    answer({ cwd: dir, ticket: "f/01", text: ANSWER, ...answerOptions(agent, publisher) });
+
+  it("carries on with the saved comments and note, in its session, without the new-branch preflight, then restores origin's status", async () => {
+    const { first } = await askFirst();
+    git(dir, "checkout", "-q", "-b", "elsewhere");
+    const start = (lastTicket()?.fix as { startCommit: string }).startCommit;
+    const calls: Calls = { kinds: [], prompts: [] };
+    const later = fakePublisher({
+      review: reviewOf(plain("IC_1", "Please add docs"), plain("IC_2", "A newer remark")),
+    });
+    const result = await resume(fakeFixer({ work: MORE, text: BOTH_DONE }, calls), later.publisher);
+    expect(result.resumed).toBe(true);
+    expect(calls.kinds).toEqual(["work", "retro"]);
+    const prompt = calls.prompts[0] ?? "";
+    expect(prompt).toMatch(/^A human answered Question 1/);
+    expect(prompt).toContain("Do not change the ticket's status");
+    expect(prompt).toContain("Never quote the developer's note");
+    expect(prompt).not.toContain("newer remark");
+    expect(first.comments).toEqual([]);
+    expect(lastTicket()).toMatchObject({
+      outcome: "fixed",
+      startedBy: "answer",
+      fix: { resumed: true, note: NOTE, startCommit: start, comments: [{ id: "IC_1" }] },
+    });
+    expect(
+      records()
+        .filter((r) => r.kind === "run")
+        .at(-1),
+    ).toMatchObject({ start: "resumed" });
+    expect(later.comments).toHaveLength(1);
+    expect(later.comments[0]?.body).not.toContain("newer remark");
+    expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+    const message = git(remote, "log", "-1", "--format=%s", BRANCH);
+    expect(message).toBe("Restore the status of f/01 to done after the fixer's Question");
+    expect(git(remote, "log", "--format=%B", BRANCH)).not.toContain(NOTE);
+    expect(git(dir, "rev-parse", `refs/heads/${BRANCH}`)).toBe(remoteHead());
+  });
+
+  it("leaves the comments written meanwhile for the next fix", async () => {
+    await askFirst();
+    const both = reviewOf(plain("IC_1", "Please add docs"), plain("IC_2", "A newer remark"));
+    await resume(
+      fakeFixer({ work: MORE, text: BOTH_DONE }),
+      fakePublisher({ review: both }).publisher,
+    );
+    const calls: Calls = { kinds: [], prompts: [] };
+    const next = report({ C1: { result: "changed", explanation: "Done." } });
+    const result = await go(fakePublisher({ review: both }).publisher, {
+      note: undefined,
+      agent: fakeFixer(
+        { work: "echo n > n.txt; git add n.txt; git commit -qm n", text: next },
+        calls,
+      ),
+    });
+    expect(result.outcome).toBe("fixed");
+    expect(calls.prompts[0]).toContain("A newer remark");
+    expect(calls.prompts[0]).not.toMatch(/### `C\d` \(comment\)\nPlease add docs/);
+  });
+
+  it("starts a fresh session with the Question and its answer in the prompt when it cannot resume", async () => {
+    await askFirst();
+    const calls: Calls = { kinds: [], prompts: [] };
+    const agent = fakeFixer({ work: MORE, text: BOTH_DONE }, calls);
+    const unresumable = (role: string): AgentProvider => {
+      const built = agent(role);
+      const loose: { sessionStorage?: AgentProvider["sessionStorage"] | undefined } = built;
+      loose.sessionStorage = undefined;
+      return built;
+    };
+    await resume(unresumable, withDocs().publisher);
+    const prompt = calls.prompts[0] ?? "";
+    for (const text of ["which name?", ANSWER, "Please add docs", NOTE, "Never quote"]) {
+      expect(prompt).toContain(text);
+    }
+    expect(
+      records()
+        .filter((r) => r.kind === "run")
+        .at(-1),
+    ).toMatchObject({ start: "fresh" });
+  });
+});
+
+describe("isengard run and a watch resuming a fixer", () => {
+  const answered = async () => {
+    await askFirst();
+    await answer({
+      cwd: dir,
+      ticket: "f/01",
+      text: ANSWER,
+      noResume: true,
+      ...answerOptions(noAgent, fakePublisher().publisher),
+    });
+  };
+  const agent = () => fakeFixer({ work: MORE, text: BOTH_DONE });
+
+  it("resumes through isengard run, holding the claim and recording startedBy run", async () => {
+    await answered();
+    const { publisher, comments } = withDocs();
+    await run({ cwd: dir, dryRun: false, ...answerOptions(agent(), publisher) });
+    expect(lastTicket()).toMatchObject({
+      outcome: "fixed",
+      startedBy: "run",
+      fix: { resumed: true },
+    });
+    expect(comments).toHaveLength(1);
+    expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+  });
+
+  it("resumes through a watch, recording startedBy watch and counting the start", async () => {
+    await answered();
+    const { publisher } = withDocs();
+    const sleep = () => Promise.resolve();
+    await watch({ cwd: dir, maxChecks: 1, sleep, ...answerOptions(agent(), publisher) });
+    expect(lastTicket()).toMatchObject({ outcome: "fixed", startedBy: "watch" });
+  });
+
+  it("leaves a resumed fix that failed to a developer: a watch doesn't try it again", async () => {
+    await answered();
+    const sleep = () => Promise.resolve();
+    const failing = fakeFixer({ work: "true", fail: true });
+    await watch({ cwd: dir, maxChecks: 1, sleep, ...answerOptions(failing, withDocs().publisher) });
+    expect(lastTicket()).toMatchObject({ outcome: "not-fixed", startedBy: "watch" });
+    const count = records().length;
+    await watch({ cwd: dir, maxChecks: 2, sleep, ...answerOptions(noAgent, withDocs().publisher) });
+    expect(records()).toHaveLength(count);
+  }, 60_000);
+});
+
+describe("a resumed fixer that fails", () => {
+  const resumeFailing = (extra: object = {}) =>
+    answer({
+      cwd: dir,
+      ticket: "f/01",
+      text: ANSWER,
+      ...answerOptions(fakeFixer({ work: "true", fail: true, ...extra }), withDocs().publisher),
+    });
+
+  it("puts back the commits from before the Question and keeps them in the failed-branch ref", async () => {
+    pushBranch();
+    const before = remoteHead();
+    await go(withDocs().publisher, { agent: fakeFixer({ work: ASK, text: "" }) });
+    const asking = git(dir, "rev-parse", `refs/heads/${BRANCH}`);
+    await resumeFailing();
+    putBack(before);
+    const ref = failedRefs();
+    expect(ref).toContain(`refs/isengard/failed/${BRANCH}/`);
+    expect(() => git(dir, "merge-base", "--is-ancestor", asking, ref)).not.toThrow();
+    expect(lastTicket()).toMatchObject({
+      outcome: "not-fixed",
+      startedBy: "answer",
+      fix: { resumed: true, failedRef: ref, startCommit: before },
+    });
+  });
+
+  it("refuses when the local branch and origin's have diverged", async () => {
+    await askFirst();
+    git(dir, "checkout", "-q", "-b", "other", BRANCH);
+    writeFileSync(join(dir, "o.txt"), "o");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "other");
+    git(dir, "push", "-q", "origin", `other:${BRANCH}`);
+    git(dir, "checkout", "-q", "main");
+    await expect(resumeFailing()).rejects.toThrow(/diverged since the fixer asked/);
+    expect(lastTicket()).toMatchObject({ outcome: "asked" });
+  });
+});
+
+describe("the state after a failed resumed fix", () => {
+  const prior = (outcome: string) =>
+    CHECK_FAILED_LINE("ok.txt is missing", {
+      outcome,
+      ...(outcome === "check-failed" ? {} : { check: undefined }),
+    });
+  const entry = () =>
+    tickets({ cwd: dir })
+      .features.flatMap((f) => f.tickets)
+      .find((t) => t.id === "f/01");
+
+  it.each([
+    ["done", "awaiting-review"],
+    ["ready-for-human", "awaiting-review"],
+    ["check-failed", "check-failed"],
+    ["look-again", "awaiting-review"],
+  ])("is the state before the fix that asked, after %s", async (outcome, state) => {
+    pushBranch();
+    seed(prior(outcome));
+    await go(fakePublisher().publisher, { agent: fakeFixer({ work: ASK, text: "" }) });
+    await answer({
+      cwd: dir,
+      ticket: "f/01",
+      text: ANSWER,
+      ...answerOptions(fakeFixer({ work: "true", fail: true }), fakePublisher().publisher),
+    });
+    expect(lastTicket()).toMatchObject({ outcome: "not-fixed" });
+    expect(entry()).toMatchObject({ state, lastFix: { outcome: "not-fixed" } });
+  });
+
+  it("still runs a bare fix on the check-failed ticket with its check output", async () => {
+    pushBranch();
+    seed(prior("check-failed"));
+    await go(fakePublisher().publisher, { agent: fakeFixer({ work: ASK, text: "" }) });
+    await answer({
+      cwd: dir,
+      ticket: "f/01",
+      text: ANSWER,
+      ...answerOptions(fakeFixer({ work: "true", fail: true }), fakePublisher().publisher),
+    });
+    const calls: Calls = { kinds: [], prompts: [] };
+    const result = await go(fakePublisher().publisher, {
+      note: undefined,
+      agent: fakeFixer({ work: MAKE_PASS, text: K_DONE }, calls),
+    });
+    expect(result.outcome).toBe("fixed");
+    expect(calls.prompts[0]).toContain("ok.txt is missing");
   });
 });

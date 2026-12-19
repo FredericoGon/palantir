@@ -9,7 +9,8 @@ import { resumeProvider } from "./choice.ts";
 import { loadConfig, type Config } from "./config.ts";
 import type { ClaimHandle } from "./core/claim.ts";
 import { git, gitOk } from "./git.ts";
-import { merge } from "./merge.ts";
+import { fix, type FixOptions } from "./adapters/fix.ts";
+import { merge, type MergeOptions } from "./merge.ts";
 import { plan, PLAN_PIPELINE } from "./plan.ts";
 import { asPublisher, type PullRequestOpener } from "./publisher.ts";
 import { appendRecord, lastAskedRun, openQuestionRecords, RECORD_SCHEMA_VERSION } from "./records.ts";
@@ -49,6 +50,14 @@ export interface AnswerResult {
   resumed: boolean;
 }
 
+/** The roles that work on a ticket's open pull request, on its own branch from `origin`: a resume of theirs goes to `merge()` or `fix()`. */
+const PULL_REQUEST_ROLES = new Set(["merger", "fixer"]);
+
+/** Hands an answered Question of the merger or the fixer back to its command. */
+function resumePullRequest(role: string, options: MergeOptions & FixOptions): Promise<unknown> {
+  return role === "fixer" ? fix(options) : merge(options);
+}
+
 /** Whether the session that resumes the ticket can start now; when not, what to tell the developer. */
 function checkResumable(
   options: AnswerOptions,
@@ -59,8 +68,8 @@ function checkResumable(
   onSpec: boolean,
 ): { resume: boolean; hold?: string } {
   try {
-    // The merger works on its own branch from `origin`'s base: the developer's checkout may be anywhere.
-    if (asked.role !== "merger") preflight(options.cwd, config.baseBranch);
+    // The merger and the fixer work on the ticket's own branch from `origin`: the developer's checkout may be anywhere.
+    if (!PULL_REQUEST_ROLES.has(asked.role)) preflight(options.cwd, config.baseBranch);
   } catch (error) {
     return {
       resume: false,
@@ -191,8 +200,8 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
       ...(options.providerRefusal ? { providerRefusal: options.providerRefusal } : {}),
       ...(options.rolesDir ? { rolesDir: options.rolesDir } : {}),
     };
-    if (resume && asked.role === "merger") {
-      await merge({
+    if (resume && PULL_REQUEST_ROLES.has(asked.role)) {
+      await resumePullRequest(asked.role, {
         cwd,
         ticket: questionId,
         startedBy: "answer",

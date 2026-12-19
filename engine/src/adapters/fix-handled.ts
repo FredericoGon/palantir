@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import type { HandledThread, LabelledComment } from "../core/fix-comments.ts";
 import { join } from "node:path";
 import { RECORDS_DIR, RECORDS_FILE } from "../records.ts";
 
@@ -52,4 +53,95 @@ export function earlierFixes(projectDir: string, ticketId: string): EarlierFixes
     }
   }
   return result;
+}
+
+/** What a fix that asked a Question left for its resume: the Question and what the fix was given. */
+export interface AskedFix {
+  question: { number: number; text: string };
+  note: string | null;
+  comments: LabelledComment[];
+  handledThreads: HandledThread[];
+  earlierCheckFailed: boolean;
+  checkFailed: boolean;
+  /** The ticket branch's commit the fix that asked started from. */
+  startCommit: string;
+}
+
+const asString = (v: unknown): string => (typeof v === "string" ? v : "");
+const asLine = (v: unknown): number | null => (typeof v === "number" ? v : null);
+
+function savedComment(c: unknown): LabelledComment[] {
+  if (!isObject(c) || typeof c.id !== "string" || typeof c.label !== "string") return [];
+  const kind = c.kind === "thread" || c.kind === "review" ? c.kind : "comment";
+  return [
+    {
+      id: c.id,
+      label: c.label,
+      kind,
+      path: typeof c.path === "string" ? c.path : null,
+      line: asLine(c.line),
+      outdated: c.outdated === true,
+      author: "",
+      body: asString(c.body),
+      url: asString(c.url),
+      diffHunk: asString(c.diffHunk),
+    },
+  ];
+}
+
+function savedThread(t: unknown): HandledThread[] {
+  if (!isObject(t) || typeof t.id !== "string") return [];
+  const comments = Array.isArray(t.comments) ? (t.comments as unknown[]) : [];
+  return [
+    {
+      id: t.id,
+      path: asString(t.path),
+      line: asLine(t.line),
+      outdated: t.outdated === true,
+      comments: comments.flatMap((c) =>
+        isObject(c) && typeof c.id === "string"
+          ? [{ id: c.id, body: asString(c.body), url: asString(c.url) }]
+          : [],
+      ),
+    },
+  ];
+}
+
+function askedFixOf(parsed: Record<string, unknown>): AskedFix | undefined {
+  const { question, fix } = parsed;
+  if (!isObject(question) || typeof question.number !== "number" || !isObject(fix))
+    return undefined;
+  if (typeof fix.startCommit !== "string") return undefined;
+  return {
+    question: { number: question.number, text: asString(question.text) },
+    note: typeof fix.note === "string" ? fix.note : null,
+    comments: Array.isArray(fix.comments) ? (fix.comments as unknown[]).flatMap(savedComment) : [],
+    handledThreads: Array.isArray(fix.handledThreads)
+      ? (fix.handledThreads as unknown[]).flatMap(savedThread)
+      : [],
+    earlierCheckFailed: fix.earlierCheckFailed === true,
+    checkFailed: fix.checkFailed === true,
+    startCommit: fix.startCommit,
+  };
+}
+
+/** The ticket's latest `asked` record of a fix, which the resume of its Question uses. Lines that can't be read are ignored. */
+export function askedFix(projectDir: string, ticketId: string): AskedFix | undefined {
+  let text: string;
+  try {
+    text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
+  } catch {
+    return undefined;
+  }
+  let found: AskedFix | undefined;
+  for (const line of text.split("\n")) {
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (!isObject(parsed) || parsed.kind !== "ticket" || parsed.ticket !== ticketId) continue;
+      if (parsed.outcome === "asked") found = askedFixOf(parsed);
+    } catch {
+      // A torn or foreign line says nothing about a ticket.
+    }
+  }
+  return found;
 }
