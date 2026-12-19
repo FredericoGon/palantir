@@ -1131,11 +1131,12 @@ function demoTickets(feat) {
 // A ticket in every state, from the fake records, plus a spec.
 function demoTicketList(p) {
   const feat = p.tickets[0]?.id.split("/")[0] ?? "demo";
-  const rec = (n) => p.tickets.find((t) => t.id === `${feat}/0${n}`) ?? null;
+  const nn = (n) => String(n).padStart(2, "0");
+  const rec = (n) => p.tickets.find((t) => t.id === `${feat}/${nn(n)}`) ?? null;
   const pausedRec = rec(7);
   const checkFailedRec = rec(8);
   const row = (n, state, reason, status = "ready-for-agent", blockedBy = []) => ({
-    id: `${feat}/0${n}`, path: `.scratch/${feat}/issues/0${n}-demo.md`, title: `0${n}: Demo step ${n}`, status, blockedBy,
+    id: `${feat}/${nn(n)}`, path: `.scratch/${feat}/issues/${nn(n)}-demo.md`, title: `${nn(n)}: Demo step ${n}`, status, blockedBy,
     ready: state === "ready" || state === "answered" || state === "paused", state, reason,
     provider: state === "ready" ? (n % 2 ? "claude-code" : "antigravity") : state === "answered" ? "claude-code" : state === "paused" ? (rec(n)?.pause?.provider ?? "antigravity") : null,
     paused: state === "paused" ? { role: rec(n)?.pause?.role ?? "reviewer", limit: rec(n)?.lowLimit?.limit ?? rec(n)?.failure?.limit ?? null, resetsAt: rec(n)?.lowLimit?.resetsAt ?? rec(n)?.failure?.resetsAt ?? null } : null,

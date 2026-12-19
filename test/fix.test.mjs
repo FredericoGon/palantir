@@ -162,10 +162,11 @@ async function page() {
   const helpersSrc = html.match(/const fmtNum = [\s\S]*?\nconst ticketCard = [\s\S]*?\n};\n/)[0];
   const planSrc = html.match(/const planRunHtml = .*\n/)[0];
   const demoSrc = html.match(/function demoTickets\(feat\) \{[\s\S]*?\n}\n/)[0];
+  const demoListSrc = html.match(/function demoTicketList\(p\) \{[\s\S]*?\n}\n/)[0];
   const listedSrc = html.match(/const listedTicketHtml = [\s\S]*?\n};\n/)[0];
   const fn = new Function(
     "addEventListener", "ago", "planPullHtml", "openFileBtn", "ticketActionsHtml", "pullHtml",
-    `${escSrc}\n${helpersSrc}\nconst STATE_WORDS = { "awaiting-review": "awaiting review" };\nconst STATE_CHIP = { "awaiting-review": "done" };\n${planSrc}\n${listedSrc}\n${demoSrc}\nreturn { outcomeWord, ticketCard, listedTicketHtml, demoTickets };`,
+    `${escSrc}\n${helpersSrc}\nconst STATE_WORDS = { "awaiting-review": "awaiting review" };\nconst STATE_CHIP = { "awaiting-review": "done" };\n${planSrc}\n${listedSrc}\n${demoSrc}\n${demoListSrc}\nreturn { outcomeWord, ticketCard, listedTicketHtml, demoTickets, demoTicketList };`,
   );
   return fn(() => {}, () => "1m ago", () => "", () => "", () => "", () => "");
 }
@@ -218,7 +219,11 @@ test("a fixed ticket merged by hand no longer says awaiting review", async () =>
 });
 
 test("the demo has a fixed ticket", async () => {
-  const { demoTickets } = await page();
+  const { demoTickets, demoTicketList, listedTicketHtml } = await page();
+  const p = { name: "demo", tickets: demoTickets("shire") };
+  const listed = demoTicketList(p).features.flatMap((f) => f.tickets).find((x) => x.lastFix?.outcome === "fixed");
+  assert.equal(listed.id, "shire/10");
+  assert.match(listedTicketHtml(p, listed), /awaiting review · fixed/);
   const t = demoTickets("shire").find((x) => x.outcome === "fixed");
   assert.ok(t, "a fixed ticket");
   assert.equal(t.startedBy, "fix");

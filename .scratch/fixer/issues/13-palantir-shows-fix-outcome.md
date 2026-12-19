@@ -30,3 +30,4 @@ Covers stories 24 (in Palantír), 32 (in Palantír) and 38.
 - Done: `server.mjs` reads `fix` from ticket records as counts, summary URL, failed ref and warnings only (no note), takes the fixer run's failure for `not-fixed`, and forwards `lastFix` in `mergeTicket`. `index.html` words `fixed` and `not-fixed`, shows a listed ticket's `lastFix` when it has no record, and the demo has `shire/10` (list version 7). The fixer's character (`boromir`) was already there.
 - Review: the server adds `standing`, the outcome a ticket stood at before an unsuccessful fix (as `isengard tickets` derives it), so a `not-fixed` no longer hides "look again" beside the Merge button or a check-failed ticket's draft link.
 - Review: a fixed ticket the list no longer has as awaiting review (merged by hand on GitHub) reads "fixed".
+- Review: the demo's list numbered its tenth ticket `010`, so the fixed ticket never showed its record; ids are padded to two digits now.
