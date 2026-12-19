@@ -16,14 +16,14 @@ During the trial, check by eye on the demo and on the real project: the Fix dial
 
 **Blocked by:** 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12, 13, 14, 15
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] The trial ran every case above, from the command line and from Palantír, on a pull request with the comments listed
 - [x] `isengard fix --list` and the dialog sent only the developer's unresolved and unhandled comments and listed the rest with the right reasons
 - [x] The summary comments answered every comment, never quoted the note, and the second fix left the handled thread alone until the reply
 - [x] The check that still failed left the pull request a draft and the ticket `check-failed`; the answered Question carried on with the same comments and note
-- [ ] The dialog, the chips and the summary comment looked right by eye, on the demo and in the trial
-- [ ] The version is 0.17.0, and the release follows `docs/releasing.md`: published, tagged `isengard-v0.17.0`, and installs in a fresh project
+- [x] The dialog, the chips and the summary comment looked right by eye, on the demo and in the trial
+- [x] The version is 0.17.0, and the release follows `docs/releasing.md`: published, tagged `isengard-v0.17.0`, and installs in a fresh project
 
 ## Comments
 
@@ -36,4 +36,4 @@ During the trial, check by eye on the demo and on the real project: the Fix dial
   - A failing check that only a human can repair makes the fixer ask a Question first. The ticket became `check-failed` after the answer said to leave it.
   - A setup command that failed gave "not fixed" with the command and its error, and left the pull request and the ticket as they were.
 - Found by the trial and fixed with this note: in the Fix dialog, the reason the start button was off was at the bottom of the scrolling list, out of sight, and Isengard's own summaries were shown in full under "Skipped".
-- Still to do: the developer's look by eye, then the release.
+- Released 2026-12-19: 0.17.0 published, tagged and pushed, and installed in an empty project. The developer confirmed that the dialog, the chips and the summary comments look right.
