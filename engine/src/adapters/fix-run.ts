@@ -1,4 +1,4 @@
-import { createSandbox, type AgentProvider, type SandboxProvider } from "@ai-hero/sandcastle";
+import type { AgentProvider, Sandbox, SandboxProvider } from "@ai-hero/sandcastle";
 import { basename } from "node:path";
 import {
   buildAgent,
@@ -48,9 +48,8 @@ import { openQuestionOnBranch, type OpenQuestion, type Ticket } from "../tickets
 import { runCheckWithFixUp, type FixUpRun } from "./check-fixup.ts";
 import { withOwnCommitList } from "./commits.ts";
 import { runAfterAnswer } from "./pull-request-branch.ts";
+import { createReadySandbox } from "./ready-sandbox.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./run-failure.ts";
-
-type Sandbox = Awaited<ReturnType<typeof createSandbox>>;
 
 /** What the run needs from the command that starts it: the options a test may replace, and where to say things. */
 export interface FixRunOptions {
@@ -262,15 +261,16 @@ async function openSandbox(params: FixRunParams): Promise<Sandbox> {
   const { options, config, ticket, provider, baseBranch, warn } = params;
   const sigintBefore = new Set(process.listeners("SIGINT"));
   const builtByIsengard = options.sandbox === undefined;
-  const ready = readyCommands(provider, config.setup, builtByIsengard);
-  const created = await createSandbox({
-    branch: ticket.branch,
-    baseBranch,
-    sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider)),
-    cwd: options.cwd,
-    ...(ready.length ? { hooks: { sandbox: { onSandboxReady: ready } } } : {}),
-    ...(config.copyToWorktree.length ? { copyToWorktree: config.copyToWorktree } : {}),
-  });
+  const created = await createReadySandbox(
+    {
+      branch: ticket.branch,
+      baseBranch,
+      sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider)),
+      cwd: options.cwd,
+      ...(config.copyToWorktree.length ? { copyToWorktree: config.copyToWorktree } : {}),
+    },
+    readyCommands(provider, config.setup, builtByIsengard),
+  );
   // Isengard owns Ctrl-C here; Sandcastle's own handler would exit the process at once.
   for (const listener of process.listeners("SIGINT")) {
     if (!sigintBefore.has(listener)) process.off("SIGINT", listener);

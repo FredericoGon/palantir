@@ -2,9 +2,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSandbox, type AgentProvider, type Sandbox } from "@ai-hero/sandcastle";
+import type { AgentProvider, Sandbox } from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { antigravityRefusal, buildSandbox, findAgy, readyCommands, withSignInLink } from "../src/agents.ts";
+import { createReadySandbox } from "../src/adapters/ready-sandbox.ts";
 import { antigravityTokenFile } from "../src/home.ts";
 
 const hasBwrap = spawnSync("bwrap", ["--version"], { stdio: "ignore" }).status === 0;
@@ -27,15 +28,15 @@ describe("the Antigravity sandbox's pieces on the host", () => {
   });
 
   it("puts the link before the project's setup commands, and only for Antigravity", () => {
-    const commands = readyCommands("antigravity", ["npm ci"], true).map((c) => c.command);
+    const commands = readyCommands("antigravity", ["npm ci"], true);
     expect(commands).toHaveLength(2);
     expect(commands[0]).toContain(`ln -sf '${antigravityTokenFile()}' ~/.gemini/antigravity-cli/antigravity-oauth-token`);
     expect(commands[1]).toBe("npm ci");
-    expect(readyCommands("claude-code", ["npm ci"], true).map((c) => c.command)).toEqual(["npm ci"]);
+    expect(readyCommands("claude-code", ["npm ci"], true)).toEqual(["npm ci"]);
   });
 
   it("never links the sign-in in a sandbox it did not build, where the link would replace the home's own", async () => {
-    expect(readyCommands("antigravity", ["npm ci"], false).map((c) => c.command)).toEqual(["npm ci"]);
+    expect(readyCommands("antigravity", ["npm ci"], false)).toEqual(["npm ci"]);
     const calls: string[] = [];
     const standIn = {
       exec: (command: string) => {
@@ -106,13 +107,12 @@ describe.skipIf(!hasBwrap)("a real bwrap sandbox with a stand-in agy and a dummy
 
   const openSandbox = async (provider: "antigravity" | "claude-code", setup: string[]) =>
     withSignInLink(
-      await createSandbox({
+      await createReadySandbox({
         branch: "sandcastle/t/01",
         baseBranch: "main",
         sandbox: await buildSandbox("bwrap", provider),
         cwd: join(dir, "repo"),
-        hooks: { sandbox: { onSandboxReady: readyCommands(provider, setup, true) } },
-      }),
+      }, readyCommands(provider, setup, true)),
       provider,
       true,
     );

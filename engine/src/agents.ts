@@ -121,11 +121,11 @@ function linksSignIn(provider: ProviderName, builtByIsengard: boolean): boolean 
 }
 
 /**
- * The commands to run when a sandbox is ready: the sign-in link first (see `linksSignIn`), then the project's `setup`
- * commands.
+ * The commands to run, in this order, when a sandbox is ready: the sign-in link first (see `linksSignIn`), then the
+ * project's `setup` commands. `createReadySandbox` runs them.
  */
-export function readyCommands(provider: ProviderName, setup: readonly string[], builtByIsengard: boolean): { command: string }[] {
-  return [...(linksSignIn(provider, builtByIsengard) ? [tokenLinkCommand()] : []), ...setup].map((command) => ({ command }));
+export function readyCommands(provider: ProviderName, setup: readonly string[], builtByIsengard: boolean): string[] {
+  return [...(linksSignIn(provider, builtByIsengard) ? [tokenLinkCommand()] : []), ...setup];
 }
 
 /**
