@@ -1,3 +1,4 @@
+import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -491,6 +492,17 @@ Conflicted files:
     expect(records().filter((r) => r.kind === "run")).toHaveLength(1);
   });
 
+  it("ends the look-again comment with Isengard's hidden marker", async () => {
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+    const { comments, publisher } = fakePublisher();
+    const resolve = "git merge --no-edit $BASE >/dev/null; echo resolved > work.txt; git add work.txt; git commit -q -m 'Merge base'";
+    const result = await go(publisher, withAgent(fakeMerger({ shell: resolve }, NO_FINDINGS)));
+    expect(result.outcome).toBe("look-again");
+    expect(comments).toHaveLength(1);
+    expect(comments.map((c) => c.body.endsWith(`\n\n${ISENGARD_MARKER}`))).toEqual([true]);
+  });
+
   it("ends look-again when the agent also changes a file in a clean merge, and lists the later commit", async () => {
     pushBranch();
     moveBase("base.txt", "base moved\n");
@@ -871,6 +883,18 @@ Conflicted files:
       start: "fresh",
       startReason: expect.stringMatching(/provider that asked \(antigravity\) is no longer listed/),
     });
+  });
+
+  it("still records why it started fresh when that fresh run fails", async () => {
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+    await asked(TICKET, fakePublisher().publisher);
+    const file = join(dir, ".isengard/runs.jsonl");
+    writeFileSync(file, readFileSync(file, "utf8").replaceAll('"provider":"claude-code"', '"provider":"antigravity"'));
+    await answer({ cwd: dir, ticket: "f/01", text: "Keep both.", ...options(scripted(() => "exit 1"), fakePublisher().publisher) }).catch(() => undefined);
+    const last = (records() as { kind: string; startReason?: string }[]).filter((r) => r.kind === "run").at(-1);
+    expect(last).toMatchObject({ role: "merger", outcome: "failed", start: "fresh" });
+    expect(String(last?.startReason)).toMatch(/no longer listed/);
   });
 
   it("is resumed by isengard run, and never merges even when the result is clean", async () => {
