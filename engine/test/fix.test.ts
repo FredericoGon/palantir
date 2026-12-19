@@ -1391,6 +1391,26 @@ describe("isengard fix with comments", () => {
   });
 });
 
+describe("the diff excerpt of a comment", () => {
+  it("keeps code fences in the excerpt from ending its block", async () => {
+    pushBranch();
+    const calls: Calls = { kinds: [], prompts: [] };
+    const comment = {
+      ...threadComment("RC_1", "Name the language"),
+      diffHunk: "@@ -1 +1 @@\n+```",
+    };
+    const text = report({ C1: { result: "changed", explanation: "Named it." } });
+    await go(
+      fakePublisher({ review: { ...reviewOf(), threads: [threadOf("T1", comment)] } }).publisher,
+      {
+        note: undefined,
+        agent: fakeFixer({ text }, calls),
+      },
+    );
+    expect(calls.prompts[0]).toContain("````diff\n@@ -1 +1 @@\n+```\n````\nName the language");
+  });
+});
+
 describe("isengard fix refusals with comments", () => {
   it("refuses as nothing to fix when only others' comments exist", async () => {
     pushBranch();
@@ -1464,6 +1484,8 @@ describe("isengard fix after an earlier fix", () => {
   });
 });
 
+const EARLIER = "An earlier fix of these comments ended with the project's check failing";
+
 describe("isengard fix after an unsuccessful fix of comments", () => {
   const review = reviewOf(plain("IC_1", "Add docs"));
   const tryFix = (agent: ReturnType<typeof fakeFixer>) =>
@@ -1476,10 +1498,10 @@ describe("isengard fix after an unsuccessful fix of comments", () => {
     const text = report({ C1: { result: "changed", explanation: "Docs." } });
     expect((await tryFix(fakeFixer({ text }, calls))).outcome).toBe("fixed");
     expect(calls.prompts[0]).toContain("Add docs");
-    expect(calls.prompts[0]).not.toContain("pushed its commits");
+    expect(calls.prompts[0]).not.toContain("An earlier fix of these comments");
   });
 
-  it("sends them again after a check-failed, saying the earlier fix pushed its commits", async () => {
+  it("sends them again after a check-failed, saying how the earlier fix ended", async () => {
     pushBranch();
     writeConfig({ check: ["test -f ok.txt"] });
     const text = report({ C1: { result: "changed", explanation: "Docs." } });
@@ -1487,8 +1509,37 @@ describe("isengard fix after an unsuccessful fix of comments", () => {
     const calls: Calls = { kinds: [], prompts: [] };
     await tryFix(fakeFixer({ text, work: MAKE_PASS }, calls));
     expect(calls.prompts[0]).toContain("Add docs");
-    expect(calls.prompts[0]).toContain(
-      "pushed its commits but ended with the project's check failing",
-    );
+    expect(calls.prompts[0]).toContain(EARLIER);
+  });
+
+  it("no longer speaks of a check-failed fix once a later one fixed the comments", async () => {
+    pushBranch();
+    writeConfig({ check: ["test -f ok.txt"] });
+    const before: ReviewComments = {
+      ...reviewOf(),
+      threads: [threadOf("T1", threadComment("RC_1", "Rename this"))],
+    };
+    const text = report({
+      C1: { result: "changed", explanation: "a" },
+      C2: { result: "changed", explanation: "b" },
+      K: { result: "changed", explanation: "c" },
+    });
+    const run = (given: ReviewComments, script: object, calls?: Calls) =>
+      go(fakePublisher({ review: given }).publisher, {
+        note: undefined,
+        agent: fakeFixer({ text, ...script }, calls),
+      });
+    expect((await run(before, {})).outcome).toBe("check-failed");
+    expect((await run(before, { work: MAKE_PASS })).outcome).toBe("fixed");
+    const replied: ReviewComments = {
+      ...before,
+      threads: [
+        threadOf("T1", threadComment("RC_1", "Rename this"), threadComment("RC_2", "And the test")),
+      ],
+    };
+    const calls: Calls = { kinds: [], prompts: [] };
+    await run(replied, {}, calls);
+    expect(calls.prompts[0]).toContain("And the test");
+    expect(calls.prompts[0]).not.toContain(EARLIER);
   });
 });

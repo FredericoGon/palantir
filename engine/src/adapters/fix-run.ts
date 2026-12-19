@@ -86,7 +86,7 @@ export interface FixRunParams {
   comments: readonly LabelledComment[];
   /** Open threads whose comments by the account were all handled before. */
   handledThreads: readonly HandledThread[];
-  /** Whether an earlier fix of these comments pushed commits and ended `check-failed`. */
+  /** Whether the latest fix of any of these comments ended `check-failed`. */
   earlierCheckFailed: boolean;
   signal: AbortSignal | undefined;
   live: { setCheck(check: LiveCheckStatus): void };
@@ -147,12 +147,19 @@ function branchDiff(cwd: string, baseCommit: string, before: string): string {
   }
 }
 
+/** A diff in a code block whose fence is longer than any run of backticks in it, so that it can't end early. */
+function diffBlock(diff: string): string {
+  const longest = Math.max(2, ...[...diff.matchAll(/`+/g)].map((m) => m[0].length));
+  const fence = "`".repeat(longest + 1);
+  return `${fence}diff\n${diff}\n${fence}`;
+}
+
 const where = (c: { path: string | null; line: number | null }): string =>
   c.path === null ? "" : `\`${c.path}${c.line === null ? "" : `:${String(c.line)}`}\``;
 
 function commentSection(c: LabelledComment): string {
   const head = [`### \`${c.label}\` (${c.kind})`, where(c)].filter((l) => l !== "").join(" ");
-  const excerpt = c.diffHunk === "" ? [] : ["```diff", c.diffHunk, "```"];
+  const excerpt = c.diffHunk === "" ? [] : [diffBlock(c.diffHunk)];
   const outdated = c.outdated ? ["(The thread is outdated: the line has changed since.)"] : [];
   return [head, ...outdated, ...excerpt, c.body].join("\n");
 }
@@ -170,7 +177,7 @@ function commentSections(params: FixRunParams): string[] {
   }
   if (params.earlierCheckFailed) {
     sections.push(
-      "## An earlier fix of these comments\n\nAn earlier fix of these comments pushed its commits but ended with the project's check failing. Its commits are on the branch.",
+      "## An earlier fix of these comments\n\nAn earlier fix of these comments ended with the project's check failing. What it committed, if anything, is already on the branch.",
     );
   }
   if (params.handledThreads.length > 0) {
@@ -183,7 +190,7 @@ function commentSections(params: FixRunParams): string[] {
   return sections;
 }
 
-/** The fixer's prompt: the ticket, the spec, the diff and the note under its own heading. */
+/** The fixer's prompt: the ticket, the spec, the diff, the comments, and the note under its own heading. */
 function fixerPrompt(params: FixRunParams): string {
   const { options, ticket, baseBranch, baseCommit, before, config, note, failingCheck } = params;
   const base = buildPrompt(
@@ -197,7 +204,7 @@ function fixerPrompt(params: FixRunParams): string {
     },
     options.rolesDir,
   );
-  const diff = ["```diff", branchDiff(options.cwd, baseCommit, before), "```"].join("\n");
+  const diff = diffBlock(branchDiff(options.cwd, baseCommit, before));
   const sections = [base, `## The branch's diff against \`origin/${baseBranch}\``, diff];
   sections.push(...commentSections(params));
   if (note !== null) sections.push("## The developer's note (`N`)", note);

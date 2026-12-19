@@ -33,3 +33,4 @@ Covers stories 1, 11, 12, 13, 14, 15, 16 (alongside comments) and 20.
 - Decision: a handled thread's comments go to the prompt as bullet lists under "Threads already handled, leave alone" without labels, so the report needs no entry for them.
 - Decision: the summary heads each comment's entry "Comment C<n>" as a link to the comment; the earlier-`check-failed` note is based on the comment ids in `check-failed` fix records.
 - Real `gh` output was not run here: the reader (ticket 09) is tested against saved fixtures; this ticket uses the fake publisher only.
+- Found in review: a `fixed` fix settles an earlier `check-failed` one, so a later reply in the thread no longer brings up the failed check. The prompt says the earlier fix's commits, "if any", are on the branch, since it may have made none.

@@ -91,7 +91,7 @@ export interface FixResult {
 }
 
 /**
- * Fixes a ticket's open pull request: runs the fixer on the ticket branch with the developer's note, then its retro
+ * Fixes a ticket's open pull request: runs the fixer on the ticket branch with the developer's comments and note, then its retro
  * and the project's check, pushes and posts one summary comment. Refuses, starting nothing and writing no record, when
  * there is nothing to fix or the branch isn't in a state to be changed. Anything after that is recorded as `fixed` or
  * `not-fixed`.
@@ -120,7 +120,7 @@ interface Ready {
   comments: LabelledComment[];
   /** The open threads whose comments by the account were all handled before. */
   handledThreads: HandledThread[];
-  /** Whether an earlier fix of these comments pushed commits and ended `check-failed`. */
+  /** Whether the latest fix of any of these comments ended `check-failed`. */
   earlierCheckFailed: boolean;
 }
 
