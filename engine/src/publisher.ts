@@ -43,6 +43,8 @@ export interface Publisher extends PullRequestOpener {
   mergePullRequest(request: { cwd: string; number: number; head: string }): Promise<void>;
   /** Takes the pull request out of draft. */
   markPullRequestReady(request: { cwd: string; number: number }): Promise<void>;
+  /** Turns the pull request into a draft. Rejects with `gh`'s reason, as some GitHub plans don't support it. */
+  convertToDraft(request: { cwd: string; number: number }): Promise<void>;
   /** Adds one comment to the pull request. Resolves to the comment's URL (a string) when the publisher knows it. */
   commentOnPullRequest(request: { cwd: string; number: number; body: string }): Promise<unknown>;
 }
@@ -116,6 +118,19 @@ export const ghPublisher: Publisher = {
       execFileSync("gh", ["pr", "ready", String(number)], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     } catch (error) {
       throw new Error(reasonOf(error));
+    }
+  },
+
+  convertToDraft({ cwd, number }) {
+    try {
+      execFileSync("gh", ["pr", "ready", String(number), "--undo"], {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      return Promise.resolve();
+    } catch (error) {
+      return Promise.reject(new Error(reasonOf(error), { cause: error }));
     }
   },
 

@@ -11,6 +11,7 @@ import {
 } from "../agents.ts";
 import type { Config } from "../config.ts";
 import {
+  CHECK_LABEL,
   type FixCheck,
   type FixReport,
   missingLabels,
@@ -74,6 +75,10 @@ export interface FixRunParams {
   before: string;
   session: string;
   note: string | null;
+  /** The latest failing check output, labelled `K`, when the ticket's last check failed. */
+  failingCheck: string | null;
+  /** Whether the ticket is `check-failed`: its check runs even when the fixer commits nothing. */
+  checkFailed: boolean;
   /** The labels the report has to cover. */
   labels: readonly string[];
   signal: AbortSignal | undefined;
@@ -137,7 +142,7 @@ function branchDiff(cwd: string, baseCommit: string, before: string): string {
 
 /** The fixer's prompt: the ticket, the spec, the diff and the note under its own heading. */
 function fixerPrompt(params: FixRunParams): string {
-  const { options, ticket, baseBranch, baseCommit, before, config, note } = params;
+  const { options, ticket, baseBranch, baseCommit, before, config, note, failingCheck } = params;
   const base = buildPrompt(
     "fixer",
     {
@@ -152,6 +157,9 @@ function fixerPrompt(params: FixRunParams): string {
   const diff = ["```diff", branchDiff(options.cwd, baseCommit, before), "```"].join("\n");
   const sections = [base, `## The branch's diff against \`origin/${baseBranch}\``, diff];
   if (note !== null) sections.push("## The developer's note (`N`)", note);
+  if (failingCheck !== null) {
+    sections.push(`## The latest failing check output (\`${CHECK_LABEL}\`)`, failingCheck);
+  }
   return sections.join("\n\n");
 }
 
@@ -322,6 +330,8 @@ async function reportFrom(
     name,
     resumeSession: main.sessionId,
   });
+  // What it commits while answering is the fixer's work too, so the check has to see it.
+  main.commits.push(...asked.commits);
   if (asked.failure) return null;
   const merged = { ...first.report, ...parseFixReport(asked.stdout).report };
   missing = missingLabels(merged, params.labels);
@@ -372,7 +382,7 @@ async function checkFixerCommits(
 ): Promise<{ failure?: string; check: FixCheck; record?: CheckRecord }> {
   const { options, config, ticket, signal } = params;
   if (!config.check) return { check: "none" };
-  if (main.commits.length === 0) return { check: "not-run" };
+  if (main.commits.length === 0 && !params.checkFailed) return { check: "not-run" };
   let fixUpFailure: string | undefined;
   const runFixUp = async (prompt: string): Promise<FixUpRun> => {
     const name = `fixer-${ticket.feature}-${ticket.number}`;
@@ -411,13 +421,6 @@ async function checkFixerCommits(
     record,
   };
 }
-
-const checkFailureText = (record: CheckRecord | undefined): string => {
-  const commands = (record?.attempts.at(-1)?.commands ?? [])
-    .filter((c) => c.timedOut || c.exitCode !== 0)
-    .map((c) => c.command);
-  return `The project's check still fails after one fix-up${commands.length ? `: ${commands.join(", ")}` : ""}; nothing was pushed.`;
-};
 
 /** Why the fix ends before its check, when it does. */
 function endingFailure(
@@ -465,7 +468,8 @@ async function workInSandbox(
   if (ending) return { failure: ending, report, check: "not-run" };
   const checked = await checkFixerCommits(params, baseAgent, sandbox, main);
   const failure =
-    checked.failure ?? (checked.check === "failed" ? checkFailureText(checked.record) : undefined);
+    checked.failure ??
+    (params.signal?.aborted ? "The fix was stopped; nothing was pushed." : undefined);
   return {
     report,
     check: checked.check,

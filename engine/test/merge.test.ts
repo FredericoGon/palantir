@@ -53,6 +53,7 @@ function fakePublisher(overrides: Partial<OpenPullRequest> | null = {}, refuse?:
     async markPullRequestReady({ number }) {
       readies.push(number);
     },
+    convertToDraft: () => Promise.resolve(),
     async mergePullRequest({ number, head }) {
       if (refuse) throw new Error(refuse);
       merges.push({ number, head });

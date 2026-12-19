@@ -1,16 +1,21 @@
 import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
-import { buildSummary, NOTE_LABEL } from "../core/fix-report.ts";
+import { buildSummary, CHECK_LABEL, failingCommandNames, NOTE_LABEL } from "../core/fix-report.ts";
 import type { ClaimHandle } from "../core/claim.ts";
 import { loadConfig, type Config } from "../config.ts";
 import { git, gitOk } from "../git.ts";
 import { ghPublisher, type OpenPullRequest, type Publisher } from "../publisher.ts";
-import { appendRecord, RECORD_SCHEMA_VERSION, type FixRecord } from "../records.ts";
+import {
+  appendRecord,
+  lastTicketRecords,
+  RECORD_SCHEMA_VERSION,
+  type FixRecord,
+} from "../records.ts";
 import type { AgentSettings, ProviderName } from "../roles.ts";
 import { checkProvider, ownInterrupts } from "../session.ts";
 import { StatusWriter, type WatchSection } from "../status.ts";
-import type { Ticket } from "../tickets.ts";
+import { statusOnBranch, type Ticket } from "../tickets.ts";
 import {
   branchRefusal,
   findFixableTicket,
@@ -21,9 +26,15 @@ import {
   openQuestionRefusal,
   quotaRefusal,
 } from "./fix-refusals.ts";
+import { latestFailingCheck } from "./fix-check.ts";
 import { runFixer, type FixerRun } from "./fix-run.ts";
 import { backUpCommits } from "./branches.ts";
-import { restoreBranch, updateLocalBranch } from "./pull-request-branch.ts";
+import {
+  isSandcastleWorktree,
+  restoreBranch,
+  updateLocalBranch,
+  worktrees,
+} from "./pull-request-branch.ts";
 import { underClaim } from "./project-claim.ts";
 import type { QuotaReader } from "./run-failure.ts";
 
@@ -61,7 +72,7 @@ export interface FixOptions {
 
 export interface FixResult {
   ticket: string;
-  outcome: "fixed" | "not-fixed";
+  outcome: "fixed" | "check-failed" | "not-fixed";
   pullRequest: string;
   /** Why the ticket was not fixed, when the outcome is `not-fixed`. */
   reason?: string;
@@ -243,7 +254,54 @@ function putBack(
   };
 }
 
-/** What happens once the fixer has run: nothing is pushed unless it succeeded; then the push, then the comment. */
+/**
+ * A warning when the fixer left uncommitted changes: Sandcastle then keeps its worktree. The check saw those changes
+ * but the pull request doesn't have them, so a check that passed says nothing certain about the branch.
+ */
+function uncommittedWarning(cwd: string, branch: string): string | undefined {
+  const left = worktrees(cwd).find(
+    (w) =>
+      w.branch === branch &&
+      isSandcastleWorktree(w.path) &&
+      git(w.path, "status", "--porcelain") !== "",
+  );
+  return left
+    ? `The fixer left uncommitted changes in ${left.path}; the check saw them but the pull request doesn't have them.`
+    : undefined;
+}
+
+/** Changes the pull request's draft state after the push and the comment; a failure is a warning, never a different outcome. */
+async function settleDraft(params: {
+  options: FixOptions;
+  pr: OpenPullRequest;
+  ticket: Ticket;
+  checkFailed: boolean;
+  /** Whether the fixer left uncommitted changes, so that a passing check doesn't vouch for the branch. */
+  uncommitted: boolean;
+  warn: (line: string) => void;
+}): Promise<string | undefined> {
+  const { options, pr, ticket } = params;
+  const publisher = options.publisher ?? ghPublisher;
+  const request = { cwd: options.cwd, number: pr.number };
+  try {
+    if (params.checkFailed) {
+      if (!pr.draft) await publisher.convertToDraft(request);
+    } else if (
+      pr.draft &&
+      !params.uncommitted &&
+      statusOnBranch(options.cwd, `refs/heads/${ticket.branch}`, ticket) === "done"
+    ) {
+      await publisher.markPullRequestReady(request);
+    }
+    return undefined;
+  } catch (error) {
+    const warning = `Could not change the pull request's draft state: ${(error as Error).message}`;
+    params.warn(`Warning: ${warning}`);
+    return warning;
+  }
+}
+
+/** What happens once the fixer has run: nothing is pushed unless it succeeded; then the push, the comment, the draft state. */
 async function conclude(params: {
   options: FixOptions;
   pr: OpenPullRequest;
@@ -272,6 +330,7 @@ async function conclude(params: {
     labels: params.labels,
     note: params.note,
     check: ran.check,
+    failing: failingCommandNames(ran.checkRecord),
   });
   const posted = await postSummary({
     options,
@@ -280,10 +339,21 @@ async function conclude(params: {
     log: params.log,
     warn: params.warn,
   });
+  const uncommitted = uncommittedWarning(cwd, ticket.branch);
+  if (uncommitted) params.warn(`Warning: ${uncommitted}`);
+  const checkFailed = ran.check === "failed";
+  const draftWarning = await settleDraft({
+    options,
+    pr: params.pr,
+    ticket,
+    checkFailed,
+    uncommitted: uncommitted !== undefined,
+    warn: params.warn,
+  });
   return {
-    outcome: "fixed",
+    outcome: checkFailed ? "check-failed" : "fixed",
     summaryComment: posted.url,
-    warnings: posted.warning ? [posted.warning] : [],
+    warnings: [posted.warning, uncommitted, draftWarning].filter((w) => w !== undefined),
   };
 }
 
@@ -351,6 +421,23 @@ function startingPoint(
   };
 }
 
+/** What the ticket's last check adds to the fix: the failing output, whether the check must run, and the labels the report covers. */
+function checkInputs(
+  cwd: string,
+  ticket: Ticket,
+  note: string | null,
+): { failingCheck: string | null; checkFailed: boolean; labels: string[] } {
+  const failingCheck = latestFailingCheck(cwd, ticket.id);
+  return {
+    failingCheck,
+    checkFailed: lastTicketRecords(cwd).get(ticket.id)?.outcome === "check-failed",
+    labels: [
+      ...(note === null ? [] : [NOTE_LABEL]),
+      ...(failingCheck === null ? [] : [CHECK_LABEL]),
+    ],
+  };
+}
+
 async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): Promise<FixResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
@@ -366,7 +453,7 @@ async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): 
   const startedAt = new Date().toISOString();
   const session = randomUUID();
   const base = config.baseBranch;
-  const labels = note === null ? [] : [NOTE_LABEL];
+  const { failingCheck, checkFailed, labels } = checkInputs(cwd, ticket, note);
   const ticketBlob = blobOnBase(cwd, base, ticket);
   const { before, baseCommit } = startingPoint(cwd, ticket, base);
   const interrupts = ownInterrupts(
@@ -399,6 +486,8 @@ async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): 
       before,
       session,
       note,
+      failingCheck,
+      checkFailed,
       labels,
       signal: interrupts.options.signal,
       live: status,
@@ -406,7 +495,7 @@ async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): 
       warn,
     });
     ended = await conclude({ options, pr, ticket, note, labels, before, ran, log, warn });
-    status.setRole("fixer", ended.outcome === "fixed" ? "done" : "failed");
+    status.setRole("fixer", ended.outcome === "not-fixed" ? "failed" : "done");
     writeTicketRecord({
       options,
       ticket,
@@ -424,8 +513,16 @@ async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): 
     interrupts.release();
     status.end();
   }
-  log(ended.outcome === "fixed" ? `Fixed ${pr.url}.` : notFixedLine(ended));
+  log(endLine(ended, pr.url));
   return resultOf(ticket, pr, ended);
+}
+
+function endLine(ended: Ended, url: string): string {
+  if (ended.outcome === "fixed") return `Fixed ${url}.`;
+  if (ended.outcome === "check-failed") {
+    return `The project's check still fails; what the fixer committed is pushed to ${url}.`;
+  }
+  return notFixedLine(ended);
 }
 
 function notFixedLine(ended: Ended): string {
