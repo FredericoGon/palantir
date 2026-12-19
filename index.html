@@ -831,19 +831,21 @@ const FIX_SKIP_WORDS = { "other-author": "written by someone else", isengard: "I
 const FIX_KIND_WORDS = { thread: "line comment", review: "review", comment: "comment" };
 const fixPlace = (c) => (c.path ? `${c.path}${c.line ? `:${c.line}` : ""}${c.outdated ? " (outdated)" : ""}` : c.outdated ? "(outdated)" : "");
 // Comment text is other people's: escaped, and shown as plain text in a pre-wrapped block, never as HTML or Markdown.
-const fixCommentHtml = (c, why) => `<li><span class="muted">${esc(FIX_KIND_WORDS[c.kind] ?? c.kind ?? "comment")}${fixPlace(c) ? ` · ${esc(fixPlace(c))}` : ""} · ${esc(c.author)}${why ? ` · ${esc(why)}` : ""}</span><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(c.body)}</div></li>`;
+// Isengard's own summaries are long and never sent, so only their line is shown.
+const fixCommentHtml = (c, why) => `<li><span class="muted">${esc(FIX_KIND_WORDS[c.kind] ?? c.kind ?? "comment")}${fixPlace(c) ? ` · ${esc(fixPlace(c))}` : ""} · ${esc(c.author)}${why ? ` · ${esc(why)}` : ""}</span>${why === FIX_SKIP_WORDS.isengard ? "" : `<div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(c.body)}</div>`}</li>`;
+// Only the comments scroll: the check and the reason the start button is off stay in sight however many there are.
 const fixListHtml = (list) => {
   const send = list.comments ?? [], skipped = list.skipped ?? [];
-  return `<div data-fix-comments><b>To be sent (${send.length})</b>${send.length ? `<ul>${send.map((c) => fixCommentHtml(c)).join("")}</ul>` : `<p class="muted">No comments will be sent.</p>`}</div>`
+  return `<div data-fix-scroll style="max-height:40vh;overflow:auto"><div data-fix-comments><b>To be sent (${send.length})</b>${send.length ? `<ul>${send.map((c) => fixCommentHtml(c)).join("")}</ul>` : `<p class="muted">No comments will be sent.</p>`}</div>`
     + (skipped.length ? `<div data-fix-skipped><b>Skipped (${skipped.length})</b><ul>${skipped.map((c) => fixCommentHtml(c, FIX_SKIP_WORDS[c.reason] ?? c.reason)).join("")}</ul></div>` : "")
-    + `<p data-fix-check>${list.checkFailing ? "The failing check output will be sent." : "No failing check output will be sent."}</p>`
+    + `</div><p data-fix-check>${list.checkFailing ? "The failing check output will be sent." : "No failing check output will be sent."}</p>`
     + (list.refusal === "nothing-to-fix" ? `<p class="muted">There is nothing to fix yet: type a note to start.</p>` : "");
 };
 // The start button is off until the list is shown, and while there is nothing to fix and the note is empty.
 const fixCanStart = (list, note) => !!list && (list.refusal === null || list.refusal === undefined || (list.refusal === "nothing-to-fix" && String(note ?? "").trim() !== ""));
 const fixDialogHtml = (p, ticket, pr) => `<form method="dialog"><h3>Fix ${esc(ticket)} in ${esc(p.name)}</h3>
   <p>${pr ? `Its pull request: <a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">${esc(pr)}</a>.` : "Its open pull request."}</p>
-  <div data-fix-list class="muted" style="max-height:45vh;overflow:auto">Reading the comments…</div>
+  <div data-fix-list class="muted">Reading the comments…</div>
   <label for="fix-note"><b>Note</b> <span class="muted">(optional; kept in local records, never quoted on GitHub)</span></label>
   <textarea id="fix-note" rows="6" style="width:100%;box-sizing:border-box"></textarea>
   <p class="muted">An agent will start on the ticket's branch and spend tokens.</p>

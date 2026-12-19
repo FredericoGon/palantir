@@ -125,6 +125,25 @@ test("the dialog says whether the failing check goes, and gives every skip reaso
   for (const w of ["written by someone else", "Isengard&#39;s own comment|Isengard's own comment", "thread resolved", "already handled by an earlier fix"]) assert.match(d.box.innerHTML, new RegExp(w));
 });
 
+test("the check and the reason the start is off stay outside the scrolling comments", async () => {
+  const d = await dialog(answer(true, { ...saved, refusal: "nothing-to-fix" }));
+  const html = d.box.innerHTML, end = html.indexOf("</div><p data-fix-check>");
+  assert.match(html, /^<div data-fix-scroll style="[^"]*overflow:auto"><div data-fix-comments>/);
+  assert.ok(end > html.indexOf("data-fix-skipped"));
+  const inside = html.slice(0, end + "</div>".length);
+  assert.equal(inside.match(/<div/g).length, inside.match(/<\/div>/g).length, "the scrolling part closes before the check");
+  assert.match(html.slice(end), /type a note to start/);
+});
+
+test("Isengard's own comments are listed without their text; other skipped comments keep theirs", async () => {
+  const of = (reason, body) => ({ ...saved.skipped[0], reason, body });
+  const d = await dialog(answer(true, { ...saved, skipped: [of("isengard", "## Fix summary, long"), of("handled", "rename this"), of("other-author", "nice work")] }));
+  assert.match(d.box.innerHTML, /Isengard's own comment/);
+  assert.doesNotMatch(d.box.innerHTML, /Fix summary, long/);
+  assert.match(d.box.innerHTML, /rename this/);
+  assert.match(d.box.innerHTML, /nice work/);
+});
+
 test("comment text is escaped and shown as plain text", async () => {
   const evil = '<img src=x onerror=alert(1)> **bold** [a](javascript:alert(1)) <script>x</script>';
   const d = await dialog(answer(true, { ...saved, comments: [{ ...saved.comments[0], body: evil, author: "<b>me</b>", path: "a<b>.js" }], skipped: [{ ...saved.skipped[0], body: evil }] }));
