@@ -1,3 +1,4 @@
+import { failingCommands, type CheckRecord } from "./check.ts";
 import { withMarker } from "./pull-request-marker.ts";
 
 export const FIX_RESULTS = ["changed", "no-change", "disagreed"] as const;
@@ -14,6 +15,9 @@ export type FixReport = Readonly<Record<string, FixReportEntry>>;
 
 /** The label of the developer's note in the fixer's prompt and report. */
 export const NOTE_LABEL = "N";
+
+/** The label of the latest failing check output in the fixer's prompt and report. */
+export const CHECK_LABEL = "K";
 
 /** The sentence that stands in for an explanation that quoted the note. */
 export const AS_ASKED = "Done as asked in the note.";
@@ -81,7 +85,10 @@ export function quotesNote(note: string, text: string): boolean {
     .some((line) => line.length >= QUOTED_LINE_LENGTH && text.includes(line));
 }
 
-const HEADINGS = new Map([[NOTE_LABEL, "From the developer's note"]]);
+const HEADINGS = new Map([
+  [NOTE_LABEL, "From the developer's note"],
+  [CHECK_LABEL, "From the failing check"],
+]);
 
 const RESULT_WORDS: Readonly<Record<ReportResult, string>> = {
   changed: "Changed.",
@@ -109,6 +116,8 @@ export function buildSummary(params: {
   labels: readonly string[];
   note: string | null;
   check: FixCheck;
+  /** The commands that failed, named in the check's line when the check still fails. */
+  failing?: readonly string[];
 }): string {
   const byLabel = new Map(Object.entries(params.report));
   const entries = params.labels.flatMap((label) => {
@@ -121,6 +130,38 @@ export function buildSummary(params: {
     return [`### ${HEADINGS.get(label) ?? label}`, `${RESULT_WORDS[entry.result]} ${explanation}`];
   });
   return withMarker(
-    ["## Fix summary", ...entries, "### Check", CHECK_LINES[params.check]].join("\n\n"),
+    ["## Fix summary", ...entries, "### Check", checkLine(params.check, params.failing ?? [])].join(
+      "\n\n",
+    ),
   );
+}
+
+function checkLine(check: FixCheck, failing: readonly string[]): string {
+  const line = CHECK_LINES[check];
+  return check === "failed" && failing.length > 0
+    ? `${line} Failing: ${failing.map((c) => `\`${c}\``).join(", ")}.`
+    : line;
+}
+
+/** The failing commands of the check's last attempt, in the order they ran. */
+export function failingCommandNames(record: CheckRecord | undefined): string[] {
+  const last = record?.attempts.at(-1);
+  return last ? failingCommands(last).map((c) => c.command) : [];
+}
+
+/**
+ * The output of the failing commands of a check record's last attempt, as the fixer's prompt shows it, or null when
+ * the check did not fail.
+ */
+export function failingCheckText(record: CheckRecord): string | null {
+  if (record.outcome !== "failed") return null;
+  const last = record.attempts.at(-1);
+  const failed = last ? failingCommands(last) : [];
+  if (failed.length === 0) return null;
+  return failed
+    .map((c) => {
+      const how = c.timedOut ? "timed out" : `exit code ${String(c.exitCode)}`;
+      return [`### \`${c.command}\` (${how})`, "```", (c.output ?? "").trimEnd(), "```"].join("\n");
+    })
+    .join("\n\n");
 }

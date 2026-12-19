@@ -107,6 +107,7 @@ function fakePublisher(
     },
     mergePullRequest: () => Promise.resolve(),
     markPullRequestReady: () => Promise.resolve(),
+    convertToDraft: () => Promise.resolve(),
     commentOnPullRequest: () => Promise.resolve(),
   };
   return { requests, publisher, lookups: () => lookups };

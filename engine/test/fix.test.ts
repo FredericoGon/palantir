@@ -35,9 +35,16 @@ interface Comment {
 }
 
 function fakePublisher(
-  options: { pr?: Partial<OpenPullRequest> | null; failComment?: boolean } = {},
+  options: {
+    pr?: Partial<OpenPullRequest> | null;
+    failComment?: boolean;
+    failDraft?: boolean;
+  } = {},
 ) {
   const comments: Comment[] = [];
+  /** What happened to the pull request, in order, with origin's branch at that moment. */
+  const events: string[] = [];
+  let draft = options.pr?.draft ?? false;
   const publisher: Publisher = {
     openPullRequest: () => Promise.reject(new Error("not used")),
     findOpenPullRequest: ({ cwd, branch }) =>
@@ -47,21 +54,32 @@ function fakePublisher(
           : {
               number: 7,
               url: PR_URL,
-              draft: false,
               checks: [],
               ...options.pr,
+              draft,
               head: options.pr?.head ?? git(cwd, "rev-parse", `origin/${branch}`),
             },
       ),
     commentOnPullRequest: ({ number, body }) => {
       if (options.failComment) return Promise.reject(new Error("GitHub is down"));
       comments.push({ number, body });
+      events.push(`comment at ${remoteHead()}`);
       return Promise.resolve(`${PR_URL}#issuecomment-1`);
     },
-    markPullRequestReady: () => Promise.reject(new Error("not used")),
+    markPullRequestReady: () => {
+      events.push("ready");
+      draft = false;
+      return Promise.resolve();
+    },
+    convertToDraft: () => {
+      if (options.failDraft) return Promise.reject(new Error("Drafts are not supported"));
+      events.push("draft");
+      draft = true;
+      return Promise.resolve();
+    },
     mergePullRequest: () => Promise.resolve(),
   };
-  return { comments, publisher };
+  return { comments, events, publisher, isDraft: () => draft };
 }
 
 interface Rec {
@@ -732,7 +750,7 @@ describe("isengard fix and the project's check", () => {
     expect(records().at(-1)).toMatchObject({ check: { outcome: "fixed" } });
   });
 
-  it("runs no check when the fixer committed nothing, and ends not-fixed with nothing pushed when the check still fails", async () => {
+  it("runs no check when the fixer committed nothing, and ends check-failed when the check still fails", async () => {
     pushBranch();
     writeConfig(CHECK);
     const before = remoteHead();
@@ -741,10 +759,12 @@ describe("isengard fix and the project's check", () => {
     expect(none.outcome).toBe("fixed");
     expect(calls.kinds).toEqual(["work", "retro"]);
     const result = await go(fakePublisher().publisher, { agent: fakeFixer({}) });
-    expect(result.outcome).toBe("not-fixed");
-    expect(result.reason).toContain("test -f ok.txt");
-    expect(remoteHead()).toBe(before);
-    expect(records().at(-1)).toMatchObject({ outcome: "not-fixed", check: { outcome: "failed" } });
+    expect(result.outcome).toBe("check-failed");
+    expect(remoteHead()).not.toBe(before);
+    expect(records().at(-1)).toMatchObject({
+      outcome: "check-failed",
+      check: { outcome: "failed" },
+    });
   });
 });
 
@@ -1057,5 +1077,202 @@ describe("a not-fixed record after each earlier state", () => {
     expect(readWatchTicketStates(dir).get("f/01")?.outcome).toBe("check-failed");
     write(line("done"), notFixed);
     expect(readWatchTicketStates(dir).get("f/01")?.outcome).toBe("done");
+  });
+});
+
+const CHECK_FAILED_LINE = (output: string, extra: object = {}) => ({
+  schemaVersion: 10,
+  kind: "ticket",
+  session: "s",
+  project: "p",
+  ticket: "f/01",
+  ticketPath: TICKET,
+  branch: BRANCH,
+  startedAt: "t",
+  ticketBlob: null,
+  startedBy: "run",
+  endedAt: "t",
+  outcome: "check-failed",
+  pullRequest: PR_URL,
+  check: {
+    outcome: "failed",
+    attempts: [
+      {
+        commands: [
+          { command: "test -f ok.txt", exitCode: 1, timedOut: false, durationMs: 1, output },
+        ],
+      },
+    ],
+  },
+  ...extra,
+});
+
+const NOT_FIXED_LINE = (extra: object = {}) => ({
+  ...CHECK_FAILED_LINE("", { outcome: "not-fixed", startedBy: "fix", reason: "failed" }),
+  check: undefined,
+  ...extra,
+});
+
+const seed = (...lines: object[]) => {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(
+    join(dir, ".isengard/runs.jsonl"),
+    lines.map((l) => `${JSON.stringify(l)}\n`).join(""),
+  );
+};
+const K_DONE = report({ K: { result: "changed", explanation: "Made the check pass." } });
+const MAKE_PASS = "touch ok.txt; git add ok.txt; git commit -qm 'Make the check pass'";
+const bare = { note: undefined };
+
+describe("isengard fix on a check-failed ticket", () => {
+  const CHECK = { check: ["test -f ok.txt"] };
+
+  it("runs bare with only K in the prompt, takes the draft out when the check passes, and pushes before the comment", async () => {
+    pushBranch();
+    writeConfig(CHECK);
+    seed(CHECK_FAILED_LINE("ok.txt is missing"));
+    const before = remoteHead();
+    const calls: Calls = { kinds: [], prompts: [] };
+    const { comments, events, publisher, isDraft } = fakePublisher({ pr: { draft: true } });
+    const result = await go(publisher, {
+      ...bare,
+      agent: fakeFixer({ work: MAKE_PASS, text: K_DONE }, calls),
+    });
+    expect(result.outcome).toBe("fixed");
+    expect(calls.prompts[0]).toContain("(`K`)");
+    expect(calls.prompts[0]).toContain("ok.txt is missing");
+    expect(calls.prompts[0]).not.toContain("(`N`)");
+    expect(remoteHead()).not.toBe(before);
+    expect(events).toEqual([`comment at ${remoteHead()}`, "ready"]);
+    expect(isDraft()).toBe(false);
+    expect(comments[0]?.body).toContain("### From the failing check");
+    expect(records().at(-1)).toMatchObject({ outcome: "fixed", check: { outcome: "passed" } });
+  });
+
+  it("keeps a ready-for-human draft a draft", async () => {
+    pushBranch("ready-for-human");
+    writeConfig(CHECK);
+    seed(CHECK_FAILED_LINE("ok.txt is missing"));
+    const { events, publisher, isDraft } = fakePublisher({ pr: { draft: true } });
+    const result = await go(publisher, {
+      ...bare,
+      agent: fakeFixer({ work: MAKE_PASS, text: K_DONE }),
+    });
+    expect(result.outcome).toBe("fixed");
+    expect(events).toHaveLength(1);
+    expect(isDraft()).toBe(true);
+  });
+
+  it("sends the failing output after a not-fixed with no check, and after one with a check of its own, and with a note", async () => {
+    pushBranch();
+    const own = {
+      check: {
+        outcome: "failed",
+        attempts: [
+          {
+            commands: [
+              { command: "other", exitCode: 2, timedOut: false, durationMs: 1, output: "put back" },
+            ],
+          },
+        ],
+      },
+    };
+    const both = report({
+      N: { result: "changed", explanation: "Done." },
+      K: { result: "changed", explanation: "Fixed." },
+    });
+    for (const later of [NOT_FIXED_LINE(), NOT_FIXED_LINE(own)]) {
+      seed(CHECK_FAILED_LINE("ok.txt is missing"), later);
+      const calls: Calls = { kinds: [], prompts: [] };
+      await go(fakePublisher().publisher, {
+        ...bare,
+        agent: fakeFixer({ work: "true", text: K_DONE }, calls),
+      }).catch(quiet);
+      expect(calls.prompts[0]).toContain("ok.txt is missing");
+      expect(calls.prompts[0]).not.toContain("put back");
+    }
+    seed(CHECK_FAILED_LINE("ok.txt is missing"));
+    const calls: Calls = { kinds: [], prompts: [] };
+    await go(fakePublisher().publisher, { agent: fakeFixer({ work: "true", text: both }, calls) });
+    expect(calls.prompts[0]).toContain("ok.txt is missing");
+    expect(calls.prompts[0]).toContain(NOTE);
+  });
+});
+
+describe("isengard fix when the last check passed", () => {
+  it("sends no failing output when the ticket's last check passed", async () => {
+    pushBranch();
+    seed(
+      CHECK_FAILED_LINE("ok.txt is missing"),
+      CHECK_FAILED_LINE("", { outcome: "done", check: { outcome: "passed", attempts: [] } }),
+    );
+    const calls: Calls = { kinds: [], prompts: [] };
+    await go(fakePublisher().publisher, { agent: fakeFixer({ work: "true" }, calls) });
+    expect(calls.prompts[0]).not.toContain("(`K`)");
+  });
+});
+
+describe("isengard fix when the check still fails or nothing changes on a check-failed ticket", () => {
+  const CHECK = { check: ["test -f ok.txt"] };
+  const SAY = { text: K_DONE };
+
+  it("pushes, comments with the failing commands, then makes the pull request a draft, ending check-failed", async () => {
+    pushBranch();
+    writeConfig(CHECK);
+    const before = remoteHead();
+    const { comments, events, publisher, isDraft } = fakePublisher();
+    const result = await go(publisher, { agent: fakeFixer({ text: NOTE_DONE }) });
+    expect(result.outcome).toBe("check-failed");
+    expect(remoteHead()).not.toBe(before);
+    expect(events).toEqual([`comment at ${remoteHead()}`, "draft"]);
+    expect(comments[0]?.body).toContain("`test -f ok.txt`");
+    expect(isDraft()).toBe(true);
+    expect(records().at(-1)).toMatchObject({
+      outcome: "check-failed",
+      check: { outcome: "failed" },
+    });
+    const entry = tickets({ cwd: dir })
+      .features.flatMap((f) => f.tickets)
+      .find((t) => t.id === "f/01");
+    expect(entry).toMatchObject({ state: "check-failed", pullRequest: PR_URL });
+  });
+
+  it("runs the check with no commits on a check-failed ticket: fixed when it passes, check-failed when not", async () => {
+    pushBranch();
+    writeConfig(CHECK);
+    seed(CHECK_FAILED_LINE("ok.txt is missing"));
+    const calls: Calls = { kinds: [], prompts: [] };
+    const before = remoteHead();
+    const failed = await go(fakePublisher({ pr: { draft: true } }).publisher, {
+      ...bare,
+      agent: fakeFixer({ work: "true", ...SAY }, calls),
+    });
+    expect(failed.outcome).toBe("check-failed");
+    expect(remoteHead()).toBe(before);
+    const passes = "touch ok.txt";
+    const fixed = await go(fakePublisher().publisher, {
+      ...bare,
+      agent: fakeFixer({ work: passes, ...SAY }),
+    });
+    expect(fixed.outcome).toBe("fixed");
+    expect(records().at(-1)).toMatchObject({ outcome: "fixed", check: { outcome: "passed" } });
+  });
+
+  it("leaves the outcome as it was, with a warning in the output and the record, when the draft change fails", async () => {
+    pushBranch();
+    writeConfig(CHECK);
+    const warnings: string[] = [];
+    const { publisher } = fakePublisher({ failDraft: true });
+    const result = await go(publisher, {
+      agent: fakeFixer({ text: NOTE_DONE }),
+      warn: (line) => warnings.push(line),
+    });
+    expect(result.outcome).toBe("check-failed");
+    expect(result.warnings[0]).toContain("Drafts are not supported");
+    expect(warnings.join("\n")).toContain("Drafts are not supported");
+    expect(records().at(-1)).toMatchObject({
+      outcome: "check-failed",
+      fix: { warnings: [result.warnings[0]] },
+    });
   });
 });

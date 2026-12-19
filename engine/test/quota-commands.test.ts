@@ -159,6 +159,7 @@ function fakePublisher(
       markedReady.push(req.number);
       return Promise.resolve();
     },
+    convertToDraft: () => Promise.resolve(),
   };
   return { requests, merged, comments, markedReady, publisher };
 }

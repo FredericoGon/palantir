@@ -480,6 +480,7 @@ function setupBehindBranch(): Publisher {
     mergePullRequest: () => Promise.resolve(),
     commentOnPullRequest: () => Promise.resolve(),
     markPullRequestReady: () => Promise.resolve(),
+    convertToDraft: () => Promise.resolve(),
   };
 }
 

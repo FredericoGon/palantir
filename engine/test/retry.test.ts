@@ -47,6 +47,7 @@ const publisher: Publisher = {
   findOpenPullRequest: () => Promise.resolve(null),
   mergePullRequest: () => Promise.resolve(),
   markPullRequestReady: () => Promise.resolve(),
+  convertToDraft: () => Promise.resolve(),
   commentOnPullRequest: () => Promise.resolve(),
 };
 
