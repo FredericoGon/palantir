@@ -17,6 +17,8 @@ export interface CommentSource {
 export interface ThreadComment extends CommentSource {
   readonly reviewId: string | null;
   readonly reviewState: string | null;
+  /** The diff lines GitHub shows above the comment; empty for a comment on a whole file. */
+  readonly diffHunk: string;
 }
 
 export interface ReviewThread {

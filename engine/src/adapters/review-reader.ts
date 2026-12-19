@@ -13,7 +13,10 @@ import {
   THREADS_QUERY,
 } from "./review-queries.ts";
 
-/** GitHub's largest page. */
+/**
+ * GitHub's largest page. A size of 1 loses reviews: after a page that ends on the account's unsubmitted review, which
+ * GitHub lists first, it returns an empty last page.
+ */
 export const DEFAULT_PAGE_SIZE = 100;
 
 interface Page<T> {
@@ -31,6 +34,7 @@ interface RawItem {
 }
 
 interface RawThreadComment extends RawItem {
+  diffHunk: string;
   pullRequestReview: { id: string; state: string } | null;
 }
 
@@ -97,6 +101,7 @@ const threadCommentOf = (raw: RawThreadComment): ThreadComment => ({
   ...sourceOf(raw),
   reviewId: raw.pullRequestReview?.id ?? null,
   reviewState: raw.pullRequestReview?.state ?? null,
+  diffHunk: raw.diffHunk,
 });
 
 function listOf<T>(

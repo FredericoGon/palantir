@@ -98,10 +98,17 @@ describe("readReviewComments through gh", () => {
       "PRRT_example5",
     ]);
     const spanning = result.threads.find((t) => t.id === "PRRT_example2");
-    expect(spanning?.comments.map((c) => c.id)).toContain("PRRC_example6");
-    expect(spanning?.comments.length).toBeGreaterThan(1);
-    expect(result.reviews.map((r) => r.id)).toContain("PRR_example4");
-    expect(result.reviews.length).toBeGreaterThan(2);
+    expect(spanning?.comments.map((c) => c.id)).toEqual(["PRRC_example2", "PRRC_example6"]);
+    expect(calls().filter((c) => "thread" in c)).toEqual([
+      { thread: "PRRT_example2", first: "2", after: "cursor-3" },
+    ]);
+    expect(result.reviews.map((r) => r.state)).toEqual([
+      "PENDING",
+      "COMMENTED",
+      "COMMENTED",
+      "COMMENTED",
+      "COMMENTED",
+    ]);
     expect(result.comments.map((c) => c.id)).toEqual(["IC_example1", "IC_example2"]);
   });
 
@@ -122,6 +129,7 @@ describe("readReviewComments through gh", () => {
       reviewId: "PRR_example1",
       reviewState: "COMMENTED",
     });
+    expect(thread?.comments[0]?.diffHunk).toMatch(/^@@ /);
     expect(thread?.comments[0]?.url).toContain("discussion_r1002");
     expect(thread?.comments[0]?.createdAt).toBe("2026-12-19T08:47:28Z");
     const pending = result.reviews.find((r) => r.id === "PRR_example4");

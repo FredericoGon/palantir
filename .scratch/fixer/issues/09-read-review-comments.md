@@ -24,5 +24,6 @@
 
 - Decision: if the fixtures show that ticket 07's input type needs a change (a field named differently, a missing value), adjust the type and ticket 07's function here, keeping its tests passing.
 
-- Ticket 07's input type needed no change: a whole-file thread gets `line: null` and `originalLine: null` in the reader, and `chooseComments` already sends `line: null`.
-- The reader passes `owner` and `name` as `{owner}` and `{repo}` through `-F`, which `gh api` fills in from the repository. The real `gh` was not run here (no network); the fixtures are real GitHub responses from ticket 08, but a human should run `readReviewComments` once against a real pull request.
+- Ticket 07's `ThreadComment` gained `diffHunk`, which ticket 10's prompt needs. A whole-file thread gets `line: null` and `originalLine: null` in the reader, and `chooseComments` already sends `line: null`.
+- The reader passes `owner` and `name` as `{owner}` and `{repo}` through `-F`, which `gh api` fills in from the repository. Checked with the real `gh` against ticket 08's test pull request.
+- GitHub returns an empty last page after a page that ends on the account's unsubmitted review. It lists that review first, so only a page size of 1 loses reviews.

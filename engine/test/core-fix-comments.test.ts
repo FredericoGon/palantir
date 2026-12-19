@@ -22,6 +22,7 @@ const inThread = (id: string, over: Partial<ThreadComment> = {}): ThreadComment 
   ...item(id),
   reviewId: "R1",
   reviewState: "COMMENTED",
+  diffHunk: "@@ -1 +1 @@",
   ...over,
 });
 
