@@ -20,17 +20,17 @@ Covers stories 11, 12, 13, 14 and 15.
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The function and its input and output types live in `engine/src/core/` and touch no git, `gh` or files
-- [ ] Only the account's comments are sent, decided by `viewerDidAuthor`; others are skipped as `other-author`
-- [ ] Comments with the marker, and old "look again" comments without it, are skipped as `isengard`
-- [ ] Unresolved threads are sent, outdated or not; resolved threads are skipped as `resolved`
-- [ ] A thread whose account comments are all handled goes under "already handled"; a new reply by the account sends the account's whole side of it again
-- [ ] Reviews and plain comments are sent once, never when empty, and skipped as `handled` afterwards; a review's line comments are threads
-- [ ] The items to send come in the stable order given under Comments
-- [ ] A `PENDING` review and its comments are ignored; an edited handled comment stays handled
-- [ ] Tests in a new `engine/test/core-fix-comments.test.ts` cover the account's and others' comments; resolved, outdated and handled threads; a reply to a handled thread; pending reviews; empty review bodies; comments with the marker; and an old "look again" comment without it
+- [x] The function and its input and output types live in `engine/src/core/` and touch no git, `gh` or files
+- [x] Only the account's comments are sent, decided by `viewerDidAuthor`; others are skipped as `other-author`
+- [x] Comments with the marker, and old "look again" comments without it, are skipped as `isengard`
+- [x] Unresolved threads are sent, outdated or not; resolved threads are skipped as `resolved`
+- [x] A thread whose account comments are all handled goes under "already handled"; a new reply by the account sends the account's whole side of it again
+- [x] Reviews and plain comments are sent once, never when empty, and skipped as `handled` afterwards; a review's line comments are threads
+- [x] The items to send come in the stable order given under Comments
+- [x] A `PENDING` review and its comments are ignored; an edited handled comment stays handled
+- [x] Tests in a new `engine/test/core-fix-comments.test.ts` cover the account's and others' comments; resolved, outdated and handled threads; a reply to a handled thread; pending reviews; empty review bodies; comments with the marker; and an old "look again" comment without it
 
 ## Comments
 
