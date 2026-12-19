@@ -286,15 +286,16 @@ test("the Fix dialog names the open pull request, or a check-failed ticket's dra
 // The dialog's own code, with the page around it stubbed.
 test("a refused fix replaces the dialog's content and stays on the project's card", async () => {
   const html = await readFile(INDEX, "utf8");
-  const src = html.slice(html.indexOf("const fixDialogHtml = "), html.indexOf("// The open pull request on the ticket's branch or,")) + html.match(/function askFix\([\s\S]*?\n}\n/)[0];
+  const src = html.slice(html.indexOf("const FIX_SKIP_WORDS = "), html.indexOf("// The open pull request on the ticket's branch or,")) + html.match(/function askFix\([\s\S]*?\n}\n/)[0];
   const on = {}, status = {}, sent = [], actionReplies = new Map(), pending = new Set();
   const dlg = { addEventListener: (k, f) => { on[k] = f; }, querySelector: (q) => (q === "#fix-note" ? { value: "a note" } : status), showModal() {}, close() {}, remove() {} };
   const document = { createElement: () => dlg, body: { append() {} } };
-  const fetchStub = async (url, o) => { sent.push({ url, body: JSON.parse(o.body), status: status.textContent }); return { ok: false, json: async () => ({ error: "Nothing to <fix>." }) }; };
+  const fetchStub = async (url, o) => { if (url.startsWith("/fix-list")) return { ok: true, json: async () => ({ comments: [], skipped: [], checkFailing: false, refusal: null }) }; sent.push({ url, body: JSON.parse(o.body), status: status.textContent }); return { ok: false, json: async () => ({ error: "Nothing to <fix>." }) }; };
   const esc = (s) => String(s).replace(/</g, "&lt;");
   const askFix = new Function("document", "fetch", "esc", "actionReplies", "pendingActions", "ticketLists", "draw", "startingText", `${src}\nreturn askFix;`)(
     document, fetchStub, esc, actionReplies, pending, new Map(), () => {}, (a, t) => `Starting ${a} ${t}`);
   askFix({ name: "demo" }, "shire/02", null);
+  await new Promise((r) => setTimeout(r, 10));
   await on.click({ target: { closest: () => ({}) } });
   assert.deepEqual(sent, [{ url: "/action", body: { project: "demo", action: "fix", ticket: "shire/02", note: "a note" }, status: "Starting fix shire/02" }]);
   assert.match(dlg.innerHTML, /Nothing to &lt;fix>\./);

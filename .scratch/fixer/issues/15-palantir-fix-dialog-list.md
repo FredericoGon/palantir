@@ -16,15 +16,17 @@ Covers story 35, and stories 36 and 37 within the list.
 
 **Blocked by:** 14
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `GET /fix-list` returns the `--list --json` object for a known project and valid ticket id, refuses anything else, and returns the command's message when it fails
-- [ ] The dialog lists the comments to be sent, the skipped ones with their reasons, and whether the check output goes, with the note box
-- [ ] Comment text is escaped and shown as plain text
-- [ ] The start button is off while `refusal` is `"nothing-to-fix"` and the note is empty, and on once a note is typed
-- [ ] Another refusal or an error replaces the list
-- [ ] Root tests cover the endpoint and its validation, the dialog's list from a saved `--list --json` object, escaping of comment text with HTML in it, the start button's state, and a refusal replacing the list; `npm test` at the root passes
+- [x] `GET /fix-list` returns the `--list --json` object for a known project and valid ticket id, refuses anything else, and returns the command's message when it fails
+- [x] The dialog lists the comments to be sent, the skipped ones with their reasons, and whether the check output goes, with the note box
+- [x] Comment text is escaped and shown as plain text
+- [x] The start button is off while `refusal` is `"nothing-to-fix"` and the note is empty, and on once a note is typed
+- [x] Another refusal or an error replaces the list
+- [x] Root tests cover the endpoint and its validation, the dialog's list from a saved `--list --json` object, escaping of comment text with HTML in it, the start button's state, and a refusal replacing the list; `npm test` at the root passes
 
 ## Comments
 
 - Decision: the saved `--list --json` object for the root tests is the engine's own output, not written by hand: produce it by running `isengard fix --list --json` (built after ticket 11) on the real responses of ticket 08's fixtures, through the fake `gh` of ticket 09, and save it under `test/fixtures/fixer/` with a README saying how it was made. An agent can't call GitHub from the sandbox.
+- Decision: the fixture `test/fixtures/fixer/fix-list.json` is the engine's own `fix f/01 --list --json` output (run from `engine/src`), with a fake `gh` serving the real anonymised responses in `engine/test/fixtures/review-comments/` (ticket 08). It has `resolved` and `isengard` skips only; tests change a copy for `other-author` and `handled`. Its README says how it was made.
+- Decision: the dialog fetches `/fix-list` when it opens, fills the list above the note box (so a typed note stays), and keeps the start button off until the list is shown. The demo uses a built-in list. Looking at the dialog by eye is left to the trial (ticket 16).

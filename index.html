@@ -826,13 +826,28 @@ async function askProvider(p, action, ticket, d, providers) {
     dlg.showModal();
   });
 }
-// ---- the Fix dialog: a note box and a start button; a refusal from the start replaces the dialog's content ----
+// ---- the Fix dialog: what the fixer will get (from `isengard fix --list --json`), a note box and a start button; a refusal replaces the dialog's content ----
+const FIX_SKIP_WORDS = { "other-author": "written by someone else", isengard: "Isengard's own comment", resolved: "thread resolved", handled: "already handled by an earlier fix" };
+const FIX_KIND_WORDS = { thread: "line comment", review: "review", comment: "comment" };
+const fixPlace = (c) => (c.path ? `${c.path}${c.line ? `:${c.line}` : ""}${c.outdated ? " (outdated)" : ""}` : c.outdated ? "(outdated)" : "");
+// Comment text is other people's: escaped, and shown as plain text in a pre-wrapped block, never as HTML or Markdown.
+const fixCommentHtml = (c, why) => `<li><span class="muted">${esc(FIX_KIND_WORDS[c.kind] ?? c.kind ?? "comment")}${fixPlace(c) ? ` · ${esc(fixPlace(c))}` : ""} · ${esc(c.author)}${why ? ` · ${esc(why)}` : ""}</span><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(c.body)}</div></li>`;
+const fixListHtml = (list) => {
+  const send = list.comments ?? [], skipped = list.skipped ?? [];
+  return `<div data-fix-comments><b>To be sent (${send.length})</b>${send.length ? `<ul>${send.map((c) => fixCommentHtml(c)).join("")}</ul>` : `<p class="muted">No comments will be sent.</p>`}</div>`
+    + (skipped.length ? `<div data-fix-skipped><b>Skipped (${skipped.length})</b><ul>${skipped.map((c) => fixCommentHtml(c, FIX_SKIP_WORDS[c.reason] ?? c.reason)).join("")}</ul></div>` : "")
+    + `<p data-fix-check>${list.checkFailing ? "The failing check output will be sent." : "No failing check output will be sent."}</p>`
+    + (list.refusal === "nothing-to-fix" ? `<p class="muted">There is nothing to fix yet: type a note to start.</p>` : "");
+};
+// The start button is off until the list is shown, and while there is nothing to fix and the note is empty.
+const fixCanStart = (list, note) => !!list && (list.refusal === null || list.refusal === undefined || (list.refusal === "nothing-to-fix" && String(note ?? "").trim() !== ""));
 const fixDialogHtml = (p, ticket, pr) => `<form method="dialog"><h3>Fix ${esc(ticket)} in ${esc(p.name)}</h3>
   <p>${pr ? `Its pull request: <a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">${esc(pr)}</a>.` : "Its open pull request."}</p>
+  <div data-fix-list class="muted">Reading the comments…</div>
   <label for="fix-note"><b>Note</b> <span class="muted">(optional; kept in local records, never quoted on GitHub)</span></label>
   <textarea id="fix-note" rows="6" style="width:100%;box-sizing:border-box"></textarea>
   <p class="muted">An agent will start on the ticket's branch and spend tokens.</p>
-  <div class="buttons"><button value="cancel">Cancel</button><button type="button" data-start-fix>Start fix</button></div><p class="muted" data-fix-status role="status"></p></form>`;
+  <div class="buttons"><button value="cancel">Cancel</button><button type="button" data-start-fix disabled>Start fix</button></div><p class="muted" data-fix-status role="status"></p></form>`;
 const fixRefusalHtml = (ticket, text) => `<form method="dialog"><h3>Fix ${esc(ticket)}</h3><div class="reply bad">${esc(text)}</div><div class="buttons"><button value="close">Close</button></div></form>`;
 // The open pull request on the ticket's branch or, for a check-failed ticket (whose pull requests may not have been asked for), its draft.
 const fixPullUrl = (list, pulls, ticket) => {
@@ -845,9 +860,23 @@ function askFix(p, ticket, pr) {
   dlg.className = "choice";
   dlg.innerHTML = fixDialogHtml(p, ticket, pr);
   document.body.append(dlg);
+  let list = null;
+  const syncStart = () => { const b = dlg.querySelector("[data-start-fix]"); if (b) b.disabled = !fixCanStart(list, dlg.querySelector("#fix-note")?.value); };
+  const shown = (l) => {
+    // Another refusal, or an error, replaces the list and leaves no start button.
+    if (l.refusal && l.refusal !== "nothing-to-fix") { dlg.innerHTML = fixRefusalHtml(ticket, l.refusal); return; }
+    list = l;
+    const box = dlg.querySelector("[data-fix-list]");
+    if (box) { box.className = ""; box.innerHTML = fixListHtml(l); }
+    syncStart();
+  };
+  const failed = (text) => { dlg.innerHTML = fixRefusalHtml(ticket, text); };
+  if (p.demoPlace) shown(DEMO_FIX_LIST);
+  else fetch(`/fix-list?project=${encodeURIComponent(p.name)}&ticket=${encodeURIComponent(ticket)}`).then((r) => r.json().then((body) => (r.ok ? shown(body) : failed(body.error || "Isengard could not list the comments.")))).catch((err) => failed(String(err)));
+  dlg.addEventListener("input", syncStart);
   dlg.addEventListener("click", async (e) => {
     const go = e.target.closest?.("[data-start-fix]");
-    if (!go) return;
+    if (!go || !fixCanStart(list, dlg.querySelector("#fix-note").value)) return;
     const note = dlg.querySelector("#fix-note").value;
     go.disabled = true;
     if (p.demoPlace) { actionReplies.set(p.name, { ok: true, text: `demo: fix ${ticket} would have been sent; nothing ran` }); dlg.close(); draw(); return; }
@@ -1132,6 +1161,9 @@ const DEMO_LINES = [
 ];
 const t0 = Date.now();
 // One fake project per place, pinned to it, so every map can be checked.
+const DEMO_FIX_LIST = { schemaVersion: 1, ticket: "demo/10", pullRequest: { number: 10, url: "https://github.com/example/demo/pull/10" }, account: "you", checkFailing: false, refusal: null,
+  comments: [{ id: "PRRC_demo1", kind: "thread", path: "src/cart.ts", line: 42, outdated: false, author: "you", body: "Round this to two decimals.", url: "https://github.com/example/demo/pull/10#discussion_r1" }],
+  skipped: [{ id: "IC_demo2", kind: "comment", author: "someone", body: "Looks fine to me.", url: "https://github.com/example/demo/pull/10#issuecomment-2", reason: "other-author" }] };
 const DEMO_ROLES = ["planner", "worker", "reviewer", "tester", "merger", "fixer", "agent", "scout"];
 function demoTickets(feat) {
   const tk = (i, o, c, w) => ({ input: i, output: o, cacheRead: c, cacheWrite: w, total: i === null ? null : i + o + c + w });
