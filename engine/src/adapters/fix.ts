@@ -22,6 +22,7 @@ import {
   quotaRefusal,
 } from "./fix-refusals.ts";
 import { runFixer, type FixerRun } from "./fix-run.ts";
+import { backUpCommits } from "./branches.ts";
 import { restoreBranch, updateLocalBranch } from "./pull-request-branch.ts";
 import { underClaim } from "./project-claim.ts";
 import type { QuotaReader } from "./run-failure.ts";
@@ -64,6 +65,8 @@ export interface FixResult {
   pullRequest: string;
   /** Why the ticket was not fixed, when the outcome is `not-fixed`. */
   reason?: string;
+  /** Where the commits of an unsuccessful fix were kept; null when it had made none. */
+  failedRef?: string | null;
   /** What went wrong after the push; the fix has happened all the same. */
   warnings: string[];
 }
@@ -173,13 +176,12 @@ async function refuseOrPrepare(
   return { pr, provider, settings, staleReason };
 }
 
-/** Pushes the branch as it is, never forcing it. A rejected push puts the local branch back and says why. */
-function pushBranch(cwd: string, branch: string, before: string): string | undefined {
+/** Pushes the branch as it is, never forcing it. Returns why when the push was rejected. */
+function pushBranch(cwd: string, branch: string): string | undefined {
   try {
     git(cwd, "push", "--quiet", "origin", `refs/heads/${branch}:refs/heads/${branch}`);
     return undefined;
   } catch (error) {
-    restoreBranch(cwd, branch, before);
     return `Pushing ${branch} was rejected: ${(error as Error).message}`;
   }
 }
@@ -211,8 +213,21 @@ async function postSummary(params: {
 interface Ended {
   outcome: FixResult["outcome"];
   reason?: string;
+  /** Where the commits of an unsuccessful fix were kept; null when it had made none. Absent on a successful fix. */
+  failedRef?: string | null;
   summaryComment: string | null;
   warnings: string[];
+}
+
+/**
+ * Puts the branch back where the fix started: the commits beyond that commit are first kept in a failed-branch ref
+ * (ADR 0015), whose name is returned, then the local branch is reset and the Sandcastle worktree removed. The branch
+ * itself stays, since it has an open pull request.
+ */
+function putBack(cwd: string, branch: string, before: string, at: Date): string | undefined {
+  const failedRef = backUpCommits(cwd, branch, before, at);
+  restoreBranch(cwd, branch, before);
+  return failedRef;
 }
 
 /** What happens once the fixer has run: nothing is pushed unless it succeeded; then the push, then the comment. */
@@ -230,15 +245,14 @@ async function conclude(params: {
   const { options, ticket, ran, before } = params;
   const { cwd } = options;
   const notFixed = (reason: string): Ended => {
-    restoreBranch(cwd, ticket.branch, before);
-    return { outcome: "not-fixed", reason, summaryComment: null, warnings: [] };
+    const failedRef = putBack(cwd, ticket.branch, before, options.now?.() ?? new Date()) ?? null;
+    return { outcome: "not-fixed", reason, failedRef, summaryComment: null, warnings: [] };
   };
   if (ran.failure || ran.report === null)
     return notFixed(ran.failure ?? "The fixer gave no report; nothing was pushed.");
   if (ran.after !== before) {
-    const rejected = pushBranch(cwd, ticket.branch, before);
-    if (rejected)
-      return { outcome: "not-fixed", reason: rejected, summaryComment: null, warnings: [] };
+    const rejected = pushBranch(cwd, ticket.branch);
+    if (rejected) return notFixed(rejected);
   }
   const summary = buildSummary({
     report: ran.report,
@@ -289,6 +303,7 @@ function writeTicketRecord(params: {
     startCommit: params.before,
     summaryComment: ended.summaryComment,
     warnings: ended.warnings,
+    ...(ended.failedRef !== undefined ? { failedRef: ended.failedRef } : {}),
   };
   appendRecord(options.cwd, {
     schemaVersion: RECORD_SCHEMA_VERSION,
@@ -396,8 +411,15 @@ async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): 
     interrupts.release();
     status.end();
   }
-  log(ended.outcome === "fixed" ? `Fixed ${pr.url}.` : `Not fixed: ${ended.reason ?? ""}`);
+  log(ended.outcome === "fixed" ? `Fixed ${pr.url}.` : notFixedLine(ended));
   return resultOf(ticket, pr, ended);
+}
+
+function notFixedLine(ended: Ended): string {
+  const kept = ended.failedRef
+    ? `Its commits are kept in ${ended.failedRef}.`
+    : "It had committed nothing to keep.";
+  return `Not fixed: ${ended.reason ?? ""}\nThe pull request and the ticket are as they were. ${kept}`;
 }
 
 function resultOf(ticket: Ticket, pr: OpenPullRequest, ended: Ended): FixResult {
@@ -406,6 +428,7 @@ function resultOf(ticket: Ticket, pr: OpenPullRequest, ended: Ended): FixResult 
     outcome: ended.outcome,
     pullRequest: pr.url,
     ...(ended.reason ? { reason: ended.reason } : {}),
+    ...(ended.failedRef !== undefined ? { failedRef: ended.failedRef } : {}),
     warnings: ended.warnings,
   };
 }

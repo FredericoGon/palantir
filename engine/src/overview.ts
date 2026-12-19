@@ -41,7 +41,7 @@ export interface PausedEntry {
 
 /** How a ticket's latest fix ended; never carries the developer's note. */
 export interface LastFix {
-  outcome: "fixed";
+  outcome: "fixed" | "not-fixed";
   reason: string | null;
   failedRef: string | null;
 }
@@ -65,7 +65,7 @@ export interface TicketEntry {
   pullRequest: string | null;
   /** Commits on a `branch-kept` ticket's branch beyond the base; null when git could not count them and for every other state. */
   commitsAhead: number | null;
-  /** The ticket's latest fix, when its latest record that isn't `not-fixed` is a `fixed` one; null otherwise. */
+  /** The ticket's latest fix when it is the last thing that happened to the ticket (a `fixed` one, or an unsuccessful one with its reason and failed-branch ref); null otherwise. */
   lastFix: LastFix | null;
 }
 
@@ -153,9 +153,9 @@ function planInfo(params: PlanInfoParams): { plan: PlanState | null; planPaused:
   return { plan: null, planPaused: null };
 }
 
-/** The ticket's latest fix: only a successful one is known so far, and it is the ticket's latest record. */
+/** The ticket's latest fix, successful or not, when no other record came after it. */
 function lastFixOf(record: LatestTicketSummary | undefined): LastFix | null {
-  return record?.outcome === "fixed" ? { outcome: "fixed", reason: null, failedRef: null } : null;
+  return record?.lastFix ? { ...record.lastFix } : null;
 }
 
 function fallbackTicketEntry(

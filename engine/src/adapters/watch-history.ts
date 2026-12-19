@@ -68,6 +68,8 @@ function parseWatchEvent(line: string): WatchHistoryEvent | undefined {
   if (parsed.kind === "retry") return { kind: "retry", ticket };
   const outcome = asString(parsed.outcome);
   if (parsed.kind !== "ticket" || outcome === undefined) return undefined;
+  // An unsuccessful fix leaves the ticket as it was, so it says nothing to a watch.
+  if (outcome === "not-fixed") return undefined;
   return parseTicketEvent(parsed, ticket, outcome);
 }
 
