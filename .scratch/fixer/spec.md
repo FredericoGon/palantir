@@ -1,6 +1,6 @@
 # Spec: Fixer
 
-**Status:** ready-for-planner
+**Status:** planned
 
 Idea #62. The decision behind it is ADR 0018. It builds on ADR 0003 (Isengard is the only writer), ADR 0007 (Questions), ADR 0009 (Palantír actions call Isengard commands), ADR 0011 (merger), ADR 0012 (one provider per ticket), ADR 0013 (claim), ADR 0014 (quota), ADR 0015 (failed-branch refs) and ADR 0016 (project check). It uses the terms Fixer, Note, Fixed, Session, Awaiting review, Question, Claim, Watch, Ticket record, Failed-branch ref and Kept branch in `CONTEXT.md`.
 
@@ -153,12 +153,12 @@ Choosing what to send is a pure function in `engine/src/core/`, from that result
 `fix()` follows `merge()`: it takes the claim (ADR 0013) with a session started by `fix`, fetches, applies the refusals, writes live status for Palantír and runs one agent in a sandbox on the ticket branch.
 
 - **Session:** always fresh, except after a Question. It never resumes the implementer's session.
-- **Prompt:** the ticket, the spec, the branch's diff against the base, the comments with their path, line and diff excerpt, the threads already handled, the note under its own heading, and the latest failing check output when the ticket's last check failed. Each comment gets a short label (`C1`, `C2`, …; the note is `N`, the check `K`) that the report refers to. If an earlier fix of these comments pushed commits but ended `check-failed`, the prompt says so.
+- **Prompt:** the ticket, the spec, the branch's diff against the base, the comments with their path, line and diff excerpt, the threads already handled, the note under its own heading, and the latest failing check output when the ticket's last check failed. That check is the one in the ticket's latest record that has a check and isn't `not-fixed`, since an unsuccessful fix's commits were put back. Each comment gets a short label (`C1`, `C2`, …; the note is `N`, the check `K`) that the report refers to. If an earlier fix of these comments pushed commits but ended `check-failed`, the prompt says so.
 - **Provider:** the ticket's, or the primary provider with the usual stale reason when that one is no longer listed. `latestTicketProvider` ignores fixer runs, as it does the merger's.
 - **Role file:** `engine/roles/fixer.md`, with the same sections as `merger.md`. Default for Claude Code: Opus, medium effort. In `engine/src/config.ts`, `fixer` is barred from `pipeline` like the merger, but unlike the merger its settings are resolved for every listed provider, since any can be the ticket's. `ANTIGRAVITY_DEFAULT_MODELS` gains an entry for it. A provider without a default model and without a `fixer` setting must not make the whole configuration invalid, or upgrading would break existing projects: only a fix that needs that provider is refused, naming the setting to add.
-- **Role rules:** do what was asked, even when it disagrees, and say so in the report. Ask a Question when a comment is unclear or contradicts the spec. Never skip a comment silently. Explain the changes by comment in the commit message, in its own words and never quoting the note. Don't merge or rebase the base branch. Don't change the ticket's status, push or use `gh`.
+- **Role rules:** do what was asked, even when it disagrees, and say so in the report. Ask a Question when a comment is unclear or contradicts the spec. Never skip a comment silently. Explain the changes by comment in the commit message, in its own words. Never quote the note, in a commit, a Question, the report or a lesson. Don't merge or rebase the base branch. Don't change the ticket's status, push or use `gh`.
 
-Then the retro, as for every role, then the project's check with its usual single fix-up. No reviewer runs. The check and fix-up steps now live in the ticket pipeline in `engine/src/session.ts`; make them callable for one role's commits, so that `fix()` and the pipeline share them. The check runs also when the fixer committed nothing but the ticket is `check-failed`; otherwise no commits means no check.
+Then the retro, as for every role, then the project's check with its usual single fix-up. No reviewer runs. The retro's prompt after a fix says not to quote the note, because a lesson it commits is pushed with the branch. A retro that fails or hits a limit never fails the fix, as for other roles. The check and fix-up steps now live in the ticket pipeline in `engine/src/session.ts`; make them callable for one role's commits, so that `fix()` and the pipeline share them. The check runs also when the fixer committed nothing but the ticket is `check-failed`; otherwise no commits means no check.
 
 ### The report
 
@@ -178,7 +178,7 @@ If any line of the note of 20 characters or more appears word for word in the re
 | Ending | Branch | Pull request | Outcome |
 |---|---|---|---|
 | Check passes, or no check | pushed | summary; out of draft if the check was the only reason | `fixed` |
-| No code change needed | nothing to push | summary | `fixed` |
+| No code change needed | pushed if the retro committed a lesson | summary | `fixed` |
 | Check still fails | pushed | summary, then draft | `check-failed` |
 | Question | committed locally | untouched | as other Questions |
 | Failed, stopped, limit hit, push rejected | put back | untouched | `not-fixed` |
@@ -188,7 +188,7 @@ If any line of the note of 20 characters or more appears word for word in the re
 - **Order:** push, then the comment, then the draft change. Isengard never force-pushes. Once the push has succeeded the fix has happened, so a failure to comment or to change the draft state is a warning in the output and the record, with the summary's text kept in the run's log. Some GitHub plans don't support converting to a draft.
 - **`not-fixed`:** a new outcome with a `reason`, like the merger's `not-merged`. It must not be recorded as `failed`: the ticket would then be reported as `branch-kept`, and `isengard retry` would remove the branch behind an open pull request.
 - **Putting the branch back:** commits beyond the branch's starting commit are first kept in a failed-branch ref (ADR 0015), then the local branch is reset to that commit and the Sandcastle worktree removed. The branch isn't deleted. This reuses the back-up step in `engine/src/adapters/branches.ts`, now private to `dropBranch`.
-- **Limits:** a limit hit midway ends as `not-fixed`. There is no paused state for a fix.
+- **Limits:** a limit hit midway, by the fixer or its check fix-up, ends as `not-fixed`. There is no paused state for a fix.
 
 ### Questions
 
@@ -206,7 +206,7 @@ The fixer asks as any role does (ADR 0007). Its work so far is committed on the 
 - `RECORD_SCHEMA_VERSION` goes from 9 to 10. `TicketOutcome` gains `fixed` and `not-fixed`, and `StartedBy` gains `fix`. `fixed` is separate from the check's own `fixed` result, which means its fix-up worked.
 - A ticket record written by a fix has a `fix` object: the labelled comments with their ids, the note, the report, the starting commit, the summary comment's URL and any warnings. Older records have none, and stay readable.
 - Handled ids are those in the ticket's records with outcome `fixed`. A fix that ended `check-failed` or `not-fixed` handled nothing.
-- `isengard tickets` derives a ticket's state from its latest record that isn't `not-fixed`, so an unsuccessful fix leaves `awaiting-review`, `check-failed` or `look-again` as it was. The failed fix's reason is added as `lastFix: { outcome, reason, failedRef }`.
+- `isengard tickets` derives a ticket's state from its latest record that isn't `not-fixed`, so an unsuccessful fix leaves `awaiting-review`, `check-failed` or `look-again` as it was. When the unsuccessful fix had asked a Question, the `asked` record of that same fix is passed over too. The failed fix's reason is added as `lastFix: { outcome, reason, failedRef }`.
 - After `fixed` the state is `awaiting-review` with `lastFix.outcome` `fixed`. `TICKETS_SCHEMA_VERSION` goes from 6 to 7.
 - `isengard merge` accepts a ticket that is `fixed` under its usual rules.
 
@@ -236,7 +236,7 @@ Tests check behaviour through the commands and Palantír's endpoints, not privat
 - **The note:** absent from commits made by Isengard, the summary and `isengard tickets`, also when the fake agent quotes it in its report.
 - **The report:** complete, missing an entry then completed, and still incomplete.
 - **Questions:** asked, answered by `isengard answer`, by `isengard run` and by a watch; comments added meanwhile are left for the next fix; the ticket's status is restored; a failed resumed fix isn't retried by a watch.
-- **States:** a `not-fixed` after each of `done`, `ready-for-human`, `check-failed` and `look-again` leaves the state as it was, and never gives `branch-kept`.
+- **States:** a `not-fixed` after each of `done`, `ready-for-human`, `check-failed` and `look-again` leaves the state as it was, and never gives `branch-kept`, also when the fix had asked a Question first.
 - **Merger:** its existing tests still pass after the shared code moves, plus one for the marker.
 - **Palantír:** the endpoint, the action's arguments and validation, the note file's mode and removal, escaping of comment text, the version gate, and both record schemas.
 
