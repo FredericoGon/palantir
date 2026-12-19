@@ -91,6 +91,14 @@ describe("chooseComments: whose", () => {
     expect(ids(result)).toEqual(["c3"]);
     expect(reasons(result)).toEqual(["c1:isengard", "c2:isengard"]);
   });
+
+  it("sends a comment that quotes the look-again sentence and replies below it", () => {
+    const body = "> This update holds code you haven't seen. Look again.\n\nThe rename is wrong.";
+    expect(ids(chooseComments(read({ comments: [item("c1", { body })] }), []))).toEqual(["c1"]);
+    const pasted = `This update holds code you haven't seen.\n\nWhich part?`;
+    const result = chooseComments(read({ comments: [item("c2", { body: pasted })] }), []);
+    expect(ids(result)).toEqual(["c2"]);
+  });
 });
 
 describe("chooseComments: threads", () => {
@@ -208,5 +216,21 @@ describe("chooseComments: order", () => {
       [],
     );
     expect(ids(result)).toEqual(["c1", "r1", "t1", "t2"]);
+  });
+
+  it("places a thread with a new reply by its first comment, which is sent again", () => {
+    const result = chooseComments(
+      read({
+        threads: [
+          thread("T1", [
+            inThread("t1", { createdAt: "2026-01-01T08:00:00Z" }),
+            inThread("t2", { createdAt: "2026-01-01T12:00:00Z" }),
+          ]),
+        ],
+        comments: [item("c1")],
+      }),
+      ["t1"],
+    );
+    expect(ids(result)).toEqual(["t1", "t2", "c1"]);
   });
 });

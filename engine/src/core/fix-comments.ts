@@ -92,8 +92,10 @@ interface Group {
   readonly items: readonly CommentToSend[];
 }
 
+/** The sentence counts only where Isengard puts it, on the last line: the developer may quote it and reply below. */
 const isIsengards = (body: string): boolean =>
-  body.includes(ISENGARD_MARKER) || body.includes(LOOK_AGAIN_SENTENCE);
+  body.includes(ISENGARD_MARKER) ||
+  (body.trimEnd().split("\n").at(-1) ?? "").startsWith(LOOK_AGAIN_SENTENCE);
 
 const timeOf = (iso: string): number => {
   const t = Date.parse(iso);
@@ -167,7 +169,8 @@ function chooseThread(
     if (reason) skips.push(skipped(c, "thread", reason, thread.path, line));
     else own.push(c);
   }
-  if (own.length === 0) return { skips };
+  const first = own.at(0);
+  if (!first) return { skips };
   if (own.every((c) => handled.has(c.id))) {
     const comments = own.map((c) => ({ id: c.id, body: c.body, url: c.url }));
     return {
@@ -191,8 +194,7 @@ function chooseThread(
     body: c.body,
     url: c.url,
   }));
-  const first = own.find((c) => !handled.has(c.id)) ?? own.at(0);
-  return { group: { time: timeOf(first?.createdAt ?? ""), items }, skips };
+  return { group: { time: timeOf(first.createdAt), items }, skips };
 }
 
 /** Which of the developer's comments on a pull request go to the fixer, which are skipped and why. */
