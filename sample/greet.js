@@ -11,5 +11,5 @@ export function farewell(name) {
 }
 
 export function shout(text) {
-  return text.toUpperCase() + "!";
+  return `${text.toUpperCase()}!`;
 }
