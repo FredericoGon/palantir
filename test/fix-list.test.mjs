@@ -168,3 +168,22 @@ test("the dialog asks /fix-list for the project and ticket, and the start click 
   await d.on.click({ target: { closest: () => ({}) } });
   assert.deepEqual(urls, ["/fix-list?project=demo&ticket=feat%2F01"]);
 });
+
+test("editing the note while a start is pending neither turns the button back on nor sends a second start", async () => {
+  const sent = [];
+  let answerStart;
+  const d = await dialog(async (url) => {
+    if (url.startsWith("/fix-list")) return { ok: true, json: async () => saved };
+    sent.push(url);
+    return new Promise((r) => { answerStart = () => r({ ok: true, json: async () => ({ output: "Started." }) }); });
+  });
+  const click = () => d.on.click({ target: { closest: () => d.start } });
+  const first = click();
+  d.note.value = "one more thing";
+  d.on.input();
+  assert.equal(d.start.disabled, true);
+  await click();
+  assert.deepEqual(sent, ["/action"]);
+  answerStart();
+  await first;
+});

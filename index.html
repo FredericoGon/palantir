@@ -843,7 +843,7 @@ const fixListHtml = (list) => {
 const fixCanStart = (list, note) => !!list && (list.refusal === null || list.refusal === undefined || (list.refusal === "nothing-to-fix" && String(note ?? "").trim() !== ""));
 const fixDialogHtml = (p, ticket, pr) => `<form method="dialog"><h3>Fix ${esc(ticket)} in ${esc(p.name)}</h3>
   <p>${pr ? `Its pull request: <a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">${esc(pr)}</a>.` : "Its open pull request."}</p>
-  <div data-fix-list class="muted">Reading the comments…</div>
+  <div data-fix-list class="muted" style="max-height:45vh;overflow:auto">Reading the comments…</div>
   <label for="fix-note"><b>Note</b> <span class="muted">(optional; kept in local records, never quoted on GitHub)</span></label>
   <textarea id="fix-note" rows="6" style="width:100%;box-sizing:border-box"></textarea>
   <p class="muted">An agent will start on the ticket's branch and spend tokens.</p>
@@ -860,8 +860,9 @@ function askFix(p, ticket, pr) {
   dlg.className = "choice";
   dlg.innerHTML = fixDialogHtml(p, ticket, pr);
   document.body.append(dlg);
-  let list = null;
-  const syncStart = () => { const b = dlg.querySelector("[data-start-fix]"); if (b) b.disabled = !fixCanStart(list, dlg.querySelector("#fix-note")?.value); };
+  let list = null, starting = false;
+  // Once a start is sent the button stays off, also when the note is edited while waiting.
+  const syncStart = () => { const b = dlg.querySelector("[data-start-fix]"); if (b) b.disabled = starting || !fixCanStart(list, dlg.querySelector("#fix-note")?.value); };
   const shown = (l) => {
     // Another refusal, or an error, replaces the list and leaves no start button.
     if (l.refusal && l.refusal !== "nothing-to-fix") { dlg.innerHTML = fixRefusalHtml(ticket, l.refusal); return; }
@@ -876,8 +877,9 @@ function askFix(p, ticket, pr) {
   dlg.addEventListener("input", syncStart);
   dlg.addEventListener("click", async (e) => {
     const go = e.target.closest?.("[data-start-fix]");
-    if (!go || !fixCanStart(list, dlg.querySelector("#fix-note").value)) return;
+    if (!go || starting || !fixCanStart(list, dlg.querySelector("#fix-note").value)) return;
     const note = dlg.querySelector("#fix-note").value;
+    starting = true;
     go.disabled = true;
     if (p.demoPlace) { actionReplies.set(p.name, { ok: true, text: `demo: fix ${ticket} would have been sent; nothing ran` }); dlg.close(); draw(); return; }
     dlg.querySelector("[data-fix-status]").textContent = startingText("fix", ticket);
