@@ -104,14 +104,11 @@
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 3
     },
-    "@typescript-eslint/prefer-includes": {
-      "count": 1
-    },
     "@typescript-eslint/prefer-nullish-coalescing": {
       "count": 4
     },
     "@typescript-eslint/prefer-regexp-exec": {
-      "count": 4
+      "count": 2
     },
     "@typescript-eslint/restrict-template-expressions": {
       "count": 3
@@ -120,13 +117,13 @@
       "count": 3
     },
     "max-depth": {
-      "count": 7
+      "count": 5
     },
     "max-lines-per-function": {
       "count": 2
     },
     "preserve-caught-error": {
-      "count": 4
+      "count": 3
     }
   },
   "src/overview.ts": {

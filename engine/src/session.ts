@@ -7,12 +7,11 @@ import { basename } from "node:path";
 import { loadConfig, type Config } from "./config.ts";
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
-import { runCheckAttempt, type CheckSandbox } from "./adapters/run-check.ts";
+import { checkFixUpPrompt, runProjectCheck } from "./adapters/check-fixup.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { readWatchTicketStates } from "./adapters/watch-history.ts";
 import {
   buildCheckRecord,
-  attemptPassed,
   type CheckAttempt,
   checkFailedPullRequestBody,
   failingCommands,
@@ -27,7 +26,7 @@ import { merge } from "./merge.ts";
 import { appendRecord, latestTicketProvider, lastRoleSession, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type RecordedLowLimit, type StartedBy, type TicketPause, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
-import { buildAnswerPrompt, buildCheckFixUpPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
+import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { StatusWriter, type WatchSection } from "./status.ts";
 import { claimProject, refuseIfHeld } from "./adapters/project-claim.ts";
 import type { ClaimHandle } from "./core/claim.ts";
@@ -750,36 +749,6 @@ export function removeIfEmpty(cwd: string, branch: string, baseBranch: string): 
   if (git(cwd, "rev-list", "--count", `${baseBranch}..${branch}`) === "0") gitOk(cwd, "branch", "-D", branch);
 }
 
-async function runProjectCheck(params: {
-  readonly sandbox: CheckSandbox;
-  readonly commands: readonly string[];
-  readonly ticketPath: string;
-  readonly live: StatusWriter;
-  readonly log: (line: string) => void;
-  readonly checkTimeoutSeconds?: number;
-  readonly signal?: AbortSignal;
-}): Promise<CheckAttempt> {
-  params.live.setCheck({ state: "running" });
-  params.log(`Running check for ${params.ticketPath}...`);
-  const attempt = await runCheckAttempt({
-    sandbox: params.sandbox,
-    commands: params.commands,
-    ...(params.checkTimeoutSeconds !== undefined
-      ? { timeoutMs: params.checkTimeoutSeconds * 1000 }
-      : {}),
-    ...(params.signal ? { signal: params.signal } : {}),
-  });
-  const failed = failingCommands(attempt).map((command) => command.command);
-  if (failed.length === 0) {
-    params.live.setCheck({ state: "passed" });
-    params.log(`Check passed for ${params.ticketPath}.`);
-  } else {
-    params.live.setCheck({ state: "failed", failedCommands: failed });
-    params.log(`Check failed for ${params.ticketPath}: ${failed.join(", ")}`);
-  }
-  return attempt;
-}
-
 /** One run of a role, or the check itself; a fix-up carries the prompt that asks the role to make the check pass. */
 interface PipelineStep {
   readonly role: string;
@@ -792,10 +761,11 @@ const CHECK_STEP: PipelineStep = { role: "", check: true };
 const readyForPullRequest = (status: string | undefined): boolean => status === "done" || status === "ready-for-human";
 
 /** The one fix-up by the pipeline's last role, then a second check, after a first check that failed; none otherwise. */
-function fixUpSteps(attempt: CheckAttempt, attempts: number, roles: readonly string[], ticket: Ticket): PipelineStep[] {
+function fixUpSteps(attempts: readonly CheckAttempt[], roles: readonly string[], ticket: Ticket): PipelineStep[] {
   const lastRole = roles.at(-1);
-  if (attemptPassed(attempt) || attempts > 1 || lastRole === undefined) return [];
-  return [{ role: lastRole, fixUp: buildCheckFixUpPrompt(ticket, failingCommands(attempt)) }, CHECK_STEP];
+  const prompt = checkFixUpPrompt(attempts, ticket);
+  if (prompt === undefined || lastRole === undefined) return [];
+  return [{ role: lastRole, fixUp: prompt }, CHECK_STEP];
 }
 
 const sessionOf = (sessions: ReadonlyMap<string, string>, role: string): string | undefined => {
@@ -942,7 +912,7 @@ export async function runTicket(
         });
         checkAttempts.push(attempt);
         checkRecord = buildCheckRecord(checkAttempts);
-        const fixUp = fixUpSteps(attempt, checkAttempts.length, roles, ticket);
+        const fixUp = fixUpSteps(checkAttempts, roles, ticket);
         if (fixUp.length > 0) log(`Check failed for ${ticket.path}; running ${roles.at(-1) ?? ""} once more to fix it.`);
         return fixUp;
       };
