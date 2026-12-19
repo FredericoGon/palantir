@@ -38,6 +38,13 @@ if (args.includes("feat/13")) { console.error("feat/13 is blocked by feat/12.");
 if (args[0] === "merge" && args.includes("feat/14")) { setTimeout(() => { console.error("The check slow-check on the pull request is still running."); process.exit(1); }, 1200); return; }
 if (args[0] === "merge" && args.includes("feat/15")) { setTimeout(() => { console.log("Merged https://github.com/example/demo/pull/15."); process.exit(0); }, 1200); return; }
 if (args[0] === "merge" && args.includes("feat/16")) { console.log("Merging feat/16; the merger is bringing it up to date."); setTimeout(() => {}, 4000); return; }
+if (args[0] === "fix") {
+  const fs = require("fs"), i = args.indexOf("--note-file");
+  if (i > 0) { const f = args[i + 1]; fs.appendFileSync(${JSON.stringify(join(dir, "notes.jsonl"))}, JSON.stringify({ file: f, mode: fs.statSync(f).mode & 0o777, dirMode: fs.statSync(require("path").dirname(f)).mode & 0o777, content: fs.readFileSync(f, "utf8") }) + "\\n"); }
+  if (args.includes("feat/14")) { console.error("Nothing to fix."); process.exit(1); }
+  if (args.includes("feat/16")) { console.log("Fixing."); setTimeout(() => {}, 4000); return; }
+  console.log("Fixed."); process.exit(0);
+}
 if (args[0] === "stop") { console.log("Signalled the session."); process.exit(0); }
 console.log("Started " + args.join(" "));
 if (args[0] === "run" || args[0] === "watch") setTimeout(() => { require("fs").writeFileSync(${JSON.stringify(join(dir, "outlived"))}, "yes"); }, 1500);
@@ -64,6 +71,8 @@ before(async () => {
   await makeProject("seven", { version: "0.7.0" });
   await makeProject("merging", { version: "0.10.0" });
   await makeProject("refusing", { version: "0.10.0" });
+  await makeProject("fixing", { version: "0.17.0" });
+  await makeProject("sixteen", { version: "0.16.0" });
   await makeProject("slow", { version: "0.10.0" });
   await makeProject("nine", { version: "0.9.0" });
   await makeProject("oldest", { version: "0.2.0" });
@@ -342,4 +351,83 @@ test("/quota returns isengard quota --json, or a reason", async () => {
   assert.match(old.reason, /too old/);
   assert.match((await get("bare")).reason, /no Isengard/);
   assert.equal((await fetch(`http://127.0.0.1:${port}/quota?project=nope`)).status, 404);
+});
+
+const notes = async (name) => (await readFile(join(projects, name, "notes.jsonl"), "utf8").catch(() => "")).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+const fixes = async (name) => (await calls(name)).filter((c) => c.args[0] === "fix");
+const exists = (path) => readFile(path).then(() => true, () => false);
+
+test("fix without a note runs `fix <ticket>` detached, with no note file", async () => {
+  const r = await post({ project: "fixing", action: "fix", ticket: "feat/02" });
+  assert.equal(r.status, 200);
+  assert.match(r.body.log, /-fix\.log$/);
+  assert.deepEqual((await fixes("fixing")).at(-1).args, ["fix", "feat/02"]);
+  for (const note of ["", "  \n\t "]) {
+    const before = (await fixes("fixing")).length;
+    assert.equal((await post({ project: "fixing", action: "fix", ticket: "feat/02", note })).status, 200);
+    assert.deepEqual((await fixes("fixing")).slice(before).map((c) => c.args), [["fix", "feat/02"]]);
+  }
+  assert.equal((await notes("fixing")).length, 0);
+});
+
+test("a fix's note goes to a mode-0600 file in a private folder, never to --note, and the folder is removed", async () => {
+  const note = "Rename the helper, with \"quotes\" and a second line\nsecret wording";
+  const r = await post({ project: "fixing", action: "fix", ticket: "feat/02", note });
+  assert.equal(r.status, 200);
+  const call = (await fixes("fixing")).at(-1);
+  assert.equal(call.args[0], "fix");
+  assert.equal(call.args[2], "--note-file");
+  assert.equal(call.args.length, 4);
+  assert.ok(!call.args.includes("--note"));
+  assert.ok(!JSON.stringify(call.args).includes("secret wording"));
+  const seen = (await notes("fixing")).at(-1);
+  assert.equal(seen.file, call.args[3]);
+  assert.equal(seen.content, note);
+  assert.equal(seen.mode, 0o600);
+  assert.equal(seen.dirMode, 0o700);
+  assert.equal(await exists(seen.file), false, "the file is gone once the process ended");
+  assert.equal(await exists(join(seen.file, "..")), false);
+  assert.ok(!(await readFile(join(projects, "fixing", r.body.log), "utf8")).includes("secret wording"));
+});
+
+test("a refused fix comes back, and its note file is removed", async () => {
+  const r = await post({ project: "fixing", action: "fix", ticket: "feat/14", note: "my note" });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /Nothing to fix\.$/);
+  const seen = (await notes("fixing")).at(-1);
+  assert.equal(await exists(seen.file), false);
+});
+
+test("a fix that goes on in the background loses its note file once the start was answered", async () => {
+  const r = await post({ project: "fixing", action: "fix", ticket: "feat/16", note: "stays private" });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.started, true);
+  const seen = (await notes("fixing")).at(-1);
+  assert.equal(seen.content, "stays private");
+  assert.equal(await exists(seen.file), false);
+});
+
+test("fix refuses an unknown project, a bad ticket and a bad note, and runs nothing", async () => {
+  const before = (await fixes("fixing")).length;
+  assert.equal((await post({ project: "nope", action: "fix", ticket: "feat/02" })).status, 404);
+  for (const body of [{}, { ticket: "feat/plan" }, { ticket: "--note=x" }, { ticket: "feat/02", note: 5 }, { ticket: "feat/02", note: { a: 1 } }, { ticket: "../x/01" }]) {
+    assert.equal((await post({ project: "fixing", action: "fix", ...body })).status, 400, JSON.stringify(body));
+  }
+  assert.equal((await post({ project: "fixing", action: "merge", ticket: "feat/02", note: "x" })).status, 400);
+  const long = await post({ project: "fixing", action: "fix", ticket: "feat/02", note: "x".repeat(100001) });
+  assert.equal(long.status, 400);
+  assert.match(long.body.error, /too long/);
+  assert.equal((await fixes("fixing")).length, before);
+});
+
+test("fix needs Isengard 0.17.0, and says so", async () => {
+  const r = await post({ project: "sixteen", action: "fix", ticket: "feat/02", note: "x" });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.needs, "0.17.0");
+  assert.equal((await calls("sixteen")).length, 0);
+});
+
+test("fix passes the own-page check", async () => {
+  const r = await post({ project: "fixing", action: "fix", ticket: "feat/02" }, { origin: "http://evil.example" });
+  assert.equal(r.status, 403);
 });

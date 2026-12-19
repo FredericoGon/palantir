@@ -204,8 +204,8 @@ test("after an unsuccessful fix a check-failed ticket still shows its draft, and
 
   const html = await readFile(INDEX, "utf8");
   const src = html.match(/const pullHtml = [\s\S]*?\n};\n/)[0];
-  const pullHtml = new Function("pullLists", "safeUrl", "esc", "mergeBtn", `${src}\nreturn pullHtml;`)(
-    new Map([["demo", { data: { pulls: [{ branch: "b", number: 5, url: "https://github.com/example/demo/pull/5", mergeable: "MERGEABLE" }] } }]]), (u) => u, String, () => "");
+  const pullHtml = new Function("pullLists", "safeUrl", "esc", "mergeBtn", "fixBtn", `${src}\nreturn pullHtml;`)(
+    new Map([["demo", { data: { pulls: [{ branch: "b", number: 5, url: "https://github.com/example/demo/pull/5", mergeable: "MERGEABLE" }] } }]]), (u) => u, String, () => "", () => "");
   assert.match(pullHtml({ name: "demo" }, "b", { ...REC, standing: "look-again" }, "shire/05"), /look again/);
   assert.match(pullHtml({ name: "demo" }, "b", { ...REC, standing: "done" }, "shire/05"), /merges cleanly/);
 });
@@ -234,4 +234,71 @@ test("the demo has a fixed ticket", async () => {
   assert.ok(!("note" in t.fix));
   const html = await readFile(INDEX, "utf8");
   assert.match(html, /listVersion: 7/);
+});
+
+// The Fix button, from the page's own source.
+async function buttons() {
+  const html = await readFile(INDEX, "utf8");
+  const src = html.match(/const fixBtn = .*\n/)[0] + html.match(/const ticketActionsHtml = [\s\S]*?\n};\n/)[0] + html.match(/const actionBlock = [\s\S]*?\n};\n/)[0] + html.match(/const actionBtn = [\s\S]*?\n};\n/)[0] + html.match(/const versionAtLeast = [\s\S]*?\n};\n/)[0] + html.match(/const ACTION_NEEDS = .*\n/)[0];
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const pullSrc = html.match(/const pullHtml = [\s\S]*?\n};\n/)[0] + html.match(/const mergeBtn = .*\n/)[0];
+  const run = new Function("esc", "isAlive", "pendingActions", "safeUrl", "pullLists", `${src}\n${pullSrc}\nreturn { ticketActionsHtml, pullHtml, fixBtn };`);
+  const pulls = new Map([["demo", { data: { pulls: [{ branch: "b", number: 5, url: "https://github.com/example/demo/pull/5", mergeable: "MERGEABLE" }] } }]]);
+  return run(esc, (p) => p.alive === true, new Set(), (u) => u, pulls);
+}
+const proj = (over) => ({ name: "demo", isengardInstalled: true, isengardVersion: "0.17.0", ...over });
+
+test("the Fix button sits beside Merge on an open pull request, and on check-failed tickets", async () => {
+  const { pullHtml, ticketActionsHtml } = await buttons();
+  const pull = pullHtml(proj(), "b", { outcome: "done" }, "shire/02");
+  assert.match(pull, /data-act="merge"[\s\S]*data-act="fix" data-project="demo" data-ticket="shire\/02"/);
+  assert.match(pullHtml(proj(), "nope", null, "shire/02"), /^((?!data-act="fix").)*$/s, "no open pull request, no button");
+  assert.match(ticketActionsHtml(proj(), { id: "shire/06", state: "check-failed" }), /data-act="fix"/);
+  assert.doesNotMatch(ticketActionsHtml(proj(), { id: "shire/06", state: "paused" }), /data-act="fix"/);
+  assert.doesNotMatch(pullHtml(proj(), "b", { outcome: "done" }, "shire/plan"), /data-act="fix"/, "a plan can't be fixed");
+});
+
+test("the Fix button is hidden while work is alive, and disabled before Isengard 0.17.0", async () => {
+  const { pullHtml, ticketActionsHtml } = await buttons();
+  assert.doesNotMatch(pullHtml(proj({ alive: true }), "b", null, "shire/02"), /data-act="fix"/);
+  assert.equal(ticketActionsHtml(proj({ alive: true }), { id: "shire/06", state: "check-failed" }), "");
+  const old = pullHtml(proj({ isengardVersion: "0.16.0" }), "b", null, "shire/02");
+  assert.match(old, /data-act="fix"[^>]* disabled title="needs Isengard 0.17.0; installed 0.16.0"/);
+});
+
+test("both files gate fix at 0.17.0", async () => {
+  const html = await readFile(INDEX, "utf8"), server = await readFile(SERVER, "utf8");
+  assert.match(html.match(/const ACTION_NEEDS = .*\n/)[0], /fix: "0\.17\.0"/);
+  assert.match(server.match(/const ACTION_NEEDS = .*\n/)[0], /fix: "0\.17\.0"/);
+});
+
+test("the Fix dialog names the open pull request, or a check-failed ticket's draft", async () => {
+  const html = await readFile(INDEX, "utf8");
+  const fixPullUrl = new Function("safeUrl", `${html.match(/const fixPullUrl = [\s\S]*?\n};\n/)[0]}\nreturn fixPullUrl;`)((u) => (/^https:/.test(u ?? "") ? u : null));
+  const pr = (n) => `https://github.com/example/demo/pull/${n}`;
+  const list = { features: [{ tickets: [{ id: "shire/02", branch: "b", record: { pullRequest: pr(1) } }, { id: "shire/06", branch: "c", pullRequest: pr(6) }, { id: "shire/07" }] }] };
+  assert.equal(fixPullUrl(list, [{ branch: "b", url: pr(2) }], "shire/02"), pr(2));
+  assert.equal(fixPullUrl(list, undefined, "shire/06"), pr(6));
+  assert.equal(fixPullUrl(list, [], "shire/07"), null);
+  assert.equal(fixPullUrl(undefined, undefined, "shire/02"), null);
+});
+
+// The dialog's own code, with the page around it stubbed.
+test("a refused fix replaces the dialog's content and stays on the project's card", async () => {
+  const html = await readFile(INDEX, "utf8");
+  const src = html.slice(html.indexOf("const fixDialogHtml = "), html.indexOf("// The open pull request on the ticket's branch or,")) + html.match(/function askFix\([\s\S]*?\n}\n/)[0];
+  const on = {}, status = {}, sent = [], actionReplies = new Map(), pending = new Set();
+  const dlg = { addEventListener: (k, f) => { on[k] = f; }, querySelector: (q) => (q === "#fix-note" ? { value: "a note" } : status), showModal() {}, close() {}, remove() {} };
+  const document = { createElement: () => dlg, body: { append() {} } };
+  const fetchStub = async (url, o) => { sent.push({ url, body: JSON.parse(o.body), status: status.textContent }); return { ok: false, json: async () => ({ error: "Nothing to <fix>." }) }; };
+  const esc = (s) => String(s).replace(/</g, "&lt;");
+  const askFix = new Function("document", "fetch", "esc", "actionReplies", "pendingActions", "ticketLists", "draw", "startingText", `${src}\nreturn askFix;`)(
+    document, fetchStub, esc, actionReplies, pending, new Map(), () => {}, (a, t) => `Starting ${a} ${t}`);
+  askFix({ name: "demo" }, "shire/02", null);
+  await on.click({ target: { closest: () => ({}) } });
+  assert.deepEqual(sent, [{ url: "/action", body: { project: "demo", action: "fix", ticket: "shire/02", note: "a note" }, status: "Starting fix shire/02" }]);
+  assert.match(dlg.innerHTML, /Nothing to &lt;fix>\./);
+  assert.doesNotMatch(dlg.innerHTML, /data-start-fix/);
+  assert.deepEqual(actionReplies.get("demo"), { ok: false, text: "Nothing to <fix>." });
+  assert.equal(pending.size, 0);
 });

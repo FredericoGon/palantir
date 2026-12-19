@@ -652,7 +652,7 @@ const pullHtml = (p, branch, rec, id) => {
   const unusable = l?.error || l?.data?.reason;
   if (unusable) {
     const link = safeUrl(rec?.pullRequest);
-    return `<div class="row pull">${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">pull request</a>` : `<span class="muted">no pull request link</span>`}<span class="chip c-stalled">state unknown</span><span class="muted">${esc(unusable)}</span>${mergeBtn(p, id)}</div>`;
+    return `<div class="row pull">${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">pull request</a>` : `<span class="muted">no pull request link</span>`}<span class="chip c-stalled">state unknown</span><span class="muted">${esc(unusable)}</span>${mergeBtn(p, id)}${fixBtn(p, id)}</div>`;
   }
   if (!l?.data) return "";
   const pr = branch ? l.data.pulls.find((x) => x.branch === branch) : null;
@@ -664,7 +664,7 @@ const pullHtml = (p, branch, rec, id) => {
   else if (pr.mergeable === "MERGEABLE") chip = ["done", "merges cleanly"];
   else if (pr.mergeable === "CONFLICTING") chip = ["failed", "conflicts"];
   else chip = ["stalled", "checking"];
-  return `<div class="row pull">${link}<span class="chip c-${chip[0]}">${chip[1]}</span>${mergeBtn(p, id, pr)}</div>`;
+  return `<div class="row pull">${link}<span class="chip c-${chip[0]}">${chip[1]}</span>${mergeBtn(p, id, pr)}${fixBtn(p, id)}</div>`;
 };
 // Merge accepts the pull request: offered next to an open one or to "state unknown", and only while nothing is alive in the project.
 const mergeBtn = (p, id, pr = null) => isAlive(p) ? "" : actionBtn(p, "merge", "Merge", { ticket: id, data: pr ? { head: pr.head ?? "", draft: pr.draft ? "1" : "" } : {} });
@@ -677,6 +677,8 @@ const planButton = (p, f) => (f.plan === "ready" || f.plan === "paused" || f.pla
 // A feature's plan runs, labelled "plan": the planner and the reviewer, with its Question and pull request.
 const planPullHtml = (p, f) => f.plan === "awaiting-review" ? pullHtml(p, f.planBranch, f.planRun, `${f.slug}/plan`) : "";
 const planRunHtml = (p, f) => planPullHtml(p, f) + (f.planRun ? ticketCard(p, f.planRun, f.plan === "paused").replace(`<b>${esc(f.planRun.id)}</b>`, `<b>plan</b>`) : f.planPaused ? `<div class="ticket paused"><div class="row"><b>plan</b><span class="muted">paused at ${esc(f.planPaused.role)}</span></div><div class="failure t-paused">${esc(lowLimitLine(f.planPaused))}</div></div>` : "");
+// Fix starts the fixer on a ticket's open pull request: beside Merge, and on a check-failed ticket (whose draft has no Merge). Not for a plan.
+const fixBtn = (p, id) => isAlive(p) || id?.endsWith("/plan") ? "" : actionBtn(p, "fix", "Fix", { ticket: id });
 const openFileBtn = (p, path, label) => path ? `<button class="linkbtn" data-open="${esc(path)}" data-project="${esc(p.name)}">${esc(label)}</button>` : "";
 const listedTicketHtml = (p, t) => {
   const head = `<div class="row"><b>${esc(t.title ?? t.id)}</b>${t.state ? `<span class="chip c-${STATE_CHIP[t.state] ?? "stalled"}">${esc(STATE_WORDS[t.state] ?? t.state)}</span>` : ""}${openFileBtn(p, t.path, "open ticket")}</div>${ticketActionsHtml(p, t)}`;
@@ -693,7 +695,7 @@ const listedTicketHtml = (p, t) => {
   return rec ? ticketCard(p, rec, listedChip && (rec.standing ?? rec.outcome) === t.state).replace('<div class="row">', head + why + pull + '<div class="row">') : `<div class="ticket${listedChip ? ` ${t.state}` : ""}">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}${fallbackPause}<div class="muted">has not run</div>${lastFixWhy}${pull}</div>`;
 };
 // ---- actions: each a call to the project's own Isengard through POST /action ----
-const ACTION_NEEDS = { run: null, "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: "0.8.0", merge: "0.10.0" };
+const ACTION_NEEDS = { run: null, "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: "0.8.0", merge: "0.10.0", fix: "0.17.0" };
 const versionAtLeast = (v, min) => {
   const a = String(v ?? "").match(/^(\d+)\.(\d+)\.(\d+)/), b = min.split(".").map(Number);
   if (!a) return false;
@@ -713,6 +715,7 @@ const actionReplies = new Map(); // project -> { ok, text }
 const pendingActions = new Set(); // projects with an in-flight /action or quota fetch
 const startingText = (action, ticket, feature) =>
   action === "merge" ? `Merging ${ticket}…`
+  : action === "fix" ? `Starting a fix of ${ticket}…`
   : action === "plan" ? `Starting plan for ${feature}…`
   : action === "run-ticket" ? `Starting ${ticket}…`
   : action === "run" ? "Starting ready tickets…"
@@ -740,7 +743,8 @@ const actionsHtml = (p, d) => {
 const ticketActionsHtml = (p, t) => {
   const run = !isAlive(p) && t.ready ? actionBtn(p, "run-ticket", "Run", { ticket: t.id }) : "";
   const retry = t.state === "skipped" || t.state === "branch-kept" ? actionBtn(p, "retry", "Retry", { ticket: t.id }) : "";
-  return run || retry ? `<div class="tactions">${run}${retry}</div>` : "";
+  const fix = t.state === "check-failed" ? fixBtn(p, t.id) : "";
+  return run || retry || fix ? `<div class="tactions">${run}${retry}${fix}</div>` : "";
 };
 const limitsOf = (p) => p.limits ?? { maxTickets: null, intervalMinutes: 5, maxTicketsPerDay: 10 };
 function confirmText(p, action, ticket, d, feature) {
@@ -822,12 +826,60 @@ async function askProvider(p, action, ticket, d, providers) {
     dlg.showModal();
   });
 }
+// ---- the Fix dialog: a note box and a start button; a refusal from the start replaces the dialog's content ----
+const fixDialogHtml = (p, ticket, pr) => `<form method="dialog"><h3>Fix ${esc(ticket)} in ${esc(p.name)}</h3>
+  <p>${pr ? `Its pull request: <a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">${esc(pr)}</a>.` : "Its open pull request."}</p>
+  <label for="fix-note"><b>Note</b> <span class="muted">(optional; kept in local records, never quoted on GitHub)</span></label>
+  <textarea id="fix-note" rows="6" style="width:100%;box-sizing:border-box"></textarea>
+  <p class="muted">An agent will start on the ticket's branch and spend tokens.</p>
+  <div class="buttons"><button value="cancel">Cancel</button><button type="button" data-start-fix>Start fix</button></div><p class="muted" data-fix-status role="status"></p></form>`;
+const fixRefusalHtml = (ticket, text) => `<form method="dialog"><h3>Fix ${esc(ticket)}</h3><div class="reply bad">${esc(text)}</div><div class="buttons"><button value="close">Close</button></div></form>`;
+// The open pull request on the ticket's branch or, for a check-failed ticket (whose pull requests may not have been asked for), its draft.
+const fixPullUrl = (list, pulls, ticket) => {
+  const t = (list?.features ?? []).flatMap((f) => f.tickets).find((x) => x.id === ticket);
+  const open = t?.branch ? pulls?.find((x) => x.branch === t.branch) : null;
+  return safeUrl(open?.url) ?? safeUrl(t?.pullRequest ?? t?.record?.pullRequest);
+};
+function askFix(p, ticket, pr) {
+  const dlg = document.createElement("dialog");
+  dlg.className = "choice";
+  dlg.innerHTML = fixDialogHtml(p, ticket, pr);
+  document.body.append(dlg);
+  dlg.addEventListener("click", async (e) => {
+    const go = e.target.closest?.("[data-start-fix]");
+    if (!go) return;
+    const note = dlg.querySelector("#fix-note").value;
+    go.disabled = true;
+    if (p.demoPlace) { actionReplies.set(p.name, { ok: true, text: `demo: fix ${ticket} would have been sent; nothing ran` }); dlg.close(); draw(); return; }
+    dlg.querySelector("[data-fix-status]").textContent = startingText("fix", ticket);
+    pendingActions.add(p.name);
+    actionReplies.set(p.name, { ok: true, text: startingText("fix", ticket) });
+    draw();
+    // The project's card keeps the refusal too: the dialog may have been closed while the start was being answered.
+    const refuse = (text) => { actionReplies.set(p.name, { ok: false, text }); dlg.innerHTML = fixRefusalHtml(ticket, text); };
+    try {
+      const res = await fetch("/action", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: p.name, action: "fix", ticket, ...(note.trim() ? { note } : {}) }) });
+      const body = await res.json();
+      if (!res.ok) { refuse(body.error || "Isengard failed."); return; }
+      actionReplies.set(p.name, { ok: true, text: body.output || (body.started ? `Started; output in ${body.log}` : "Done.") });
+      dlg.close();
+    } catch (err) { refuse(String(err)); }
+    finally {
+      pendingActions.delete(p.name);
+      const cur = ticketLists.get(p.name); if (cur) ticketLists.set(p.name, { ...cur, at: 0 });
+      draw();
+    }
+  });
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.showModal();
+}
 addEventListener("click", async (e) => {
   const btn = e.target.closest?.("[data-act]");
   if (!btn || btn.disabled) return;
   const { act: action, project: name, ticket, feature, head, draft } = btn.dataset;
   const p = (demo ? [...demoProjects(), ...state.projects] : state.projects).find((x) => x.name === name);
   if (!p) return;
+  if (action === "fix") { askFix(p, ticket, fixPullUrl(p.demoPlace ? demoTicketList(p) : ticketLists.get(name)?.data, pullLists.get(name)?.data?.pulls, ticket)); return; }
   const list = p.demoPlace ? demoTicketList(p) : ticketLists.get(name)?.data;
   const all = (list?.features ?? []).flatMap((f) => f.tickets);
   const taken = action === "run-ticket" ? all.filter((t) => t.id === ticket) : action === "run" ? all.filter((t) => t.ready) : [];

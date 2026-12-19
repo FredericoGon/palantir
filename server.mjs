@@ -5,8 +5,8 @@
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
-import { mkdir, readdir, readFile, realpath, stat } from "node:fs/promises";
-import { homedir } from "node:os";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -647,8 +647,8 @@ async function pullList(url, res) {
 
 // ---------- POST /action: start, stop and retry work, each a call to the project's own Isengard ----------
 // What each action needs, as the oldest Isengard that has it.
-const ACTION_NEEDS = { run: "0.0.0", "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: PLAN_NEEDS, merge: "0.10.0" };
-const DETACHED = new Set(["run", "run-ticket", "watch", "plan", "merge"]);
+const ACTION_NEEDS = { run: "0.0.0", "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: PLAN_NEEDS, merge: "0.10.0", fix: "0.17.0" };
+const DETACHED = new Set(["run", "run-ticket", "watch", "plan", "merge", "fix"]);
 // Reading Antigravity's quota before a run or plan starts takes several seconds: wait long enough that a refusal
 // comes back to the page instead of reporting a start that never happened.
 const EARLY_EXIT_MS = Number(process.env.PALANTIR_EARLY_EXIT_MS ?? 8000);
@@ -668,25 +668,35 @@ const FEATURE_SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 // Merge also takes a plan's pull request, as <feature>/plan.
 const MERGE_TICKET = /^[A-Za-z0-9][A-Za-z0-9._-]*\/(\d+|plan)$/;
 const COMMIT_ID = /^[0-9a-fA-F]{7,64}$/;
-const actionArgs = (action, ticket, feature, head, checked, provider) => ({
+const actionArgs = (action, ticket, feature, head, checked, provider, noteFile) => ({
   run: ["run", ...(provider ? ["--provider", provider] : [])], "run-ticket": ["run", ticket, ...(provider ? ["--provider", provider] : [])], plan: ["plan", feature], watch: ["watch"], stop: ["stop"], "stop-now": ["stop", "--now"], retry: ["retry", ticket],
   merge: ["merge", ticket, ...(head ? ["--head", head] : []), ...(checked ? ["--checked"] : [])],
+  fix: ["fix", ticket, ...(noteFile ? ["--note-file", noteFile] : [])],
 })[action];
+// A fix's note goes to Isengard in a file only its owner can read, inside a new private folder: process arguments can be
+// seen by other users. An empty or whitespace-only note counts as none, as in Isengard.
+const MAX_NOTE = 100000;
+async function writeNoteFile(note) {
+  const dir = await mkdtemp(join(tmpdir(), "palantir-note-"));
+  const path = join(dir, "note.txt");
+  try { await writeFile(path, note, { mode: 0o600 }); } catch (e) { await rm(dir, { recursive: true, force: true }); throw e; }
+  return { path, remove: () => rm(dir, { recursive: true, force: true }).catch(() => {}) };
+}
 
 // Starts Isengard detached with its output in a log file in the project, and replies once it has started, or with
 // what it printed if it exits within a moment (a refusal).
-async function startDetached(res, project, action, bin, args, waitMs = EARLY_EXIT_MS) {
+async function startDetached(res, project, action, bin, args, waitMs = EARLY_EXIT_MS, cleanup = () => {}) {
   const dir = join(ROOT, project, ".isengard", "console");
   const when = new Date().toISOString().replace(/\.\d+Z$/, "Z").replace(/[-:]/g, "");
   const logPath = join(dir, `${when}-${action}.log`);
   let fd;
-  try { await mkdir(dir, { recursive: true }); fd = openSync(logPath, "a"); } catch (e) { return reply(res, 500, { error: `could not write ${logPath}: ${e.message}` }); }
+  try { await mkdir(dir, { recursive: true }); fd = openSync(logPath, "a"); } catch (e) { cleanup(); return reply(res, 500, { error: `could not write ${logPath}: ${e.message}` }); }
   const logRel = join(".isengard", "console", `${when}-${action}.log`);
   let child;
-  try { child = spawn(bin, args, { cwd: join(ROOT, project), shell: false, detached: true, stdio: ["ignore", fd, fd] }); } catch (e) { closeSync(fd); return reply(res, 500, { error: `could not run Isengard: ${e.message}` }); }
+  try { child = spawn(bin, args, { cwd: join(ROOT, project), shell: false, detached: true, stdio: ["ignore", fd, fd] }); } catch (e) { closeSync(fd); cleanup(); return reply(res, 500, { error: `could not run Isengard: ${e.message}` }); }
   closeSync(fd);
   let done = false;
-  const finish = async (code, body) => { if (done) return; done = true; clearTimeout(timer); reply(res, code, body); };
+  const finish = async (code, body) => { if (done) return; done = true; clearTimeout(timer); await cleanup(); reply(res, code, body); };
   const printed = async () => { try { return (await readFile(logPath, "utf8")).trim(); } catch { return ""; } };
   const timer = setTimeout(() => { child.unref(); finish(200, { ok: true, started: true, pid: child.pid, log: logRel, output: "" }); }, waitMs);
   child.on("error", (e) => finish(500, { error: `could not run Isengard: ${e.message}` }));
@@ -702,7 +712,7 @@ async function runAction(req, res) {
   if (refused) return reply(res, 403, { error: refused });
   let input;
   try { input = JSON.parse(await readBody(req)); } catch { return reply(res, 400, { error: "the request body must be JSON" }); }
-  const { project, action, ticket, feature, head, checked, provider } = input ?? {};
+  const { project, action, ticket, feature, head, checked, provider, note } = input ?? {};
   if (typeof action !== "string" || !Object.hasOwn(ACTION_NEEDS, action)) return reply(res, 400, { error: `action must be one of ${Object.keys(ACTION_NEEDS).join(", ")}` });
   if ((action === "run-ticket" || action === "retry") && (typeof ticket !== "string" || !TICKET_ID.test(ticket))) return reply(res, 400, { error: `${action} needs a ticket as <feature>/<NN>` });
   if (action === "merge") {
@@ -710,6 +720,11 @@ async function runAction(req, res) {
     if (head !== undefined && (typeof head !== "string" || !COMMIT_ID.test(head))) return reply(res, 400, { error: "head must be a commit id" });
     if (checked !== undefined && typeof checked !== "boolean") return reply(res, 400, { error: "checked must be true or false" });
   }
+  if (action === "fix") {
+    if (typeof ticket !== "string" || !TICKET_ID.test(ticket)) return reply(res, 400, { error: "fix needs a ticket as <feature>/<NN>" });
+    if (note !== undefined && typeof note !== "string") return reply(res, 400, { error: "note must be text" });
+    if (note?.length > MAX_NOTE) return reply(res, 400, { error: `the note is too long: at most ${MAX_NOTE} characters` });
+  } else if (note !== undefined) return reply(res, 400, { error: "note is only for fix" });
   if (provider !== undefined && (typeof provider !== "string" || !(action === "run" || action === "run-ticket"))) return reply(res, 400, { error: "provider is only for run and run-ticket, as a name" });
   if (action === "plan" && (typeof feature !== "string" || !FEATURE_SLUG.test(feature))) return reply(res, 400, { error: "plan needs a feature" });
   if (!(await knownProject(project))) return reply(res, 404, { error: `unknown project ${project}` });
@@ -735,8 +750,12 @@ async function runAction(req, res) {
     if (providers.length < 2) return reply(res, 400, { error: `${project} offers no choice of provider` });
     if (provider !== "alternate" && !providers.includes(provider)) return reply(res, 400, { error: `provider must be one of ${providers.join(", ")} or alternate` });
   }
-  const args = actionArgs(action, ticket, feature, head, checked === true, provider);
-  if (DETACHED.has(action)) return startDetached(res, project, action, bin, args, action === "merge" ? MERGE_WAIT_MS : EARLY_EXIT_MS);
+  let noteFile = null;
+  if (action === "fix" && typeof note === "string" && note.trim()) {
+    try { noteFile = await writeNoteFile(note); } catch (e) { return reply(res, 500, { error: `could not write the note file: ${e.code ?? "error"}` }); }
+  }
+  const args = actionArgs(action, ticket, feature, head, checked === true, provider, noteFile?.path);
+  if (DETACHED.has(action)) return startDetached(res, project, action, bin, args, action === "merge" || action === "fix" ? MERGE_WAIT_MS : EARLY_EXIT_MS, () => noteFile?.remove());
   const r = await runAttached(bin, args, join(ROOT, project));
   if (r.code === 0) return reply(res, 200, { ok: true, output: r.out.trim() });
   reply(res, 409, { error: (r.err || r.out).trim() || `isengard exited with ${r.code ?? "an error"}` });
