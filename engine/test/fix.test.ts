@@ -654,6 +654,7 @@ describe("isengard fix after a note", () => {
     });
     expect(result.outcome).toBe("fixed");
     expect(calls.prompts.at(1)).toMatch(/Do not quote the developer's note in a lesson/);
+    expect(calls.prompts.at(1)).toMatch(/why the implementer or the reviewer did not get it right/);
     expect(records().find((r) => r.kind === "run")?.retro).toMatchObject({ outcome: "failed" });
   });
 });

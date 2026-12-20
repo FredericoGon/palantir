@@ -143,7 +143,7 @@ const NO_RETRO: RetroRecord = {
 };
 
 const RETRO_EXTRA =
-  "This was a fix after a review. Do not quote the developer's note in a lesson: lessons you commit are pushed with the branch and reach GitHub. Describe what you learned in your own words.";
+  "This was a fix after a review, so it also shows what the earlier roles missed. For each comment and the note you acted on, ask why the implementer or the reviewer did not get it right the first time, and what guidance would have let them. When the answer would hold for other tickets, report it as a finding: a role-lesson whose summary names the role it is for, or a project-lesson. When it holds only for this ticket, report nothing. Do not quote the developer's note in a lesson: lessons you commit are pushed with the branch and reach GitHub. Describe what you learned in your own words.";
 
 const MAX_DIFF = 100_000;
 
