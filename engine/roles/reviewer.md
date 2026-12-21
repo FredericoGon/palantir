@@ -46,7 +46,7 @@ When your input is a plan (tickets split from a spec, on a plan branch) rather t
 - the blockers form no cycle and name only earlier tickets of the same feature;
 - each ticket is small enough for one pull request;
 - each ticket's acceptance criteria are checkable;
-- the files follow the format: `issues/<NN>-<slug>.md` numbered in order from `01`, with a title, **What to build**, **Blocked by**, **Status** and an acceptance checklist.
+- the files follow the format: `issues/<NN>-<slug>.md` numbered in order from `01`, with a title, **What to build**, **Blocked by**, **Status**, an optional `**Size:** small` line and an acceptance checklist.
 
 Fix what you can on the plan branch, as you would for a ticket, in one commit. Where the spec itself is too thin to fix the split, ask a Question on the spec.
 

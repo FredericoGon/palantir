@@ -48,6 +48,8 @@ export type ProviderName = (typeof PROVIDERS)[number];
 export interface AgentSettings {
   provider: ProviderName;
   model: string;
+  /** The model for a small ticket; dropped when the project sets the role's model or the provider is not claude-code. */
+  smallModel?: string;
   effort?: string;
   /** Tools the agent may use (claude-code only). */
   tools?: string[];
@@ -58,7 +60,7 @@ export interface AgentSettings {
 export const ROLES_DIR = fileURLToPath(new URL("../roles", import.meta.url));
 
 const SECTIONS = ["Purpose", "Inputs", "Steps", "Must never", "Done when", "When to ask a Question"];
-const FRONT_MATTER_KEYS = ["provider", "model", "effort"];
+const FRONT_MATTER_KEYS = ["provider", "model", "small-model", "effort"];
 const INCLUDE_LINE = /^\{\{include ([^}]*)\}\}$/;
 
 export class RoleFileError extends Error {}
@@ -108,6 +110,8 @@ function parseRole(rolesDir: string, file: string): Role {
   if (!front.model) return bad(file, `front matter "model" is missing`);
   if ("effort" in front && !front.effort) return bad(file, `front matter "effort" is empty`);
   const defaults: AgentSettings = { provider: front.provider as ProviderName, model: front.model };
+  if ("small-model" in front && !front["small-model"]) return bad(file, `front matter "small-model" is empty`);
+  if (front["small-model"]) defaults.smallModel = front["small-model"];
   if (front.effort) defaults.effort = front.effort;
 
   const body = lines.slice(end + 1);

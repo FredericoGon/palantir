@@ -32,6 +32,7 @@ import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSett
 import { StatusWriter, type WatchSection } from "./status.ts";
 import { claimProject, refuseIfHeld } from "./adapters/project-claim.ts";
 import type { ClaimHandle } from "./core/claim.ts";
+import { settingsForTicket } from "./core/model.ts";
 import { tickets } from "./overview.ts";
 import { findReadyTickets, normalizeId, openQuestionOnBranch, planPullRequestBody, resumeFor, statusOnBranch, ticketsOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
@@ -294,7 +295,7 @@ async function runClaimed(
     const mergerProvider = providerOf(ticket).provider;
     const lowReason = options.firstRoleQuotaChecked
       ? undefined
-      : quotaSkipReasonForRole(options, config, mergerProvider, ticket.resume?.role ?? "merger");
+      : quotaSkipReasonForRole(options, config, mergerProvider, ticket.resume?.role ?? "merger", undefined, ticket.small);
     if (lowReason !== undefined) {
       if (options.ticket !== undefined) {
         interrupts.release();
@@ -512,13 +513,14 @@ export function modelForRole(
   provider: ProviderName,
   role: string,
   rolesDir?: string,
+  small?: boolean,
 ): string | null {
   const providerRoles = new Map(Object.entries(config.providerAgents)).get(provider);
   const settings =
     (providerRoles ? new Map(Object.entries(providerRoles)).get(role) : undefined) ??
     new Map(Object.entries(config.agents)).get(role) ??
     new Map(Object.entries(loadRoles(rolesDir))).get(role)?.defaults;
-  return settings ? settings.model : null;
+  return settings ? settingsForTicket(settings, small).model : null;
 }
 
 function quotaSkipReasonForRole(
@@ -527,11 +529,12 @@ function quotaSkipReasonForRole(
   provider: ProviderName,
   role: string,
   currentSession?: string,
+  small?: boolean,
 ): string | undefined {
   const result = checkQuotaBeforeRun({
     cwd: options.cwd,
     provider,
-    model: modelForRole(config, provider, role, options.rolesDir),
+    model: modelForRole(config, provider, role, options.rolesDir, small),
     minQuotaPercent: config.minQuotaPercent,
     ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
     now: options.now ? options.now() : new Date(),
@@ -550,7 +553,7 @@ function quotaSkipReason(
 ): string | undefined {
   const firstRole = startingRole(config, ticket);
   if (!firstRole) return undefined;
-  return quotaSkipReasonForRole(options, config, provider, firstRole, currentSession);
+  return quotaSkipReasonForRole(options, config, provider, firstRole, currentSession, ticket.small);
 }
 
 /** `chooseProviders`, ended by Ctrl-C or `isengard stop` while it asks: undefined then, and nothing has started. */
@@ -843,7 +846,7 @@ export async function runTicket(
       return false;
     }
   };
-  const settingsFor = (role: string) => config.providerAgents[provider]?.[role] ?? config.agents[role]!;
+  const settingsFor = (role: string) => settingsForTicket(config.providerAgents[provider]?.[role] ?? config.agents[role]!, ticket.small);
   const agentFor = (role: string) =>
     options.agent ? options.agent(role, settingsFor(role)) : buildAgent(role, settingsFor(role), projectHasAttribution());
   const project = basename(cwd);
