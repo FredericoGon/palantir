@@ -1059,3 +1059,59 @@ describe("the merger's retro with projectLessons", () => {
     expect(result.outcome).toBe("look-again");
   });
 });
+
+const KEY_LINE = "Start every commit message on this branch with `F: `, retro commits included.";
+const keyWarning = (warnings: string[]) => warnings.filter((l) => l.includes("not start with"));
+
+describe("the merger with ticketKey", () => {
+  let home: string;
+  let baseCommit: string;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "isengard-merge-home-"));
+    process.env.ISENGARD_HOME = home;
+    pushBranch();
+    baseCommit = moveBase("base.txt", "base moved\n");
+  });
+  afterEach(() => {
+    delete process.env.ISENGARD_HOME;
+    rmSync(home, { recursive: true, force: true });
+  });
+  const mergeWith = async (config: object, shell: string) => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify(config));
+    const prompts: string[] = [];
+    const warnings: string[] = [];
+    const result = await go(fakePublisher().publisher, {
+      agent: fakeMerger({ shell }, NO_FINDINGS, prompts),
+      sandbox: noSandbox(),
+      log: quiet,
+      warn: (line) => warnings.push(line),
+    });
+    return { result, prompts, warnings };
+  };
+
+  it("asks for the key, and names neither its merge commit nor the base's commits", async () => {
+    const { prompts, warnings, result } = await mergeWith({ ticketKey: "f" }, MERGE);
+    expect(prompts[0]).toContain(KEY_LINE);
+    expect(keyWarning(warnings)).toEqual([]);
+    expect(result.outcome).toBe("merged");
+    expect(baseCommit).not.toBe("");
+  });
+
+  it("warns once about its own commit that misses the key, with the same outcome as without the warning", async () => {
+    const extra = `${MERGE} && echo extra > extra.txt && git add -A && git commit -qm 'Tidy up'`;
+    const { warnings, result } = await mergeWith({ ticketKey: "f" }, extra);
+    const tidy = git(dir, "log", "-1", "--format=%H", "--grep=Tidy up", BRANCH);
+    expect(keyWarning(warnings)).toHaveLength(1);
+    expect(keyWarning(warnings)[0]).toContain(`${tidy.slice(0, 12)} Tidy up`);
+    expect(keyWarning(warnings)[0]).not.toContain(baseCommit.slice(0, 12));
+    expect(result.outcome).toBe("look-again");
+  });
+
+  it("leaves the prompt and the warnings as they are without ticketKey", async () => {
+    const extra = `${MERGE} && echo extra > extra.txt && git add -A && git commit -qm 'Tidy up'`;
+    const { prompts, warnings } = await mergeWith({}, extra);
+    expect(prompts[0]).not.toContain("Start every commit message");
+    expect(keyWarning(warnings)).toEqual([]);
+  });
+});

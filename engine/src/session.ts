@@ -30,6 +30,7 @@ import { appendRecord, latestTicketProvider, lastRoleSession, sumUsage, UNKNOWN_
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
 import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "./core/project-lessons.ts";
+import { warnOnUnkeyedCommits } from "./adapters/commit-subjects.ts";
 import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { StatusWriter, type WatchSection } from "./status.ts";
 import { claimProject, refuseIfHeld } from "./adapters/project-claim.ts";
@@ -995,14 +996,14 @@ export async function runTicket(
               runStarted = true;
               result = await sandbox.run({
                 agent,
-                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText, check: config.check }, options.rolesDir)}\n\n${followUp.prompt}`,
+                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText, check: config.check, ticketKey: key }, options.rolesDir)}\n\n${followUp.prompt}`,
                 name,
                 signal: options.signal,
                 ...idle,
               });
             }
           } else {
-            const prompt = buildPrompt(role, { projectDir: checkout, ticket, baseBranch, check: config.check }, options.rolesDir);
+            const prompt = buildPrompt(role, { projectDir: checkout, ticket, baseBranch, check: config.check, ticketKey: key }, options.rolesDir);
             runStarted = true;
             result = await sandbox.run({
               agent,
@@ -1054,6 +1055,7 @@ export async function runTicket(
             promptExtra: retroExtra(config.projectLessons),
           });
           warnOnRetroCommit(config.projectLessons, ticket.branch, retro.commits, warn);
+          warnOnUnkeyedCommits(cwd, key, ticket.branch, [...commits, ...retro.commits], warn);
           const source = { role, project, ticket: ticket.id, session, startedAt };
           for (const finding of output?.findings ?? []) {
             // A project lesson the retro committed is reviewed in the pull request. One it only reported

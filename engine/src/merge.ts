@@ -30,6 +30,8 @@ import {
 } from "./records.ts";
 import { runRetro } from "./retro.ts";
 import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "./core/project-lessons.ts";
+import { warnOnUnkeyedCommits } from "./adapters/commit-subjects.ts";
+import { ticketKey } from "./core/ticket-key.ts";
 import { buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { resumeProvider } from "./choice.ts";
 import { checkProvider, modelForRole, ownInterrupts } from "./session.ts";
@@ -247,6 +249,7 @@ async function runMerger(params: {
   const { options, ticket, baseBranch, baseCommit, before, session, resume, signal, warn } = params;
   const { cwd } = options;
   const config = loadConfig(cwd, options.rolesDir);
+  const key = ticketKey(config.ticketKey, ticket.feature);
   const merger = loadRoles(options.rolesDir)["merger"]!;
   const roleHash = hashRoleText(merger.text);
   const resumed = resume ? resumeProvider(config.providers, resume) : undefined;
@@ -300,7 +303,7 @@ async function runMerger(params: {
       "## The base commit to merge",
       `Merge the commit \`${baseCommit}\` (the latest \`origin/${baseBranch}\`) into the branch. Use this commit, not the local \`${baseBranch}\`.`,
     ].join("\n\n");
-    const prompt = [buildPrompt("merger", { projectDir: cwd, ticket, baseBranch, ticketText }, options.rolesDir), baseSection].join("\n\n");
+    const prompt = [buildPrompt("merger", { projectDir: cwd, ticket, baseBranch, ticketText, ticketKey: key }, options.rolesDir), baseSection].join("\n\n");
     try {
       let result;
       if (resume) {
@@ -403,6 +406,7 @@ async function runMerger(params: {
     : before;
   // Commits that came from the base are not the merger's own.
   commits = commits.filter((sha) => !gitOk(cwd, "merge-base", "--is-ancestor", sha, baseCommit));
+  warnOnUnkeyedCommits(cwd, key, ticket.branch, [...commits, ...(retro?.record.commits ?? [])], warn);
   const source = { role: "merger", project: basename(cwd), ticket: ticket.id, session, startedAt };
   for (const finding of retro?.output?.findings ?? []) {
     if (keepsBackLesson(config.projectLessons, finding.kind, after !== before)) continue;

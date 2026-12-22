@@ -35,7 +35,7 @@ Where the Question text at the end of this role says "ticket", read "spec": you 
    - an acceptance checklist of unticked `- [ ]` items, each one checkable, and the last one covering the tests.
 4. Make sure every user story in the spec is covered by at least one ticket and that the blockers form no cycle.
 5. Set the spec's `Status:` line to `planned`.
-6. Commit the tickets and the spec's status change together in one commit. The message starts with `<feature>: tickets`, lists the tickets and notes anything the reviewer should check. Follow any commit message convention the project's guidance describes.
+6. Commit the tickets and the spec's status change together in one commit. The message starts with `<feature>: tickets` (after the prefix the Context asks for, when it asks for one), lists the tickets and notes anything the reviewer should check. Follow any commit message convention the project's guidance describes.
 
 ## Must never
 

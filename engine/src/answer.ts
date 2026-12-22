@@ -7,6 +7,8 @@ import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import type { QuotaReader } from "./adapters/run-failure.ts";
 import { resumeProvider } from "./choice.ts";
 import { loadConfig, type Config } from "./config.ts";
+import { commitPrefix } from "./core/commit-key.ts";
+import { ticketKey } from "./core/ticket-key.ts";
 import type { ClaimHandle } from "./core/claim.ts";
 import { git, gitOk } from "./git.ts";
 import { fix, type FixOptions } from "./adapters/fix.ts";
@@ -107,6 +109,13 @@ function checkResumable(
  * developer's checkout is never touched. Then resumes the ticket in a session of its own, unless told not to,
  * a session is already running, or the session's preconditions fail (the answer stays recorded).
  */
+/** The message of the commit that records an answer: it starts with the ticket key's prefix when there is a key. */
+function answerCommitMessage(config: Config, ticket: Ticket, question: number): string {
+  const key = ticketKey(config.ticketKey, ticket.feature);
+  const message = `Answer question ${String(question)} on ${ticket.id}`;
+  return key === undefined ? message : `${commitPrefix(key)}${message}`;
+}
+
 export async function answer(options: AnswerOptions): Promise<AnswerResult> {
   const log = options.log ?? console.log;
   const { cwd } = options;
@@ -170,7 +179,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
       const now = options.now ? options.now() : new Date();
       writeFileSync(file, withAnswer(current, open.number, text, now.toISOString().slice(0, 10), onSpec ? ANSWERED_PLAN_STATUS : ANSWERED_STATUS));
       git(worktree, "add", "--", ticket.path);
-      git(worktree, "commit", "--quiet", "-m", `Answer question ${open.number} on ${questionId}`);
+      git(worktree, "commit", "--quiet", "-m", answerCommitMessage(config, ticket, open.number));
       commit = git(worktree, "rev-parse", "HEAD");
       number = open.number;
       if (options.noResume) hold = undefined;
