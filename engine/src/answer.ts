@@ -7,7 +7,9 @@ import { claimHolder, tryClaimProject } from "./adapters/project-claim.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import type { QuotaReader } from "./adapters/run-failure.ts";
 import { resumeProvider } from "./choice.ts";
-import { loadConfig, type Config } from "./config.ts";
+import { loadFeatureConfig } from "./adapters/feature-config.ts";
+import type { Config } from "./config.ts";
+import { featureOfTicketId } from "./core/feature-branch.ts";
 import { commitPrefix } from "./core/commit-key.ts";
 import { ticketKey } from "./core/ticket-key.ts";
 import type { ClaimHandle } from "./core/claim.ts";
@@ -140,10 +142,16 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
   if (text === "") throw new Error("The answer is empty. Give the answer as text, with --file, or on standard input.");
 
   const onSpec = !id.includes("/");
-  const config = loadConfig(cwd, options.rolesDir, onSpec ? PLAN_PIPELINE : undefined);
+  if (onSpec && (!/^[^\\]+$/.test(id) || id === "." || id === "..")) {
+    throw new Error(`"${id}" is not a feature name or a ticket id.`);
+  }
+  const { config } = loadFeatureConfig(cwd, {
+    rolesDir: options.rolesDir,
+    pipeline: onSpec ? PLAN_PIPELINE : undefined,
+    named: onSpec ? id : featureOfTicketId(id),
+  });
   let ticket: Ticket;
   if (onSpec) {
-    if (!/^[^\\]+$/.test(id) || id === "." || id === "..") throw new Error(`"${id}" is not a feature name or a ticket id.`);
     if (!existsSync(join(cwd, ".scratch", id, "spec.md"))) throw new Error(`No ticket ${id} and no spec for a feature of that name.`);
     ticket = planTicket(config, id);
   } else {

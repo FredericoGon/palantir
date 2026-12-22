@@ -16,7 +16,7 @@ Edit the right-hand column to match whatever vocabulary you actually use.
 
 ## Final status
 
-Outside the triage roles, a finished ticket has the status `done`. The agent sets it on the ticket's own branch when the work is complete; the ticket counts as done for blocking purposes only once that branch's pull request is merged into the base branch.
+Outside the triage roles, a finished ticket has the status `done`. The agent sets it on the ticket's own branch when the work is complete; the ticket counts as done for blocking purposes only once that branch's pull request is merged into the feature branch, or into the base branch when the feature has none.
 
 ## Spec statuses
 

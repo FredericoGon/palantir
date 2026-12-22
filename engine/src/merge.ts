@@ -10,7 +10,9 @@ import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { createReadySandbox } from "./adapters/ready-sandbox.ts";
 import { checkDocker, type DockerRunner } from "./adapters/docker-ready.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
-import { loadConfig, type Config } from "./config.ts";
+import { loadFeatureConfig } from "./adapters/feature-config.ts";
+import type { Config } from "./config.ts";
+import { featureOfTicketId } from "./core/feature-branch.ts";
 import { git, gitOk } from "./git.ts";
 import { writeFinding } from "./home.ts";
 import { ghPublisher, type OpenPullRequest, type Publisher } from "./publisher.ts";
@@ -235,6 +237,7 @@ interface MergerRun {
 /** Runs the merger and its retro in a Sandcastle sandbox on the ticket branch, and writes its run record. */
 async function runMerger(params: {
   options: MergeOptions;
+  config: Config;
   ticket: Ticket;
   baseBranch: string;
   baseCommit: string;
@@ -246,9 +249,8 @@ async function runMerger(params: {
   warn: (line: string) => void;
   record: (r: Omit<RunRecord, "schemaVersion" | "kind" | "session" | "project" | "ticket" | "ticketPath" | "branch">) => void;
 }): Promise<MergerRun> {
-  const { options, ticket, baseBranch, baseCommit, before, session, resume, signal, warn } = params;
+  const { options, config, ticket, baseBranch, baseCommit, before, session, resume, signal, warn } = params;
   const { cwd } = options;
-  const config = loadConfig(cwd, options.rolesDir);
   const key = ticketKey(config.ticketKey, ticket.feature);
   const merger = loadRoles(options.rolesDir)["merger"]!;
   const roleHash = hashRoleText(merger.text);
@@ -482,8 +484,8 @@ function isPlainMerge(cwd: string, before: string, baseCommit: string, after: st
 export async function merge(options: MergeOptions): Promise<MergeResult> {
   const log = options.log ?? console.log;
   const { cwd } = options;
-  const config = loadConfig(cwd, options.rolesDir);
   const id = normalizeId(options.ticket);
+  const { config } = loadFeatureConfig(cwd, { rolesDir: options.rolesDir, named: featureOfTicketId(id) });
   const planFeature = id.match(/^(.+)\/plan$/)?.[1];
   const ticket = planFeature ? planTicket(config, planFeature) : listTickets(cwd, config).find((t) => t.id === id);
   if (!ticket) throw new Error(`No ticket ${id}. Use <feature>/<NN> or <feature>/plan, as in the records.`);
@@ -623,6 +625,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
         const originStatus = statusOnBranch(cwd, `origin/${ticket.branch}`, ticket) ?? "";
         const ran = await runMerger({
           options,
+          config,
           ticket,
           baseBranch: base,
           baseCommit,

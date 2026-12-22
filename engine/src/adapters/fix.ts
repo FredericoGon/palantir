@@ -12,7 +12,9 @@ import {
 } from "../core/fix-comments.ts";
 import type { ClaimHandle } from "../core/claim.ts";
 import { resumeProvider } from "../choice.ts";
-import { loadConfig, type Config } from "../config.ts";
+import type { Config } from "../config.ts";
+import { featureOfTicketId } from "../core/feature-branch.ts";
+import { loadFeatureConfig } from "./feature-config.ts";
 import { git, gitOk } from "../git.ts";
 import { ghPublisher, type OpenPullRequest, type Publisher } from "../publisher.ts";
 import {
@@ -113,7 +115,10 @@ export interface FixResult {
 export async function fix(options: FixOptions): Promise<FixResult> {
   const log = options.log ?? console.log;
   const { cwd } = options;
-  const config = loadConfig(cwd, options.rolesDir);
+  const { config } = loadFeatureConfig(cwd, {
+    rolesDir: options.rolesDir,
+    named: featureOfTicketId(options.ticket),
+  });
   const ticket = findFixableTicket(cwd, config, options.ticket);
   return underClaim(
     cwd,

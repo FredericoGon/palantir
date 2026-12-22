@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { deleteRemoteBranch, dropBranch, localBranchExists, newestFailedRef } from "./adapters/branches.ts";
-import { loadConfig } from "./config.ts";
+import { loadFeatureConfig } from "./adapters/feature-config.ts";
+import { featureOfTicketId } from "./core/feature-branch.ts";
 import { tickets } from "./overview.ts";
 import { realProcesses } from "./adapters/claim-files.ts";
 import { appendRecord, RECORD_SCHEMA_VERSION } from "./records.ts";
@@ -28,7 +29,7 @@ export function retry(options: RetryOptions): { ticket: string } {
   const log = options.log ?? console.log;
   const { cwd } = options;
   const id = normalizeId(options.ticket);
-  const config = loadConfig(cwd);
+  const { config } = loadFeatureConfig(cwd, { named: featureOfTicketId(id) });
   const base = join(cwd, BASE_WORKTREE);
   const feature = id.match(/^(.+)\/plan$/)?.[1];
   const known =
