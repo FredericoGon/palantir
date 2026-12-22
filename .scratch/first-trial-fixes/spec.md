@@ -1,6 +1,6 @@
 # Spec: five small fixes from a first trial on a new project
 
-**Status:** ready-for-planner
+**Status:** planned
 
 It builds on ADR 0002 (roles belong to Isengard), ADR 0006 (retros), ADR 0007 (Questions), ADR 0008 (the watch) and ADR 0016 (the check). It uses the terms Question, Answer, Check, Check fix-up, Retro, Project lesson, Setup issue, Lesson inbox and Watch in `CONTEXT.md`.
 
