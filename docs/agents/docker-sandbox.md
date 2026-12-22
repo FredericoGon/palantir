@@ -19,8 +19,12 @@ A project that is private and only ever runs on such machines may put the same k
 
 1. From this repo's `docs/sandbox/` folder, copy [`Dockerfile.template`](../sandbox/Dockerfile.template) to the project's `.sandcastle/Dockerfile` and [`gitignore.template`](../sandbox/gitignore.template) to its `.sandcastle/.gitignore`. Palantír itself already has both. Create `.sandcastle/ca-certs/.gitkeep` and commit it, so that the `COPY` works on a fresh clone.
 2. If the network intercepts TLS, copy the corporate CA bundle to `.sandcastle/ca-certs/org-ca-bundle.crt`. The folder is gitignored; the bundle must never be committed, and its file name stays generic in public repos. Without it, `npm install` in the container fails with `SELF_SIGNED_CERT_IN_CHAIN`.
-3. Build the image from the project root: `docker build --build-arg AGENT_UID=$(id -u) --build-arg AGENT_GID=$(id -g) -t sandcastle:<project> .sandcastle`. The user ID must be your own: Isengard refuses an image built with another one (`UID mismatch: image ... was built with UID 1000, but the expected UID is 502`). The name is `sandcastle:` plus the project's folder name, and the build context is `.sandcastle/`, so `COPY` paths are relative to it. The image is about 2 GB and the first build is slow.
+3. Build the image from the project root: `docker build --build-arg AGENT_UID=$(id -u) --build-arg AGENT_GID=$(id -g) -t sandcastle:<project> .sandcastle`. The user ID must be your own: Isengard refuses an image built with another one before it starts anything, and gives this command with the image's name. The name is `sandcastle:` plus the project's folder name, and the build context is `.sandcastle/`, so `COPY` paths are relative to it. The image is about 2 GB and the first build is slow.
 4. Check it: `docker run --rm --entrypoint npm sandcastle:<project> ping` prints `PONG`.
+
+## What Isengard checks by itself
+
+Before `run`, `plan`, `merge` or `fix` starts an agent, Isengard checks, in this order, that the Docker engine answers, that the image `sandcastle:<project>` exists, that it was built for your user ID, and, for Claude Code, that `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` is declared in `.sandcastle/.env` with a value (there, or in your environment when it is left empty there). At the first problem it stops before any branch is cut or token spent, and says what to do: start Docker, or run the build command of step 3 above with the image's real name, or set the token. It never prints a token's value, and it does not test whether the token still works: an expired one still fails with "Not logged in". See "Docker checks" in the engine README.
 
 ## Known problem: commondir
 

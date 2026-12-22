@@ -9,6 +9,7 @@ import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { checkFixUpPrompt, runProjectCheck } from "./adapters/check-fixup.ts";
 import { createReadySandbox } from "./adapters/ready-sandbox.ts";
+import { checkDocker, type DockerRunner } from "./adapters/docker-ready.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { readWatchTicketStates } from "./adapters/watch-history.ts";
 import {
@@ -59,6 +60,8 @@ export interface RunOptions {
   cwd: string;
   /** Why a provider cannot run now, or undefined; replaces the real check of `agy` and the sign-in, for tests. */
   providerRefusal?: (provider: ProviderName) => string | undefined;
+  /** Runs `docker` for the Docker check before an agent starts; for tests. */
+  dockerRunner?: DockerRunner;
   dryRun: boolean;
   /** `--ignore-quota`: skip the quota check before starting runs, including limits just hit. */
   ignoreQuota?: boolean;
@@ -275,6 +278,7 @@ async function runClaimed(
         ? resumeProvider(config.providers, ticket.resume)
         : { provider: chosen.get(ticket.id) ?? config.providers[0]! };
   for (const provider of new Set(taken.map((t) => providerOf(t).provider))) checkProvider(options, provider);
+  await checkDocker(options, config, [...new Set(taken.map((t) => providerOf(t).provider))]);
 
   // Starting up blocks on git, which holds signals back. Let one sent meanwhile end the run before a ticket starts.
   await new Promise((resolve) => setImmediate(resolve));
@@ -323,6 +327,7 @@ async function runClaimed(
         warn,
         agent: options.agent,
         providerRefusal: options.providerRefusal,
+        dockerRunner: options.dockerRunner,
         ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
         quotaChecked: true,
         ...(options.now ? { now: options.now } : {}),
