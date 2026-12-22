@@ -1,6 +1,6 @@
 import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
@@ -17,6 +17,7 @@ import { retry } from "../src/retry.ts";
 import { watchSkip } from "../src/session.ts";
 import { holdClaim } from "./hold-claim.ts";
 import { claimHolder } from "../src/adapters/project-claim.ts";
+import { INBOX_RETRO_EXTRA } from "../src/core/project-lessons.ts";
 
 let dir: string;
 let remote: string;
@@ -993,3 +994,68 @@ Conflicted files:
 
 const goPlanWith = (publisher: Publisher, extra: Partial<Parameters<typeof merge>[0]> = {}) =>
   merge({ cwd: dir, ticket: "f/plan", publisher, log: () => {}, warn: () => {}, ...extra });
+
+const LESSON_RETRO = { text: `<retro>\n${JSON.stringify(RETRO_LESSON)}\n</retro>` };
+const COMMITTING_RETRO = { ...LESSON_RETRO, shell: "echo lesson > lesson.md; git add lesson.md; git commit -qm 'Add a lesson'" };
+const quiet = (): void => undefined;
+
+describe("the merger's retro with projectLessons", () => {
+  let home: string;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "isengard-merge-home-"));
+    process.env.ISENGARD_HOME = home;
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+  });
+  afterEach(() => {
+    delete process.env.ISENGARD_HOME;
+    rmSync(home, { recursive: true, force: true });
+  });
+  const inbox = (): string => {
+    const folder = join(home, "lessons/inbox");
+    if (!existsSync(folder)) return "";
+    return readdirSync(folder).map((f) => readFileSync(join(folder, f), "utf8")).join("\n");
+  };
+  const inboxConfig = (): void => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ projectLessons: "inbox" }));
+  };
+  const mergeWith = async (retro: { shell?: string; text: string }) => {
+    const prompts: string[] = [];
+    const warnings: string[] = [];
+    const result = await go(fakePublisher().publisher, {
+      agent: fakeMerger({ shell: MERGE }, retro, prompts),
+      sandbox: noSandbox(),
+      log: quiet,
+      warn: (line) => warnings.push(line),
+    });
+    return { result, prompts, warnings };
+  };
+
+  it("keeps the default: no extra in the retro prompt, and a lesson on a changed branch stays out of the inbox", async () => {
+    const { prompts } = await mergeWith(LESSON_RETRO);
+    expect(prompts[1]).not.toContain(INBOX_RETRO_EXTRA);
+    expect(inbox()).toBe("");
+  });
+
+  it("with inbox, ends the retro prompt with the instruction and sends the lesson to the inbox", async () => {
+    inboxConfig();
+    const { prompts, warnings, result } = await mergeWith(LESSON_RETRO);
+    expect(prompts[1]?.endsWith(INBOX_RETRO_EXTRA)).toBe(true);
+    expect(inbox()).toContain("# Tests run with vitest");
+    expect(warnings.join("\n")).not.toContain("retro commit");
+    expect(result.outcome).toBe("merged");
+  });
+
+  it("with inbox, sends the lessons of a retro that commits anyway to the inbox and warns, keeping the commit", async () => {
+    inboxConfig();
+    const { warnings, result } = await mergeWith(COMMITTING_RETRO);
+    expect(inbox()).toContain("# Tests run with vitest");
+    const retroCommit = git(dir, "log", "-1", "--format=%H", "--grep=Add a lesson", BRANCH);
+    expect(retroCommit).not.toBe("");
+    const warning = warnings.find((l) => l.includes("retro commit"));
+    expect(warning).toContain(BRANCH);
+    expect(warning).toContain(retroCommit.slice(0, 12));
+    expect(result.outcome).toBe("look-again");
+  });
+});

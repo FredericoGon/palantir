@@ -14,6 +14,9 @@ Your work on this ticket has ended. Look back at your own run in this session, t
   If the ticket limits which files may change, and the guidance file is not one of them, do not edit the project: report the lesson in your findings only, and Isengard keeps it in the human's lesson inbox.
 - `role-lesson`: would help someone in your role in any project, including that your role description should say more about something. Do not write it into the project.
 - `setup-issue`: only a human can fix it on their machine or in the project's Isengard setup, such as a missing tool, a credential or sandbox access. Do not write it into the project.
+  A problem the sandbox caused is a `setup-issue`, never a `project-lesson`, even when it looks like a quirk of the project. Examples: a stale build file left in the sandbox, a container limit (memory, disk or time) that stopped a command, or command output cut off by the sandbox.
+
+When you name a cause that nobody confirmed, such as one you inferred from an error message, say in the finding's `cause` or `detail` that it is a guess (for example, "probably"). Do not state a guess as a fact.
 
 Word role lessons and setup issues so they make sense without this project: no project names, paths or ticket details.
 

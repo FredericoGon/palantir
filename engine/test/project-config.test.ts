@@ -442,3 +442,23 @@ describe("project config: minQuotaPercent", () => {
     expect(() => loadConfig(dir)).toThrow(/"minQuotaPercent" must be a number from 0 to 100/);
   });
 });
+
+describe("project config: projectLessons", () => {
+  const write = (content: unknown) => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify(content));
+  };
+
+  it('defaults to "commit" and accepts "commit" and "inbox"', () => {
+    expect(loadConfig(dir).projectLessons).toBe("commit");
+    for (const value of ["commit", "inbox"]) {
+      write({ projectLessons: value });
+      expect(loadConfig(dir).projectLessons).toBe(value);
+    }
+  });
+
+  it.each(["Inbox", "", "keep", true, null, ["inbox"]])("refuses %j, naming the key and both values", (value) => {
+    write({ projectLessons: value });
+    expect(() => loadConfig(dir)).toThrow(/"projectLessons" must be one of: "commit", "inbox"/);
+  });
+});

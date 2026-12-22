@@ -28,11 +28,13 @@ import { merge } from "./merge.ts";
 import { appendRecord, latestTicketProvider, lastRoleSession, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type RecordedLowLimit, type StartedBy, type TicketPause, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
+import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "./core/project-lessons.ts";
 import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { StatusWriter, type WatchSection } from "./status.ts";
 import { claimProject, refuseIfHeld } from "./adapters/project-claim.ts";
 import type { ClaimHandle } from "./core/claim.ts";
 import { settingsForTicket } from "./core/model.ts";
+import { pullRequestTitle, ticketKeyFor } from "./core/ticket-key.ts";
 import { tickets } from "./overview.ts";
 import { findReadyTickets, normalizeId, openQuestionOnBranch, planPullRequestBody, resumeFor, statusOnBranch, ticketsOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
@@ -860,6 +862,7 @@ export async function runTicket(
   let anyCommits = resume !== undefined || pause !== undefined;
   const projectLessons: { finding: Finding; source: FindingSource }[] = [];
   const warn = options.warn ?? console.warn;
+  const key = ticketKeyFor(config.ticketKey, ticket.feature, warn);
   const record = (r: Omit<RunRecord, "schemaVersion" | "kind" | "session" | "project" | "ticket" | "ticketPath" | "branch">) =>
     appendRecord(cwd, {
       schemaVersion: RECORD_SCHEMA_VERSION,
@@ -1043,12 +1046,15 @@ export async function runTicket(
                 : asked
                   ? "the run asked a Question; the retro runs when the work ends"
                   : undefined,
+            promptExtra: retroExtra(config.projectLessons),
           });
+          warnOnRetroCommit(config.projectLessons, ticket.branch, retro.commits, warn);
           const source = { role, project, ticket: ticket.id, session, startedAt };
           for (const finding of output?.findings ?? []) {
             // A project lesson the retro committed is reviewed in the pull request. One it only reported
             // (such as when the ticket limits which files may change) would be lost, so it goes to the inbox.
-            if (finding.kind === "project-lesson" && retro.commits.length > 0) {
+            // With "projectLessons": "inbox", every project lesson goes to the inbox.
+            if (keepsBackLesson(config.projectLessons, finding.kind, retro.commits.length > 0)) {
               projectLessons.push({ finding, source });
               continue;
             }
@@ -1123,7 +1129,7 @@ export async function runTicket(
         cwd,
         branch: ticket.branch,
         base: config.baseBranch,
-        title: ticket.title,
+        title: pullRequestTitle(ticket, key),
         body: planPullRequestBody(ticket.feature, ticketsOnBranch(cwd, ticket.branch, ticket.feature)),
       });
       log(`Pull request opened: ${pullRequest}`);
@@ -1143,7 +1149,7 @@ export async function runTicket(
         cwd,
         branch: ticket.branch,
         base: config.baseBranch,
-        title: `${ticket.feature}: ${ticket.title}`,
+        title: pullRequestTitle(ticket, key),
         body: checkFailedPullRequestBody(ticket.path, checkRecord),
         draft: true,
       });
@@ -1155,7 +1161,7 @@ export async function runTicket(
       cwd,
       branch: ticket.branch,
       base: config.baseBranch,
-      title: `${ticket.feature}: ${ticket.title}`,
+      title: pullRequestTitle(ticket, key),
       body: withCheckResults(
         [
           `Implements \`${ticket.path}\`.`,
