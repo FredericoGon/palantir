@@ -153,6 +153,14 @@ export function wrongPullRequestBaseRefusal(
   return `Pull request #${String(pullRequest.number)} (${pullRequest.url}) goes into ${into}, not the feature branch ${featureBranch}. Change the pull request's base to ${featureBranch} on GitHub first.`;
 }
 
+/**
+ * The refusal when the settings on the checked-out branch don't fit the feature branch a watch started on: without it
+ * the watch's work would go into the base branch.
+ */
+export function watchSettingRefusal(watchBranch: string): string {
+  return `A watch is running on ${watchBranch}, but the "featureBranch" setting on the branch checked out now is missing or doesn't match it. Nothing starts until the settings match again: git switch ${watchBranch}, or stop the watch.`;
+}
+
 /** The refusal when a watch holds the project on one feature branch and a command names another feature. */
 export function watchFeatureRefusal(watchBranch: string, named: string, branch: string): string {
   return `A watch is running on ${watchBranch}, so this folder is working on that feature, not ${named} (${branch}). Stop the watch first, or work on ${named} in a worktree of ${branch}.`;

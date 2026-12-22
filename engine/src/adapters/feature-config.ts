@@ -8,6 +8,7 @@ import {
   notOnFeatureBranchRefusal,
   notOnOriginRefusal,
   watchFeatureRefusal,
+  watchSettingRefusal,
 } from "../core/feature-branch.ts";
 import { git, gitOk } from "../git.ts";
 import { readStatus } from "../status.ts";
@@ -48,6 +49,20 @@ function watchFeatureBranch(cwd: string): string | undefined {
   if (holder?.command !== "watch") return undefined;
   const watch = readStatus(cwd)?.watch;
   return watch?.pid === holder.pid ? watch.featureBranch : undefined;
+}
+
+/** The watch's feature branch when the command works for or beside a watch; refuses when the settings don't fit it. */
+function watchBranchFor(
+  cwd: string,
+  options: FeatureConfigOptions,
+  pattern: string | undefined,
+): string | undefined {
+  const branch =
+    options.branch ?? (options.fromWatch === true ? watchFeatureBranch(cwd) : undefined);
+  if (branch === undefined) return undefined;
+  if (pattern === undefined || featureOfBranch(pattern, branch) === undefined)
+    throw new Error(watchSettingRefusal(branch));
+  return branch;
 }
 
 function currentBranch(cwd: string): string {
@@ -106,14 +121,14 @@ function namedFeatureRefusal(cwd: string, config: Config, pattern: string, named
  * The project's configuration for a command that works on one feature. Without `featureBranch` it is what
  * `loadConfig` gives. With it, the feature comes from the branch checked out in `cwd`, and that branch takes the place
  * of `baseBranch`; the command refuses, before anything starts, when that can't be worked out or isn't the feature it
- * names.
+ * names. Under a watch the feature is the watch's, and the command also refuses when the settings on the checked-out
+ * branch have no `featureBranch` that matches it.
  */
 export function loadFeatureConfig(cwd: string, options: FeatureConfigOptions = {}): FeatureConfig {
   const config = loadConfig(cwd, options.rolesDir, options.pipeline);
   const pattern = config.featureBranch;
+  const watchBranch = watchBranchFor(cwd, options, pattern);
   if (pattern === undefined) return { config, feature: undefined };
-  const watchBranch =
-    options.branch ?? (options.fromWatch === true ? watchFeatureBranch(cwd) : undefined);
   const current = watchBranch ?? currentBranch(cwd);
   const name = featureOfBranch(pattern, current);
   if (options.named !== undefined && name !== options.named) {

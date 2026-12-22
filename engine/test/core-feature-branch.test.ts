@@ -9,6 +9,7 @@ import {
   notOnFeatureBranchRefusal,
   notOnOriginRefusal,
   watchFeatureRefusal,
+  watchSettingRefusal,
   wrongPullRequestBaseRefusal,
 } from "../src/core/feature-branch.ts";
 
@@ -155,6 +156,12 @@ describe("refusals", () => {
         "feature/csv",
       ),
     ).toContain("unknown branch");
+  });
+
+  it("settings that lost the watch's feature branch: names the setting and how to go back", () => {
+    const message = watchSettingRefusal("feature/csv");
+    expect(message).toContain('"featureBranch"');
+    expect(message).toContain("git switch feature/csv");
   });
 
   it("another feature while a watch holds the project: names both branches", () => {

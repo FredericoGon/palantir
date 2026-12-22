@@ -480,11 +480,7 @@ function isPlainMerge(cwd: string, before: string, baseCommit: string, after: st
   }
 }
 
-/**
- * Merges the open pull request of a ticket whose branch already contains `origin/<base>`, with a merge commit and no
- * agent, only if its head is the commit expected. Refuses, starting nothing and writing no record, when the pull
- * request is not in a state to be merged. Anything after that is recorded as `merged`, `look-again` or `not-merged`.
- */
+/** Why the pull request can't be merged when it goes into another branch than the feature branch. */
 function pullRequestBaseRefusal(config: Config, pr: OpenPullRequest | null): string | undefined {
   if (config.featureBranch === undefined || !pr || pr.base === config.baseBranch) return undefined;
   return wrongPullRequestBaseRefusal(pr, pr.base, config.baseBranch);
@@ -496,6 +492,11 @@ function findMergeTicket(cwd: string, config: Config, id: string, underWatch: bo
   return dirs.flatMap((dir) => listTickets(dir, config)).find((t) => t.id === id);
 }
 
+/**
+ * Merges the open pull request of a ticket whose branch already contains `origin/<base>`, with a merge commit and no
+ * agent, only if its head is the commit expected. Refuses, starting nothing and writing no record, when the pull
+ * request is not in a state to be merged. Anything after that is recorded as `merged`, `look-again` or `not-merged`.
+ */
 export async function merge(options: MergeOptions): Promise<MergeResult> {
   const log = options.log ?? console.log;
   const { cwd } = options;

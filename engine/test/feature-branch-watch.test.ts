@@ -418,6 +418,53 @@ function pushDoneBranch(branch: string, file: string, content: string): void {
   git(dir, "branch", "-q", "-D", branch);
 }
 
+describe("watch when the checked-out branch's settings don't fit its feature", () => {
+  it.each([
+    ["no featureBranch", {}],
+    ["another pattern", { featureBranch: "feat/{feature}" }],
+  ])("starts nothing with %s, and carries on once they fit again", async (_name, settings) => {
+    setupFeatureRepo();
+    git(dir, "switch", "-q", "-c", "old", "--no-track", "origin/main");
+    write(dir, ".isengard/config.json", JSON.stringify(settings));
+    commitAll(dir, "other settings");
+    git(dir, "switch", "-q", "feature/csv");
+    const gh = fakeGitHub();
+    const warnings: string[] = [];
+    const openedAtCheck: number[] = [];
+
+    await watch(
+      makeWatchOptions(gh.publisher, "", {
+        maxChecks: 3,
+        agent: (role) => (role === "reviewer" ? shellAgent("true") : ticketDoneAgent()),
+        warn: (line) => {
+          warnings.push(line);
+        },
+        sleep: () => {
+          openedAtCheck.push(gh.opened.length);
+          if (openedAtCheck.length === 1) {
+            mergeOnRemote("sandcastle/csv/01-first", "feature/csv", 1);
+            git(dir, "switch", "-q", "old");
+            expect(() => tickets({ cwd: dir })).toThrow(/git switch feature\/csv/);
+            expect(() => retry({ cwd: dir, ticket: "csv/02", log: quiet })).toThrow(
+              /git switch feature\/csv/,
+            );
+          } else {
+            git(dir, "switch", "-q", "feature/csv");
+          }
+          return Promise.resolve();
+        },
+      }),
+    );
+
+    expect(openedAtCheck).toEqual([1, 1]);
+    expect(warnings.filter((w) => w.includes("git switch feature/csv"))).toHaveLength(1);
+    expect(gh.opened.map((r) => [r.branch, r.base])).toEqual([
+      ["sandcastle/csv/01-first", "feature/csv"],
+      ["sandcastle/csv/02-second", "feature/csv"],
+    ]);
+  });
+});
+
 describe("tickets and answer follow a running watch", () => {
   it("work on the watch's feature while another branch is checked out", async () => {
     setupFeatureRepo();
