@@ -6,7 +6,8 @@
 - **Stored:** the watch's section of the live status (`engine/src/status.ts`) gets an optional field with its feature branch. The status schema version stays the same.
 - **Passed on:** the sessions the watch starts, and any merge or fix run under it, use the watch's feature branch and not the checked-out one.
 - **Read by others:** while a watch holds the project's claim, `tickets`, `answer` and `retry` take the feature from the live status.
-- **Docs:** the watch section of `engine/README.md`.
+- **Merge target:** separate from the watch. With `featureBranch` set, `isengard merge` refuses a ticket's or plan's pull request that doesn't go into the feature branch, because merging it would move another branch. `findOpenPullRequest` in `engine/src/publisher.ts` also reads `baseRefName`. The message names the pull request, the branch it goes into and the feature branch, and says to change the pull request's base on GitHub. Without the setting, `merge` behaves as today.
+- **Docs:** the watch section of `engine/README.md`, and a line on the merge target in its merge section.
 
 Covers stories 5 (for `watch`) and 8.
 
@@ -19,5 +20,8 @@ Covers stories 5 (for `watch`) and 8.
 - [ ] While the watch runs and another branch is checked out, `tickets`, `answer` and `retry` work on the watch's feature
 - [ ] Once the watch has stopped, or its process is gone, the checked-out branch decides again
 - [ ] `watch` refuses to start with no feature branch checked out, or with one that `origin` lacks, leaving no claim and no live status
+- [ ] With `featureBranch`, `merge` refuses a pull request into another branch, such as the base branch: nothing is merged or pushed, and no claim or record is left
+- [ ] The real publisher reads the pull request's base, tested against a fake `gh`
+- [ ] Without `featureBranch`, `merge` is unchanged, whatever the pull request's base
 - [ ] Without `featureBranch`, the live status and the existing watch tests are unchanged
 - [ ] `engine/README.md` is updated; `npm run check` in `engine/` passes
