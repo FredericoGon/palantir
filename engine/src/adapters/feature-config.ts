@@ -4,6 +4,7 @@ import {
   featureOfBranch,
   missingFeatureBranchRefusal,
   notCheckedOutRefusal,
+  notFetchedRefusal,
   notOnFeatureBranchRefusal,
   notOnOriginRefusal,
 } from "../core/feature-branch.ts";
@@ -69,20 +70,21 @@ function worktreeWith(cwd: string, branch: string): string | undefined {
   return undefined;
 }
 
-function branchIsKnown(cwd: string, branch: string): boolean {
+/** Whether `git switch` finds the branch without a fetch: it is a local branch, or one already fetched from `origin`. */
+function canSwitchTo(cwd: string, branch: string): boolean {
   return (
     gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`) ||
-    gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`) ||
-    originHas(cwd, branch) === true
+    gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`)
   );
 }
 
 /** Why the folder can't work on the named feature, which isn't the checked-out one. */
 function namedFeatureRefusal(cwd: string, config: Config, pattern: string, named: string): string {
   const branch = featureBranchFor(pattern, named);
-  if (!branchIsKnown(cwd, branch))
-    return missingFeatureBranchRefusal(named, branch, config.baseBranch);
-  return notCheckedOutRefusal(named, branch, worktreeWith(cwd, branch));
+  if (canSwitchTo(cwd, branch))
+    return notCheckedOutRefusal(named, branch, worktreeWith(cwd, branch));
+  if (originHas(cwd, branch) === true) return notFetchedRefusal(named, branch);
+  return missingFeatureBranchRefusal(named, branch, config.baseBranch);
 }
 
 /**

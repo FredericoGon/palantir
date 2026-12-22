@@ -83,7 +83,7 @@ With it, `isengard tickets`, `run` and `plan` work on the feature whose branch i
 
 - when the checked-out branch is not a feature branch and the command names no feature (`tickets`, `run`): how to check one out (`git switch feature/<feature>`) and how to create one;
 - when `run <feature>/<NN>` or `plan <feature>` names a feature whose branch is missing, here and on `origin`: `git switch -c feature/csv-export --no-track origin/main`, then `git push -u origin feature/csv-export` (without `--no-track`, Git would make the branch follow `origin/main`);
-- when that branch exists but isn't checked out here: `git switch feature/csv-export`, or the path of the worktree that has it checked out;
+- when that branch exists but isn't checked out here: `git switch feature/csv-export` (after `git fetch origin`, when the branch is only on `origin`), or the path of the worktree that has it checked out;
 - when `origin` answers and has no feature branch (`run` and `plan`): `git push -u origin feature/csv-export`. When `origin` can't be reached, `run` warns and carries on as without the setting.
 
 ### Ticket keys

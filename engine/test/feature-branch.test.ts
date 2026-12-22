@@ -207,6 +207,18 @@ describe("another feature is refused, naming the branch to check out", () => {
     expectNothingLeft();
   });
 
+  it("run other/01 when origin has the branch but it was never fetched: commands that work", async () => {
+    git(dir, "push", "-q", "origin", "main:feature/other");
+    git(dir, "update-ref", "-d", "refs/remotes/origin/feature/other");
+    await expect(runOn({ ticket: "other/01" }).promise).rejects.toThrow(
+      /git fetch origin, then git switch feature\/other/,
+    );
+    expectNothingLeft();
+    git(dir, "fetch", "-q", "origin");
+    git(dir, "switch", "-q", "feature/other");
+    expect(git(dir, "branch", "--show-current")).toBe("feature/other");
+  });
+
   it("run other/01 when the branch is missing: the commands that create it, with --no-track", async () => {
     await expect(runOn({ ticket: "other/01" }).promise).rejects.toThrow(
       /git switch -c feature\/other --no-track origin\/main, then git push -u origin feature\/other/,

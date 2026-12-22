@@ -124,6 +124,11 @@ export function notCheckedOutRefusal(
   return `The feature ${feature} is worked on from its branch ${branch}, which isn't checked out here. ${where}.`;
 }
 
+/** The refusal when the command names a feature whose branch is on `origin` but was never fetched, so `git switch` alone would fail. */
+export function notFetchedRefusal(feature: string, branch: string): string {
+  return `The feature ${feature} is worked on from its branch ${branch}, which is on origin but not here yet. Get it and check it out: git fetch origin, then git switch ${branch}.`;
+}
+
 /** The refusal when `origin` answers and has no feature branch, so pull requests would have nowhere to go. */
 export function notOnOriginRefusal(branch: string): string {
   return `origin has no branch ${branch}, so the pull requests would have nowhere to go. Push it first: git push -u origin ${branch}`;
