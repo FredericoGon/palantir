@@ -1,5 +1,6 @@
 import type { AgentProvider, Sandbox, SandboxProvider } from "@ai-hero/sandcastle";
-import { basename } from "node:path";
+import { existsSync } from "node:fs";
+import { basename, join } from "node:path";
 import {
   buildAgent,
   buildSandbox,
@@ -25,6 +26,7 @@ import { withQuotaRecording } from "../quota.ts";
 import {
   appendRecord,
   RECORD_SCHEMA_VERSION,
+  RECORDS_DIR,
   sumUsage,
   UNKNOWN_TOKENS,
   type CheckRecord,
@@ -45,7 +47,7 @@ import {
   type AgentSettings,
   type ProviderName,
 } from "../roles.ts";
-import type { LiveCheckStatus } from "../status.ts";
+import type { LiveCheckStatus, WatchSection } from "../status.ts";
 import { openQuestionOnBranch, type OpenQuestion, type Ticket } from "../tickets.ts";
 import { runCheckWithFixUp, type FixUpRun } from "./check-fixup.ts";
 import { notFromBase, warnOnUnkeyedCommits } from "./commit-subjects.ts";
@@ -57,6 +59,7 @@ import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./run-f
 /** What the run needs from the command that starts it: the options a test may replace, and where to say things. */
 export interface FixRunOptions {
   cwd: string;
+  watch?: WatchSection | undefined;
   rolesDir?: string | undefined;
   agent?: ((role: string, settings: AgentSettings) => AgentProvider) | undefined;
   sandbox?: SandboxProvider | undefined;
@@ -222,10 +225,12 @@ function warnOnFixerCommits(params: FixRunParams, shas: readonly string[]): void
 /** The fixer's prompt: the ticket, the spec, the diff, the comments, and the note under its own heading. */
 function fixerPrompt(params: FixRunParams): string {
   const { options, ticket, baseBranch, baseCommit, before, config, note, failingCheck } = params;
+  const watchBase = join(options.cwd, RECORDS_DIR, "base");
+  const projectDir = options.watch !== undefined && existsSync(watchBase) ? watchBase : options.cwd;
   const base = buildPrompt(
     "fixer",
     {
-      projectDir: options.cwd,
+      projectDir,
       ticket,
       baseBranch,
       ticketText: git(options.cwd, "show", `${before}:${ticket.path}`),

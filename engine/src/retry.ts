@@ -29,18 +29,21 @@ export function retry(options: RetryOptions): { ticket: string } {
   const log = options.log ?? console.log;
   const { cwd } = options;
   const id = normalizeId(options.ticket);
-  const { config } = loadFeatureConfig(cwd, { named: featureOfTicketId(id) });
+  const { config } = loadFeatureConfig(cwd, { named: featureOfTicketId(id), fromWatch: true });
   const base = join(cwd, BASE_WORKTREE);
+  const dirs = [cwd, ...(existsSync(base) ? [base] : [])];
   const feature = id.match(/^(.+)\/plan$/)?.[1];
   const known =
-    (feature !== undefined && existsSync(join(cwd, ".scratch", feature, "spec.md"))) ||
-    [cwd, ...(existsSync(base) ? [base] : [])].some((dir) => listTickets(dir, config).some((t) => t.id === id));
+    (feature !== undefined && dirs.some((dir) => existsSync(join(dir, ".scratch", feature, "spec.md")))) ||
+    dirs.some((dir) => listTickets(dir, config).some((t) => t.id === id));
   if (!known) throw new Error(`No ticket ${id}. Use <feature>/<NN> or <feature>/plan, as in the records.`);
-  const kept = tickets({ cwd }).features.flatMap((f) => f.tickets).find((t) => t.id === id && t.state === "branch-kept");
+  const overview = tickets({ cwd });
+  const kept = overview.features.flatMap((f) => f.tickets).find((t) => t.id === id && t.state === "branch-kept");
   let startedOver: string | undefined;
   if (kept) {
     refuseWhileWorkedOn(cwd, id);
-    startedOver = startOver(cwd, id, kept, config.baseBranch);
+    const baseRef = overview.source === "origin" ? `origin/${config.baseBranch}` : config.baseBranch;
+    startedOver = startOver(cwd, id, kept, baseRef);
   }
   appendRecord(cwd, {
     schemaVersion: RECORD_SCHEMA_VERSION,

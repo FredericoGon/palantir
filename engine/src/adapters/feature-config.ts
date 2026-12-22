@@ -7,8 +7,11 @@ import {
   notFetchedRefusal,
   notOnFeatureBranchRefusal,
   notOnOriginRefusal,
+  watchFeatureRefusal,
 } from "../core/feature-branch.ts";
 import { git, gitOk } from "../git.ts";
+import { readStatus } from "../status.ts";
+import { claimHolder } from "./project-claim.ts";
 
 /** The feature a folder works on, when the project sets `featureBranch`. */
 export interface Feature {
@@ -33,6 +36,18 @@ export interface FeatureConfigOptions {
   named?: string | undefined;
   /** Refuse when `origin` answers and lacks the feature branch; a check that can't reach `origin` passes. */
   checkOrigin?: boolean;
+  /** Explicit feature branch (passed on by a watch to its sessions, merges and fixes) instead of the checked-out one. */
+  branch?: string | undefined;
+  /** While a live watch holds the project's claim, read its feature branch from the live status instead of the checked-out one. */
+  fromWatch?: boolean;
+}
+
+/** The feature branch of a live watch holding the project's claim, or undefined when none does. */
+function watchFeatureBranch(cwd: string): string | undefined {
+  const holder = claimHolder(cwd);
+  if (holder?.command !== "watch") return undefined;
+  const watch = readStatus(cwd)?.watch;
+  return watch?.pid === holder.pid ? watch.featureBranch : undefined;
 }
 
 function currentBranch(cwd: string): string {
@@ -97,9 +112,16 @@ export function loadFeatureConfig(cwd: string, options: FeatureConfigOptions = {
   const config = loadConfig(cwd, options.rolesDir, options.pipeline);
   const pattern = config.featureBranch;
   if (pattern === undefined) return { config, feature: undefined };
-  const current = currentBranch(cwd);
+  const watchBranch =
+    options.branch ?? (options.fromWatch === true ? watchFeatureBranch(cwd) : undefined);
+  const current = watchBranch ?? currentBranch(cwd);
   const name = featureOfBranch(pattern, current);
   if (options.named !== undefined && name !== options.named) {
+    if (watchBranch !== undefined) {
+      throw new Error(
+        watchFeatureRefusal(watchBranch, options.named, featureBranchFor(pattern, options.named)),
+      );
+    }
     throw new Error(namedFeatureRefusal(cwd, config, pattern, options.named));
   }
   if (name === undefined)

@@ -13,15 +13,21 @@ Covers stories 5 (for `watch`) and 8.
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] After the developer switches to another branch between two checks, the watch still runs its own feature's tickets, with pull requests to its own feature branch
-- [ ] A ready ticket of another feature on the branch is left out
-- [ ] While the watch runs and another branch is checked out, `tickets`, `answer` and `retry` work on the watch's feature
-- [ ] Once the watch has stopped, or its process is gone, the checked-out branch decides again
-- [ ] `watch` refuses to start with no feature branch checked out, or with one that `origin` lacks, leaving no claim and no live status
-- [ ] With `featureBranch`, `merge` refuses a pull request into another branch, such as the base branch: nothing is merged or pushed, and no claim or record is left
-- [ ] The real publisher reads the pull request's base, tested against a fake `gh`
-- [ ] Without `featureBranch`, `merge` is unchanged, whatever the pull request's base
-- [ ] Without `featureBranch`, the live status and the existing watch tests are unchanged
-- [ ] `engine/README.md` is updated; `npm run check` in `engine/` passes
+- [x] After the developer switches to another branch between two checks, the watch still runs its own feature's tickets, with pull requests to its own feature branch
+- [x] A ready ticket of another feature on the branch is left out
+- [x] While the watch runs and another branch is checked out, `tickets`, `answer` and `retry` work on the watch's feature
+- [x] Once the watch has stopped, or its process is gone, the checked-out branch decides again
+- [x] `watch` refuses to start with no feature branch checked out, or with one that `origin` lacks, leaving no claim and no live status
+- [x] With `featureBranch`, `merge` refuses a pull request into another branch, such as the base branch: nothing is merged or pushed, and no claim or record is left
+- [x] The real publisher reads the pull request's base, tested against a fake `gh`
+- [x] Without `featureBranch`, `merge` is unchanged, whatever the pull request's base
+- [x] Without `featureBranch`, the live status and the existing watch tests are unchanged
+- [x] `engine/README.md` is updated; `npm run check` in `engine/` passes
+
+## Comments
+
+- `loadFeatureConfig` accepts two optional ways to take the watch's feature branch instead of the checked-out one: an explicit `branch` (passed by `watch` via `options.watch.featureBranch` to `run`, `merge` and `fix`), and `fromWatch: true` (used by `tickets`, `answer` and `retry`, which reads `status.json`'s `watch.featureBranch` only while a live watch process holds the project's claim with the same `pid`).
+- When a watch is running on a feature branch whose `.scratch/<feature>/` files do not exist on the branch checked out in `cwd`, `answer`, `retry`, `merge` and `fix` look up tickets and specs in `.isengard/base/` (falling back to `cwd`).
+- `OpenPullRequest.base` is optional so existing non-`featureBranch` test fakes stay untouched; `ghPublisher.findOpenPullRequest` always requests and maps `baseRefName`. No live GitHub network access was available in the sandbox, so `baseRefName` was verified against `gh pr list --help` and tested against a fake `gh` script; please verify once against a real GitHub pull request if desired.

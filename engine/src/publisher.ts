@@ -25,6 +25,8 @@ export interface OpenPullRequest {
   url: string;
   /** The commit the pull request's branch is at on GitHub. */
   head: string;
+  /** The branch the pull request goes into (`baseRefName`), when reported. */
+  base?: string;
   draft: boolean;
   checks: PullRequestCheck[];
 }
@@ -94,18 +96,19 @@ export const ghPublisher: Publisher = {
     try {
       out = execFileSync(
         "gh",
-        ["pr", "list", "--state", "open", "--head", branch, "--json", "number,url,headRefOid,isDraft,statusCheckRollup"],
+        ["pr", "list", "--state", "open", "--head", branch, "--json", "number,url,headRefOid,baseRefName,isDraft,statusCheckRollup"],
         { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
       );
     } catch (error) {
       throw new Error(reasonOf(error), { cause: error });
     }
-    const found = (JSON.parse(out) as { number: number; url: string; headRefOid: string; isDraft: boolean; statusCheckRollup?: RollupItem[] }[])[0];
+    const found = (JSON.parse(out) as { number: number; url: string; headRefOid: string; baseRefName?: string; isDraft: boolean; statusCheckRollup?: RollupItem[] }[])[0];
     if (!found) return null;
     return {
       number: found.number,
       url: found.url,
       head: found.headRefOid,
+      ...(found.baseRefName !== undefined ? { base: found.baseRefName } : {}),
       draft: found.isDraft,
       checks: (found.statusCheckRollup ?? []).map(checkOf),
     };

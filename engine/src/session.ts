@@ -158,7 +158,12 @@ function featureOfTicket(ticket: string | undefined): string | undefined {
 export async function run(options: RunOptions): Promise<RunResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
-  const { config } = loadFeatureConfig(options.cwd, { rolesDir: options.rolesDir, named: featureOfTicket(options.ticket), checkOrigin: true });
+  const { config } = loadFeatureConfig(options.cwd, {
+    rolesDir: options.rolesDir,
+    named: featureOfTicket(options.ticket),
+    branch: options.watch?.featureBranch,
+    checkOrigin: options.watch === undefined,
+  });
   const checkout = options.checkout ?? options.cwd;
   const baseRef = options.baseRef ?? config.baseBranch;
   if (options.provider !== undefined && options.provider !== "alternate" && !config.providers.some((p) => p === options.provider)) {
