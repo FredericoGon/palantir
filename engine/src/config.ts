@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ANTIGRAVITY_DEFAULT_MODELS } from "./antigravity.ts";
 import { PROJECT_LESSONS, type ProjectLessons } from "./core/project-lessons.ts";
+import { featureBranchProblem } from "./core/feature-branch.ts";
 import { ticketKeyProblem } from "./core/ticket-key.ts";
 import { PROVIDERS, loadRoles, roleList, type AgentSettings, type ProviderName, type Role } from "./roles.ts";
 
@@ -12,6 +13,10 @@ export interface Config {
   baseBranch: string;
   /** Branch name pattern; `{feature}` and `{name}` (`<NN>-<slug>`) are replaced. */
   branchPattern: string;
+  /** Each feature's branch, a pattern in which `{feature}` is replaced; absent when features go straight to the base branch. */
+  featureBranch?: string;
+  /** The one feature this folder works on, set with `baseBranch` as its feature branch by `adapters/feature-config.ts`; absent without `featureBranch`. */
+  feature?: string;
   /** How many tickets one session takes; unlimited when absent. */
   maxTickets?: number;
   /** Ordered role names a ticket goes through; each runs only if the one before it committed. */
@@ -284,6 +289,10 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
           config.watch[name] = setting as number;
         }
         break;
+      case "featureBranch":
+        if (typeof value !== "string" || value === "") fail(`"featureBranch" must be a non-empty string`);
+        config.featureBranch = value as string;
+        break;
       case "baseBranch":
       case "branchPattern":
         if (typeof value !== "string" || value === "") fail(`"${key}" must be a non-empty string`);
@@ -292,6 +301,10 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
       default:
         fail(`unknown key "${key}"`);
     }
+  }
+  if (config.featureBranch !== undefined) {
+    const problem = featureBranchProblem(config.featureBranch, config.baseBranch, config.branchPattern);
+    if (problem !== undefined) fail(`"featureBranch" ${problem}`);
   }
   if (pipeline) config.pipeline = pipeline;
   for (const role of config.pipeline) {
