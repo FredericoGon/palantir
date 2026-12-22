@@ -29,6 +29,7 @@ import {
   type TicketOutcome,
 } from "./records.ts";
 import { runRetro } from "./retro.ts";
+import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "./core/project-lessons.ts";
 import { buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { resumeProvider } from "./choice.ts";
 import { checkProvider, modelForRole, ownInterrupts } from "./session.ts";
@@ -364,7 +365,9 @@ async function runMerger(params: {
             : asked
               ? "the run asked a Question; the retro runs when the work ends"
               : undefined,
+      promptExtra: retroExtra(config.projectLessons),
     });
+    warnOnRetroCommit(config.projectLessons, ticket.branch, retro.record.commits, warn);
   } catch (error) {
     endedAt ??= clock();
     runFailure ??= resolveRunFailure({
@@ -402,7 +405,7 @@ async function runMerger(params: {
   commits = commits.filter((sha) => !gitOk(cwd, "merge-base", "--is-ancestor", sha, baseCommit));
   const source = { role: "merger", project: basename(cwd), ticket: ticket.id, session, startedAt };
   for (const finding of retro?.output?.findings ?? []) {
-    if (finding.kind === "project-lesson" && after !== before) continue;
+    if (keepsBackLesson(config.projectLessons, finding.kind, after !== before)) continue;
     try {
       writeFinding(finding.kind, finding, source);
     } catch (error) {

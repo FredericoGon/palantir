@@ -123,7 +123,7 @@ async function resolveExistingPlanBranch(options: PlanOptions, ticket: Ticket): 
 
 /**
  * Runs one planning session: the planner, then the reviewer, on the plan branch, and opens a pull request titled
- * `<feature>: tickets` when they leave commits and no open Question. Refuses, starting nothing, when the feature
+ * `<feature>: tickets` (with the ticket key in front, when there is one) when they leave commits and no open Question. Refuses, starting nothing, when the feature
  * cannot be planned now.
  */
 export async function plan(options: PlanOptions): Promise<PlanResult> {

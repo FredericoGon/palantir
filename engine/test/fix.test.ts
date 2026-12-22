@@ -1,5 +1,13 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
@@ -9,6 +17,7 @@ import { answer } from "../src/answer.ts";
 import { fix, readNote, type FixOptions } from "../src/adapters/fix.ts";
 import { formatFixList, listFix } from "../src/adapters/fix-list.ts";
 import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
+import { INBOX_RETRO_EXTRA } from "../src/core/project-lessons.ts";
 import { loadConfig } from "../src/config.ts";
 import { tickets } from "../src/overview.ts";
 import { run } from "../src/session.ts";
@@ -2133,5 +2142,61 @@ describe("the state after a failed resumed fix", () => {
     });
     expect(result.outcome).toBe("fixed");
     expect(calls.prompts[0]).toContain("ok.txt is missing");
+  });
+});
+
+const COMMITTING_LESSON = {
+  shell: "echo lesson > lesson.md; git add lesson.md; git commit -qm 'Add a lesson'",
+  text: LESSON,
+};
+const inboxText = (): string => {
+  const folder = join(home, "lessons/inbox");
+  if (!existsSync(folder)) return "";
+  return readdirSync(folder)
+    .map((f) => readFileSync(join(folder, f), "utf8"))
+    .join("\n");
+};
+const fixWith = async (retro: { shell?: string; text: string }) => {
+  const calls: Calls = { kinds: [], prompts: [] };
+  const warnings: string[] = [];
+  const result = await go(fakePublisher().publisher, {
+    agent: fakeFixer({ retro }, calls),
+    warn: (line) => warnings.push(line),
+  });
+  return { result, retroPrompt: calls.prompts.at(1) ?? "", warnings };
+};
+
+describe("the fixer's retro with projectLessons", () => {
+  it("keeps the default: the fixer's own extra only, and a committed lesson stays out of the inbox", async () => {
+    pushBranch();
+    const { retroPrompt } = await fixWith(COMMITTING_LESSON);
+    expect(retroPrompt).toMatch(/Do not quote the developer's note in a lesson/);
+    expect(retroPrompt).not.toContain(INBOX_RETRO_EXTRA);
+    expect(inboxText()).toBe("");
+  });
+
+  it("with inbox, keeps the fixer's extra, ends with the instruction and sends the lesson to the inbox", async () => {
+    pushBranch();
+    writeConfig({ projectLessons: "inbox" });
+    const { retroPrompt, warnings, result } = await fixWith({ text: LESSON });
+    expect(retroPrompt).toMatch(/Do not quote the developer's note in a lesson/);
+    expect(retroPrompt.endsWith(`\n\n${INBOX_RETRO_EXTRA}`)).toBe(true);
+    expect(inboxText()).toContain("# Tests run with vitest");
+    expect(warnings.join("\n")).not.toContain("retro commit");
+    expect(result.outcome).toBe("fixed");
+  });
+
+  it("with inbox, sends the lessons of a retro that commits anyway to the inbox and warns, keeping the commit", async () => {
+    pushBranch();
+    writeConfig({ projectLessons: "inbox" });
+    const { warnings, result } = await fixWith(COMMITTING_LESSON);
+    expect(inboxText()).toContain("# Tests run with vitest");
+    const sha = remoteGit("log", "-1", "--format=%H", "--grep=Add a lesson", BRANCH);
+    expect(sha).not.toBe("");
+    const warning = warnings.find((l) => l.includes("retro commit"));
+    expect(warning).toContain(BRANCH);
+    expect(warning).toContain(sha.slice(0, 12));
+    expect(remoteGit("show", `${BRANCH}:lesson.md`)).toBe("lesson");
+    expect(result.outcome).toBe("fixed");
   });
 });

@@ -6,6 +6,7 @@ import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
+import { INBOX_RETRO_EXTRA } from "../src/core/project-lessons.ts";
 import { loadRoles, retroPrompt } from "../src/roles.ts";
 import { run } from "../src/session.ts";
 
@@ -188,6 +189,13 @@ describe("the retro", () => {
     for (const text of Object.values(loadRoles())) expect(text.text).not.toContain("<retro>");
     expect(retroPrompt()).toContain("<retro>");
     expect(retroPrompt()).toContain("docs/agents/lessons.md");
+  });
+
+  it("tells every retro that sandbox problems are setup issues and unconfirmed causes are guesses", () => {
+    const prompt = retroPrompt();
+    expect(prompt).toMatch(/sandbox caused is a `setup-issue`, never a `project-lesson`/);
+    for (const example of ["stale build file", "container limit", "output cut off"]) expect(prompt).toContain(example);
+    expect(prompt).toMatch(/cause that nobody confirmed[\s\S]*guess/);
   });
 
   it("records the retro in a version 3 run record, with its tokens kept apart from the run's", async () => {
@@ -462,5 +470,61 @@ describe("where findings go", () => {
       reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", empty)],
     });
     expect(logs.find((l) => l.includes("=== Summary"))).toMatch(/Setup issues:\n  none/);
+  });
+});
+
+const INBOX_RETRO = {
+  findings: [{ kind: "project-lesson", summary: "Tests run with vitest", detail: "Use npm test." }],
+  failedCommands: [],
+};
+const EMPTY_RETRO = retroText({ findings: [], failedCommands: [] });
+const COMMIT_LESSON = `echo "Use npm test." >> CLAUDE.md && git add -A && git commit -qm "Add lesson"`;
+
+const writeProjectConfig = (config: unknown): void => {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify(config));
+};
+const inboxFiles = (): string[] => {
+  const folder = join(home, "lessons/inbox");
+  return existsSync(folder) ? readdirSync(folder) : [];
+};
+const inboxTexts = (): string[] => inboxFiles().map((f) => readFileSync(join(home, "lessons/inbox", f), "utf8"));
+
+describe('"projectLessons": "inbox"', () => {
+  beforeEach(() => {
+    writeProjectConfig({ projectLessons: "inbox" });
+  });
+
+  it("ends every role's retro prompt with the instruction not to edit project files", async () => {
+    const { calls } = await runWith({
+      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", EMPTY_RETRO)],
+      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", EMPTY_RETRO)],
+    });
+    const expected = `${retroPrompt()}\n\n${INBOX_RETRO_EXTRA}`;
+    expect(Object.values(calls).map((roleCalls) => roleCalls.at(1)?.prompt)).toEqual([expected, expected]);
+  });
+
+  it("sends a reported project lesson to the inbox while the branch stays", async () => {
+    const { logs } = await runWith({
+      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(INBOX_RETRO))],
+      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", EMPTY_RETRO)],
+    });
+    expect(git(dir, "branch", "--list", BRANCH)).not.toBe("");
+    expect(inboxTexts().join("\n")).toContain("# Tests run with vitest");
+    expect(logs.join("\n")).not.toContain("retro commit");
+  });
+
+  it("sends the lessons of a retro that commits anyway to the inbox, and warns without removing the commit", async () => {
+    const { logs, results } = await runWith({
+      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(INBOX_RETRO), COMMIT_LESSON)],
+      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", EMPTY_RETRO)],
+    });
+    const retroCommit = git(dir, "log", "-1", "--format=%H", "--grep=Add lesson", BRANCH);
+    expect(retroCommit).not.toBe("");
+    expect(inboxTexts().join("\n")).toContain("kind: project-lesson");
+    const warning = logs.find((l) => l.includes("retro commit"));
+    expect(warning).toContain(BRANCH);
+    expect(warning).toContain(retroCommit.slice(0, 12));
+    expect(results.results.map((r) => r.outcome)).toEqual(["done"]);
   });
 });

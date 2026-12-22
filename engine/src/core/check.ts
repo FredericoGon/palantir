@@ -92,18 +92,41 @@ export function formatCheckTimeoutOutput(
   return tailCheckOutput(partialOutput, notice, maxLength);
 }
 
+/** The sentence that tells a reviewer where the listed check commands ran. */
+export const CHECK_SANDBOX_NOTE =
+  "These commands ran in Isengard's sandbox before this pull request opened, and are not the project's CI.";
+
+/** A check command's result in words: `passed`, `failed` or `timed out`. */
+export function commandResultWord(result: CheckCommandResult): string {
+  if (result.timedOut) return "timed out";
+  return isCommandFailed(result) ? "failed" : "passed";
+}
+
+/** Lines for a pull request body: each command of the last attempt with its result. Never includes command output. */
+export function checkResultLines(record: CheckRecord): readonly string[] {
+  const commands = record.attempts.at(-1)?.commands ?? [];
+  return [
+    "Check commands:",
+    ...commands.map((result) => `- \`${result.command}\`: ${commandResultWord(result)}`),
+    ...(record.outcome === "fixed" ? ["", "The check passed only after a fix-up."] : []),
+    "",
+    CHECK_SANDBOX_NOTE,
+  ];
+}
+
+/** Appends the check results to a pull request body when the check ran. */
+export function withCheckResults(body: string, record: CheckRecord | undefined): string {
+  return record ? [body, "", ...checkResultLines(record)].join("\n") : body;
+}
+
 /** Builds the draft pull request body when the check fails. Never includes command output. */
-export function checkFailedPullRequestBody(
-  ticketPath: string,
-  failedCommandNames: readonly string[],
-): string {
+export function checkFailedPullRequestBody(ticketPath: string, record: CheckRecord): string {
   return [
     `Implements \`${ticketPath}\`.`,
     "",
     "The project's check failed after one fix-up, so this pull request was opened as a draft.",
     "",
-    "Failing commands:",
-    ...failedCommandNames.map((command) => `- \`${command}\``),
+    ...checkResultLines(record),
     "",
     "See the local ticket record in `.isengard/runs.jsonl` for the command output.",
   ].join("\n");
