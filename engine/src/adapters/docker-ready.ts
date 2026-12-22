@@ -33,6 +33,14 @@ export const runDocker: DockerRunner = (args) =>
     });
   });
 
+/** Why Docker is not ready to start an agent: a watch tells it apart from a failed check and tries again later. */
+export class DockerNotReadyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DockerNotReadyError";
+  }
+}
+
 export interface DockerCheck {
   /** The project's root directory: the image is named after it, and `.sandcastle/.env` is read in it. */
   cwd: string;
@@ -87,5 +95,5 @@ export async function checkDocker(
 ): Promise<void> {
   if (config.sandbox !== "docker" || providers.length === 0) return;
   const why = await dockerProblem({ cwd: options.cwd, providers, run: options.dockerRunner });
-  if (why !== undefined) throw new Error(why);
+  if (why !== undefined) throw new DockerNotReadyError(why);
 }

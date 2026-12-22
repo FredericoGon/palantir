@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { basename, join } from "node:path";
+import { dockerProblem, type DockerRunner } from "./adapters/docker-ready.ts";
 import { claimHolder, tryClaimProject } from "./adapters/project-claim.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import type { QuotaReader } from "./adapters/run-failure.ts";
@@ -40,6 +41,8 @@ export interface AnswerOptions {
   now?: () => Date;
   readQuota?: QuotaReader;
   providerRefusal?: (provider: ProviderName) => string | undefined;
+  /** Runs `docker` for the Docker check before the resume; for tests. */
+  dockerRunner?: DockerRunner;
 }
 
 export interface AnswerResult {
@@ -60,15 +63,28 @@ function resumePullRequest(role: string, options: MergeOptions & FixOptions): Pr
   return role === "fixer" ? fix(options) : merge(options);
 }
 
+/** Whether Docker lets the resume start; with another sandbox no Docker command runs. When not, why nothing started. */
+async function dockerResumable(
+  options: AnswerOptions,
+  config: Config,
+  provider: ProviderName,
+): Promise<{ resume: boolean; hold?: string }> {
+  if (config.sandbox !== "docker") return { resume: true };
+  const why = await dockerProblem({ cwd: options.cwd, providers: [provider], run: options.dockerRunner });
+  if (why === undefined) return { resume: true };
+  // The message ends by saying to run Isengard again: `isengard run` then picks the ticket up, `isengard plan` the spec.
+  return { resume: false, hold: `The answer is recorded but nothing was started: ${why}` };
+}
+
 /** Whether the session that resumes the ticket can start now; when not, what to tell the developer. */
-function checkResumable(
+async function checkResumable(
   options: AnswerOptions,
   config: Config,
   asked: { number: number; text: string; role: string; small?: true },
   questionId: string,
   id: string,
   onSpec: boolean,
-): { resume: boolean; hold?: string } {
+): Promise<{ resume: boolean; hold?: string }> {
   try {
     // The merger and the fixer work on the ticket's own branch from `origin`: the developer's checkout may be anywhere.
     if (!PULL_REQUEST_ROLES.has(asked.role)) preflight(options.cwd, config.baseBranch);
@@ -101,7 +117,7 @@ function checkResumable(
       hold: `The answer is recorded, but the resume did not start: ${quotaCheck.low.reason}. ${next}`,
     };
   }
-  return { resume: true };
+  return dockerResumable(options, config, provider);
 }
 
 /** The message of the commit that records an answer: it starts with the ticket key's prefix when there is a key. */
@@ -184,7 +200,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
       number = open.number;
       if (options.noResume) hold = undefined;
       else if (heldByOther) hold = heldByOther;
-      else ({ resume, hold } = checkResumable(options, config, { ...asked, ...(ticket.small ? { small: true as const } : {}) }, questionId, id, onSpec));
+      else ({ resume, hold } = await checkResumable(options, config, { ...asked, ...(ticket.small ? { small: true as const } : {}) }, questionId, id, onSpec));
       appendRecord(cwd, {
         schemaVersion: RECORD_SCHEMA_VERSION,
         kind: "answer",
@@ -208,6 +224,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
       ...(options.readQuota ? { readQuota: options.readQuota } : {}),
       ...(options.providerRefusal ? { providerRefusal: options.providerRefusal } : {}),
       ...(options.rolesDir ? { rolesDir: options.rolesDir } : {}),
+      ...(options.dockerRunner ? { dockerRunner: options.dockerRunner } : {}),
     };
     if (resume && PULL_REQUEST_ROLES.has(asked.role)) {
       await resumePullRequest(asked.role, {
