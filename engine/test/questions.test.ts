@@ -294,6 +294,18 @@ describe("an answered ticket", () => {
     expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "done" });
   });
 
+  it("tells the resumed run the status Isengard set, and the final status to set whatever it says", async () => {
+    await runWith(commitFile, askShell());
+    answerOnBranch();
+    seenRuns.length = 0;
+
+    await runWith("exit 1", `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm finish`);
+    const prompt = seenRuns[0]?.prompt ?? "";
+    expect(prompt).toContain("Isengard changed the ticket's status line to `ready-for-agent`");
+    expect(prompt).toContain("Set the status line to `done` whatever its current value is");
+    expect(prompt).toContain("then read the line back to check it");
+  });
+
   it("starts the same role fresh, with the reason, when the session cannot be resumed", async () => {
     await runWith(askShell());
     answerOnBranch();

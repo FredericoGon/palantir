@@ -222,6 +222,8 @@ describe("isengard plan", () => {
       expect(result).toMatchObject({ ticket: "f/plan", question: 1, branch: BRANCH, resumed: true });
       expect(roles).toEqual(["planner", "reviewer"]);
       expect(seen[0]).toContain("answered Question 1 in the spec");
+      expect(seen[0]).toContain("Isengard changed the spec's status line to `ready-for-planner`");
+      expect(seen[0]).toContain("Set the status line to `planned` whatever its current value is");
       expect(requests).toHaveLength(1);
       expect(requests[0].title).toBe("f: tickets");
       const spec = git(dir, "show", `${BRANCH}:${SPEC}`);

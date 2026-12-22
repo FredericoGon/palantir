@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Ticket } from "./tickets.ts";
+import { ANSWERED_PLAN_STATUS, ANSWERED_STATUS, type Ticket } from "./tickets.ts";
 
 export interface RunDetails {
   projectDir: string;
@@ -17,9 +17,9 @@ export interface RunDetails {
 /** The prompt for a run that picks up after a Question was answered. */
 export function buildAnswerPrompt(ticket: Ticket, question: number): string {
   if (ticket.plan) {
-    return `A human answered Question ${question} in the spec \`${ticket.path}\`, on branch \`${ticket.branch}\`. Read the answer under that Question, then continue the plan from where you stopped: write the tickets and set the spec's status to \`planned\`. If you still cannot go on, ask a new Question.`;
+    return `A human answered Question ${question} in the spec \`${ticket.path}\`, on branch \`${ticket.branch}\`. Read the answer under that Question, then continue the plan from where you stopped: write the tickets. Isengard changed the spec's status line to \`${ANSWERED_PLAN_STATUS}\` when it recorded the answer. Set the status line to \`planned\` whatever its current value is, then read the line back to check it. If you still cannot go on, ask a new Question.`;
   }
-  return `A human answered Question ${question} in \`${ticket.path}\`, on branch \`${ticket.branch}\`. Read the answer under that Question in the ticket, then continue the ticket from where you stopped. Note your decisions under \`## Comments\`, and mark the ticket done when you are finished. If you still cannot go on, ask a new Question.`;
+  return `A human answered Question ${question} in \`${ticket.path}\`, on branch \`${ticket.branch}\`. Read the answer under that Question in the ticket, then continue the ticket from where you stopped. Note your decisions under \`## Comments\`. Isengard changed the ticket's status line to \`${ANSWERED_STATUS}\` when it recorded the answer. Set the status line to \`done\` whatever its current value is, or to \`ready-for-human\` when only a human check remains, then read the line back to check it. If you still cannot go on, ask a new Question.`;
 }
 
 /** The prompt for the one fix-up run after the project's check failed; lists each failing command with the end of its output. */
