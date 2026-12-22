@@ -12,17 +12,20 @@ Covers story 2 (titles).
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] With `ticketKey` set and a matching feature name, the normal, the `check-failed` and the plan pull request titles start with the key in capitals, as the spec gives them
-- [ ] With `ticketKey` set and no match, titles are today's and one warning is printed for the ticket
-- [ ] Without `ticketKey`, titles are unchanged
-- [ ] An invalid expression, a pattern that matches empty text, an empty string and a non-string are each refused when the config loads, with a message naming `ticketKey`
-- [ ] `engine/README.md` documents the key and the titles
-- [ ] Tests cover each case above through `run` and `plan` with a fake agent and a fake publisher (titles read from the publisher's request), plus unit tests of the core helpers; `npm run check` in `engine/` passes
+- [x] With `ticketKey` set and a matching feature name, the normal, the `check-failed` and the plan pull request titles start with the key in capitals, as the spec gives them
+- [x] With `ticketKey` set and no match, titles are today's and one warning is printed for the ticket
+- [x] Without `ticketKey`, titles are unchanged
+- [x] An invalid expression, a pattern that matches empty text, an empty string and a non-string are each refused when the config loads, with a message naming `ticketKey`
+- [x] `engine/README.md` documents the key and the titles
+- [x] Tests cover each case above through `run` and `plan` with a fake agent and a fake publisher (titles read from the publisher's request), plus unit tests of the core helpers; `npm run check` in `engine/` passes
 
 ## Comments
 
 - Read `docs/agents/lessons.md` first: `runTicket` is at its lint limits, so build the titles in the core helper and keep the change in `runTicket` to one-line calls.
 - Decision: the key is worked out once per ticket, where the ticket starts in `runTicket` (or a helper it calls), so ticket 03 can reuse the same value for prompts and the commit check.
 - "Matches empty text" is tested by matching the pattern against `""`.
+- Decision: the helpers live in `engine/src/core/ticket-key.ts` (`ticketKey`, `ticketKeyFor`, which warns on no match, `pullRequestTitle` and `ticketKeyProblem`, which the config loader uses). `runTicket` works the key out once, as `key`, right after `warn` is set, so ticket 03 can reuse it; the three title lines became `pullRequestTitle(ticket, key)`.
+- Decision: the no-match warning reads `ticketKey pattern "<pattern>" does not match feature "<feature>"; ...` and goes through `warn`, once per ticket (also for a plan).
+- Tests: `engine/test/core-ticket-key.test.ts` (unit) and `engine/test/ticket-key.test.ts` (through `run` and `plan` with a fake agent and publisher, including each refused value).

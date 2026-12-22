@@ -33,6 +33,7 @@ import { StatusWriter, type WatchSection } from "./status.ts";
 import { claimProject, refuseIfHeld } from "./adapters/project-claim.ts";
 import type { ClaimHandle } from "./core/claim.ts";
 import { settingsForTicket } from "./core/model.ts";
+import { pullRequestTitle, ticketKeyFor } from "./core/ticket-key.ts";
 import { tickets } from "./overview.ts";
 import { findReadyTickets, normalizeId, openQuestionOnBranch, planPullRequestBody, resumeFor, statusOnBranch, ticketsOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
@@ -860,6 +861,7 @@ export async function runTicket(
   let anyCommits = resume !== undefined || pause !== undefined;
   const projectLessons: { finding: Finding; source: FindingSource }[] = [];
   const warn = options.warn ?? console.warn;
+  const key = ticketKeyFor(config.ticketKey, ticket.feature, warn);
   const record = (r: Omit<RunRecord, "schemaVersion" | "kind" | "session" | "project" | "ticket" | "ticketPath" | "branch">) =>
     appendRecord(cwd, {
       schemaVersion: RECORD_SCHEMA_VERSION,
@@ -1123,7 +1125,7 @@ export async function runTicket(
         cwd,
         branch: ticket.branch,
         base: config.baseBranch,
-        title: ticket.title,
+        title: pullRequestTitle(ticket, key),
         body: planPullRequestBody(ticket.feature, ticketsOnBranch(cwd, ticket.branch, ticket.feature)),
       });
       log(`Pull request opened: ${pullRequest}`);
@@ -1145,7 +1147,7 @@ export async function runTicket(
         cwd,
         branch: ticket.branch,
         base: config.baseBranch,
-        title: `${ticket.feature}: ${ticket.title}`,
+        title: pullRequestTitle(ticket, key),
         body: checkFailedPullRequestBody(ticket.path, failed),
         draft: true,
       });
@@ -1157,7 +1159,7 @@ export async function runTicket(
       cwd,
       branch: ticket.branch,
       base: config.baseBranch,
-      title: `${ticket.feature}: ${ticket.title}`,
+      title: pullRequestTitle(ticket, key),
       body: [
         `Implements \`${ticket.path}\`.`,
         "",

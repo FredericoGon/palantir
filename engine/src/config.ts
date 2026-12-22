@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ANTIGRAVITY_DEFAULT_MODELS } from "./antigravity.ts";
+import { ticketKeyProblem } from "./core/ticket-key.ts";
 import { PROVIDERS, loadRoles, roleList, type AgentSettings, type ProviderName, type Role } from "./roles.ts";
 
 export const SANDBOXES = ["bwrap", "docker", "podman", "seatbelt", "no-sandbox"] as const;
@@ -27,6 +28,8 @@ export interface Config {
   copyToWorktree: string[];
   /** Shell commands Isengard runs from the repository root before it opens a ticket's pull request; absent when the project has no check. */
   check?: string[];
+  /** A regular expression whose first match in the feature's folder name, in capitals, starts every pull request title; absent when the project has no ticket keys. */
+  ticketKey?: string;
   /** Whether each run ends with a retro. */
   retro: boolean;
   /** Minimum remaining quota percentage required before starting a run (0 to 100; 0 turns the check off). */
@@ -65,6 +68,12 @@ function stringList(key: string, value: unknown): string[] {
     fail(`"${key}" must be a list of non-empty strings`);
   }
   return value as string[];
+}
+
+function ticketKeyPattern(value: unknown): string {
+  if (typeof value !== "string" || value === "") return fail(`"ticketKey" must be a non-empty string holding a regular expression`);
+  const problem = ticketKeyProblem(value);
+  return problem === undefined ? value : fail(`"ticketKey" ${problem}`);
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -243,6 +252,9 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
           fail(`"check" must be a non-empty list of non-empty command strings`);
         }
         config.check = value as string[];
+        break;
+      case "ticketKey":
+        config.ticketKey = ticketKeyPattern(value);
         break;
       case "retro":
         if (typeof value !== "boolean") fail(`"retro" must be a boolean`);
