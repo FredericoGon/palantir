@@ -190,6 +190,13 @@ describe("the retro", () => {
     expect(retroPrompt()).toContain("docs/agents/lessons.md");
   });
 
+  it("tells every retro that sandbox problems are setup issues and unconfirmed causes are guesses", () => {
+    const prompt = retroPrompt();
+    expect(prompt).toMatch(/sandbox caused is a `setup-issue`, never a `project-lesson`/);
+    for (const example of ["stale build file", "container limit", "output cut off"]) expect(prompt).toContain(example);
+    expect(prompt).toMatch(/cause that nobody confirmed[\s\S]*guess/);
+  });
+
   it("records the retro in a version 3 run record, with its tokens kept apart from the run's", async () => {
     await runWith({
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(RETRO_JSON))],
