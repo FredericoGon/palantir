@@ -1,4 +1,6 @@
-import { loadConfig, type Config } from "../config.ts";
+import type { Config } from "../config.ts";
+import { featureOfTicketId } from "../core/feature-branch.ts";
+import { loadFeatureConfig } from "./feature-config.ts";
 import type {
   ChosenComments,
   CommentKind,
@@ -136,7 +138,7 @@ const savedComments = (resume: Resuming, account: string): CommentToSend[] =>
  */
 export async function listFix(options: ListOptions): Promise<FixList> {
   const { cwd } = options;
-  const config = loadConfig(cwd);
+  const { config } = loadFeatureConfig(cwd, { named: featureOfTicketId(options.ticket) });
   const ticket = findFixableTicket(cwd, config, options.ticket);
   const pr = await pullRequestOf(options, ticket, config.baseBranch);
   const none = noListRefusal(cwd, ticket, pr);

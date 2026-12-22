@@ -3,6 +3,7 @@ import {
   featureBranchFor,
   featureBranchProblem,
   featureOfBranch,
+  featureOfTicketId,
   missingFeatureBranchRefusal,
   notCheckedOutRefusal,
   notOnFeatureBranchRefusal,
@@ -29,6 +30,18 @@ describe("featureOfBranch", () => {
     expect(featureOfBranch("feature/{feature}", featureBranchFor("feature/{feature}", "x"))).toBe(
       "x",
     );
+  });
+});
+
+describe("featureOfTicketId", () => {
+  it("reads the feature from a ticket or plan id, and ignores anything else", () => {
+    expect(featureOfTicketId("csv/01")).toBe("csv");
+    expect(featureOfTicketId(" csv/plan ")).toBe("csv");
+    expect(featureOfTicketId("csv")).toBeUndefined();
+    expect(featureOfTicketId("a/b/c")).toBeUndefined();
+    expect(featureOfTicketId("../01")).toBeUndefined();
+    expect(featureOfTicketId("./01")).toBeUndefined();
+    expect(featureOfTicketId("")).toBeUndefined();
   });
 });
 

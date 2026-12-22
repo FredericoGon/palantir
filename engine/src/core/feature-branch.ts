@@ -11,6 +11,12 @@ export function featureBranchFor(pattern: string, feature: string): string {
   return pattern.replace(FEATURE, feature);
 }
 
+/** The feature a ticket or plan id (`<feature>/<NN>` or `<feature>/plan`) names, or undefined when it has no `/`. */
+export function featureOfTicketId(id: string): string | undefined {
+  const feature = /^([^/\\]+)\/[^/]+$/.exec(id.trim())?.[1];
+  return feature === undefined || feature === "." || feature === ".." ? undefined : feature;
+}
+
 /** The feature whose branch this is under the pattern, or undefined when the branch is not a feature branch. */
 export function featureOfBranch(pattern: string, branch: string): string | undefined {
   const at = pattern.indexOf(FEATURE);
