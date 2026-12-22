@@ -4,10 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { checkQuotaBeforeRun } from "../src/adapters/quota-check.ts";
 import { answer } from "../src/answer.ts";
 import type { PullRequestOpener } from "../src/publisher.ts";
 import { run } from "../src/session.ts";
+
+// The real check runs; the spy only shows which model each check was asked about.
+vi.mock(import("../src/adapters/quota-check.ts"), { spy: true });
 
 let dir: string;
 let scratch: string;
@@ -92,33 +96,30 @@ afterEach(() => {
   for (const d of [dir, scratch, home]) rmSync(d, { recursive: true, force: true });
 });
 
+const models: string[] = [];
+const agent =
+  (script: string) =>
+  (role: string, settings: { model: string }): AgentProvider => {
+    models.push(`${role}:${settings.model}`);
+    return fakeAgent(role === "implementer" ? script : "true");
+  };
+const options = () => ({ cwd: dir, log: quiet, warn: quiet, sandbox: noSandbox(), publisher });
+const runTicket = () => run({ ...options(), dryRun: false, agent: agent(ask) });
+const answerTicket = () =>
+  answer({ ...options(), ticket: "f/01", text: "Memory.", agent: agent(finish) });
+
+/** The model named in each quota check since the last clear, in order. */
+const checkedModels = () => vi.mocked(checkQuotaBeforeRun).mock.calls.map(([p]) => p.model);
+
 describe("a small ticket that asked a Question", () => {
+  beforeEach(() => {
+    models.length = 0;
+    vi.mocked(checkQuotaBeforeRun).mockClear();
+  });
+
   it("runs on the same model, for the agent and the run records, after the answer", async () => {
-    const models: string[] = [];
-    const agent =
-      (script: (role: string) => string) => (role: string, settings: { model: string }) => {
-        models.push(`${role}:${settings.model}`);
-        return fakeAgent(script(role));
-      };
-    await run({
-      cwd: dir,
-      dryRun: false,
-      log: quiet,
-      warn: quiet,
-      agent: agent((role) => (role === "implementer" ? ask : "true")),
-      sandbox: noSandbox(),
-      publisher,
-    });
-    await answer({
-      cwd: dir,
-      ticket: "f/01",
-      text: "Memory.",
-      log: quiet,
-      warn: quiet,
-      agent: agent((role) => (role === "implementer" ? finish : "true")),
-      sandbox: noSandbox(),
-      publisher,
-    });
+    await runTicket();
+    await answerTicket();
     const runs = readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")
       .trim()
       .split("\n")
@@ -129,5 +130,17 @@ describe("a small ticket that asked a Question", () => {
       "implementer:haiku",
     ]);
     expect(implementers.map((r) => r.model)).toEqual(["haiku", "haiku"]);
+  });
+
+  it("has its quota checked for the small model before the run", async () => {
+    await runTicket();
+    expect(checkedModels()).toEqual(["haiku"]);
+  });
+
+  it("has its quota checked for the small model before it resumes", async () => {
+    await runTicket();
+    vi.mocked(checkQuotaBeforeRun).mockClear();
+    await answerTicket();
+    expect(checkedModels().at(0)).toBe("haiku");
   });
 });
