@@ -37,6 +37,7 @@ import {
   openQuestionRefusal,
   quotaRefusal,
 } from "./fix-refusals.ts";
+import { checkDocker, type DockerRunner } from "./docker-ready.ts";
 import { latestFailingCheck } from "./fix-check.ts";
 import { askedFix, earlierFixes, type AskedFix, type EarlierFixes } from "./fix-handled.ts";
 import { runFixer, type FixerRun, type FixResume } from "./fix-run.ts";
@@ -68,6 +69,8 @@ export interface FixOptions {
   quotaChecked?: boolean | undefined;
   /** Why a provider cannot run now, or undefined; replaces the real check of `agy` and the sign-in, for tests. */
   providerRefusal?: ((provider: ProviderName) => string | undefined) | undefined;
+  /** Runs `docker` for the Docker check before an agent starts; for tests. */
+  dockerRunner?: DockerRunner | undefined;
   /** The claim the caller already holds for this fix; without it, and without `watch`, the fix takes its own. */
   claim?: ClaimHandle | undefined;
   watch?: WatchSection | undefined;
@@ -327,6 +330,7 @@ async function refuseOrPrepare(
   if (early || !pr) throw new Error(early);
   const chosen = await commentsFor(options, ticket, pr, note, resume);
   const runsOn = refuseProvider(options, config, ticket, resume);
+  await checkDocker(options, config, [runsOn.provider]);
   return { pr, ...runsOn, ...chosen, ...(resume ? { resume } : {}) };
 }
 

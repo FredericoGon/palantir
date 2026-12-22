@@ -8,6 +8,7 @@ import { withMarker } from "./core/pull-request-marker.ts";
 import { withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { createReadySandbox } from "./adapters/ready-sandbox.ts";
+import { checkDocker, type DockerRunner } from "./adapters/docker-ready.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { loadConfig, type Config } from "./config.ts";
 import { git, gitOk } from "./git.ts";
@@ -41,6 +42,8 @@ export interface MergeOptions {
   cwd: string;
   /** Why a provider cannot run now, or undefined; replaces the real check of `agy` and the sign-in, for tests. */
   providerRefusal?: (provider: ProviderName) => string | undefined;
+  /** Runs `docker` for the Docker check before an agent starts; for tests. */
+  dockerRunner?: DockerRunner | undefined;
   /** `<feature>/<NN>` */
   ticket: string;
   /** The pull request head the developer looked at; the merge is refused when the pull request is no longer there. */
@@ -480,6 +483,11 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
   return underClaim(cwd, "merge", log, options.claim !== undefined || options.watch !== undefined, () => mergeClaimed(options, config, ticket));
 }
 
+/** The provider the merger runs on: the one that asked, when resuming, or else the primary. */
+function mergerProvider(config: Config, resuming: Ticket["resume"]): ProviderName {
+  return resuming ? resumeProvider(config.providers, resuming).provider : (config.providers.at(0) ?? "claude-code");
+}
+
 async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticket): Promise<MergeResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
@@ -517,9 +525,9 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
     }
   })();
   const behind = resuming !== undefined || !gitOk(cwd, "merge-base", "--is-ancestor", `origin/${base}`, `origin/${ticket.branch}`);
+  await checkDocker(options, config, behind ? [mergerProvider(config, resuming)] : []);
   if (behind && !options.quotaChecked) {
-    const primary = config.providers.at(0) ?? "claude-code";
-    const provider = resuming ? resumeProvider(config.providers, resuming).provider : primary;
+    const provider = mergerProvider(config, resuming);
     const quotaCheck = checkQuotaBeforeRun({
       cwd,
       provider,

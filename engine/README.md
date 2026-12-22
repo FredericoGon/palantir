@@ -37,6 +37,17 @@ An optional `.isengard/config.local.json` holds settings for one machine, for ex
 
 To set up the Docker sandbox, follow the guide: https://github.com/FredericoGon/palantir/blob/main/docs/agents/docker-sandbox.md
 
+### Docker checks
+
+With `"sandbox": "docker"`, `run`, `plan`, `merge` and `fix` check Docker once an agent is about to start, before any branch is cut, agent started or record written. They stop at the first problem, with a message that says what is missing and how to fix it:
+
+1. **The engine answers** (`docker info`). Otherwise: start Docker.
+2. **The image exists.** Its name is Sandcastle's: `sandcastle:` plus the project's folder name. Otherwise the message gives the build command with that name: `docker build --build-arg AGENT_UID=$(id -u) --build-arg AGENT_GID=$(id -g) -t <image> .sandcastle`.
+3. **The image was built for this user.** The numeric user of the image's configuration must be your user ID, as Sandcastle checks it (an image with no user or a non-numeric one passes). Otherwise: the same build command.
+4. **A Claude Code token is set**, when a `claude-code` ticket is about to run. `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` must be declared in `.sandcastle/.env`, with a value there or, left empty there, in your environment (see "Credentials"). The message names the file and the two variables, never a value.
+
+Each Docker command has a 10-second timeout, and one that takes longer counts as the engine not answering. The command then stops with the message: no ticket is marked failed and no run record is written. The checks look only at what is there; whether the token still works is not tried. A dry run, a run with nothing to do and a merge that needs no merger run no Docker command, and neither does any other sandbox.
+
 ### Providers
 
 The optional `providers` key lists the providers the project uses; the first is the primary:
