@@ -97,7 +97,7 @@ export async function runRetro(params: {
   /** Aborted when the session is stopped at once; no retro runs after that. */
   signal?: AbortSignal;
   /** Added to the retro prompt, for what only this role's retro needs to be told. */
-  promptExtra?: string;
+  promptExtra?: string | undefined;
 }): Promise<RetroRun> {
   const skipped = (reason: string): RetroRun => ({
     record: { outcome: "skipped", reason, tokens: { ...UNKNOWN_TOKENS }, commits: [], findings: [] },

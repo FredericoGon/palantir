@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ANTIGRAVITY_DEFAULT_MODELS } from "./antigravity.ts";
+import { PROJECT_LESSONS, type ProjectLessons } from "./core/project-lessons.ts";
 import { ticketKeyProblem } from "./core/ticket-key.ts";
 import { PROVIDERS, loadRoles, roleList, type AgentSettings, type ProviderName, type Role } from "./roles.ts";
 
@@ -32,6 +33,8 @@ export interface Config {
   ticketKey?: string;
   /** Whether each run ends with a retro. */
   retro: boolean;
+  /** Where retros' project lessons go: committed to the branch (`commit`, the default) or only to the lesson inbox (`inbox`). */
+  projectLessons: ProjectLessons;
   /** Minimum remaining quota percentage required before starting a run (0 to 100; 0 turns the check off). */
   minQuotaPercent: number;
   /** The settings of `isengard watch`; the flags override them. */
@@ -53,6 +56,7 @@ const DEFAULTS: Config = {
   setup: [],
   copyToWorktree: [],
   retro: true,
+  projectLessons: "commit",
   minQuotaPercent: 10,
   watch: { intervalMinutes: 5, maxTicketsPerDay: 10 },
 };
@@ -259,6 +263,12 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
       case "retro":
         if (typeof value !== "boolean") fail(`"retro" must be a boolean`);
         config.retro = value as boolean;
+        break;
+      case "projectLessons":
+        if (typeof value !== "string" || !(PROJECT_LESSONS as readonly string[]).includes(value)) {
+          fail(`"projectLessons" must be one of: ${PROJECT_LESSONS.map((v) => `"${v}"`).join(", ")}`);
+        }
+        config.projectLessons = value as ProjectLessons;
         break;
       case "minQuotaPercent":
         if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) {

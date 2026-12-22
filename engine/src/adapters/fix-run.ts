@@ -36,6 +36,7 @@ import {
   type Tokens,
 } from "../records.ts";
 import { runRetro } from "../retro.ts";
+import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "../core/project-lessons.ts";
 import {
   buildPrompt,
   hashRoleText,
@@ -497,7 +498,7 @@ function writeFindings(
     startedAt,
   };
   for (const finding of retro.output?.findings ?? []) {
-    if (finding.kind === "project-lesson" && changedBranch) continue;
+    if (keepsBackLesson(params.config.projectLessons, finding.kind, changedBranch)) continue;
     try {
       writeFinding(finding.kind, finding, source);
     } catch (error) {
@@ -623,9 +624,15 @@ async function workInSandbox(
     sessionId: main.sessionId,
     name,
     ...(params.signal ? { signal: params.signal } : {}),
-    promptExtra: RETRO_EXTRA,
+    promptExtra: retroExtra(params.config.projectLessons, RETRO_EXTRA),
     ...(skipReason ? { skipReason } : {}),
   });
+  warnOnRetroCommit(
+    params.config.projectLessons,
+    params.ticket.branch,
+    retro.record.commits,
+    params.warn,
+  );
   writeFindings(params, retro, main.startedAt, retro.record.commits.length > 0);
   writeRunRecord(params, main, { retro: retro.record });
   const early = earlyEnd(params, main, report);
