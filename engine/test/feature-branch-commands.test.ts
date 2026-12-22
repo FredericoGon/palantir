@@ -186,6 +186,7 @@ function fakeGitHub(review?: ReviewComments) {
         number: pr.number,
         url: pr.url,
         head: git(cwd, "rev-parse", `origin/${branch}`),
+        base: pr.base,
         draft: false,
         checks: [],
       });

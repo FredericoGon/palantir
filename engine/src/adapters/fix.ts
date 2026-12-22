@@ -1,6 +1,7 @@
 import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { randomUUID } from "node:crypto";
-import { basename } from "node:path";
+import { existsSync } from "node:fs";
+import { basename, join } from "node:path";
 import { buildSummary, CHECK_LABEL, failingCommandNames, NOTE_LABEL } from "../core/fix-report.ts";
 import {
   chooseComments,
@@ -21,6 +22,7 @@ import {
   appendRecord,
   lastTicketRecords,
   RECORD_SCHEMA_VERSION,
+  RECORDS_DIR,
   type FixCommentRecord,
   type FixRecord,
   type StartedBy,
@@ -118,8 +120,11 @@ export async function fix(options: FixOptions): Promise<FixResult> {
   const { config } = loadFeatureConfig(cwd, {
     rolesDir: options.rolesDir,
     named: featureOfTicketId(options.ticket),
+    branch: options.watch?.featureBranch,
   });
-  const ticket = findFixableTicket(cwd, config, options.ticket);
+  const base = join(cwd, RECORDS_DIR, "base");
+  const checkout = options.watch !== undefined && existsSync(base) ? base : cwd;
+  const ticket = findFixableTicket(cwd, config, options.ticket, checkout);
   return underClaim(
     cwd,
     "fix",

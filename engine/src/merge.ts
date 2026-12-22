@@ -1,7 +1,8 @@
 import { withQuotaRecording } from "./quota.ts";
 import type { AgentProvider, Sandbox, SandboxProvider } from "@ai-hero/sandcastle";
 import { randomUUID } from "node:crypto";
-import { basename } from "node:path";
+import { existsSync } from "node:fs";
+import { basename, join } from "node:path";
 import { buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withSignInLink, withRunTotals, withSessionId } from "./agents.ts";
 import { commitStatus, isSandcastleWorktree, noPullRequestRefusal, notOnOriginRefusal, originNotAtHeadRefusal, restoreBranch, runAfterAnswer, unpushedCommitsRefusal, updateLocalBranch, worktreeRefusal, worktrees } from "./adapters/pull-request-branch.ts";
 import { withMarker } from "./core/pull-request-marker.ts";
@@ -12,7 +13,7 @@ import { checkDocker, type DockerRunner } from "./adapters/docker-ready.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { loadFeatureConfig } from "./adapters/feature-config.ts";
 import type { Config } from "./config.ts";
-import { featureOfTicketId } from "./core/feature-branch.ts";
+import { featureOfTicketId, wrongPullRequestBaseRefusal } from "./core/feature-branch.ts";
 import { git, gitOk } from "./git.ts";
 import { writeFinding } from "./home.ts";
 import { ghPublisher, type OpenPullRequest, type Publisher } from "./publisher.ts";
@@ -20,6 +21,7 @@ import {
   appendRecord,
   openQuestionRecords,
   RECORD_SCHEMA_VERSION,
+  RECORDS_DIR,
   sumUsage,
   UNKNOWN_TOKENS,
   type RunFailure,
@@ -305,7 +307,9 @@ async function runMerger(params: {
       "## The base commit to merge",
       `Merge the commit \`${baseCommit}\` (the latest \`origin/${baseBranch}\`) into the branch. Use this commit, not the local \`${baseBranch}\`.`,
     ].join("\n\n");
-    const prompt = [buildPrompt("merger", { projectDir: cwd, ticket, baseBranch, ticketText, ticketKey: key }, options.rolesDir), baseSection].join("\n\n");
+    const watchBase = join(cwd, RECORDS_DIR, "base");
+    const promptDir = options.watch !== undefined && existsSync(watchBase) ? watchBase : cwd;
+    const prompt = [buildPrompt("merger", { projectDir: promptDir, ticket, baseBranch, ticketText, ticketKey: key }, options.rolesDir), baseSection].join("\n\n");
     try {
       let result;
       if (resume) {
@@ -476,6 +480,18 @@ function isPlainMerge(cwd: string, before: string, baseCommit: string, after: st
   }
 }
 
+/** Why the pull request can't be merged when it goes into another branch than the feature branch. */
+function pullRequestBaseRefusal(config: Config, pr: OpenPullRequest | null): string | undefined {
+  if (config.featureBranch === undefined || !pr || pr.base === config.baseBranch) return undefined;
+  return wrongPullRequestBaseRefusal(pr, pr.base, config.baseBranch);
+}
+
+function findMergeTicket(cwd: string, config: Config, id: string, underWatch: boolean): Ticket | undefined {
+  const watchBase = join(cwd, RECORDS_DIR, "base");
+  const dirs = underWatch && existsSync(watchBase) ? [watchBase, cwd] : [cwd];
+  return dirs.flatMap((dir) => listTickets(dir, config)).find((t) => t.id === id);
+}
+
 /**
  * Merges the open pull request of a ticket whose branch already contains `origin/<base>`, with a merge commit and no
  * agent, only if its head is the commit expected. Refuses, starting nothing and writing no record, when the pull
@@ -485,9 +501,13 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
   const log = options.log ?? console.log;
   const { cwd } = options;
   const id = normalizeId(options.ticket);
-  const { config } = loadFeatureConfig(cwd, { rolesDir: options.rolesDir, named: featureOfTicketId(id) });
+  const { config } = loadFeatureConfig(cwd, {
+    rolesDir: options.rolesDir,
+    named: featureOfTicketId(id),
+    branch: options.watch?.featureBranch,
+  });
   const planFeature = id.match(/^(.+)\/plan$/)?.[1];
-  const ticket = planFeature ? planTicket(config, planFeature) : listTickets(cwd, config).find((t) => t.id === id);
+  const ticket = planFeature ? planTicket(config, planFeature) : findMergeTicket(cwd, config, id, options.watch !== undefined);
   if (!ticket) throw new Error(`No ticket ${id}. Use <feature>/<NN> or <feature>/plan, as in the records.`);
   return underClaim(cwd, "merge", log, options.claim !== undefined || options.watch !== undefined, () => mergeClaimed(options, config, ticket));
 }
@@ -521,7 +541,9 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
   const asker = resumeFor(cwd, cwd, ticket);
   const resuming = asker?.role === "merger" ? asker : undefined;
   if (resuming) checkProvider(options, resumeProvider(config.providers, resuming).provider);
-  const why = refusal(cwd, ticket, pr, options.head, options.checked === true, resuming !== undefined);
+  const why =
+    pullRequestBaseRefusal(config, pr) ??
+    refusal(cwd, ticket, pr, options.head, options.checked === true, resuming !== undefined);
   if (why || !pr) throw new Error(why);
 
   const startedAt = new Date().toISOString();

@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { join } from "node:path";
-import { loadConfig, type Config } from "./config.ts";
+import type { Config } from "./config.ts";
+import { loadFeatureConfig, type Feature } from "./adapters/feature-config.ts";
 import { git, gitOk } from "./git.ts";
 import type { PullRequestOpener } from "./publisher.ts";
 import { RECORDS_DIR, ensureRecordsDir, watchStartsOnDay } from "./records.ts";
@@ -125,19 +126,40 @@ export function prepareBaseWorktree(cwd: string, ref: string): string {
  */
 export async function watch(options: WatchOptions): Promise<WatchResult> {
   const { cwd } = options;
-  const config = loadConfig(cwd);
+  const { config, feature } = loadFeatureConfig(cwd, { checkOrigin: true });
   positive("--interval", options.intervalMinutes);
   positive("--max-tickets-per-day", options.maxTicketsPerDay);
   // One claim from start to stop, between checks included; the sessions the watch runs work under it.
   const held = claimProject(cwd, "watch", options.log ?? console.log);
   try {
-    return await watchHeld(options, config);
+    return await watchHeld(options, config, feature);
   } finally {
     held.release();
   }
 }
 
-async function watchHeld(options: WatchOptions, config: Config): Promise<WatchResult> {
+function initialWatchSection(
+  cwd: string,
+  intervalMinutes: number,
+  maxTicketsPerDay: number,
+  now: Date,
+  feature: Feature | undefined,
+): WatchSection {
+  return {
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    lastCheckAt: null,
+    nextCheckAt: null,
+    intervalMinutes,
+    fetchFailure: null,
+    startedToday: watchStartsOnDay(cwd, now),
+    maxTicketsPerDay,
+    skipped: [],
+    ...(feature !== undefined ? { featureBranch: feature.branch } : {}),
+  };
+}
+
+async function watchHeld(options: WatchOptions, config: Config, feature: Feature | undefined): Promise<WatchResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
   const { cwd } = options;
@@ -147,17 +169,7 @@ async function watchHeld(options: WatchOptions, config: Config): Promise<WatchRe
   const sleep = options.sleep ?? defaultSleep;
   const now = options.now ?? (() => new Date());
 
-  const section: WatchSection = {
-    pid: process.pid,
-    startedAt: new Date().toISOString(),
-    lastCheckAt: null,
-    nextCheckAt: null,
-    intervalMinutes,
-    fetchFailure: null,
-    startedToday: watchStartsOnDay(cwd, now()),
-    maxTicketsPerDay,
-    skipped: [],
-  };
+  const section = initialWatchSection(cwd, intervalMinutes, maxTicketsPerDay, now(), feature);
   const publish = () => setWatchSection(cwd, section);
   publish();
 

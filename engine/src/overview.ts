@@ -236,7 +236,7 @@ function overviewWatchSkip(
  */
 export function tickets(options: { cwd: string }): TicketsOverview {
   const { cwd } = options;
-  const { config } = loadFeatureConfig(cwd);
+  const { config } = loadFeatureConfig(cwd, { fromWatch: true });
   const baseWorktree = join(cwd, BASE_WORKTREE);
   const watching = claimHolder(cwd)?.command === "watch" && existsSync(baseWorktree);
   const checkout = watching ? baseWorktree : cwd;

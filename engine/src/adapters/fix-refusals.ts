@@ -50,10 +50,16 @@ export function readNote(given: {
 }
 
 /** Refusal 1: the ticket exists, is not a plan and has no kept branch. Returns the ticket. */
-export function findFixableTicket(cwd: string, config: Config, ticketId: string): Ticket {
+export function findFixableTicket(
+  cwd: string,
+  config: Config,
+  ticketId: string,
+  checkout?: string,
+): Ticket {
   const id = normalizeId(ticketId);
   if (/^.+\/plan$/.test(id)) throw new Error("Plans can't be fixed yet.");
-  const ticket = listTickets(cwd, config).find((t) => t.id === id);
+  const dirs = checkout !== undefined && checkout !== cwd ? [checkout, cwd] : [cwd];
+  const ticket = dirs.flatMap((dir) => listTickets(dir, config)).find((t) => t.id === id);
   if (!ticket) throw new Error(`No ticket ${id}. Use <feature>/<NN>, as in the records.`);
   const last = lastTicketRecords(cwd).get(ticket.id)?.outcome;
   if ((last === "failed" || last === "blocked") && branchExistsOffline(cwd, ticket.branch)) {

@@ -8,6 +8,9 @@ import {
   notCheckedOutRefusal,
   notOnFeatureBranchRefusal,
   notOnOriginRefusal,
+  watchFeatureRefusal,
+  watchSettingRefusal,
+  wrongPullRequestBaseRefusal,
 } from "../src/core/feature-branch.ts";
 
 const TICKETS = "sandcastle/{feature}/{name}";
@@ -133,5 +136,38 @@ describe("refusals", () => {
 
   it("a branch origin lacks: the push command", () => {
     expect(notOnOriginRefusal("feature/x")).toContain("git push -u origin feature/x");
+  });
+
+  it("a pull request targeting the wrong branch: names the PR, both branches and GitHub", () => {
+    const message = wrongPullRequestBaseRefusal(
+      { number: 12, url: "https://example.test/pull/12" },
+      "main",
+      "feature/csv",
+    );
+    expect(message).toContain("#12");
+    expect(message).toContain("https://example.test/pull/12");
+    expect(message).toContain("main");
+    expect(message).toContain("feature/csv");
+    expect(message).toMatch(/change .*base .*GitHub/i);
+    expect(
+      wrongPullRequestBaseRefusal(
+        { number: 12, url: "https://example.test/pull/12" },
+        undefined,
+        "feature/csv",
+      ),
+    ).toContain("unknown branch");
+  });
+
+  it("settings that lost the watch's feature branch: names the setting and how to go back", () => {
+    const message = watchSettingRefusal("feature/csv");
+    expect(message).toContain('"featureBranch"');
+    expect(message).toContain("git switch feature/csv");
+  });
+
+  it("another feature while a watch holds the project: names both branches", () => {
+    const message = watchFeatureRefusal("feature/csv", "other", "feature/other");
+    expect(message).toContain("feature/csv");
+    expect(message).toContain("feature/other");
+    expect(message).toContain("other");
   });
 });

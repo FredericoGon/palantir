@@ -18,7 +18,7 @@ import { fix, type FixOptions } from "./adapters/fix.ts";
 import { merge, type MergeOptions } from "./merge.ts";
 import { plan, PLAN_PIPELINE } from "./plan.ts";
 import { asPublisher, type PullRequestOpener } from "./publisher.ts";
-import { appendRecord, lastAskedRun, openQuestionRecords, RECORD_SCHEMA_VERSION } from "./records.ts";
+import { appendRecord, lastAskedRun, openQuestionRecords, RECORD_SCHEMA_VERSION, RECORDS_DIR } from "./records.ts";
 import type { AgentSettings, ProviderName } from "./roles.ts";
 import { modelForRole, preflight, run } from "./session.ts";
 import { ANSWERED_PLAN_STATUS, ANSWERED_STATUS, listTickets, normalizeId, parseOpenQuestion, planTicket, withAnswer, type Ticket } from "./tickets.ts";
@@ -149,13 +149,19 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
     rolesDir: options.rolesDir,
     pipeline: onSpec ? PLAN_PIPELINE : undefined,
     named: onSpec ? id : featureOfTicketId(id),
+    fromWatch: true,
   });
+  const watchBase = join(cwd, RECORDS_DIR, "base");
+  const lookupDirs =
+    claimHolder(cwd)?.command === "watch" && existsSync(watchBase) ? [watchBase, cwd] : [cwd];
   let ticket: Ticket;
   if (onSpec) {
-    if (!existsSync(join(cwd, ".scratch", id, "spec.md"))) throw new Error(`No ticket ${id} and no spec for a feature of that name.`);
+    if (!lookupDirs.some((d) => existsSync(join(d, ".scratch", id, "spec.md")))) {
+      throw new Error(`No ticket ${id} and no spec for a feature of that name.`);
+    }
     ticket = planTicket(config, id);
   } else {
-    const found = listTickets(cwd, config).find((t) => t.id === id);
+    const found = lookupDirs.flatMap((d) => listTickets(d, config)).find((t) => t.id === id);
     if (!found) throw new Error(`No ticket ${id}. Use <feature>/<NN>, as in the records.`);
     ticket = found;
   }

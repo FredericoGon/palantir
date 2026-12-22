@@ -36,6 +36,8 @@ export interface WatchSection {
   maxTicketsPerDay: number;
   /** Ready tickets the latest check left out, and why. */
   skipped: { ticket: string; reason: string }[];
+  /** The feature branch the watch started on, when the project sets `featureBranch`. */
+  featureBranch?: string;
 }
 
 export interface LiveStatus {
