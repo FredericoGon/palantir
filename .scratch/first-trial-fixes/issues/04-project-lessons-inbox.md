@@ -13,17 +13,21 @@ Covers story 4.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] With `inbox`, the retro prompt of a pipeline role, the merger and the fixer ends with the instruction not to edit or commit project files and only report project lessons; the fixer's own extra is still there
-- [ ] With `inbox`, a reported project lesson reaches the lesson inbox for a pipeline role, the merger and the fixer
-- [ ] With `inbox`, a retro that commits anyway still sends its lessons to the inbox, and Isengard warns that the branch holds a retro commit without removing it
-- [ ] Without the key, or with `commit`, prompts and lesson handling are unchanged
-- [ ] An unknown value is refused when the config loads
-- [ ] `CONTEXT.md` and `engine/README.md` describe the setting
-- [ ] Tests cover each case above through `run`, `merge` and `fix` with fake agents, with `ISENGARD_HOME` set to a scratch folder to read the inbox; `npm run check` in `engine/` passes
+- [x] With `inbox`, the retro prompt of a pipeline role, the merger and the fixer ends with the instruction not to edit or commit project files and only report project lessons; the fixer's own extra is still there
+- [x] With `inbox`, a reported project lesson reaches the lesson inbox for a pipeline role, the merger and the fixer
+- [x] With `inbox`, a retro that commits anyway still sends its lessons to the inbox, and Isengard warns that the branch holds a retro commit without removing it
+- [x] Without the key, or with `commit`, prompts and lesson handling are unchanged
+- [x] An unknown value is refused when the config loads
+- [x] `CONTEXT.md` and `engine/README.md` describe the setting
+- [x] Tests cover each case above through `run`, `merge` and `fix` with fake agents, with `ISENGARD_HOME` set to a scratch folder to read the inbox; `npm run check` in `engine/` passes
 
 ## Comments
 
 - Read `docs/agents/lessons.md` first: `runTicket`'s retro handling sits in the role loop at its lint limits, so put the "where does this lesson go" decision and the prompt extra in small helpers (for example in `engine/src/core/`) and call them in one line.
 - The planner runs through `runTicket`, so it is covered with the pipeline roles; a separate planner test is not required by the spec.
+- The decisions live in `engine/src/core/project-lessons.ts`: `retroExtra` (the role's own extra first, then the inbox instruction), `keepsBackLesson` (only `commit` keeps back a committed project lesson; the old conditions are passed in unchanged) and `warnOnRetroCommit`. `runTicket`, `runMerger` and the fixer call each in one line.
+- The warning names the branch and the retro's commits (first 12 characters of each sha), and is printed through the command's `warn`. The commit stays and the outcome is unchanged (a merger retro commit still ends `look-again`, as with `commit`).
+- `Config.projectLessons` is always set (default `"commit"`) rather than optional, so callers need no fallback.
+- Tests: `test/retro.test.ts` (run), `test/merge.test.ts`, `test/fix.test.ts`, `test/project-config.test.ts` and `test/core-project-lessons.test.ts`. The fake agents print streams shaped like real Claude Code output, as the existing tests do; this change reads nothing new from them.

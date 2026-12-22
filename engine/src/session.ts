@@ -28,6 +28,7 @@ import { merge } from "./merge.ts";
 import { appendRecord, latestTicketProvider, lastRoleSession, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type RecordedLowLimit, type StartedBy, type TicketPause, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
+import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "./core/project-lessons.ts";
 import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { StatusWriter, type WatchSection } from "./status.ts";
 import { claimProject, refuseIfHeld } from "./adapters/project-claim.ts";
@@ -1043,12 +1044,15 @@ export async function runTicket(
                 : asked
                   ? "the run asked a Question; the retro runs when the work ends"
                   : undefined,
+            promptExtra: retroExtra(config.projectLessons),
           });
+          warnOnRetroCommit(config.projectLessons, ticket.branch, retro.commits, warn);
           const source = { role, project, ticket: ticket.id, session, startedAt };
           for (const finding of output?.findings ?? []) {
             // A project lesson the retro committed is reviewed in the pull request. One it only reported
             // (such as when the ticket limits which files may change) would be lost, so it goes to the inbox.
-            if (finding.kind === "project-lesson" && retro.commits.length > 0) {
+            // With "projectLessons": "inbox", every project lesson goes to the inbox.
+            if (keepsBackLesson(config.projectLessons, finding.kind, retro.commits.length > 0)) {
               projectLessons.push({ finding, source });
               continue;
             }
