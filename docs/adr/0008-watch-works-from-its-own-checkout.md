@@ -1,6 +1,8 @@
 # A watch runs ready tickets from its own checkout of the remote, one at a time, and never retries on its own
 
 > Changed in part by [ADR 0014](0014-low-quota-pauses-work.md): a watch continues a paused ticket after the reset and retries a first role that hit a limit once.
+>
+> Changed in part by [ADR 0019](0019-a-project-can-collect-each-feature-on-its-own-branch.md): in a project that uses feature branches, a watch follows one feature branch instead of the base branch.
 
 `isengard watch`, started in one project, runs until it is stopped. Every few minutes (5 by default) it fetches the remote and works out which tickets are ready, counting a blocker done when it is `done` on `origin/<base>`, which is what "its pull request has been merged" means. It runs each ready ticket as an ordinary session, one at a time, cutting ticket branches from `origin/<base>`. It works from a worktree of the project at `.isengard/base/` that it owns and resets to `origin/<base>` after each fetch, so the developer's checkout is never touched and may be on any branch with any changes. Records, logs and the live status go where `isengard run` writes them. Pushes and pull requests follow Isengard's usual rules (ADR 0003).
 

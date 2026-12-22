@@ -31,8 +31,20 @@ _Avoid_: task, issue
 **Ready ticket**:
 A ticket marked ready for an agent whose blocking tickets are all done tickets.
 
+**Base branch**:
+The branch a project's finished work ends up on, such as `main`.
+_Avoid_: real base, target branch
+
+**Feature branch**:
+A branch that collects one feature's spec, tickets and code, so that they reach the base branch together in one pull request. Each ticket still has its own ticket branch and its own pull request, into the feature branch. Not every project uses them.
+_Avoid_: ticket branch (that holds one ticket's work), integration branch
+
+**Final pull request**:
+The one pull request that brings a finished feature branch to the base branch. The developer opens it, and whoever decides for the project merges it.
+_Avoid_: feature pull request, release pull request
+
 **Done ticket**:
-A ticket marked done on the base branch, meaning its pull request has been merged.
+A ticket marked done on the branch its pull request goes to, meaning that pull request has been merged. That is the feature branch when the feature has one, and the base branch otherwise.
 
 **Awaiting review**:
 A ticket marked done on its own unmerged ticket branch, with its pull request open for a human to review.
@@ -100,7 +112,7 @@ What a human types when starting the fixer, on top of or instead of comments on 
 _Avoid_: comment (a comment is on the pull request), instruction
 
 **Merger**:
-The role that gets an accepted pull request ready to merge: it brings the ticket branch up to date with the base branch, resolves conflicts and runs the tests. Only a human starts it, by accepting one ticket's pull request. Isengard then merges it, unless the merger had to change code the human has not seen; in that case the human looks again and accepts once more.
+The role that gets an accepted pull request ready to merge: it brings the ticket branch up to date with the feature branch, or the base branch when the feature has none, resolves conflicts and runs the tests. Only a human starts it, by accepting one ticket's pull request. Isengard then merges it, unless the merger had to change code the human has not seen; in that case the human looks again and accepts once more.
 
 **Retro**:
 The last step of every run: the role looks back at its own work, both what went wrong and how efficiently it got there, and works out why each failed command failed, to find what should change so future runs go better. Every role does its own retro; there is no separate retro role.
@@ -145,7 +157,7 @@ A session's or a watch's hold on its project, taken before it does anything else
 _Avoid_: lock, reservation
 
 **Watch**:
-A long-running `isengard watch` in one project that fetches the remote every few minutes and runs each ticket that has become ready, one at a time, as ordinary sessions. It works from its own checkout of the remote base branch, never the developer's. It continues a paused ticket once the limit resets, and retries a ticket whose first role ran into a limit once. Any other ticket whose last attempt failed, committed nothing or stopped it leaves alone until the ticket changes on the remote or a human runs `isengard retry`. It starts at most a set number of tickets a day.
+A long-running `isengard watch` in one project that fetches the remote every few minutes and runs each ticket that has become ready, one at a time, as ordinary sessions. It works from its own checkout of the remote base branch, or of one feature branch, never the developer's. It continues a paused ticket once the limit resets, and retries a ticket whose first role ran into a limit once. Any other ticket whose last attempt failed, committed nothing or stopped it leaves alone until the ticket changes on the remote or a human runs `isengard retry`. It starts at most a set number of tickets a day.
 _Avoid_: daemon, auto-run
 
 **Live status**:
