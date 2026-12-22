@@ -15,7 +15,7 @@ import {
   buildCheckRecord,
   type CheckAttempt,
   checkFailedPullRequestBody,
-  failingCommands,
+  withCheckResults,
   type CheckRecord,
 } from "./core/check.ts";
 import { formatLocalDateTime, type LowLimit } from "./core/quota.ts";
@@ -1145,14 +1145,12 @@ export async function runTicket(
       return { outcome, status };
     }
     if (checkRecord?.outcome === "failed") {
-      const lastAttempt = checkRecord.attempts.at(-1);
-      const failed = lastAttempt ? failingCommands(lastAttempt).map((c) => c.command) : [];
       pullRequest = await (options.publisher ?? ghPublisher).openPullRequest({
         cwd,
         branch: ticket.branch,
         base: config.baseBranch,
         title: pullRequestTitle(ticket, key),
-        body: checkFailedPullRequestBody(ticket.path, failed),
+        body: checkFailedPullRequestBody(ticket.path, checkRecord),
         draft: true,
       });
       log(`Draft pull request opened (check failed): ${pullRequest}`);
@@ -1164,13 +1162,16 @@ export async function runTicket(
       branch: ticket.branch,
       base: config.baseBranch,
       title: pullRequestTitle(ticket, key),
-      body: [
-        `Implements \`${ticket.path}\`.`,
-        "",
-        humanCheck
-          ? "The agent finished the work but left a check only a human can do: see the ticket's unticked acceptance criteria and its `## Comments`. Do that check, then mark the ticket done on this branch before merging."
-          : "The agent marked the ticket done. Review the code and the ticket's ticked acceptance criteria.",
-      ].join("\n"),
+      body: withCheckResults(
+        [
+          `Implements \`${ticket.path}\`.`,
+          "",
+          humanCheck
+            ? "The agent finished the work but left a check only a human can do: see the ticket's unticked acceptance criteria and its `## Comments`. Do that check, then mark the ticket done on this branch before merging."
+            : "The agent marked the ticket done. Review the code and the ticket's ticked acceptance criteria.",
+        ].join("\n"),
+        checkRecord,
+      ),
       ...(humanCheck ? { draft: true } : {}),
     });
     log(`${humanCheck ? "Draft pull request" : "Pull request"} opened: ${pullRequest}`);
