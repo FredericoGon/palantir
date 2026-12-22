@@ -34,6 +34,8 @@ export interface Ticket {
   title: string;
   status: string;
   blockedBy: string[];
+  /** Set when the ticket has a `Size: small` line: its implementer runs on the role's small model. */
+  small?: true;
   branch: string;
   /** Set on the stand-in ticket of a planning session: its path is the spec's and its id is `<feature>/plan`. */
   plan?: true;
@@ -72,6 +74,11 @@ export function parseStatus(text: string): string {
   return readField(text, "Status")?.split(/\s/)[0].toLowerCase() ?? "";
 }
 
+/** Whether a ticket's text has a `Size: small` line, ignoring case. Any other value, or no line, is not small. */
+export function parseSmall(text: string): boolean {
+  return readField(text, "Size")?.toLowerCase() === "small";
+}
+
 /** "None (can start immediately)" -> []; "01, 03" -> ["01", "03"]. */
 function parseBlockedBy(value: string | undefined): string[] {
   if (!value || /^none\b/i.test(value)) return [];
@@ -100,6 +107,7 @@ export function listTickets(projectDir: string, config: Config): Ticket[] {
         title: text.match(/^#\s+(.+)$/m)?.[1].trim() ?? name,
         status: parseStatus(text),
         blockedBy: parseBlockedBy(readField(text, "Blocked by")),
+        ...(parseSmall(text) ? { small: true as const } : {}),
         branch: branchFor(config, feature, name),
       });
     }

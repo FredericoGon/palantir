@@ -105,6 +105,7 @@ function mergeInto(merged: AgentSettings, where: string, value: unknown, withLis
         fail(`unknown key "${where}.${key}"`);
     }
   }
+  if ("model" in value || merged.provider !== "claude-code") delete merged.smallModel;
   if ((merged.tools || merged.mcpServers) && merged.provider !== "claude-code") {
     fail(`"${where}": tools and mcpServers are only supported with the claude-code provider`);
   }

@@ -1,6 +1,7 @@
 ---
 provider: claude-code
-model: sonnet
+model: opus
+small-model: haiku
 ---
 
 # Role: implementer

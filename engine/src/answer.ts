@@ -62,7 +62,7 @@ function resumePullRequest(role: string, options: MergeOptions & FixOptions): Pr
 function checkResumable(
   options: AnswerOptions,
   config: Config,
-  asked: { number: number; text: string; role: string },
+  asked: { number: number; text: string; role: string; small?: true },
   questionId: string,
   id: string,
   onSpec: boolean,
@@ -82,7 +82,7 @@ function checkResumable(
   const quotaCheck = checkQuotaBeforeRun({
     cwd: options.cwd,
     provider,
-    model: modelForRole(config, provider, asked.role, options.rolesDir),
+    model: modelForRole(config, provider, asked.role, options.rolesDir, asked.small),
     minQuotaPercent: config.minQuotaPercent,
     ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
     now: options.now ? options.now() : new Date(),
@@ -175,7 +175,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
       number = open.number;
       if (options.noResume) hold = undefined;
       else if (heldByOther) hold = heldByOther;
-      else ({ resume, hold } = checkResumable(options, config, asked, questionId, id, onSpec));
+      else ({ resume, hold } = checkResumable(options, config, { ...asked, ...(ticket.small ? { small: true as const } : {}) }, questionId, id, onSpec));
       appendRecord(cwd, {
         schemaVersion: RECORD_SCHEMA_VERSION,
         kind: "answer",

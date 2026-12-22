@@ -31,6 +31,7 @@ Where the Question text at the end of this role says "ticket", read "spec": you 
    - `**What to build:**` followed by what to build, in plain words, with the files, formats and commands the spec names;
    - `**Blocked by:**` naming only earlier tickets of the same feature, or `None (can start immediately)`;
    - `**Status:**` set to `ready-for-agent`, or to `ready-for-human` when the ticket is a check only a human can do (a release, work in another repository), so that agents never pick it up;
+   - `**Size:** small`, right after `**Status:**`, only when you expect the ticket to change at most 150 lines (added plus deleted, tests included; lockfiles, generated files and `.scratch/` left out). Leave the line out when unsure;
    - an acceptance checklist of unticked `- [ ]` items, each one checkable, and the last one covering the tests.
 4. Make sure every user story in the spec is covered by at least one ticket and that the blockers form no cycle.
 5. Set the spec's `Status:` line to `planned`.

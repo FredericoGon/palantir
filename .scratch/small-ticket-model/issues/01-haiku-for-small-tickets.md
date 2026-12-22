@@ -13,19 +13,21 @@ Covers stories 1 to 4.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A ticket with `Size: small`, in any case and with or without bold, runs its implementer on Haiku; a ticket with no line or another value runs it on Opus
-- [ ] A `model` set for the implementer, in `agents` or in a provider's entry, is used for small and other tickets alike
-- [ ] A small ticket on Antigravity, or on another provider the project configured, keeps that provider's own model
-- [ ] The agent, the quota checks and the run record name the same model for a small ticket, including when it resumes after an answered Question
-- [ ] The reviewer, planner, merger and fixer use the same models as before
-- [ ] A role file with an empty `small-model` is refused with a clear message
-- [ ] The planner's and reviewer's role files and the READMEs describe the `Size` line and the 150-line limit
-- [ ] Tests cover each behaviour above, through `run` with a fake agent where a ticket runs; existing tests that expected Sonnet as the implementer's default are updated; `npm run check` in `engine/` and `npm test` at the root pass
+- [x] A ticket with `Size: small`, in any case and with or without bold, runs its implementer on Haiku; a ticket with no line or another value runs it on Opus
+- [x] A `model` set for the implementer, in `agents` or in a provider's entry, is used for small and other tickets alike
+- [x] A small ticket on Antigravity, or on another provider the project configured, keeps that provider's own model
+- [x] The agent, the quota checks and the run record name the same model for a small ticket, including when it resumes after an answered Question
+- [x] The reviewer, planner, merger and fixer use the same models as before
+- [x] A role file with an empty `small-model` is refused with a clear message
+- [x] The planner's and reviewer's role files and the READMEs describe the `Size` line and the 150-line limit
+- [x] Tests cover each behaviour above, through `run` with a fake agent where a ticket runs; existing tests that expected Sonnet as the implementer's default are updated; `npm run check` in `engine/` and `npm test` at the root pass
 
 ## Comments
 
 - Read `docs/agents/lessons.md` first: `runTicket` in `engine/src/session.ts` is at its lint limits, so the choice belongs in a small top-level helper, and new modules go in `engine/src/core/`, `adapters/` or `entrypoints/`.
 - This ticket has no `Size` line: with its tests it is expected to pass 150 changed lines.
 - The release is not part of this ticket: a human does it with `docs/releasing.md`. Its notes must name the change of default from Sonnet to Opus.
+- Decisions: the small model travels as `smallModel` on `AgentSettings` and `small` on `Ticket`; `settingsForTicket` in `engine/src/core/model.ts` is the one helper. `mergeInto` in `config.ts` drops `smallModel` when the project sets `model` or the provider is not `claude-code`. `modelForRole` takes an optional `small` flag, passed by the quota callers and by `answer.ts`.
+- No README named Sonnet as the implementer's default; `engine/README.md` now has a "Ticket size" section and the role-file key.
