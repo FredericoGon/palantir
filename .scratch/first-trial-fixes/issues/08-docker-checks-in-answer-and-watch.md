@@ -11,18 +11,21 @@ Covers story 6 (for `answer` and `watch`).
 
 **Blocked by:** 07
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] With Docker not ready, `answer` commits the answer and writes its record, starts no agent, and prints why nothing started
-- [ ] With Docker not ready, a watch check prints the message, starts no agent and writes no ticket or run record, and the watch goes on to its next check
-- [ ] The day's count of tickets the watch started does not grow while Docker is not ready
-- [ ] A watch whose next check finds Docker ready starts the ticket
-- [ ] A project with another sandbox runs no Docker command in `answer` or `watch`
-- [ ] `engine/README.md` and `docs/agents/docker-sandbox.md` describe the behaviour
-- [ ] Tests cover each case above through `answer` and `watch` with a fake Docker runner whose answer changes between checks, fake agents and a scratch `ISENGARD_HOME`; `npm run check` in `engine/` passes
+- [x] With Docker not ready, `answer` commits the answer and writes its record, starts no agent, and prints why nothing started
+- [x] With Docker not ready, a watch check prints the message, starts no agent and writes no ticket or run record, and the watch goes on to its next check
+- [x] The day's count of tickets the watch started does not grow while Docker is not ready
+- [x] A watch whose next check finds Docker ready starts the ticket
+- [x] A project with another sandbox runs no Docker command in `answer` or `watch`
+- [x] `engine/README.md` and `docs/agents/docker-sandbox.md` describe the behaviour
+- [x] Tests cover each case above through `answer` and `watch` with a fake Docker runner whose answer changes between checks, fake agents and a scratch `ISENGARD_HOME`; `npm run check` in `engine/` passes
 
 ## Comments
 
 - Read `docs/agents/lessons.md` first, especially the entries on `run.test.ts` and `watch` tests.
 - A watch calls `run()` with `startedBy: "watch"` once per check; today an error thrown from `run()` is caught in `check()` and printed as "The check failed". Make sure the Docker refusal reaches the log as its own message, and that it happens before anything counts the ticket as started.
 - `answer` passes a resume on to `run`, `plan`, `merge` or `fix`; the Docker check belongs in `checkResumable` (or next to it) so that the answer is recorded first and no resumed command is called.
+- Decision: `checkDocker` now throws a `DockerNotReadyError` (in `engine/src/adapters/docker-ready.ts`). A watch's `check()` catches it and logs "Docker is not ready, nothing started until the next check: …" instead of "The check failed". `run()` checks Docker before anything starts a ticket or adds to the day's count, so the watch had nothing else to change.
+- Decision: `answer` checks Docker as the last step of `checkResumable` (in `dockerResumable`), after the branch and quota checks, for the provider the resume would use. The hold message is "The answer is recorded but nothing was started: <message>". It doesn't add "run `isengard run`", because every Docker message already ends with "Then run Isengard again". When Docker is ready, the resumed command checks Docker once more (two or three more quick `docker` commands).
+- To check by hand before the release, as the spec says: `answer` and `watch` with Docker stopped. The tests use a fake Docker runner only.

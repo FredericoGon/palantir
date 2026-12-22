@@ -8,6 +8,7 @@ import type { PullRequestOpener } from "./publisher.ts";
 import { RECORDS_DIR, ensureRecordsDir, watchStartsOnDay } from "./records.ts";
 import type { AgentSettings, ProviderName } from "./roles.ts";
 import { run, type RunResult } from "./session.ts";
+import { DockerNotReadyError, type DockerRunner } from "./adapters/docker-ready.ts";
 import { claimProject } from "./adapters/project-claim.ts";
 import type { QuotaReader } from "./adapters/run-failure.ts";
 import { setWatchSection, type WatchSection } from "./status.ts";
@@ -34,6 +35,8 @@ export interface WatchOptions {
   readQuota?: QuotaReader;
   /** Replaces the real provider readiness check (`agy` and sign-in); for tests. */
   providerRefusal?: (provider: ProviderName) => string | undefined;
+  /** Runs `docker` for the Docker check before a ticket starts; for tests. */
+  dockerRunner?: DockerRunner;
   log?: (line: string) => void;
   warn?: (line: string) => void;
   /** Overrides, for tests: the agent a role runs with, the sandbox and the publisher. */
@@ -234,6 +237,7 @@ async function watchHeld(options: WatchOptions, config: Config): Promise<WatchRe
         now,
         ...(options.readQuota ? { readQuota: options.readQuota } : {}),
         ...(options.providerRefusal ? { providerRefusal: options.providerRefusal } : {}),
+        ...(options.dockerRunner ? { dockerRunner: options.dockerRunner } : {}),
         cap: { remaining: Math.max(0, maxTicketsPerDay - section.startedToday), reason: `daily cap of ${maxTicketsPerDay} reached` },
         shouldStop: () => stopping,
         signal: abort.signal,
@@ -246,7 +250,8 @@ async function watchHeld(options: WatchOptions, config: Config): Promise<WatchRe
       });
       if (session.ready.length > 0) result.sessions.push(session);
     } catch (error) {
-      warn(`The check failed: ${(error as Error).message}`);
+      if (error instanceof DockerNotReadyError) warn(`Docker is not ready, nothing started until the next check: ${error.message}`);
+      else warn(`The check failed: ${(error as Error).message}`);
     }
     section.startedToday = watchStartsOnDay(cwd, now());
     setWatchSection(cwd, section);
