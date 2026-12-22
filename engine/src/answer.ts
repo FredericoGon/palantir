@@ -104,11 +104,6 @@ function checkResumable(
   return { resume: true };
 }
 
-/**
- * Records an answer under the ticket's open Question, on the ticket branch, in a temporary worktree so the
- * developer's checkout is never touched. Then resumes the ticket in a session of its own, unless told not to,
- * a session is already running, or the session's preconditions fail (the answer stays recorded).
- */
 /** The message of the commit that records an answer: it starts with the ticket key's prefix when there is a key. */
 function answerCommitMessage(config: Config, ticket: Ticket, question: number): string {
   const key = ticketKey(config.ticketKey, ticket.feature);
@@ -116,6 +111,11 @@ function answerCommitMessage(config: Config, ticket: Ticket, question: number): 
   return key === undefined ? message : `${commitPrefix(key)}${message}`;
 }
 
+/**
+ * Records an answer under the ticket's open Question, on the ticket branch, in a temporary worktree so the
+ * developer's checkout is never touched. Then resumes the ticket in a session of its own, unless told not to,
+ * a session is already running, or the session's preconditions fail (the answer stays recorded).
+ */
 export async function answer(options: AnswerOptions): Promise<AnswerResult> {
   const log = options.log ?? console.log;
   const { cwd } = options;
