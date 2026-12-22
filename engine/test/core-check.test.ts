@@ -5,10 +5,12 @@ import {
   CHECK_OUTPUT_TAIL_LIMIT,
   CHECK_TIMEOUT_MS,
   checkFailedPullRequestBody,
+  checkResultLines,
   checkOutcomeFromAttempts,
   failingCommands,
   formatCheckTimeoutOutput,
   tailCheckOutput,
+  withCheckResults,
   type CheckAttempt,
   type CheckCommandResult,
 } from "../src/core/check.ts";
@@ -110,16 +112,66 @@ describe("check output tail", () => {
   });
 });
 
-describe("check-failed pull request body", () => {
-  it("names the ticket, says the check failed, lists failing commands, and points to runs.jsonl", () => {
-    const body = checkFailedPullRequestBody(".scratch/f/issues/01-a.md", [
-      "npm run lint",
-      "npm test",
+const SANDBOX_NOTE =
+  "These commands ran in Isengard's sandbox before this pull request opened, and are not the project's CI.";
+
+describe("check results in a pull request body", () => {
+  it("lists every command of a passed check as passed, with the sandbox sentence", () => {
+    const record = buildCheckRecord([{ commands: [passed("npm run lint"), passed("npm test")] }]);
+    expect(checkResultLines(record)).toEqual([
+      "Check commands:",
+      "- `npm run lint`: passed",
+      "- `npm test`: passed",
+      "",
+      SANDBOX_NOTE,
     ]);
+  });
+
+  it("lists only the last attempt of a fixed check and says it passed only after a fix-up", () => {
+    const record = buildCheckRecord([
+      { commands: [failed("npm test", 1, "first-secret")] },
+      { commands: [passed("npm test")] },
+    ]);
+    const lines = checkResultLines(record);
+    expect(lines).toContain("- `npm test`: passed");
+    expect(lines).not.toContain("- `npm test`: failed");
+    expect(lines).toContain("The check passed only after a fix-up.");
+    expect(lines.join("\n")).not.toContain("first-secret");
+  });
+
+  it("shows passed, failed and timed out for the last attempt of a failed check", () => {
+    const record = buildCheckRecord([
+      { commands: [failed("a"), passed("b"), timedOut("c")] },
+      { commands: [failed("a", 2, "last-secret"), passed("b"), timedOut("c")] },
+    ]);
+    const lines = checkResultLines(record);
+    expect(lines.slice(1, 4)).toEqual(["- `a`: failed", "- `b`: passed", "- `c`: timed out"]);
+    expect(lines).not.toContain("The check passed only after a fix-up.");
+    expect(lines.join("\n")).not.toContain("last-secret");
+  });
+
+  it("appends the list to a body only when there is a check record", () => {
+    const record = buildCheckRecord([{ commands: [passed("npm test")] }]);
+    expect(withCheckResults("Body.", undefined)).toBe("Body.");
+    expect(withCheckResults("Body.", record)).toBe(
+      ["Body.", "", ...checkResultLines(record)].join("\n"),
+    );
+  });
+});
+
+describe("check-failed pull request body", () => {
+  it("names the ticket, explains, lists the last attempt and points to runs.jsonl", () => {
+    const record = buildCheckRecord([
+      { commands: [failed("npm run lint", 1, "lint-secret"), passed("npm test")] },
+    ]);
+    const body = checkFailedPullRequestBody(".scratch/f/issues/01-a.md", record);
     expect(body).toContain("Implements `.scratch/f/issues/01-a.md`.");
     expect(body).toMatch(/check failed/i);
-    expect(body).toContain("- `npm run lint`");
-    expect(body).toContain("- `npm test`");
+    expect(body).toContain("- `npm run lint`: failed");
+    expect(body).toContain("- `npm test`: passed");
+    expect(body).toContain(SANDBOX_NOTE);
     expect(body).toContain(".isengard/runs.jsonl");
+    expect(body).not.toContain("Failing commands");
+    expect(body).not.toContain("lint-secret");
   });
 });

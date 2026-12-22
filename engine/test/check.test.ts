@@ -307,9 +307,9 @@ describe("failing check: multiple commands and timeouts", () => {
     expect(commands.at(2)?.output).toContain("third-err");
 
     const body = requests.at(0)?.body ?? "";
-    expect(body).toContain("sh step1.sh");
-    expect(body).toContain("sh step3.sh");
-    expect(body).not.toContain("sh step2.sh");
+    expect(body).toContain("- `sh step1.sh`: failed");
+    expect(body).toContain("- `sh step2.sh`: passed");
+    expect(body).toContain("- `sh step3.sh`: failed");
     expect(body).not.toContain("first-err");
     expect(body).not.toContain("third-err");
   });
@@ -337,6 +337,85 @@ describe("failing check: multiple commands and timeouts", () => {
       exitCode: 0,
       timedOut: false,
     });
+  });
+});
+
+const SANDBOX_NOTE =
+  "These commands ran in Isengard's sandbox before this pull request opened, and are not the project's CI.";
+
+/** The opened pull request's body, checked to hold no command output. */
+function bodyWithoutOutput(requests: PullRequestRequest[], secret: string): string {
+  const body = requirePr(requests).body;
+  expect(body).not.toContain(secret);
+  return body;
+}
+
+describe("check results in the pull request body", () => {
+  it("lists every command of a passed check as passed, with the sandbox sentence", async () => {
+    writeConfig({ check: ["printf 'pass%s' -secret", "printf 'pass%s' -secret >&2"] });
+    const { requests } = await runTicketOnce(setStatus("done"));
+    const body = bodyWithoutOutput(requests, "pass-secret");
+    expect(body).toContain("The agent marked the ticket done.");
+    expect(body).toContain("- `printf 'pass%s' -secret`: passed");
+    expect(body).toContain("- `printf 'pass%s' -secret >&2`: passed");
+    expect(body).toContain(SANDBOX_NOTE);
+    expect(body).not.toContain("fix-up");
+  });
+
+  it("lists a ready-for-human ticket's check under its draft body", async () => {
+    writeConfig({ check: ["true"] });
+    const { requests } = await runTicketOnce(setStatus("ready-for-human"));
+    const body = requirePr(requests).body;
+    expect(body).toContain("a check only a human can do");
+    expect(body).toContain("- `true`: passed");
+    expect(body).toContain(SANDBOX_NOTE);
+  });
+
+  it("lists the last attempt as passed and says a fixed check passed only after a fix-up", async () => {
+    const flag = join(dir, ".git", "check-ran-once");
+    const command = `test -f '${flag}' || { touch '${flag}'; printf 'fix%s' ed-secret >&2; exit 1; }`;
+    writeConfig({ check: [command] });
+    const { requests, result } = await runTicketOnce(setStatus("done"));
+    expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(requireRecord().check?.outcome).toBe("fixed");
+    expect(requireRecord().check?.attempts.at(0)?.commands.at(0)?.output).toContain("fixed-secret");
+    const body = bodyWithoutOutput(requests, "fixed-secret");
+    expect(body).toContain(`- \`${command}\`: passed`);
+    expect(body).not.toContain(": failed");
+    expect(body).toContain("The check passed only after a fix-up.");
+    expect(body).toContain(SANDBOX_NOTE);
+  });
+
+  it("lists failed, passed and timed out commands in a check-failed draft body", async () => {
+    const failing = "printf 'fail%s' -secret >&2; exit 1";
+    const slow = "printf 'slow%s' -secret; sleep 10";
+    writeConfig({ check: [failing, "true", slow] });
+    const { requests, result } = await runTicketOnce(setStatus("done"), {
+      checkTimeoutSeconds: 0.15,
+    });
+    expect(result.results.map((r) => r.outcome)).toEqual(["check-failed"]);
+    const body = bodyWithoutOutput(requests, "fail-secret");
+    expect(body).not.toContain("slow-secret");
+    expect(body).not.toMatch(/timed out after/i);
+    const output = requireRecord().check?.attempts.at(-1)?.commands.at(0)?.output;
+    expect(output).toContain("fail-secret");
+    expect(body).toMatch(/check failed after one fix-up/i);
+    expect(body).toContain(`- \`${failing}\`: failed`);
+    expect(body).toContain("- `true`: passed");
+    expect(body).toContain(`- \`${slow}\`: timed out`);
+    expect(body).toContain(SANDBOX_NOTE);
+    expect(body).toContain(".isengard/runs.jsonl");
+  });
+
+  it("leaves the body unchanged without a check", async () => {
+    const { requests } = await runTicketOnce(`printf 'no-check%s' -secret && ${setStatus("done")}`);
+    expect(bodyWithoutOutput(requests, "no-check-secret")).toBe(
+      [
+        `Implements \`${TICKET}\`.`,
+        "",
+        "The agent marked the ticket done. Review the code and the ticket's ticked acceptance criteria.",
+      ].join("\n"),
+    );
   });
 });
 
@@ -401,7 +480,7 @@ describe("when the check never runs", () => {
     git(dir, "commit", "-qm", "plan ready");
     configureSentinelCheck();
 
-    const { publisher } = fakePublisher();
+    const { publisher, requests } = fakePublisher();
     const planScript =
       "mkdir -p .scratch/f/issues && " +
       "printf '# One\\n\\n**Status:** ready-for-agent\\n' > .scratch/f/issues/01-one.md && " +
@@ -421,6 +500,7 @@ describe("when the check never runs", () => {
     expect(result.outcome).toBe("done");
     expect(existsSync(sentinel())).toBe(false);
     expect("check" in (latestTicketRecord() ?? {})).toBe(false);
+    expect(requirePr(requests).body).not.toContain("Check commands");
   });
 });
 
