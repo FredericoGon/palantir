@@ -16,7 +16,7 @@ import { asPublisher, type PullRequestOpener } from "./publisher.ts";
 import { appendRecord, lastAskedRun, openQuestionRecords, RECORD_SCHEMA_VERSION } from "./records.ts";
 import type { AgentSettings, ProviderName } from "./roles.ts";
 import { modelForRole, preflight, run } from "./session.ts";
-import { listTickets, normalizeId, parseOpenQuestion, planTicket, withAnswer, type Ticket } from "./tickets.ts";
+import { ANSWERED_PLAN_STATUS, ANSWERED_STATUS, listTickets, normalizeId, parseOpenQuestion, planTicket, withAnswer, type Ticket } from "./tickets.ts";
 
 export interface AnswerOptions {
   /** The project's root directory. */
@@ -168,7 +168,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
         throw new Error(`${subject} has no open Question on branch ${ticket.branch}; the records and the branch disagree.`);
       }
       const now = options.now ? options.now() : new Date();
-      writeFileSync(file, withAnswer(current, open.number, text, now.toISOString().slice(0, 10), onSpec ? "ready-for-planner" : undefined));
+      writeFileSync(file, withAnswer(current, open.number, text, now.toISOString().slice(0, 10), onSpec ? ANSWERED_PLAN_STATUS : ANSWERED_STATUS));
       git(worktree, "add", "--", ticket.path);
       git(worktree, "commit", "--quiet", "-m", `Answer question ${open.number} on ${questionId}`);
       commit = git(worktree, "rev-parse", "HEAD");
