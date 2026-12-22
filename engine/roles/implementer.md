@@ -42,7 +42,7 @@ Follow the project's guidance. The ticket and the feature spec are given below. 
 ## Done when
 
 1. In the ticket file, you ticked each acceptance criterion you met and changed its status line to `Status: done`, keeping the line's existing format. Set the status line whatever its current value is, since Isengard may have changed it when a human answered a Question, then read the line back to check it. If the work is finished but a criterion needs a check only a human can do (such as looking at a page by eye), leave that criterion unticked, say what to check under `## Comments`, and set the status line to `ready-for-human` instead. Isengard then opens a draft pull request.
-2. You committed the code and the ticket update together in one commit. The message starts with the ticket's title, lists the key decisions, lists the files changed and notes anything the reviewer should check. Follow any commit message convention the project's guidance describes.
+2. You committed the code and the ticket update together in one commit. The message starts with the ticket's title (after the prefix the Context asks for, when it asks for one), lists the key decisions, lists the files changed and notes anything the reviewer should check. Follow any commit message convention the project's guidance describes.
 
 When you have committed, output <promise>COMPLETE</promise>.
 

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { commitKeyLine } from "./core/commit-key.ts";
 import { ANSWERED_PLAN_STATUS, ANSWERED_STATUS, type Ticket } from "./tickets.ts";
 
 export interface RunDetails {
@@ -12,6 +13,8 @@ export interface RunDetails {
   ticketText?: string;
   /** The project's check commands; when set, a ticket role's prompt names them. */
   check?: string[] | undefined;
+  /** The ticket key; when set, the prompt asks for it at the start of every commit message. */
+  ticketKey?: string | undefined;
 }
 
 /** The prompt for a run that picks up after a Question was answered. */
@@ -171,6 +174,8 @@ function checkLine(commands: string[]): string {
   ].join("\n");
 }
 
+const keyLines = (key: string | undefined): string[] => (key === undefined ? [] : [commitKeyLine(key)]);
+
 export function buildPrompt(role: string, details: RunDetails, rolesDir: string = ROLES_DIR): string {
   const roles = loadRoles(rolesDir);
   const instructions = roles[role]?.text;
@@ -188,6 +193,7 @@ export function buildPrompt(role: string, details: RunDetails, rolesDir: string 
       "# Context",
       `You are planning the feature \`${ticket.feature}\`, on branch \`${ticket.branch}\` (cut from \`${baseBranch}\`). The input is a plan: the tickets go in \`.scratch/${ticket.feature}/issues/\`.`,
       "This branch becomes a pull request that a human reviews. Everything you commit here lands in that pull request.",
+      ...keyLines(details.ticketKey),
       `## The feature spec (\`${specPath}\`)`,
       details.ticketText ?? spec,
     ].join("\n\n");
@@ -198,6 +204,7 @@ export function buildPrompt(role: string, details: RunDetails, rolesDir: string 
     "# Context",
     `You are working on ticket \`${ticket.path}\`, on branch \`${ticket.branch}\` (cut from \`${baseBranch}\`).`,
     "This branch becomes a pull request that a human reviews. Everything you commit here lands in that pull request.",
+    ...keyLines(details.ticketKey),
     ...(details.check ? [checkLine(details.check)] : []),
     `## The ticket (\`${ticket.path}\`)`,
     ticketText,

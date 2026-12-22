@@ -37,6 +37,7 @@ import {
 } from "../records.ts";
 import { runRetro } from "../retro.ts";
 import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "../core/project-lessons.ts";
+import { ticketKey } from "../core/ticket-key.ts";
 import {
   buildPrompt,
   hashRoleText,
@@ -47,6 +48,7 @@ import {
 import type { LiveCheckStatus } from "../status.ts";
 import { openQuestionOnBranch, type OpenQuestion, type Ticket } from "../tickets.ts";
 import { runCheckWithFixUp, type FixUpRun } from "./check-fixup.ts";
+import { notFromBase, warnOnUnkeyedCommits } from "./commit-subjects.ts";
 import { withOwnCommitList } from "./commits.ts";
 import { runAfterAnswer } from "./pull-request-branch.ts";
 import { createReadySandbox } from "./ready-sandbox.ts";
@@ -207,6 +209,16 @@ function commentSections(params: FixRunParams): string[] {
   return sections;
 }
 
+const keyOf = (params: FixRunParams): string | undefined =>
+  ticketKey(params.config.ticketKey, params.ticket.feature);
+
+/** Warns once about the fixer's own new commits that miss the ticket key's prefix. */
+function warnOnFixerCommits(params: FixRunParams, shas: readonly string[]): void {
+  const { options, ticket, baseCommit, warn } = params;
+  const own = notFromBase(options.cwd, shas, baseCommit);
+  warnOnUnkeyedCommits(options.cwd, keyOf(params), ticket.branch, own, warn);
+}
+
 /** The fixer's prompt: the ticket, the spec, the diff, the comments, and the note under its own heading. */
 function fixerPrompt(params: FixRunParams): string {
   const { options, ticket, baseBranch, baseCommit, before, config, note, failingCheck } = params;
@@ -218,6 +230,7 @@ function fixerPrompt(params: FixRunParams): string {
       baseBranch,
       ticketText: git(options.cwd, "show", `${before}:${ticket.path}`),
       check: config.check,
+      ticketKey: keyOf(params),
     },
     options.rolesDir,
   );
@@ -536,6 +549,7 @@ async function checkFixerCommits(
       name,
       ...(main.sessionId ? { resumeSession: main.sessionId } : {}),
     });
+    warnOnFixerCommits(params, run.commits);
     writeRunRecord(params, run, {
       checkFixUp: true,
       retro: { ...NO_RETRO, reason: "the check's fix-up has no retro of its own" },
@@ -633,6 +647,7 @@ async function workInSandbox(
     retro.record.commits,
     params.warn,
   );
+  warnOnFixerCommits(params, [...main.commits, ...retro.record.commits]);
   writeFindings(params, retro, main.startedAt, retro.record.commits.length > 0);
   writeRunRecord(params, main, { retro: retro.record });
   const early = earlyEnd(params, main, report);

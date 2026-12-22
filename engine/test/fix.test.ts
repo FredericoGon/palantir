@@ -2200,3 +2200,54 @@ describe("the fixer's retro with projectLessons", () => {
     expect(result.outcome).toBe("fixed");
   });
 });
+
+const KEY_LINE = "Start every commit message on this branch with `F: `, retro commits included.";
+const keyWarnings = (warnings: string[]) => warnings.filter((l) => l.includes("not start with"));
+const fixWithKey = async (config: object, script: Script) => {
+  pushBranch();
+  writeConfig(config);
+  const calls: Calls = { kinds: [], prompts: [] };
+  const warnings: string[] = [];
+  const result = await go(fakePublisher().publisher, {
+    agent: fakeFixer(script, calls),
+    warn: (line) => warnings.push(line),
+  });
+  return { result, calls, warnings };
+};
+const shaOf = (subject: string) =>
+  remoteGit("log", "-1", "--format=%H", `--grep=${subject}`, BRANCH);
+
+describe("the fixer with ticketKey", () => {
+  it("asks for the key and warns once about its and its retro's commits that miss it", async () => {
+    const { result, calls, warnings } = await fixWithKey(
+      { ticketKey: "f" },
+      { retro: COMMITTING_LESSON },
+    );
+    expect(calls.prompts.at(0)).toContain(KEY_LINE);
+    expect(keyWarnings(warnings)).toHaveLength(1);
+    const warning = keyWarnings(warnings).at(0);
+    expect(warning).toContain(`${shaOf("Rename the helper").slice(0, 12)} Rename the helper`);
+    expect(warning).toContain(`${shaOf("Add a lesson").slice(0, 12)} Add a lesson`);
+    expect(warning).not.toContain("work");
+    expect(result.outcome).toBe("fixed");
+  });
+
+  it("warns about the check fix-up's commit that misses the key", async () => {
+    const { result, warnings } = await fixWithKey(
+      { ticketKey: "f", check: ["test -f ok.txt"] },
+      {
+        work: "echo changed > fixed.txt; git add fixed.txt; git commit -qm 'F: Rename'",
+        fixUp: MAKE_PASS,
+      },
+    );
+    expect(keyWarnings(warnings)).toHaveLength(1);
+    expect(keyWarnings(warnings).at(0)).toContain("Make the check pass");
+    expect(result.outcome).toBe("fixed");
+  });
+
+  it("leaves the prompt and the warnings as they are without ticketKey", async () => {
+    const { calls, warnings } = await fixWithKey({}, { retro: COMMITTING_LESSON });
+    expect(calls.prompts.at(0)).not.toContain("Start every commit message");
+    expect(keyWarnings(warnings)).toEqual([]);
+  });
+});
