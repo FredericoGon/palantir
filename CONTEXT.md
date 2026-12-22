@@ -88,6 +88,10 @@ _Avoid_: agent type, character
 One role's description, kept as a Markdown file in Isengard: front matter with its default agent settings, then the same sections in the same order for every role (Purpose, Inputs, Steps, Must never, Done when, When to ask a Question). Each run records a short hash of the role file it ran with.
 _Avoid_: prompt, persona
 
+**Shared glossary**:
+A glossary that several projects use, kept in a repo of its own. A project names it in its Isengard config, and every role can read it but never change it. Where it disagrees with the project's own `CONTEXT.md`, the project's file wins.
+_Avoid_: glossary map (that is a project's pointer to it), mounted glossary
+
 **Provider**:
 The coding tool whose agents a run uses, such as Claude Code or Antigravity. A ticket stays on one provider from start to finish.
 _Avoid_: engine, backend
@@ -122,16 +126,20 @@ _Avoid_: postmortem, review (a review checks the code; a retro checks how the wo
 Something a retro found that should change how future runs go.
 
 **Lesson inbox**:
-The place on a human's own machine where role lessons wait to be reviewed. Never part of a project's repo.
+The place on a human's own machine where role lessons and glossary suggestions wait to be reviewed. Never part of a project's repo.
 
 **Lesson review**:
-A step a human starts that gathers role lessons from the lesson inbox, rewords them generically and proposes one change to Isengard's role descriptions for the human to approve.
+A step a human starts that gathers role lessons from the lesson inbox, rewords them generically and proposes one change to Isengard's role descriptions for the human to approve. It also lists the glossary suggestions, and changes no glossary.
 
 **Project lesson**:
 A lesson that only holds for one project, such as a quirk of its build. The retro writes it into the project's own guidance on the ticket branch, so it is reviewed in the ticket's pull request. When the ticket limits which files may change, the retro only reports it, and it goes to the lesson inbox instead. A project that sets `projectLessons` to `inbox` keeps retros out of its files: they only report project lessons, and every one goes to the lesson inbox.
 
 **Role lesson**:
 A lesson that holds for a role in any project, including that the role's description should say more about something. It goes to the lesson inbox, and a lesson review may turn it into a change to that role's description.
+
+**Glossary suggestion**:
+A change a role proposes to the shared glossary, such as a missing term or one that disagrees with the project's own `CONTEXT.md`. It names the term, the proposed wording and why. It always goes to the lesson inbox, and only the developer applies it.
+_Avoid_: project lesson (that one can be written into the project)
 
 **Setup issue**:
 Something a retro found that only a human can fix, on their machine or in the project's Isengard setup, such as a missing tool, a credential or sandbox access. It is not a lesson: it waits on the human's own machine until they deal with it, and is never part of a project's repo.
