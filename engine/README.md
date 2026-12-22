@@ -24,6 +24,7 @@ The project's settings live in the committed file `.isengard/config.json`. Every
       "copyToWorktree": ["node_modules"],
       "maxTickets": 3,
       "check": ["npm run check"],
+      "ticketKey": "PRJ-\\d+",
       "retro": true,
       "projectLessons": "commit",
       "minQuotaPercent": 10,
@@ -58,6 +59,12 @@ The optional `providers` key lists the providers the project uses; the first is 
 ### Commit line
 
 Isengard starts each Claude Code agent with `--settings` carrying `Co-Authored-By: Claude <noreply@anthropic.com>` as the commit line, so commits credit Claude without naming the model. To change it, set your own preference in `.claude/settings.json` on the base branch: `"attribution": {"commit": "..."}` (an empty string hides the line), `"attribution": false`, or the older boolean `includeCoAuthoredBy`. Isengard then leaves its flag out and Claude Code follows your file. Other providers are unaffected.
+
+### Ticket keys
+
+`ticketKey` (optional) is a regular expression, as a non-empty string, for a project whose pull request titles start with a ticket key, such as `"PRJ-\\d+"` (JSON needs the backslash doubled). The key comes from the feature's folder name under `.scratch/`: the first match of the pattern, ignoring case, written in capitals. The feature `prj-123-export` gives `PRJ-123`. A value that is not a non-empty string, an invalid expression, or one that matches empty text is refused when the config loads, naming `ticketKey`.
+
+With a key, every pull request title Isengard opens starts with it, in place of the feature name: `<key>: <ticket title>`, such as `PRJ-123: 01: Export as CSV`, for the normal pull request and the `check-failed` draft, and `<key>: <feature>: tickets` for a plan. When the pattern does not match the feature name, the titles stay as without the key and Isengard prints one warning for the ticket, naming the pattern and the feature. Without `ticketKey`, titles are `<feature>: <ticket title>` and `<feature>: tickets`.
 
 ### Roles
 
@@ -314,7 +321,7 @@ A spec's `Status:` line takes `ready-for-planner` (written, waiting to be split)
 
     isengard plan <feature> [--ignore-quota]
 
-It runs one session with the pipeline `planner`, `reviewer` on the plan branch `sandcastle/<feature>/plan` (the config's `branchPattern` with the name `plan`), in a Sandcastle worktree as a ticket's is, with live status, run records, retros and a ticket record under the ticket id `<feature>/plan` (the record's `ticketPath` is the spec). The planner writes `issues/<NN>-<slug>.md` and sets the spec to `planned` in one commit; the reviewer checks the split. When the pipeline ends with commits and no open Question, Isengard opens a pull request titled `<feature>: tickets` (not a draft) whose body lists the tickets with their blockers. The tickets reach the base branch only when you merge it, and nothing runs on them until you start a run or a watch. The planner's defaults are Opus with medium effort; the config's `agents.planner` overrides them. The spec checklist the planner checks a spec against is `roles/shared/spec-checklist.md`.
+It runs one session with the pipeline `planner`, `reviewer` on the plan branch `sandcastle/<feature>/plan` (the config's `branchPattern` with the name `plan`), in a Sandcastle worktree as a ticket's is, with live status, run records, retros and a ticket record under the ticket id `<feature>/plan` (the record's `ticketPath` is the spec). The planner writes `issues/<NN>-<slug>.md` and sets the spec to `planned` in one commit; the reviewer checks the split. When the pipeline ends with commits and no open Question, Isengard opens a pull request titled `<feature>: tickets` (with the ticket key in front when one is set; see "Ticket keys") (not a draft) whose body lists the tickets with their blockers. The tickets reach the base branch only when you merge it, and nothing runs on them until you start a run or a watch. The planner's defaults are Opus with medium effort; the config's `agents.planner` overrides them. The spec checklist the planner checks a spec against is `roles/shared/spec-checklist.md`.
 
 It refuses, printing the reason, exiting 1 and starting nothing, when the spec's status isn't `ready-for-planner`, the feature already has an `issues/` folder, the plan branch already exists (unless it is paused or has an answered Question waiting to be resumed, and has no open pull request), or the quota is too low for the starting role (pass `--ignore-quota` to start anyway). Ahead of all of these it refuses when a session or watch holds the project, and it claims the project for as long as the plan runs. When a limit keeps the reviewer from starting or finishing, the plan pauses with its branch kept, and running `isengard plan <feature>` after the reset continues from the reviewer; when the planner hits a limit, the plan fails and its branch is removed so the same command starts over. `isengard run` and `isengard watch` never pick up specs.
 

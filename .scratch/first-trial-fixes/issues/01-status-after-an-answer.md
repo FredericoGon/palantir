@@ -11,17 +11,20 @@ Covers story 1.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** small
 
-- [ ] A resumed ticket run's prompt names the ticket's current status (`ready-for-agent`) and the final one (`done`), and says to set it whatever the line says and read it back
-- [ ] A resumed plan run's prompt names the spec's current status (`ready-for-planner`) and `planned`, with the same instruction
-- [ ] `engine/roles/implementer.md`, "Done when", tells the agent to set the status line whatever its current value and then check it
-- [ ] Isengard does not write `done` anywhere itself
-- [ ] Tests cover both prompts through a resumed run with a fake agent (as in `engine/test/questions.test.ts` or `engine/test/answer.test.ts`); `npm run check` in `engine/` passes
+- [x] A resumed ticket run's prompt names the ticket's current status (`ready-for-agent`) and the final one (`done`), and says to set it whatever the line says and read it back
+- [x] A resumed plan run's prompt names the spec's current status (`ready-for-planner`) and `planned`, with the same instruction
+- [x] `engine/roles/implementer.md`, "Done when", tells the agent to set the status line whatever its current value and then check it
+- [x] Isengard does not write `done` anywhere itself
+- [x] Tests cover both prompts through a resumed run with a fake agent (as in `engine/test/questions.test.ts` or `engine/test/answer.test.ts`); `npm run check` in `engine/` passes
 
 ## Comments
 
 - Read `docs/agents/lessons.md` before you start.
 - The current value can be named from the same constants `answer.ts` passes to `withAnswer`, so the prompt and the file never disagree.
+- Decision: the constants are `ANSWERED_STATUS` and `ANSWERED_PLAN_STATUS`, exported from `engine/src/tickets.ts`. `answer.ts` passes them to `withAnswer`, and `buildAnswerPrompt` in `engine/src/roles.ts` names them, so the two cannot drift.
+- Tests: `engine/test/questions.test.ts` (ticket, a new test in "an answered ticket") and `engine/test/plan.test.ts` (spec, assertions added to the answer test) read the resumed prompt from the fake agent.
+- Checks: `npm run check` in `engine/` passed (all 11 steps) and the root `npm test` passed (183 tests).

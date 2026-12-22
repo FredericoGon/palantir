@@ -143,8 +143,12 @@ export function parseOpenQuestion(ticketText: string): OpenQuestion | undefined 
   return { number: Number(last[1]), text };
 }
 
-/** The ticket file with the answer written under Question `number`'s entry and its status line set to `readyStatus` (`ready-for-planner` for a spec). */
-export function withAnswer(ticketText: string, number: number, answer: string, date: string, readyStatus = "ready-for-agent"): string {
+/** The status an answer sets on a ticket, and on a spec. */
+export const ANSWERED_STATUS = "ready-for-agent";
+export const ANSWERED_PLAN_STATUS = "ready-for-planner";
+
+/** The ticket file with the answer written under Question `number`'s entry and its status line set to `readyStatus` (`ANSWERED_PLAN_STATUS` for a spec). */
+export function withAnswer(ticketText: string, number: number, answer: string, date: string, readyStatus = ANSWERED_STATUS): string {
   const entry = [...ticketText.matchAll(/^### Question (\d+)[^\n]*\n([\s\S]*?)(?=^#{1,3} |(?![\s\S]))/gm)].find(
     (m) => Number(m[1]) === number,
   );
