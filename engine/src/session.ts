@@ -4,7 +4,8 @@ import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { antigravityRefusal, buildAgent, hasAttributionPreference, buildSandbox, readyCommands, withSignInLink, withRunTotals, withSessionId } from "./agents.ts";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
-import { loadConfig, type Config } from "./config.ts";
+import type { Config } from "./config.ts";
+import { loadFeatureConfig } from "./adapters/feature-config.ts";
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { checkFixUpPrompt, runProjectCheck } from "./adapters/check-fixup.ts";
@@ -149,10 +150,15 @@ export function preflight(cwd: string, baseBranch: string): void {
   }
 }
 
+/** The feature of `<feature>/<NN>`, or undefined without a ticket. */
+function featureOfTicket(ticket: string | undefined): string | undefined {
+  return ticket === undefined ? undefined : normalizeId(ticket).replace(/\/[^/]*$/, "");
+}
+
 export async function run(options: RunOptions): Promise<RunResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
-  const config = loadConfig(options.cwd, options.rolesDir);
+  const { config } = loadFeatureConfig(options.cwd, { rolesDir: options.rolesDir, named: featureOfTicket(options.ticket), checkOrigin: true });
   const checkout = options.checkout ?? options.cwd;
   const baseRef = options.baseRef ?? config.baseBranch;
   if (options.provider !== undefined && options.provider !== "alternate" && !config.providers.some((p) => p === options.provider)) {

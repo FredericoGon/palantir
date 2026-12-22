@@ -5,7 +5,8 @@ import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { checkDocker } from "./adapters/docker-ready.ts";
 import { underClaim } from "./adapters/project-claim.ts";
 import { resumeProvider } from "./choice.ts";
-import { loadConfig, type Config } from "./config.ts";
+import type { Config } from "./config.ts";
+import { loadFeatureConfig } from "./adapters/feature-config.ts";
 import { gitOk } from "./git.ts";
 import { pausedTicketRecords, type RecordedLowLimit, type RunFailure, type TicketPause, type TicketRecord } from "./records.ts";
 import {
@@ -129,10 +130,10 @@ async function resolveExistingPlanBranch(options: PlanOptions, ticket: Ticket): 
 export async function plan(options: PlanOptions): Promise<PlanResult> {
   const log = options.log ?? console.log;
   const { cwd, feature } = options;
-  const config = loadConfig(cwd, options.rolesDir, PLAN_PIPELINE);
   if (!/^[^/\\]+$/.test(feature) || feature === "." || feature === "..") {
     throw new Error(`"${feature}" is not a feature name. Usage: isengard plan <feature>`);
   }
+  const { config } = loadFeatureConfig(cwd, { rolesDir: options.rolesDir, pipeline: PLAN_PIPELINE, named: feature, checkOrigin: true });
   return underClaim(cwd, "plan", log, options.claim !== undefined, () => planClaimed(options, config));
 }
 

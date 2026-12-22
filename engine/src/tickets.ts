@@ -90,6 +90,7 @@ export function listTickets(projectDir: string, config: Config): Ticket[] {
   if (!existsSync(scratch)) return [];
   const tickets: Ticket[] = [];
   for (const feature of readdirSync(scratch).sort()) {
+    if (config.feature !== undefined && feature !== config.feature) continue;
     const issuesDir = join(scratch, feature, "issues");
     if (!existsSync(issuesDir)) continue;
     for (const file of readdirSync(issuesDir).sort()) {

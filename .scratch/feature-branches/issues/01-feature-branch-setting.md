@@ -14,20 +14,26 @@ Covers stories 1, 2, 5 (except `watch` and `finish`) and 6 (for these commands).
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Without `featureBranch`, the existing tests pass unchanged
-- [ ] Each kind of bad pattern is refused with a configuration error that names the key; `feature/{feature}` with the default `branchPattern` is accepted
-- [ ] On a feature branch, `tickets` lists only that feature, and `run` runs only its tickets, with a ticket of another feature also ready there
-- [ ] Ticket and plan branches are cut from the feature branch, and their pull requests go to it
-- [ ] A ticket blocked by another becomes ready once its blocker is merged into the feature branch
-- [ ] Not on a feature branch, branch missing, branch not checked out here, and branch checked out in another worktree each give the right command or path
-- [ ] The command that creates a branch uses `--no-track`
-- [ ] `run other/01` and `plan other` are refused and name the branch to check out
-- [ ] `run` and `plan` refuse a feature branch that `origin` lacks, before an agent starts; with `origin` out of reach they behave as today
-- [ ] No refusal leaves a claim or a record; the message of `tickets` fits in 300 characters
-- [ ] Tests go through the commands, with the pattern checks also tested directly; `npm run check` in `engine/` passes
+- [x] Without `featureBranch`, the existing tests pass unchanged
+- [x] Each kind of bad pattern is refused with a configuration error that names the key; `feature/{feature}` with the default `branchPattern` is accepted
+- [x] On a feature branch, `tickets` lists only that feature, and `run` runs only its tickets, with a ticket of another feature also ready there
+- [x] Ticket and plan branches are cut from the feature branch, and their pull requests go to it
+- [x] A ticket blocked by another becomes ready once its blocker is merged into the feature branch
+- [x] Not on a feature branch, branch missing, branch not checked out here, and branch checked out in another worktree each give the right command or path
+- [x] The command that creates a branch uses `--no-track`
+- [x] `run other/01` and `plan other` are refused and name the branch to check out
+- [x] `run` and `plan` refuse a feature branch that `origin` lacks, before an agent starts; with `origin` out of reach they behave as today
+- [x] No refusal leaves a claim or a record; the message of `tickets` fits in 300 characters
+- [x] Tests go through the commands, with the pattern checks also tested directly; `npm run check` in `engine/` passes
 
 ## Comments
 
 - Read `docs/agents/lessons.md` first, especially where new modules go and the limits on `runTicket`; nothing is added inside `runTicket`.
+- The resolved configuration carries the feature as a new `Config.feature` field (set only by `adapters/feature-config.ts`, never read from the file). `listTickets` and the overview's feature list skip other features when it is set, so `findReadyTickets` and `run <ticket>` follow without changes of their own.
+- The pattern checks in `core/feature-branch.ts` test the folder clashes on sample feature names (`csv-export` and each part of the base branch) and the ticket names `01-first` and `plan`, since a pattern can't be compared with another in general. Check that the cases you care about are caught.
+- `run --dry-run` checks `origin` for the feature branch too: it is cheap and tells the developer before the real run. With no `origin` remote, or `origin` out of reach, the check passes.
+- `featureBranch` is accepted in `config.local.json` as well, like every key; the README says to set it in `config.json`.
+- `run` inside a watch, and `answer` (which calls `run` and `plan`), now resolve the feature from the project folder when the setting is on; making the watch keep its own feature is ticket 03, and `answer` is ticket 02. Without the setting nothing changes.
+- Tried the real CLI on a throwaway repo: `tickets` on `main` and on a feature branch, `run other/01`, a feature branch `origin` lacks, and a clashing pattern.

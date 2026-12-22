@@ -9,7 +9,8 @@ import {
   type LatestTicketSummary,
   type PausedTicketRecord,
 } from "./records.ts";
-import { loadConfig, type Config } from "./config.ts";
+import type { Config } from "./config.ts";
+import { loadFeatureConfig } from "./adapters/feature-config.ts";
 import { git } from "./git.ts";
 import { watchSkip } from "./session.ts";
 import { claimHolder } from "./adapters/project-claim.ts";
@@ -199,6 +200,12 @@ function buildFeatureEntry(params: {
   };
 }
 
+/** Whether a folder of `.scratch/` is a feature the overview lists: it has tickets or a spec, and is the folder's feature when there is one. */
+function isListedFeature(config: Config, scratch: string, folder: string): boolean {
+  if (config.feature !== undefined && folder !== config.feature) return false;
+  return existsSync(join(scratch, folder, "issues")) || existsSync(join(scratch, folder, "spec.md"));
+}
+
 /**
  * The watch's skip, minus tickets that keep their own state while their branch exists: paused tickets (held until
  * their reset) and `check-failed` tickets (held with their draft pull request until a human acts).
@@ -229,7 +236,7 @@ function overviewWatchSkip(
  */
 export function tickets(options: { cwd: string }): TicketsOverview {
   const { cwd } = options;
-  const config = loadConfig(cwd);
+  const { config } = loadFeatureConfig(cwd);
   const baseWorktree = join(cwd, BASE_WORKTREE);
   const watching = claimHolder(cwd)?.command === "watch" && existsSync(baseWorktree);
   const checkout = watching ? baseWorktree : cwd;
@@ -281,7 +288,7 @@ export function tickets(options: { cwd: string }): TicketsOverview {
   const all = listTickets(checkout, config);
   const scratch = join(checkout, ".scratch");
   const slugs = existsSync(scratch)
-    ? readdirSync(scratch).sort().filter((f) => existsSync(join(scratch, f, "issues")) || existsSync(join(scratch, f, "spec.md")))
+    ? readdirSync(scratch).sort().filter((f) => isListedFeature(config, scratch, f))
     : [];
   return {
     schemaVersion: TICKETS_SCHEMA_VERSION,

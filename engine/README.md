@@ -73,6 +73,19 @@ The optional `providers` key lists the providers the project uses; the first is 
 
 Isengard starts each Claude Code agent with `--settings` carrying `Co-Authored-By: Claude <noreply@anthropic.com>` as the commit line, so commits credit Claude without naming the model. To change it, set your own preference in `.claude/settings.json` on the base branch: `"attribution": {"commit": "..."}` (an empty string hides the line), `"attribution": false`, or the older boolean `includeCoAuthoredBy`. Isengard then leaves its flag out and Claude Code follows your file. Other providers are unaffected.
 
+### Feature branches
+
+`featureBranch` (optional) is a branch name pattern such as `"feature/{feature}"`, for a project that collects each feature on a branch of its own, which reaches `baseBranch` in one pull request at the end. `{feature}` stands for the feature's folder name under `.scratch/`. Set it in the committed `config.json`, so every machine and every feature has it. Without it nothing changes.
+
+The pattern is refused when the config loads, naming `featureBranch`, when it holds `{feature}` other than exactly once; when its branches can't exist in Git next to the base branch or the ticket and plan branches, because one would be a folder of the other (`sandcastle/{feature}` clashes with the default `branchPattern`, `sandcastle/{feature}/{name}`); and when it also matches the base branch or a ticket branch, as `{feature}` does.
+
+With it, `isengard tickets`, `run` and `plan` work on the feature whose branch is checked out in the project folder, and the feature branch takes the place of `baseBranch`: ticket and plan branches are cut from it, their pull requests go to it, and a blocker counts as done once it is `done` there. `tickets` lists only that feature, and `run` takes only its tickets. Each command refuses before anything is started, claimed or recorded, printing the command to run:
+
+- when the checked-out branch is not a feature branch and the command names no feature (`tickets`, `run`): how to check one out (`git switch feature/<feature>`) and how to create one;
+- when `run <feature>/<NN>` or `plan <feature>` names a feature whose branch is missing, here and on `origin`: `git switch -c feature/csv-export --no-track origin/main`, then `git push -u origin feature/csv-export` (without `--no-track`, Git would make the branch follow `origin/main`);
+- when that branch exists but isn't checked out here: `git switch feature/csv-export`, or the path of the worktree that has it checked out;
+- when `origin` answers and has no feature branch (`run` and `plan`): `git push -u origin feature/csv-export`. When `origin` can't be reached, `run` warns and carries on as without the setting.
+
 ### Ticket keys
 
 `ticketKey` (optional) is a regular expression, as a non-empty string, for a project whose pull request titles start with a ticket key, such as `"PRJ-\\d+"` (JSON needs the backslash doubled). The key comes from the feature's folder name under `.scratch/`: the first match of the pattern, ignoring case, written in capitals. The feature `prj-123-export` gives `PRJ-123`. A value that is not a non-empty string, an invalid expression, or one that matches empty text is refused when the config loads, naming `ticketKey`.
