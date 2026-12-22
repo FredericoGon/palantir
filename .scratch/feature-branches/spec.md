@@ -1,6 +1,6 @@
 # Spec: one pull request per feature
 
-**Status:** ready-for-planner
+**Status:** planned
 
 Idea #177. It builds on ADR 0019, which holds the reasons, and on ADRs 0008, 0011, 0013 and 0018. It uses the terms Base branch, Feature branch, Final pull request, Done ticket, Ready ticket, Merger, Watch and Claim in `CONTEXT.md`.
 
