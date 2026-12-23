@@ -18,7 +18,7 @@ Covers the release of stories 1 to 15.
 - [x] After the squash merge, `isengard finish` refuses because there is nothing left to bring
 - [x] Palantír shows the worktree's tickets, and the note when no feature branch is checked out
 - [x] A project without `featureBranch` works as before
-- [ ] The release follows `docs/releasing.md`; the tests and `npm run check` in `engine/` pass on the release commit
+- [x] The release follows `docs/releasing.md`; the tests and `npm run check` in `engine/` pass on the release commit
 
 ## Comments
 
@@ -28,3 +28,4 @@ Covers the release of stories 1 to 15.
   - Podman (Claude Code) stood in for Docker, which that machine doesn't have: ticket 02 was committed and opened its pull request. **A run with real Docker is still to do**, so the first box stays open.
   - Four pull requests in all, and only the final one went to `main`, which didn't move before it. The rest of the ticked boxes were seen to work in the same project. The project without the setting was this one.
   - Found: a container image is named after the project's folder, so each worktree needs the image under its own name. The guide didn't say so; it does now.
+- Released as 0.21.0 on 2026-12-23. The published version installs in an empty project, and `isengard run --dry-run` works there. Only the real Docker run is left.
