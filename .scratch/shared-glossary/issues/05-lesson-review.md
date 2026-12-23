@@ -11,13 +11,13 @@ Covers story 7.
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** small
 
-- [ ] The step that separates lessons by kind covers `glossary-suggestion`
-- [ ] The skill says that it never edits a glossary, and that suggestions stay out of the pull request
-- [ ] The skill says when a suggestion's file moves to `lessons/done/`, and its rules don't contradict that
-- [ ] An inbox that holds only suggestions is still reviewed: they are listed, and no pull request is made
-- [ ] The final report counts the suggestions still waiting
-- [ ] `npm test` at the root and the tests in `engine/` still pass
+- [x] The step that separates lessons by kind covers `glossary-suggestion`
+- [x] The skill says that it never edits a glossary, and that suggestions stay out of the pull request
+- [x] The skill says when a suggestion's file moves to `lessons/done/`, and its rules don't contradict that
+- [x] An inbox that holds only suggestions is still reviewed: they are listed, and no pull request is made
+- [x] The final report counts the suggestions still waiting
+- [x] `npm test` at the root and the tests in `engine/` still pass
