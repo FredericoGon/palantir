@@ -7,6 +7,7 @@
   - `plan`, `merge` and `fix` stop, with no failed ticket and no run record;
   - `answer` records the answer, then says why nothing started;
   - `watch` keeps running, starts nothing, prints the message and tries again at its next check. The tickets don't count as attempted.
+- **A file Docker can't see** (part 2 of the spec): with the `docker` sandbox, for `run` as well as the commands above, and right after the Docker checks, check that the glossary arrives in a container as a file. If not, react as for a missing file. Where Docker runs in a virtual machine that shares only some folders, `-v` otherwise puts an empty folder in the file's place without an error, and the agents work without the glossary.
 - **Watch:** a relative path starts at the project folder, not at the watch's own checkout in `.isengard/base/`.
 - **Docs:** `engine/README.md`, where it describes these commands.
 
@@ -21,5 +22,6 @@ Covers stories 1, 3, 4, 5 and 8 for the other commands.
 - [ ] With the file missing, `plan`, `merge` and `fix` stop before any agent starts and write no run record
 - [ ] With the file missing, `answer` keeps the answer and says why nothing started
 - [ ] A watch starts the ticket at the next check once the file is there, and a relative path leads to the same file as for `run`
+- [ ] With `docker` and a file the container can't see, `run`, `plan`, `merge`, `fix`, `answer` and `watch` react as for a missing file, and the message says to share the file's folder with Docker or move the file; other sandboxes and projects without the setting start no extra container
 - [ ] A merge that needs no agent works without the file
 - [ ] `engine/README.md` is updated; the tests and `npm run check` in `engine/` pass

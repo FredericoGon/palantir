@@ -39,6 +39,7 @@ A project without the setting works exactly as before.
 
 - **When:** at the same points as the Docker checks (`checkDocker` and `dockerProblem` in `engine/src/adapters/docker-ready.ts`): an agent is about to start, and no branch is cut or token spent yet. It covers `run`, `answer`, `plan`, `merge`, `fix` and `watch`, with every sandbox. It comes before the Docker checks, because it is instant.
 - **What:** the path leads to a regular file that can be read. Otherwise the message gives the path as written in the config, the full path it led to, and the two fixes: get the file, or set `glossary` in `config.local.json`.
+- **With `docker`, also that the container can see the file.** Right after the Docker checks, a short-lived container from the project's image, with the file mounted read-only through `--mount type=bind`, checks that it is a regular file. `--mount` fails when Docker can't see the file, while `-v`, which Sandcastle uses, puts an empty folder there without an error. This happens where Docker runs in a virtual machine that shares only some folders. The message names the full path and the two fixes: share its folder with Docker, or move the file into a shared folder.
 - **Each command reacts as it does when Docker isn't ready:** `run`, `plan`, `merge` and `fix` stop without a failed ticket or a run record; `answer` records the answer, then says why nothing started; `watch` keeps running and tries again at its next check.
 
 ### 3. The sandbox
@@ -92,6 +93,7 @@ The main seam is the commands, as in the existing engine tests: a throwaway git 
 - **Setting:** a wrong type and an empty string are refused; the local file replaces the committed value.
 - **Path:** a relative path leads to the same file for a ticket's worktree and for a watch; an absolute path and a link work.
 - **Check:** a missing file, and a folder instead of a file: the message names both paths, no agent starts, no branch is cut and no run record is written. `answer` keeps the answer. A watch starts the ticket at the next check once the file is there. A command that starts no agent works without the file.
+- **A file Docker can't see:** with a stand-in for the `docker` command, as in the Docker checks' tests, no agent starts, no branch is cut and no run record is written.
 - **Sandbox:** the mount's two paths and its read-only flag for `bwrap`, `docker`, `podman` and `seatbelt`; Sandcastle's real `docker()` and `podman()` accept the mount (building them needs no running engine); both Antigravity mounts still there; no mount without the setting or with `no-sandbox`.
 - **Real `bwrap`:** the file can be read and not written, an uncommitted edit made before the run is visible, and a neighbouring file in the other repo is not. It is skipped where `bwrap` isn't available, like today's sandbox tests.
 - **Prompts:** the lines are there for all five roles and after an answer; without the setting, prompts are unchanged.
