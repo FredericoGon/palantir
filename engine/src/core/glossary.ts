@@ -76,8 +76,9 @@ export function withGlossaryContext(prompt: string, sandboxPath: string | undefi
   return sandboxPath === undefined ? prompt : `${prompt}\n\n${glossaryContext(sandboxPath)}`;
 }
 
-function mountValue(value: string): string {
-  return /[,"\n]/u.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+/** One `key=value` field of `--mount`, which Docker reads as CSV: quotes go around the whole field, not the value. */
+function mountField(field: string): string {
+  return /[,"\n]/u.test(field) ? `"${field.replaceAll('"', '""')}"` : field;
 }
 
 /**
@@ -91,7 +92,7 @@ export function dockerGlossaryCheckArgs(image: string, hostPath: string): readon
     "--entrypoint",
     "sh",
     "--mount",
-    `type=bind,source=${mountValue(hostPath)},target=${CONTAINER_GLOSSARY_PATH},readonly`,
+    `type=bind,${mountField(`source=${hostPath}`)},target=${CONTAINER_GLOSSARY_PATH},readonly`,
     image,
     "-c",
     `test -f ${CONTAINER_GLOSSARY_PATH}`,

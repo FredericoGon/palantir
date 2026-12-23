@@ -254,7 +254,7 @@ describe("docker glossary visibility skips other sandboxes and missing setting",
     );
     expect(calls).toEqual([]);
     expect(dockerGlossaryCheckArgs("sandcastle:p", "/tmp/a,b/g.md")).toContain(
-      `type=bind,source="/tmp/a,b/g.md",target=${CONTAINER_GLOSSARY_PATH},readonly`,
+      `type=bind,"source=/tmp/a,b/g.md",target=${CONTAINER_GLOSSARY_PATH},readonly`,
     );
 
     setUpProject(
