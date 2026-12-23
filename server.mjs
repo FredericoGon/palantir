@@ -855,7 +855,7 @@ async function runAction(req, res) {
 }
 
 // ---------- GET /activity: parsed activity of one run's latest attempt (and its retro, if any) ----------
-const HEREDOC_RE = /(?<!<)<<(-)?\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\([A-Za-z_][A-Za-z0-9_.-]*)|([A-Za-z_][A-Za-z0-9_.-]*))/g;
+const HEREDOC_DELIM_RE = /^(-)?\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\([A-Za-z_][A-Za-z0-9_.-]*)|([A-Za-z_][A-Za-z0-9_.-]*))/;
 const TOOL_START_RE = /^([A-Z][A-Za-z0-9_]+)\((.*)$/;
 const SANDCASTLE_ERROR_RE = /^(Agent invocation failed|Git sync failed|Run failed|Command failed (?:in sandbox|on host)|File copy failed|Docker operation failed|Podman operation failed|Git worktree operation failed|Failed to resolve prompt|Session (?:capture|resume) failed|Agent idle for \d+ seconds\b|.* timed out after \d+ms)/;
 const SANDCASTLE_PHASE_RES = [
@@ -880,19 +880,42 @@ const SANDCASTLE_PHASE_RES = [
 ];
 const isSandcastleError = (line, talking) => SANDCASTLE_ERROR_RE.test(line) || (!talking && /^error\b/i.test(line));
 const isSandcastlePhase = (line) => SANDCASTLE_PHASE_RES.some((re) => re.test(line));
-function scanHeredocs(line) {
-  const out = [];
-  if (!line.includes("<<")) return out;
-  for (const m of line.matchAll(HEREDOC_RE)) {
-    out.push({ stripTabs: Boolean(m[1]), delim: m[2] ?? m[3] ?? m[4] ?? m[5] });
+function scanShellLine(line, quote) {
+  const heredocs = [];
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote === "'") { if (ch === "'") quote = null; continue; }
+    if (quote === '"') { if (ch === "\\" && i + 1 < line.length) { i++; continue; } if (ch === '"') quote = null; continue; }
+    if (ch === "\\" && i + 1 < line.length) { i++; continue; }
+    if (ch === "#" && (i === 0 || /\s/.test(line[i - 1]))) break;
+    if (ch === "'" || ch === '"') { quote = ch; continue; }
+    if (ch === "<" && line[i + 1] === "<" && line[i + 2] !== "<" && line[i - 1] !== "<") {
+      const m = line.slice(i + 2).match(HEREDOC_DELIM_RE);
+      if (m) {
+        heredocs.push({ stripTabs: Boolean(m[1]), delim: m[2] ?? m[3] ?? m[4] ?? m[5] });
+        i += 1 + m[0].length;
+      }
+    }
   }
-  return out;
+  return { quote, heredocs };
 }
 function hasHeredocCloser(lines, from, hd) {
   for (let j = from; j < lines.length; j++) {
     const l = lines[j].replace(/\r$/, "");
     const check = hd.stripTabs ? l.replace(/^\t+/, "") : l;
     if (check === hd.delim || check === `${hd.delim})`) return true;
+  }
+  return false;
+}
+function hasQuoteCloser(lines, from, quote) {
+  for (let j = from; j < lines.length; j++) {
+    const l = lines[j].replace(/\r$/, "");
+    if (isSandcastleError(l, true) || isSandcastlePhase(l)) return false;
+    for (let k = 0; k < l.length; k++) {
+      const ch = l[k];
+      if (quote === "'") { if (ch === "'") return true; }
+      else if (quote === '"') { if (ch === "\\" && k + 1 < l.length) { k++; continue; } if (ch === '"') return true; }
+    }
   }
   return false;
 }
@@ -926,6 +949,7 @@ function parseActivity(text, truncated = false) {
     entries.push({ kind: "tool", tool: inTool.tool, text: inTool.lines.join("\n") });
     inTool = null;
   };
+  const nextHeredocs = (raw, from) => raw.filter((hd) => hasHeredocCloser(attemptLines, from, hd));
 
   for (let i = 0; i < attemptLines.length; i++) {
     const line = attemptLines[i].replace(/\r$/, "");
@@ -946,11 +970,13 @@ function parseActivity(text, truncated = false) {
           inTool.lines.push(line);
           continue;
         }
-      } else if (isSandcastleError(line, agentTalking) || isSandcastlePhase(line) || TOOL_START_RE.test(line)) {
+      } else if (isSandcastleError(line, agentTalking) || isSandcastlePhase(line) || (inTool.quote === null && TOOL_START_RE.test(line))) {
         flushTool();
       } else {
-        inTool.heredocs.push(...scanHeredocs(line));
-        if (inTool.heredocs.length === 0 && line.endsWith(")")) {
+        const scanned = inTool.shell ? scanShellLine(line, inTool.quote) : { quote: null, heredocs: [] };
+        inTool.quote = scanned.quote && hasQuoteCloser(attemptLines, i + 1, scanned.quote) ? scanned.quote : null;
+        inTool.heredocs.push(...nextHeredocs(scanned.heredocs, i + 1));
+        if (inTool.heredocs.length === 0 && (inTool.quote === null || line.endsWith("…)")) && line.endsWith(")")) {
           inTool.lines.push(line.slice(0, -1));
           flushTool();
         } else {
@@ -983,11 +1009,15 @@ function parseActivity(text, truncated = false) {
     const m = line.match(TOOL_START_RE);
     if (m) {
       flushMsg();
-      const tool = m[1], rest = m[2], heredocs = scanHeredocs(rest);
-      if (heredocs.length === 0 && rest.endsWith(")")) {
+      const tool = m[1], rest = m[2];
+      const shell = tool === "Bash" || tool === "Shell";
+      const scanned = shell ? scanShellLine(rest, null) : { quote: null, heredocs: [] };
+      const heredocs = nextHeredocs(scanned.heredocs, i + 1);
+      const quote = scanned.quote && hasQuoteCloser(attemptLines, i + 1, scanned.quote) ? scanned.quote : null;
+      if (heredocs.length === 0 && (quote === null || rest.endsWith("…)")) && rest.endsWith(")")) {
         entries.push({ kind: "tool", tool, text: rest.slice(0, -1) });
       } else {
-        inTool = { tool, lines: [rest], heredocs };
+        inTool = { tool, shell, lines: [rest], heredocs, quote };
       }
       continue;
     }
@@ -1045,8 +1075,8 @@ async function serveActivity(req, url, res) {
   let realLogDir, realFile;
   try { realLogDir = await realpath(logDir); } catch { return reply(res, 404, { error: `no log ${file}` }); }
   try { realFile = await realpath(join(logDir, file)); } catch { return reply(res, 404, { error: `no log ${file}` }); }
-  if (dirname(realFile) !== realLogDir || !realFile.endsWith(".log")) {
-    return reply(res, 400, { error: "the file must be a .log file inside .sandcastle/logs/" });
+  if (dirname(realFile) !== realLogDir || !realFile.endsWith(".log") || realFile.endsWith("-retro.log")) {
+    return reply(res, 400, { error: "the file must be a non-retro .log file inside .sandcastle/logs/" });
   }
 
   const tail = await readTail(realFile);

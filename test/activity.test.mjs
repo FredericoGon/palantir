@@ -66,6 +66,12 @@ before(async () => {
     "\n--- Run started: 2026-12-10T11:00:00.000Z ---\nIteration 1/1\nAgent started\nBash(echo line-one\necho line-two\nRead(src/app.ts)\nAll done.\nAgent stopped\nRun complete: agent finished after 1 iteration(s).\n",
   );
 
+  // Single-line commands with quoted '<<' and truncated commands ending in '…)' must not swallow subsequent messages
+  await writeFile(
+    join(logDir, "quoted-arrows.log"),
+    "\n--- Run started: 2026-12-10T11:30:00.000Z ---\nIteration 1/1\nAgent started\nBash(grep -n '<<' server.mjs 'test/activity.test.mjs')\nFound the scanner.\nBash(grep \"<<'EOF'\" server.mjs)\nChecked EOF references too.\nBash(cat > big.txt <<'EOF'\nline 1\nline 2…)\nFinished after truncation.\nAgent stopped\nRun complete: agent finished after 1 iteration(s).\n",
+  );
+
   // A file over 2 MB (single attempt whose start is past the 2 MB tail)
   const chunk = "Bash(echo padding-line-for-size-check-0123456789abcdef)\n";
   const repeats = Math.ceil((2.2 * 1024 * 1024) / chunk.length);
@@ -81,6 +87,7 @@ before(async () => {
   const secret = join(proj, "outside.log");
   await writeFile(secret, "secret outside logs folder\n");
   await symlink(secret, join(logDir, "escape.log"));
+  await symlink(join(logDir, "claude-heredoc-implementer-retro.log"), join(logDir, "retro-alias.log"));
 
   port = await spare();
   child = spawn(process.execPath, [SERVER], {
@@ -156,16 +163,33 @@ test("GET /activity returns live log, finished Claude log with retro & heredoc, 
   assert.ok(agMessages.some((e) => e.text.includes("I added `char_count` to `textstats/counts.py`")));
 
   // 4. Multi-attempt log (2 attempts -> earlierAttempts: 1, latest attempt only + retro)
+  // Also verifies a multi-line quoted `git commit -qm "...todayIn(city)\n\nKey decisions:..."` stays inside its Bash command
   const multi = await rawGet("/activity?project=alpha&file=claude-two-attempts-implementer.log");
   assert.equal(multi.status, 200);
   assert.equal(multi.json.status, "done");
   assert.equal(multi.json.earlierAttempts, 1);
   assert.ok(multi.json.retro, "multi-attempt run includes its retro");
+  const multiTools = multi.json.entries.filter((e) => e.kind === "tool");
+  const multiMessages = multi.json.entries.filter((e) => e.kind === "message");
+  assert.ok(
+    multiTools.some((e) => e.tool === "Bash" && e.text.includes("Key decisions:") && e.text.includes("Co-Authored-By:")),
+    "multi-line quoted commit message stays inside its Bash command even when its first line ends in ')'",
+  );
+  assert.ok(
+    !multiMessages.some((e) => e.text.includes("Key decisions:") || e.text.includes("Co-Authored-By:")),
+    "quoted commit message body does not leak into agent messages",
+  );
+  assert.ok(multiMessages.some((e) => e.text.includes("The Lisbon test now skips")), "latest attempt message is returned");
   const multiJoined = multi.json.entries.map((e) => e.text).join("\n");
-  assert.ok(multiJoined.includes("The Lisbon test now skips"), "latest attempt is returned");
   assert.ok(!multiJoined.includes("### Question 1"), "earlier attempt is excluded");
 
-  // 5. Failed run log
+  // 5. Quoted '<<' in single-line commands and truncated heredocs ending in '…)' do not swallow following messages
+  const arrows = await rawGet("/activity?project=alpha&file=quoted-arrows.log");
+  assert.equal(arrows.status, 200);
+  const arrowMessages = arrows.json.entries.filter((e) => e.kind === "message").map((e) => e.text);
+  assert.deepEqual(arrowMessages, ["Found the scanner.", "Checked EOF references too.", "Finished after truncation."]);
+
+  // 6. Failed run log
   const failed = await rawGet("/activity?project=alpha&file=failed-run.log");
   assert.equal(failed.status, 200);
   assert.equal(failed.json.status, "failed");
@@ -178,6 +202,7 @@ test("no line of an attempt is lost for Claude, Antigravity, multi-attempt or un
     "claude-two-attempts-implementer.log",
     "antigravity-implementer.log",
     "unclosed-cmd.log",
+    "quoted-arrows.log",
   ]) {
     const raw = await readFile(join(projects, "alpha", ".sandcastle", "logs", file), "utf8");
     const lastAttemptLines = raw
@@ -240,6 +265,7 @@ test("GET /activity refuses paths, .., escaping symlinks, non-log files, retro n
     ["symlink leaving logs", "/activity?project=alpha&file=escape.log", {}, 400],
     ["non-log file", "/activity?project=alpha&file=notes.txt", {}, 400],
     ["retro log by own name", "/activity?project=alpha&file=claude-heredoc-implementer-retro.log", {}, 400],
+    ["symlink to retro log", "/activity?project=alpha&file=retro-alias.log", {}, 400],
     ["unknown project", "/activity?project=nope&file=claude-live-implementer.log", {}, 404],
     ["foreign Host", "/activity?project=alpha&file=claude-live-implementer.log", { host: `evil.example:${port}` }, 403],
     ["foreign Origin", "/activity?project=alpha&file=claude-live-implementer.log", { origin: "http://evil.example" }, 403],
