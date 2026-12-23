@@ -1752,9 +1752,12 @@ function draw() {
   const app = document.getElementById("app");
   if (!s.projects.length) { app.innerHTML = `<div class="win empty">The stone shows nothing: no .sandcastle/logs under ${esc(s.root)}.</div>`; layoutKey = ""; clearHover(); return; }
   const key = variant + "|" + s.projects.map((p) => p.name).join(",");
+  const focused = document.activeElement?.closest?.("[data-run-key]") ?? null;
   redrawing = true;
   if (!(variant === "C" && key === layoutKey)) app.innerHTML = VARIANTS[variant].render(s);
   VARIANTS[variant].update?.(s);
+  // a redraw replaces the sprite buttons: keep the keyboard on the same agent
+  if (focused && !focused.isConnected) spriteElFor(focused.dataset.runProject, focused.dataset.runKey)?.focus({ preventScroll: true });
   redrawing = false;
   layoutKey = key;
   syncHover();

@@ -509,6 +509,55 @@ test("activity panel lives outside #app, opens from keyboard on card and timelin
   assert.equal(panelEl.hidden, false, "map tap opens the panel");
 });
 
+test("a redraw keeps keyboard focus on the same agent's sprite button", async () => {
+  const html = await readFile(INDEX, "utf8");
+  const drawSrc = html.match(/function draw\(\) \{[\s\S]*?\n\}\n/)[0];
+  const spriteElForSrc = html.match(/function spriteElFor\([\s\S]*?\n\}\n/)[0];
+  const body = { closest: () => null };
+  let active = body, sprites = [];
+  const renderSprites = (files) => {
+    for (const old of sprites) { old.isConnected = false; if (active === old) active = body; }
+    sprites = files.map((file) => ({
+      isConnected: true, dataset: { runProject: "alpha", runKey: `alpha|${file}` },
+      closest(sel) { return sel === "[data-run-key]" ? this : null; },
+      focus(opts) { active = this; this.focusOptions = opts; },
+    }));
+  };
+  const other = { classList: { toggle() {} } };
+  const app = { set innerHTML(files) { renderSprites(files); } };
+  const env = new Function(
+    "document", "VARIANTS",
+    `let variant = "A", demo = false, layoutKey = "", redrawing = false, current, places, PROJECT_TO_PLACE, ROLE_TO_CHARACTER;
+    const BUILTIN_ROLES = {}, assignPlaces = () => ({}), isLive = () => false, openQuestionCount = () => 0, syncHover = () => {}, clearHover = () => {};
+    const state = { projects: [{ name: "alpha", runs: [] }], scannedAt: 0 };
+    ${spriteElForSrc}
+    ${drawSrc}
+    return { draw };`,
+  )(
+    {
+      get activeElement() { return active; },
+      getElementById: (id) => (id === "app" ? app : other),
+      querySelectorAll: () => sprites,
+    },
+    { A: { name: "Council", render: () => files } },
+  );
+  let files = ["run1.log", "run2.log"];
+  env.draw();
+  assert.equal(active, body, "a redraw never takes focus by itself");
+
+  const before = sprites[1];
+  before.focus();
+  files = ["run3.log", "run1.log", "run2.log"];
+  env.draw();
+  assert.equal(before.isConnected, false, "the redraw replaced the button");
+  assert.equal(active, sprites[2], "focus is on the same agent's new button");
+  assert.deepEqual(active.focusOptions, { preventScroll: true }, "the page does not jump");
+
+  files = ["run1.log"];
+  env.draw();
+  assert.equal(active, body, "focus is let go when the agent has left the page");
+});
+
 test("demo runs have made-up activity with multi-line commands, messages, phases, errors and retros", async () => {
   const html = await readFile(INDEX, "utf8");
   const rangeSrc = html.match(/const range = .*\n/)[0];
