@@ -391,7 +391,7 @@ const PLACE_ORDER = Object.keys(PLACES);
 function assignPlaces(names) {
   const taken = new Set(names.map((n) => PROJECT_TO_PLACE[n]).filter(Boolean));
   const out = {};
-  for (const n of names) {
+  for (const n of [...names].sort()) { // by name, so the display order never moves a project to another place
     let id = PROJECT_TO_PLACE[n];
     if (!id) {
       const free = PLACE_ORDER.filter((p) => !taken.has(p));

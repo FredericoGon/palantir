@@ -103,7 +103,7 @@ Run it from the base branch with no uncommitted changes to tracked files. It exi
 
 ## Config
 
-Copy `palantir.config.example.json` to `palantir.config.json` (gitignored) to choose the projects folder, give projects their places, and map extra roles to characters (`gandalf`, `sam`, `legolas`, `gimli`, `aragorn`, `boromir`, `frodo`, `merry`, `pippin`). Changes to places and roles apply without a restart; `projectsDir` needs one.
+Copy `palantir.config.example.json` to `palantir.config.json` (gitignored) to choose the projects folder, give projects their places, choose which come first (`order`; unlisted projects follow by name), and map extra roles to characters (`gandalf`, `sam`, `legolas`, `gimli`, `aragorn`, `boromir`, `frodo`, `merry`, `pippin`). Changes to places, order and roles apply without a restart; `projectsDir` needs one.
 
 ## Art
 

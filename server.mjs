@@ -424,7 +424,10 @@ async function scan() {
     const limits = await projectLimits(join(ROOT, name));
     projects.push({ name, isengardInstalled, isengardVersion, limits, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets, questions, session, watch, setupIssues });
   }
-  const { places = {}, roles = {} } = await loadConfig();
+  const { places = {}, roles = {}, order = [] } = await loadConfig();
+  // Projects named in "order" come first, in that order; the rest follow by name.
+  const rank = (p) => { const i = order.indexOf(p.name); return i < 0 ? order.length : i; };
+  projects.sort((a, b) => rank(a) - rank(b));
   return { root: ROOT, scannedAt: new Date().toISOString(), config: { places, roles }, lessonInbox: home.lessonInbox, projects };
 }
 

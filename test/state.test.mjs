@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
-import { mkdtemp, mkdir, writeFile, utimes, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile, utimes, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -121,6 +121,17 @@ test("a project's place and role names come from the config", async () => {
 test("projects with no Sandcastle logs are left out", async () => {
   const names = (await state()).projects.map((p) => p.name);
   assert.deepEqual(names, ["alpha", "beta"]);
+});
+
+test("projects named in the config's order come first, the rest follow by name", async () => {
+  const config = join(tmp, "palantir.config.json");
+  const before = await readFile(config, "utf8");
+  await writeFile(config, JSON.stringify({ ...JSON.parse(before), order: ["beta"] }));
+  try {
+    assert.deepEqual((await state()).projects.map((p) => p.name), ["beta", "alpha"]);
+  } finally {
+    await writeFile(config, before);
+  }
 });
 
 const beta = async () => (await state()).projects.find((p) => p.name === "beta");

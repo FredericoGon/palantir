@@ -5,6 +5,7 @@
     "billing-service": "erebor",
     "docs-site": "minas-tirith"
   },
+  "order": ["docs-site", "my-web-app"],
   "roles": {
     "implementer": "sam",
     "qa": "gimli"
