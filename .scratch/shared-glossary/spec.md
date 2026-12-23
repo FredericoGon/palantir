@@ -44,7 +44,8 @@ A project without the setting works exactly as before.
 ### 3. The sandbox
 
 - `buildSandbox` in `engine/src/agents.ts` takes the glossary's full path and adds one read-only mount for that file. Its three callers (`session.ts`, `merge.ts`, `adapters/fix-run.ts`) pass it.
-- Links in the path are resolved first, and the file appears in the sandbox at the same full path as on the host. `bwrap` and `seatbelt` require that, and Docker and Podman then behave the same.
+- Links in the path are resolved first. With `bwrap` and `seatbelt` the file appears in the sandbox at the same full path as on the host, because both require that.
+- With Docker and Podman it appears at `/home/agent/shared-glossary.md`, whatever its name on the host. Sandcastle refuses to mount a single file outside the sandbox's home folder there.
 - With `bwrap` and Antigravity, the mount is added to the two that are already there.
 - With `no-sandbox` there is no mount. The agent reads the file directly, and only the prompt tells it not to edit.
 - Nothing else from the other repo is visible in the sandboxes that hide the host's files.
@@ -52,7 +53,7 @@ A project without the setting works exactly as before.
 ### 4. What the agents are told
 
 - When `glossary` is set, the Context part of every role's prompt (`buildPrompt` in `engine/src/roles.ts`) gains a few lines, also for the planner, the merger, the fixer, and a run after an answer:
-  - the glossary's full path, and to use its vocabulary;
+  - the glossary's full path as the agent sees it in its sandbox (section 3), and to use its vocabulary;
   - to search it for the terms the work needs when it is long, rather than read it all;
   - that the project's own `CONTEXT.md` wins where the two disagree;
   - never to edit it, and never to write its path in a file, a commit message or a pull request;
@@ -91,7 +92,7 @@ The main seam is the commands, as in the existing engine tests: a throwaway git 
 - **Setting:** a wrong type and an empty string are refused; the local file replaces the committed value.
 - **Path:** a relative path leads to the same file for a ticket's worktree and for a watch; an absolute path and a link work.
 - **Check:** a missing file, and a folder instead of a file: the message names both paths, no agent starts, no branch is cut and no run record is written. `answer` keeps the answer. A watch starts the ticket at the next check once the file is there. A command that starts no agent works without the file.
-- **Sandbox:** the mount's two paths and its read-only flag for `bwrap`, `docker`, `podman` and `seatbelt`; both Antigravity mounts still there; no mount without the setting or with `no-sandbox`.
+- **Sandbox:** the mount's two paths and its read-only flag for `bwrap`, `docker`, `podman` and `seatbelt`; Sandcastle's real `docker()` and `podman()` accept the mount (building them needs no running engine); both Antigravity mounts still there; no mount without the setting or with `no-sandbox`.
 - **Real `bwrap`:** the file can be read and not written, an uncommitted edit made before the run is visible, and a neighbouring file in the other repo is not. It is skipped where `bwrap` isn't available, like today's sandbox tests.
 - **Prompts:** the lines are there for all five roles and after an answer; without the setting, prompts are unchanged.
 - **Suggestions:** one reaches the inbox from a retro that also committed a project lesson, for a pipeline role, the merger and the fixer, with `projectLessons` at `commit` and at `inbox`; the project lesson is still held back as today.
