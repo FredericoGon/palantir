@@ -1,6 +1,6 @@
 # Spec: Click an agent to follow its activity
 
-**Status:** ready-for-planner
+**Status:** planned
 
 Idea #188. It uses the terms Activity, Run, Retro, Run record, Live status, Session, Provider and Place in `CONTEXT.md`. "Log" here means only the file Sandcastle writes.
 
