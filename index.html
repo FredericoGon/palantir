@@ -164,6 +164,12 @@
   dialog.choice .buttons { margin-top: 10px; display: flex; gap: 8px; justify-content: flex-end; }
   .reply.bad { color: #a00; }
   .linkbtn { font: inherit; font-size: 12px; background: none; border: 0; color: #0645ad; text-decoration: underline; cursor: pointer; padding: 0; }
+  #hover-label { position: fixed; z-index: 40; pointer-events: none; max-width: min(360px, calc(100vw - 24px));
+    background: var(--win); color: var(--ink); border: 2px solid var(--ink); border-radius: 4px;
+    box-shadow: inset 0 0 0 2px #fff, 3px 3px 0 #0006; padding: 5px 8px; line-height: 1.25; }
+  #hover-label[hidden] { display: none; }
+  #hover-label .hl-title { font-weight: bold; }
+  #hover-label .hl-step { color: var(--muted); }
   #pane { position: fixed; inset: 5% 10%; z-index: 50; background: #fff; border: 3px solid var(--ink); display: flex; flex-direction: column; box-shadow: 8px 8px 0 rgba(0,0,0,.4); }
   #pane[hidden] { display: none; }
   #pane header { display: flex; justify-content: space-between; gap: 8px; padding: 6px 10px; border-bottom: 2px solid var(--ink); font-size: 12px; }
@@ -175,6 +181,7 @@
 <header class="top win"><img id="orb" alt=""><h1>PALANTIR</h1><span class="meta" id="meta">gazing into the stone…</span></header>
 <div class="legend win" id="legend"></div>
 <main id="app"></main>
+<div id="hover-label" role="tooltip" hidden></div>
 <div id="pane" hidden><header><b id="pane-title"></b><button id="pane-close">close</button></header><div class="md" id="pane-body"></div></div>
 
 <div id="switcher">
@@ -284,9 +291,12 @@ function spriteSheet(key) { // 2 frames side by side, as a data URL for CSS
   const ctx = cv.getContext("2d"); ctx.drawImage(spriteCanvas(key, 0), 0, 0); ctx.drawImage(spriteCanvas(key, 1), 16, 0);
   const url = cv.toDataURL(); sheetCache.set(key, url); return url;
 }
-const spr = (run, size = "") => {
+const spr = (run, size = "", project = null) => {
   const C = character(run.role);
-  return `<span class="spr ${size} ${run.status === "running" ? "run" : run.status}" style="background-image:url(${spriteSheet(C.key)})" title="${esc(C.name)} (${esc(C.role)})"></span>`;
+  const attrs = project != null
+    ? ` data-run-project="${esc(project)}" data-run-key="${esc(runKey(project, run))}"`
+    : ` title="${esc(C.name)} (${esc(C.role)})"`;
+  return `<span class="spr ${size} ${run.status === "running" ? "run" : run.status}" style="background-image:url(${spriteSheet(C.key)})"${attrs}></span>`;
 };
 
 // ======================= TILES: 8×8, letters index the place palette =======================
@@ -457,10 +467,11 @@ setInterval(() => {
     if (!p || !place) continue;
     const ctx = cv.getContext("2d");
     ctx.drawImage(placeBackground(place.id, frame), 0, 0);
-    const live = p.runs.filter(isLive).map((r) => ({ r, w: walkerFor(runKey(p.name, r), place) }));
-    live.forEach(({ w }) => stepWalker(w, place));
-    live.sort((a, b) => a.w.y - b.w.y).forEach(({ r, w }) => {
-      const moving = w.x !== w.tx * T || w.y !== w.ty * T;
+    const frozen = hoveredMapKey();
+    const live = p.runs.filter(isLive).map((r) => ({ r, key: runKey(p.name, r), w: walkerFor(runKey(p.name, r), place) }));
+    live.forEach(({ key, w }) => { if (key !== frozen) stepWalker(w, place); });
+    live.sort((a, b) => a.w.y - b.w.y).forEach(({ r, key, w }) => {
+      const moving = key !== frozen && (w.x !== w.tx * T || w.y !== w.ty * T);
       ctx.drawImage(spriteCanvas(character(r.role).key, moving ? Math.floor(w.dist / 4) % 2 : 0, w.flip), w.x - 4, w.y - 8);
     });
   }
@@ -1091,7 +1102,7 @@ const VARIANTS = {
   A: { name: "Council (board)", render: (s) => `<div class="board">${s.projects.map((p) => {
       const live = p.runs.filter(isLive), rest = p.runs.filter((r) => !isLive(r));
       const card = (r) => { const C = character(r.role); const pct = r.maxIter ? Math.round(100 * r.iteration / r.maxIter) : 0; return `
-        <div class="card">${spr(r, "lg")}
+        <div class="card">${spr(r, "lg", p.name)}
           <div class="body">
             <div class="row"><span class="who">${esc(C.name.toUpperCase())}</span>${chip(r.status)}</div>
             <div class="muted ellipsis">${planTag(r)}${esc(r.agent ?? "agent")} · ${esc(shortBranch(r.branch))}</div>
@@ -1106,7 +1117,7 @@ const VARIANTS = {
         ${(p.questions ?? []).length ? `<div class="queue win"><b>QUESTIONS</b> ${p.questions.length} open</div>` : ""}
         ${live.map(card).join("") || (p.runs.length ? `<div>${esc(places[p.name].quiet)}</div>` : noRunsHtml(p))}
         ${rest.length ? `<details class="older"${live.length ? "" : " open"}><summary>${rest.length} TALES TOLD</summary>
-          ${rest.map((r) => `<div class="mini">${spr(r, "sm")}<span class="ellipsis" style="flex:1">${esc(character(r.role).name)} ${planTag(r)}<span class="muted">${esc(shortBranch(r.branch))}</span></span>${chip(r.status)}<span class="muted">${ago(r.updatedAt)}</span></div>`).join("")}
+          ${rest.map((r) => `<div class="mini">${spr(r, "sm", p.name)}<span class="ellipsis" style="flex:1">${esc(character(r.role).name)} ${planTag(r)}<span class="muted">${esc(shortBranch(r.branch))}</span></span>${chip(r.status)}<span class="muted">${ago(r.updatedAt)}</span></div>`).join("")}
         </details>` : ""}${ticketsHtml(p)}${ideasHtml(p)}</section>`; }).join("")}</div>` },
 
   B: { name: "Chronicle (24h)", render: (s) => {
@@ -1120,7 +1131,7 @@ const VARIANTS = {
           const kind = lost ? "lost" : isLive(r) ? "running o-running" : `o-${r.outcome ?? r.status}`;
           const word = lost ? "lost session" : isLive(r) ? "still running" : runWord(r.outcome ?? r.status);
           const tip = `${r.role} · ${r.model ?? "—"} · ${word} · ${fmtDur(r.durationMs)} · ${fmtTokens(r.tokens)}${r.roleHash ? ` · role ${r.roleHash}` : ""}`;
-          return `<div class="lane"><div class="who">${spr(r, "sm")}<div style="min-width:0"><b>${esc(C.name.toUpperCase())}</b><div class="muted ellipsis">${planTag(r)}${esc(shortBranch(r.branch))}</div></div></div>
+          return `<div class="lane"><div class="who">${spr(r, "sm", p.name)}<div style="min-width:0"><b>${esc(C.name.toUpperCase())}</b><div class="muted ellipsis">${planTag(r)}${esc(shortBranch(r.branch))}</div></div></div>
             <div class="track">${b === 0 ? `<span class="muted" style="margin-left:6px;line-height:12px;background:#fff;padding:0 4px">elder days · ${ago(r.updatedAt)}</span>` : `<div class="seg ${kind}" style="--c:${color};left:${a}%;width:${Math.max(0.6, b - a)}%" title="${esc(tip)}"></div>`}</div>
             <div class="ellipsis">${chip(r.status)} ${r.error ? `<span class="t-failed">${esc(r.error)}</span>` : lastAction(r)}</div></div>`;
         }).join("")).join("") + `</div>`;
@@ -1149,13 +1160,169 @@ const VARIANTS = {
           + ticketsHtml(p) + ideasHtml(p);
         const se = p.session, headline = se ? `<div class="line"><b>${esc(sessionHeadline(se))}</b>${sessionChip(se.state)}</div>` : "";
         el.querySelector("[data-dialog]").innerHTML = headline + (live.length
-          ? (se?.current ? sessionActions(se) : "") + (se?.current ? "" : live.map((r) => `<div class="line">${spr(r, "sm")}<b>${esc(character(r.role).name.toUpperCase())}:</b><span class="ellipsis">${r.error ? esc(r.error) : lastAction(r)}</span></div>`).join("")) + `<span class="more blink">▼</span>`
+          ? (se?.current ? sessionActions(se) : "") + (se?.current ? "" : live.map((r) => `<div class="line">${spr(r, "sm", p.name)}<b>${esc(character(r.role).name.toUpperCase())}:</b><span class="ellipsis">${r.error ? esc(r.error) : lastAction(r)}</span></div>`).join("")) + `<span class="more blink">▼</span>`
           : (se ? "" : p.runs.length ? `<div>${esc(places[p.name].quiet)}</div>` : noRunsHtml(p)) + `<span class="more blink">▼</span>`);
-        el.querySelector("[data-bench]").innerHTML = `<span class="lbl">AT THE INN:</span>` + (rest.map((r) =>
-          `<span title="${esc(character(r.role).name)} · ${r.plan ? "plan · " : ""}${esc(r.agent)} · ${STATUS_WORDS[r.status]} · ${ago(r.updatedAt)}${r.roleHash ? " · role " + esc(r.roleHash) : ""}${r.error ? " · " + esc(r.error) : ""}">${spr(r, "sm")}</span>`).join("") || `<span class="muted">no one</span>`);
+        el.querySelector("[data-bench]").innerHTML = `<span class="lbl">AT THE INN:</span>` + (rest.map((r) => spr(r, "sm", p.name)).join("") || `<span class="muted">no one</span>`);
       }
     } },
 };
+
+// ======================= hover label =======================
+const SPRITE_MARGIN = 3;
+function agentAtPoint(agents, clientX, clientY, rect, canvasW = COLS * T, canvasH = ROWS * T, margin = SPRITE_MARGIN) {
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+  const px = (clientX - rect.left) * (canvasW / rect.width);
+  const py = (clientY - rect.top) * (canvasH / rect.height);
+  if (px < 0 || py < 0 || px > canvasW || py > canvasH) return null;
+  const half = 8 + margin;
+  let best = null, bestD2 = Infinity;
+  for (const a of agents) {
+    const cx = a.w.x + 4, cy = a.w.y;
+    if (Math.abs(px - cx) > half || Math.abs(py - cy) > half) continue;
+    const d2 = (px - cx) ** 2 + (py - cy) ** 2;
+    if (d2 < bestD2) { best = a; bestD2 = d2; }
+  }
+  return best;
+}
+const lastStepText = (run) => {
+  if (run.error) return String(run.error);
+  const actions = run.actions ?? [];
+  const a = [...actions].reverse().find((x) => x.kind !== "phase") ?? actions.at(-1);
+  if (!a) return String(run.phase ?? "");
+  return a.kind === "tool" ? `${a.tool}: ${a.text}` : String(a.text ?? "");
+};
+const hoverLabelLines = (run) => {
+  let line1;
+  if (run.ticket) {
+    line1 = run.title ? `${run.ticketKey || run.ticket} · ${run.title}` : String(run.ticket);
+  } else {
+    const agent = run.agent ?? "agent", branch = shortBranch(run.branch);
+    line1 = branch ? `${agent} · ${branch}` : agent;
+  }
+  const role = run.role ?? "agent";
+  const detail = isLive(run) ? lastStepText(run) : runWord(run.outcome ?? run.status ?? "");
+  const line2 = detail ? `${role} · ${detail}` : role;
+  return [line1, line2];
+};
+const hoverLabelHtml = (run) => {
+  const [line1, line2] = hoverLabelLines(run);
+  return `<div class="hl-title ellipsis">${esc(line1)}</div><div class="hl-step ellipsis">${esc(line2)}</div>`;
+};
+
+let hover = null, redrawing = false;
+function hoveredMapKey() { return hover?.source === "map" ? hover.key : null; }
+function mapCanvasFor(project) {
+  return [...document.querySelectorAll("canvas.map")].find((cv) => cv.dataset.p === project) ?? null;
+}
+function spriteElFor(project, key) {
+  return [...document.querySelectorAll("[data-run-key]")].find((el) => el.dataset.runProject === project && el.dataset.runKey === key) ?? null;
+}
+function mapAnchorRect(cv, w) {
+  const rect = cv.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+  const sx = rect.width / (cv.width || COLS * T), sy = rect.height / (cv.height || ROWS * T);
+  const left = rect.left + (w.x - 4) * sx, top = rect.top + (w.y - 8) * sy;
+  return { left, top, right: left + 16 * sx, bottom: top + 16 * sy, width: 16 * sx, height: 16 * sy };
+}
+function placeHoverLabel(el, anchor) {
+  if (!anchor) return;
+  const vw = window.innerWidth || 1024, vh = window.innerHeight || 768;
+  el.style.left = "8px";
+  el.style.top = "0px";
+  const w = el.offsetWidth || 200, h = el.offsetHeight || 44;
+  const x = Math.max(8, Math.min(vw - w - 8, (anchor.left + anchor.right) / 2 - w / 2));
+  let y = anchor.top - h - 8;
+  if (y < 8) y = Math.min(vh - h - 8, anchor.bottom + 8);
+  el.style.left = `${Math.round(x)}px`;
+  el.style.top = `${Math.round(y)}px`;
+}
+function clearHover() {
+  if (hover?.source === "map") {
+    const cv = mapCanvasFor(hover.project);
+    if (cv) cv.style.cursor = "";
+  }
+  hover = null;
+  const el = document.getElementById("hover-label");
+  if (el) el.hidden = true;
+}
+function syncHover() {
+  const el = document.getElementById("hover-label");
+  if (!el || !hover || !current || hover.variant !== variant) { clearHover(); return; }
+  const p = current.projects?.find((x) => x.name === hover.project);
+  const run = p?.runs.find((r) => runKey(p.name, r) === hover.key);
+  if (!run) { clearHover(); return; }
+  let anchor = null;
+  if (hover.source === "map") {
+    const place = places[p.name], cv = mapCanvasFor(p.name);
+    if (!isLive(run) || !place || !cv) { clearHover(); return; }
+    cv.style.cursor = "pointer";
+    anchor = mapAnchorRect(cv, walkerFor(hover.key, place));
+  } else {
+    const sp = spriteElFor(hover.project, hover.key);
+    const rect = sp?.getBoundingClientRect?.();
+    if (!sp || !rect || rect.width <= 0 || rect.height <= 0) { clearHover(); return; }
+    anchor = rect;
+  }
+  if (!anchor) { clearHover(); return; }
+  const html = hoverLabelHtml(run);
+  if (el.innerHTML !== html) el.innerHTML = html;
+  el.hidden = false;
+  placeHoverLabel(el, anchor);
+}
+function mapLiveAgents(cv) {
+  const name = cv.dataset.p;
+  const p = current?.projects?.find((x) => x.name === name), place = places[name];
+  if (!p || !place) return [];
+  return p.runs.filter(isLive).map((r) => ({ r, project: p.name, key: runKey(p.name, r), w: walkerFor(runKey(p.name, r), place) }));
+}
+addEventListener("mousemove", (e) => {
+  const cv = e.target?.matches?.("canvas.map") ? e.target : null;
+  if (!cv) {
+    if (hover?.source === "map") { clearHover(); return; }
+    if (hover?.source === "sprite") {
+      const sp = e.target?.closest?.("[data-run-key]");
+      if (!sp || sp.dataset.runProject !== hover.project || sp.dataset.runKey !== hover.key) clearHover();
+    }
+    return;
+  }
+  const hit = agentAtPoint(mapLiveAgents(cv), e.clientX, e.clientY, cv.getBoundingClientRect(), cv.width, cv.height);
+  if (hit) {
+    if (hover?.source === "map" && hover.project !== hit.project) {
+      const prev = mapCanvasFor(hover.project);
+      if (prev) prev.style.cursor = "";
+    }
+    hover = { source: "map", variant: "C", project: hit.project, key: hit.key };
+    cv.style.cursor = "pointer";
+    syncHover();
+  } else {
+    cv.style.cursor = "";
+    if (hover) clearHover();
+  }
+});
+addEventListener("mouseover", (e) => {
+  const sp = e.target?.closest?.("[data-run-key]");
+  if (!sp) return;
+  if (hover?.source === "map") clearHover();
+  hover = { source: "sprite", variant, project: sp.dataset.runProject, key: sp.dataset.runKey };
+  syncHover();
+});
+addEventListener("mouseout", (e) => {
+  if (redrawing) return;
+  if (e.target?.matches?.("canvas.map")) {
+    e.target.style.cursor = "";
+    if (hover?.source === "map") clearHover();
+    return;
+  }
+  const sp = e.target?.closest?.("[data-run-key]");
+  const next = e.relatedTarget?.closest?.("[data-run-key]");
+  if (sp && (next?.dataset.runProject !== sp.dataset.runProject || next?.dataset.runKey !== sp.dataset.runKey)
+    && hover?.source === "sprite" && hover.project === sp.dataset.runProject && hover.key === sp.dataset.runKey) {
+    clearHover();
+  }
+});
+addEventListener("scroll", () => { if (hover) syncHover(); }, true);
+addEventListener("blur", () => { if (hover) clearHover(); });
+document.addEventListener?.("mouseleave", () => { if (hover) clearHover(); });
 
 // ======================= demo data (client-side only, nothing touches disk) =======================
 const DEMO_LINES = [
@@ -1274,27 +1441,39 @@ function demoWatch(i) {
   if (kind === "skipping") return { ...base, startedToday: 4, skipped: [{ ticket: "demo/03", reason: "needs a human after failed; change the ticket or run `isengard retry demo/03`" }, { ticket: "demo/04", reason: "waiting for an answer" }] };
   return base;
 }
+const DEMO_TITLES = [
+  "Apply coupon discounts at checkout",
+  "Keep cart totals in sync on refresh",
+  "Show a warning before stock runs out",
+  "Validate shipping addresses on save",
+  "Retry timed-out payment checks",
+];
 function demoProjects() {
   const tk = Math.floor((Date.now() - t0) / 1500);
-  const mk = (agent, branch, startMinAgo, k, status = "running") => {
+  const mk = (agent, branch, startMinAgo, k, status = "running", extra = {}) => {
     const actions = Array.from({ length: 5 }, (_, i) => { const [kind, tool, text] = DEMO_LINES[(tk + k + i) % DEMO_LINES.length]; return { kind, tool, text }; });
     return { agent, role: agent.split(/[-:_/ ]/)[0], branch, status, phase: status === "running" ? "working" : status, iteration: 1, maxIter: 3,
-      toolCalls: 3 + tk + k * 4, actions, startedAt: new Date(Date.now() - startMinAgo * 60e3).toISOString(), updatedAt: new Date().toISOString(), error: null };
+      toolCalls: 3 + tk + k * 4, actions, startedAt: new Date(Date.now() - startMinAgo * 60e3).toISOString(), updatedAt: new Date().toISOString(), error: null,
+      ticket: null, title: null, ticketKey: null, ...extra };
   };
   return PLACE_ORDER.map((id, i) => {
     const feat = id.replace(/-.*/, "");
     const live = 2 + (i % 3);
     const runs = range(0, live).map((j) => {
       const role = DEMO_ROLES[(i + j * 3) % DEMO_ROLES.length], ticket = `0${j + 1}-${feat}`;
-      return mk(role === "agent" || role === "planner" ? role : `${role}:${ticket}`, `sandcastle/${feat}/${ticket}`, 5 + j * 12 + i, i + j * 2);
+      return mk(role === "agent" || role === "planner" ? role : `${role}:${ticket}`, `sandcastle/${feat}/${ticket}`, 5 + j * 12 + i, i + j * 2, "running", {
+        ticket: `${feat}/0${j + 1}`,
+        title: DEMO_TITLES[(i + j) % DEMO_TITLES.length],
+        ticketKey: j === 0 ? `DEMO-${41 + i}` : null,
+      });
     });
     const old = new Date(Date.now() - (3 + i % 4) * 3600e3).toISOString();
     const figures = (outcome, min) => ({ roleHash: "e35b317bf4ac", outcome, model: "opus", durationMs: min * 60e3, tokens: { input: 900, output: 4000, cacheRead: 60000, cacheWrite: 7000, total: 71900 } });
     runs.push(i % 2
-      ? { ...mk(`fixer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 300, i, "failed"), ...figures("failed", 4), updatedAt: old, error: "Agent invocation failed: exited with code 1" }
-      : { ...mk("agent", `sandcastle/${feat}/00-setup`, 400, i, "done"), ...figures("committed", 9), updatedAt: old });
-    runs.push({ ...mk("planner:plan", `sandcastle/${feat}/plan`, 120, i, "done"), ...figures("committed", 1), updatedAt: old, plan: true, ticket: `${feat}/plan` });
-    runs.push({ ...mk(`reviewer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 200, i, "done"), ...figures("no-commits", 3), updatedAt: old });
+      ? { ...mk(`fixer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 300, i, "failed", { ticket: `${feat}/00`, title: "Fix rounding on tax totals" }), ...figures("failed", 4), updatedAt: old, error: "Agent invocation failed: exited with code 1" }
+      : { ...mk("agent", `sandcastle/${feat}/00-setup`, 400, i, "done", { ticket: `${feat}/00`, title: "Set up project layout" }), ...figures("committed", 9), updatedAt: old });
+    runs.push({ ...mk("planner:plan", `sandcastle/${feat}/plan`, 120, i, "done", { ticket: `${feat}/plan`, title: `${feat}: tickets` }), ...figures("committed", 1), updatedAt: old, plan: true });
+    runs.push({ ...mk(`reviewer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 200, i, "done", { ticket: `${feat}/00`, title: "Review initial setup" }), ...figures("no-commits", 3), updatedAt: old });
     const setupIssues = i % 2 ? [] : [{ summary: "pandoc is not installed in the sandbox (fake)", detail: "A ticket needed pandoc, which the sandbox lacks.", role: "implementer", ticket: `${feat}/02` }];
     const tickets = demoTickets(feat);
     const watch = i % 3 === 1 ? null : demoWatch(i);
@@ -1333,11 +1512,14 @@ function draw() {
   const roles = [...new Set(all.map((r) => r.role))];
   document.getElementById("legend").innerHTML = roles.map((r) => `<span>${spr({ role: r, status: "running" })}<b>${esc(character(r).name.toUpperCase())}</b><em>${esc(r)}</em></span>`).join("");
   const app = document.getElementById("app");
-  if (!s.projects.length) { app.innerHTML = `<div class="win empty">The stone shows nothing: no .sandcastle/logs under ${esc(s.root)}.</div>`; layoutKey = ""; return; }
+  if (!s.projects.length) { app.innerHTML = `<div class="win empty">The stone shows nothing: no .sandcastle/logs under ${esc(s.root)}.</div>`; layoutKey = ""; clearHover(); return; }
   const key = variant + "|" + s.projects.map((p) => p.name).join(",");
+  redrawing = true;
   if (!(variant === "C" && key === layoutKey)) app.innerHTML = VARIANTS[variant].render(s);
   VARIANTS[variant].update?.(s);
+  redrawing = false;
   layoutKey = key;
+  syncHover();
 }
 function go(d) { variant = keys[(keys.indexOf(variant) + d + keys.length) % keys.length]; setUrl(); draw(); }
 document.getElementById("prev").onclick = () => go(-1);
