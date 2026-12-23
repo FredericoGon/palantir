@@ -18,6 +18,8 @@ Open http://localhost:4321. The server listens on your own machine only.
 
 - `?variant=A|B|C` or the ← → keys switch layout: Council (board), Chronicle (24-hour timeline), Realms (maps, the default).
 - Tick **demo** (or add `&demo=1`) to add one fake project per place, each with agents at work, so you can check every map.
+- **Hover label:** pointing at a live agent on a map, or at a run's sprite on a card or the timeline, shows a two-line label with the ticket's key and title (or agent and branch without Isengard) and the role with its latest step or outcome. A walking agent pauses while pointed at so you can click it.
+- **Activity panel:** clicking or tapping an agent on a map, or activating its sprite button on a card or the timeline (mouse or keyboard), opens the activity panel for that run's latest attempt: agent messages as plain text, commands that fold to their first line and expand on click, dimmed Sandcastle phase lines, highlighted errors, the count of earlier attempts in the log, and the run's retro under its own heading. Press Escape or click **close** to close the panel and return focus.
 
 ## Where it looks
 
