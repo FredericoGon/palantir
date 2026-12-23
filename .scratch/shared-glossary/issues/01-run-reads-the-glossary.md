@@ -13,7 +13,7 @@ Covers stories 1, 2, 3, 4, 5 and 8 for `run`, and the build of story 9.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** needs-info
+**Status:** ready-for-agent
 
 - [x] A wrong type and an empty string are refused when the config loads; `config.local.json` replaces the committed value
 - [x] A relative path, an absolute path and a path through a link each lead to the right file
@@ -41,3 +41,7 @@ Covers stories 1, 2, 3, 4, 5 and 8 for `run`, and the build of story 9.
   1. **(Recommended)** For `docker` and `podman`, mount the single file inside `/home/agent/` (e.g. `/home/agent/.isengard/<basename>`, or directly `/home/agent/shared-glossary.md` to skip Sandcastle's `exec --user 0:0 mkdir -p && chown` step) and pass that sandbox path to `buildPrompt`, while keeping the resolved host path for `bwrap`, `seatbelt` and `no-sandbox`; also add unit tests calling the real `docker()` and `podman()` constructors (no daemon needed). Works immediately with unforked `@ai-hero/sandcastle@0.15.0`, preserves single-file isolation (ADR 0020) and unblocks ticket 02 on macOS; trade-off is that `docker`/`podman` agents see a container path rather than the host path (small adjustment to spec sections 3–4 and reused by ticket 03).
   2. Keep `sandboxPath === hostPath` for all four sandboxes and first change `@ai-hero/sandcastle` upstream (ADR 0001) so `docker()` and `podman()` accept single-file mounts outside `/home/agent`, then bump Sandcastle here. Preserves the exact spec design across all sandboxes; trade-off is blocking ticket 01, ticket 02 (Docker on macOS) and the feature until an upstream Sandcastle release lands.
   3. Mount the glossary's parent directory in `docker` and `podman` instead of the single file. Avoids `processFileMountParents`; trade-off is exposing neighbouring files from the other repo, contradicting ADR 0020 and the spec.
+
+**Answer** (2026-12-23):
+
+Option 1. With docker and podman, mount the glossary read-only at the fixed path /home/agent/shared-glossary.md, whatever its name on the host. With bwrap and seatbelt keep the same full path as on the host. The prompt must name the path as the agent sees it in its sandbox: /home/agent/shared-glossary.md with docker and podman, the host path with bwrap, seatbelt and no-sandbox. Sections 3 and 4 of the spec on main now say this; the copy on this branch is older, so follow this answer where they differ. Add tests that pass the mount to Sandcastle's real docker() and podman() constructors, not only to injected factories, so a refused path fails the test; building them needs no running engine. Update the engine README and finish the open mount-test box.
