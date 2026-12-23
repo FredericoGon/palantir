@@ -9,13 +9,13 @@ Covers the release of stories 1 to 9.
 
 **Blocked by:** 01, 03, 04, 05
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] The agent uses the glossary's terms, and the glossary file is unchanged
 - [x] The branch, its commits and its pull request text don't hold the glossary's path
 - [x] The missing term reaches the lesson inbox as a glossary suggestion, or the retro's reason for not reporting it is noted under `## Comments`
-- [ ] The release notes name the setting, the check and the suggestions
-- [ ] The release follows `docs/releasing.md`; the tests and `npm run check` in `engine/` pass on the release commit
+- [x] The release notes name the setting, the check and the suggestions
+- [x] The release follows `docs/releasing.md`; the tests and `npm run check` in `engine/` pass on the release commit
 
 ## Comments
 
@@ -29,3 +29,4 @@ Covers the release of stories 1 to 9.
   - Where the glossary had no term, the two projects chose different names, and no retro suggested adding one.
   - A glossary term reached text meant for customers. A glossary can say which word customers should see.
 - Neither trial used Docker. Ticket 02 covers that and no longer blocks the release: the developer decided so on 2026-12-23, and the check waits in #200. The pull requests went to a stand-in for GitHub.
+- Released as 0.22.0 on 2026-12-23. The published version installs in an empty project, and `isengard run --dry-run` works there. Only the check on a Mac is left (ticket 02, #200).
