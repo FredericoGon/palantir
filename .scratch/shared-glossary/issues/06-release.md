@@ -7,7 +7,7 @@
 
 Covers the release of stories 1 to 9.
 
-**Blocked by:** 01, 02, 03, 04, 05
+**Blocked by:** 01, 03, 04, 05
 
 **Status:** ready-for-human
 
@@ -28,4 +28,4 @@ Covers the release of stories 1 to 9.
   - Both projects used the same terms and the same rule, which only the glossary stated. Neither added a glossary of its own.
   - Where the glossary had no term, the two projects chose different names, and no retro suggested adding one.
   - A glossary term reached text meant for customers. A glossary can say which word customers should see.
-- Neither trial used Docker; ticket 02 covers that. The pull requests went to a stand-in for GitHub.
+- Neither trial used Docker. Ticket 02 covers that and no longer blocks the release: the developer decided so on 2026-12-23, and the check waits in #200. The pull requests went to a stand-in for GitHub.
