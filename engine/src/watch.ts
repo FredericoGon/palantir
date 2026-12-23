@@ -4,6 +4,7 @@ import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { join } from "node:path";
 import type { Config } from "./config.ts";
 import { loadFeatureConfig, type Feature } from "./adapters/feature-config.ts";
+import { fetchBaseBranch } from "./adapters/feature-state.ts";
 import { git, gitOk } from "./git.ts";
 import type { PullRequestOpener } from "./publisher.ts";
 import { RECORDS_DIR, ensureRecordsDir, watchStartsOnDay } from "./records.ts";
@@ -229,6 +230,7 @@ async function watchHeld(options: WatchOptions, config: Config, feature: Feature
       return;
     }
     section.fetchFailure = null;
+    if (feature !== undefined) fetchBaseBranch(cwd, feature.into, warn);
     let checkout: string;
     try {
       checkout = prepareBaseWorktree(cwd, baseRef);

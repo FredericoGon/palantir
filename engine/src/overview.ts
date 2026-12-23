@@ -10,14 +10,16 @@ import {
   type PausedTicketRecord,
 } from "./records.ts";
 import type { Config } from "./config.ts";
-import { loadFeatureConfig } from "./adapters/feature-config.ts";
+import { loadFeatureConfig, type Feature } from "./adapters/feature-config.ts";
+import { commitsBehind, isFeatureReadyToFinish } from "./adapters/feature-state.ts";
+import { featureOverviewHeader, readyToFinishMessage } from "./core/feature-branch.ts";
 import { git } from "./git.ts";
 import { watchSkip } from "./session.ts";
 import { claimHolder } from "./adapters/project-claim.ts";
 import { branchExistsOffline, findReadyTickets, listTickets, parseOpenQuestion, parseStatus, PLAN_PIPELINE, planTicket, resumeFor, type Ticket } from "./tickets.ts";
 import { BASE_WORKTREE } from "./watch.ts";
 
-export const TICKETS_SCHEMA_VERSION = 7;
+export const TICKETS_SCHEMA_VERSION = 8;
 
 export const TICKET_STATES = [
   "ready",
@@ -87,12 +89,25 @@ export interface FeatureEntry {
   tickets: TicketEntry[];
 }
 
+export interface FeatureBranchOverview {
+  /** The feature's folder name in `.scratch/`. */
+  feature: string;
+  /** The project's base branch, where the final pull request goes. */
+  into: string;
+  /** Commits on `origin/<into>` not yet on the feature branch, or null when it can't be worked out. */
+  behind: number | null;
+  /** True when every ticket of the feature on `origin/<feature branch>` is `done` or `wontfix`, with at least one `done`. */
+  readyToFinish: boolean;
+}
+
 export interface TicketsOverview {
   schemaVersion: number;
   base: string;
   source: "local" | "origin";
   /** The project's providers, the primary first. */
   providers: string[];
+  /** Set when the project configures `featureBranch`; null otherwise. */
+  featureBranch: FeatureBranchOverview | null;
   features: FeatureEntry[];
 }
 
@@ -229,6 +244,21 @@ function overviewWatchSkip(
   };
 }
 
+function featureBranchOverview(
+  cwd: string,
+  feature: Feature | undefined,
+  watching: boolean,
+): FeatureBranchOverview | null {
+  if (feature === undefined) return null;
+  const branchRef = watching ? `refs/remotes/origin/${feature.branch}` : `refs/heads/${feature.branch}`;
+  return {
+    feature: feature.name,
+    into: feature.into,
+    behind: commitsBehind(cwd, branchRef, `refs/remotes/origin/${feature.into}`),
+    readyToFinish: isFeatureReadyToFinish(cwd, feature),
+  };
+}
+
 /**
  * Every feature and ticket of the project with its readiness, worked out as the next session would: from
  * `.isengard/base/` and `origin/<base>` while a watch is alive (with the watch's skips), otherwise from the project
@@ -236,7 +266,7 @@ function overviewWatchSkip(
  */
 export function tickets(options: { cwd: string }): TicketsOverview {
   const { cwd } = options;
-  const { config } = loadFeatureConfig(cwd, { fromWatch: true });
+  const { config, feature } = loadFeatureConfig(cwd, { fromWatch: true });
   const baseWorktree = join(cwd, BASE_WORKTREE);
   const watching = claimHolder(cwd)?.command === "watch" && existsSync(baseWorktree);
   const checkout = watching ? baseWorktree : cwd;
@@ -295,6 +325,7 @@ export function tickets(options: { cwd: string }): TicketsOverview {
     base: config.baseBranch,
     source: watching ? "origin" : "local",
     providers: [...providers],
+    featureBranch: featureBranchOverview(cwd, feature, watching),
     features: slugs.map((slug) =>
       buildFeatureEntry({ cwd, checkout, baseRef, config, scratch, slug, paused, all, entries, entry }),
     ),
@@ -321,8 +352,18 @@ function formatTicketDetail(t: TicketEntry): string | null {
   return t.pullRequest;
 }
 
+function formatHeader(overview: TicketsOverview): string {
+  if (overview.featureBranch === null) return `Base ${overview.base} (${overview.source})`;
+  return featureOverviewHeader(
+    overview.base,
+    overview.source,
+    overview.featureBranch.into,
+    overview.featureBranch.behind,
+  );
+}
+
 export function formatTickets(overview: TicketsOverview): string {
-  const lines = [`Base ${overview.base} (${overview.source})`];
+  const lines = [formatHeader(overview)];
   const waiting = overview.features.filter((f) => f.plan !== null && f.plan !== "planned");
   if (waiting.length > 0) {
     lines.push("", "Specs waiting to be planned");
@@ -337,5 +378,8 @@ export function formatTickets(overview: TicketsOverview): string {
     }
   }
   if (overview.features.length === 0) lines.push("", "No features in .scratch/.");
+  if (overview.featureBranch?.readyToFinish) {
+    lines.push("", readyToFinishMessage(overview.base, overview.featureBranch.into));
+  }
   return lines.join("\n");
 }

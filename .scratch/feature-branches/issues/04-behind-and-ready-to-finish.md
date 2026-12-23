@@ -13,18 +13,22 @@ Covers stories 9 and 10.
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `tickets` shows the number of commits behind, in text and JSON, and copes with a base branch that was never fetched
-- [ ] After `run` or a check of the watch, the number counts new commits on the base branch
-- [ ] A failed fetch of the base branch only warns
-- [ ] With all tickets `done` or `wontfix` on `origin/<feature branch>`, `tickets`, `run` and `merge` of the last ticket say to run `isengard finish`
-- [ ] They don't say it with an open ticket, with only `wontfix` tickets, or with a ticket that is `done` only locally
-- [ ] Without `featureBranch`, the JSON has `featureBranch: null` and the text output is unchanged
-- [ ] Palantír's own tests pass with schema version 8
-- [ ] The docs are updated; `npm run check` in `engine/` passes
+- [x] `tickets` shows the number of commits behind, in text and JSON, and copes with a base branch that was never fetched
+- [x] After `run` or a check of the watch, the number counts new commits on the base branch
+- [x] A failed fetch of the base branch only warns
+- [x] With all tickets `done` or `wontfix` on `origin/<feature branch>`, `tickets`, `run` and `merge` of the last ticket say to run `isengard finish`
+- [x] They don't say it with an open ticket, with only `wontfix` tickets, or with a ticket that is `done` only locally
+- [x] Without `featureBranch`, the JSON has `featureBranch: null` and the text output is unchanged
+- [x] Palantír's own tests pass with schema version 8
+- [x] The docs are updated; `npm run check` in `engine/` passes
 
 ## Comments
 
 - Read the entry on `TICKETS_SCHEMA_VERSION` in `docs/agents/lessons.md` first: many tests hard-code the number.
 - `isengard finish` arrives with ticket 05. Nothing is released before ticket 08, so naming it here is fine.
+- Decisions:
+  - Shared `openForFinish` and `isReadyToFinish` live in `engine/src/core/feature-branch.ts`, and `originFeatureTickets`, `isFeatureReadyToFinish`, `commitsBehind`, `fetchBaseBranch`, and `logIfReadyToFinish` live in `engine/src/adapters/feature-state.ts`, so ticket 05 can reuse them directly. `ticketsOnBranch` in `engine/src/tickets.ts` now also includes `id` and `status` and sorts numerically.
+  - `behind` counts `refs/heads/<featureBranch>..refs/remotes/origin/<baseBranch>` locally (and `refs/remotes/origin/<featureBranch>..refs/remotes/origin/<baseBranch>` while a watch is alive), returning `null` when either ref can't be resolved (e.g. base branch never fetched).
+  - `fetchBaseBranch` fetches `+refs/heads/<baseBranch>:refs/remotes/origin/<baseBranch>` so single-branch clones also create/update `origin/<baseBranch>`, and is skipped inside `run()` when called from `watch()` so a failed fetch warns once per check.

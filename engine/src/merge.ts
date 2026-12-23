@@ -11,7 +11,8 @@ import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { createReadySandbox } from "./adapters/ready-sandbox.ts";
 import { checkDocker, type DockerRunner } from "./adapters/docker-ready.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
-import { loadFeatureConfig } from "./adapters/feature-config.ts";
+import { loadFeatureConfig, type Feature } from "./adapters/feature-config.ts";
+import { logIfReadyToFinish } from "./adapters/feature-state.ts";
 import type { Config } from "./config.ts";
 import { featureOfTicketId, wrongPullRequestBaseRefusal } from "./core/feature-branch.ts";
 import { git, gitOk } from "./git.ts";
@@ -501,7 +502,7 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
   const log = options.log ?? console.log;
   const { cwd } = options;
   const id = normalizeId(options.ticket);
-  const { config } = loadFeatureConfig(cwd, {
+  const { config, feature } = loadFeatureConfig(cwd, {
     rolesDir: options.rolesDir,
     named: featureOfTicketId(id),
     branch: options.watch?.featureBranch,
@@ -509,7 +510,7 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
   const planFeature = id.match(/^(.+)\/plan$/)?.[1];
   const ticket = planFeature ? planTicket(config, planFeature) : findMergeTicket(cwd, config, id, options.watch !== undefined);
   if (!ticket) throw new Error(`No ticket ${id}. Use <feature>/<NN> or <feature>/plan, as in the records.`);
-  return underClaim(cwd, "merge", log, options.claim !== undefined || options.watch !== undefined, () => mergeClaimed(options, config, ticket));
+  return underClaim(cwd, "merge", log, options.claim !== undefined || options.watch !== undefined, () => mergeClaimed(options, config, ticket, feature));
 }
 
 /** The provider the merger runs on: the one that asked, when resuming, or else the primary. */
@@ -517,7 +518,7 @@ function mergerProvider(config: Config, resuming: Ticket["resume"]): ProviderNam
   return resuming ? resumeProvider(config.providers, resuming).provider : (config.providers.at(0) ?? "claude-code");
 }
 
-async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticket): Promise<MergeResult> {
+async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticket, feature: Feature | undefined): Promise<MergeResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
   const { cwd } = options;
@@ -752,5 +753,6 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
         ? `Pushed an update that holds code you haven't seen; look at ${pr.url}, then merge again.`
         : `Not merged: ${reason}`,
   );
+  if (outcome === "merged") logIfReadyToFinish(cwd, feature, log);
   return { ticket: ticket.id, outcome, pullRequest: pr.url, ...(question ? { question } : {}), ...(reason ? { reason } : {}) };
 }
