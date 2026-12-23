@@ -13,6 +13,7 @@ import { accessSync, constants, existsSync, realpathSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { antigravity } from "./antigravity.ts";
 import type { SandboxName } from "./config.ts";
+import { glossaryMount, glossarySandboxPath, type GlossaryMount } from "./core/glossary.ts";
 import { antigravityTokenFile } from "./home.ts";
 import { UNKNOWN_TOKENS, type Tokens } from "./records.ts";
 import type { AgentSettings, ProviderName } from "./roles.ts";
@@ -147,35 +148,73 @@ export function withSignInLink(sandbox: Sandbox, provider: ProviderName, builtBy
   };
 }
 
+export interface SandboxOptions {
+  readonly env?: Record<string, string>;
+  readonly mounts?: readonly GlossaryMount[];
+}
+
+export interface SandboxFactories {
+  readonly bwrap?: (options?: SandboxOptions) => SandboxProvider;
+  readonly docker?: (options?: SandboxOptions) => SandboxProvider;
+  readonly podman?: (options?: SandboxOptions) => SandboxProvider;
+  readonly seatbelt?: (options?: SandboxOptions) => SandboxProvider;
+  readonly "no-sandbox"?: () => SandboxProvider;
+}
+
+function bwrapOptions(provider: ProviderName, glossary: readonly GlossaryMount[]): SandboxOptions | undefined {
+  if (provider !== "antigravity") return glossary.length > 0 ? { mounts: glossary } : undefined;
+  return {
+    env: { CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: "" },
+    mounts: [...glossaryMount(antigravityTokenFile()), ...glossaryMount(findAgy()), ...glossary],
+  };
+}
+
+function resolveMountPath(path: string | undefined): string | undefined {
+  return path === undefined ? undefined : realpathSync(path);
+}
+
+async function loadSandboxFactory(
+  name: Exclude<SandboxName, "no-sandbox">,
+  factories?: SandboxFactories,
+): Promise<(options?: SandboxOptions) => SandboxProvider> {
+  const custom = factories?.[name];
+  if (custom !== undefined) return custom;
+  switch (name) {
+    case "bwrap":
+      return (await import("@ai-hero/sandcastle/sandboxes/bwrap")).bwrap;
+    case "docker":
+      return (await import("@ai-hero/sandcastle/sandboxes/docker")).docker;
+    case "podman":
+      return (await import("@ai-hero/sandcastle/sandboxes/podman")).podman;
+    case "seatbelt":
+      return (await import("@ai-hero/sandcastle/sandboxes/seatbelt")).seatbelt;
+  }
+}
+
 /**
  * Builds the sandbox provider the project chose from those Sandcastle offers. An Antigravity ticket's `bwrap`
  * sandbox gets the token file and `agy` itself read-only (the host's home is not on the sandbox's `PATH`), and has
- * the other provider's credentials blanked; any other provider's sandbox gets neither.
+ * the other provider's credentials blanked; any other provider's sandbox gets neither. When `glossary` is set, every
+ * sandbox except `no-sandbox` mounts that resolved host file read-only: at its host path for `bwrap` and `seatbelt`,
+ * and at `/home/agent/shared-glossary.md` for `docker` and `podman`.
  */
-export async function buildSandbox(name: SandboxName, provider: ProviderName = "claude-code"): Promise<SandboxProvider> {
-  switch (name) {
-    case "bwrap": {
-      const { bwrap } = await import("@ai-hero/sandcastle/sandboxes/bwrap");
-      if (provider !== "antigravity") return bwrap();
-      const agy = findAgy();
-      const token = antigravityTokenFile();
-      return bwrap({
-        env: { CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: "" },
-        mounts: [
-          { hostPath: token, sandboxPath: token, readonly: true },
-          ...(agy ? [{ hostPath: agy, sandboxPath: agy, readonly: true }] : []),
-        ],
-      });
-    }
-    case "docker":
-      return (await import("@ai-hero/sandcastle/sandboxes/docker")).docker();
-    case "podman":
-      return (await import("@ai-hero/sandcastle/sandboxes/podman")).podman();
-    case "seatbelt":
-      return (await import("@ai-hero/sandcastle/sandboxes/seatbelt")).seatbelt();
-    case "no-sandbox":
-      return (await import("@ai-hero/sandcastle/sandboxes/no-sandbox")).noSandbox() as unknown as SandboxProvider;
+export async function buildSandbox(
+  name: SandboxName,
+  provider: ProviderName = "claude-code",
+  glossary?: string,
+  factories?: SandboxFactories,
+): Promise<SandboxProvider> {
+  if (name === "no-sandbox") {
+    const create = factories?.["no-sandbox"];
+    return create !== undefined
+      ? create()
+      : ((await import("@ai-hero/sandcastle/sandboxes/no-sandbox")).noSandbox() as unknown as SandboxProvider);
   }
+  const hostPath = resolveMountPath(glossary);
+  const extra = glossaryMount(hostPath, glossarySandboxPath(name, hostPath));
+  const opts = name === "bwrap" ? bwrapOptions(provider, extra) : extra.length > 0 ? { mounts: extra } : undefined;
+  const create = await loadSandboxFactory(name, factories);
+  return create(opts);
 }
 
 const CLAUDE_CODE = "claude-code";

@@ -36,6 +36,8 @@ export interface Config {
   check?: string[];
   /** A regular expression whose first match in the feature's folder name, in capitals, starts every pull request title; absent when the project has no ticket keys. */
   ticketKey?: string;
+  /** Path to one shared glossary file, relative to the project folder or absolute; absent when the project has none. */
+  glossary?: string;
   /** Whether each run ends with a retro. */
   retro: boolean;
   /** Where retros' project lessons go: committed to the branch (`commit`, the default) or only to the lesson inbox (`inbox`). */
@@ -264,6 +266,10 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
         break;
       case "ticketKey":
         config.ticketKey = ticketKeyPattern(value);
+        break;
+      case "glossary":
+        if (typeof value !== "string" || value === "") return fail(`"glossary" must be a non-empty string`);
+        config.glossary = value;
         break;
       case "retro":
         if (typeof value !== "boolean") fail(`"retro" must be a boolean`);
