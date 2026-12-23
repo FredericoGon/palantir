@@ -14,19 +14,23 @@ Covers stories 5 (for `finish`), 11, 12 and 14.
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] With every ticket done, `finish` opens a pull request from the feature branch to the base branch and prints its URL
-- [ ] The title uses the spec's title without `Spec:`, with the ticket key or else the feature's name in front; without a title in the spec, the feature's name takes its place
-- [ ] The text has the spec's path, every ticket's id and title with `wontfix` ones marked as left out, what was and wasn't checked, and how to merge
-- [ ] Each of the six refusals has a test, exits non-zero and opens nothing; the one for open tickets lists them all with their status
-- [ ] The conflict refusal names the files and prints the commands with the real base branch
-- [ ] Both warnings are printed and the pull request is still opened; local commits are not pushed
-- [ ] With a final pull request already open, no second one is opened; an open pull request to another branch is not mistaken for it
-- [ ] `finish` leaves no claim or record and changes no local branch or file
-- [ ] The new `gh` arguments are tested against a fake `gh` script
-- [ ] `engine/README.md` and the usage text are updated; `npm run check` in `engine/` passes
+- [x] With every ticket done, `finish` opens a pull request from the feature branch to the base branch and prints its URL
+- [x] The title uses the spec's title without `Spec:`, with the ticket key or else the feature's name in front; without a title in the spec, the feature's name takes its place
+- [x] The text has the spec's path, every ticket's id and title with `wontfix` ones marked as left out, what was and wasn't checked, and how to merge
+- [x] Each of the six refusals has a test, exits non-zero and opens nothing; the one for open tickets lists them all with their status
+- [x] The conflict refusal names the files and prints the commands with the real base branch
+- [x] Both warnings are printed and the pull request is still opened; local commits are not pushed
+- [x] With a final pull request already open, no second one is opened; an open pull request to another branch is not mistaken for it
+- [x] `finish` leaves no claim or record and changes no local branch or file
+- [x] The new `gh` arguments are tested against a fake `gh` script
+- [x] `engine/README.md` and the usage text are updated; `npm run check` in `engine/` passes
 
 ## Comments
 
 - Read the entry on `ghPublisher` in `docs/agents/lessons.md` before changing the publisher.
+- Implementation notes:
+  - Ticket list markers in `engine/src/core/final-pull-request.ts` are `<!-- isengard:tickets:start -->` and `<!-- isengard:tickets:end -->` (exported as `TICKET_LIST_START` and `TICKET_LIST_END` for ticket 06).
+  - When a spec has no `#` title, `finalPullRequestTitle` returns `<feature>` without a ticket key (avoiding `<feature>: <feature>`) and `<key>: <feature>` with a ticket key, delegating to `pullRequestTitle`.
+  - Open tickets (refusal 4) are checked before "no done ticket" (refusal 3), so a feature whose only tickets are still open lists them with their status, while a feature with no tickets or only `wontfix` tickets gets the "no done ticket" refusal.

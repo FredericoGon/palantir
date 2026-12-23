@@ -12,6 +12,8 @@ export interface PullRequestRequest {
   body: string;
   /** Opens it as a draft: the work is finished but a human check remains. */
   draft?: boolean;
+  /** When true, opens the pull request for what is already on `origin` without pushing the local branch. */
+  skipPush?: boolean;
 }
 
 /** What a pull request's check says: `passed`, `failed`, or `pending` while it is still running. */
@@ -38,8 +40,8 @@ export interface PullRequestOpener {
 }
 
 export interface Publisher extends PullRequestOpener {
-  /** The open pull request whose head is the branch, or null when there is none. */
-  findOpenPullRequest(request: { cwd: string; branch: string }): Promise<OpenPullRequest | null>;
+  /** The open pull request whose head is the branch (and base matches when given), or null when there is none. */
+  findOpenPullRequest(request: { cwd: string; branch: string; base?: string }): Promise<OpenPullRequest | null>;
   /**
    * Merges the pull request with a merge commit, only when its head is still `head`. Rejects with GitHub's reason
    * when it refuses (a required review, a branch rule, a moved head).
@@ -84,21 +86,20 @@ function reasonOf(error: unknown): string {
 
 /** Pushes with git and works with pull requests through the `gh` CLI. It never merges around a rule: no `--admin`, no `--auto`. */
 export const ghPublisher: Publisher = {
-  async openPullRequest({ cwd, branch, base, title, body, draft }) {
-    git(cwd, "push", "-u", "origin", branch);
+  async openPullRequest({ cwd, branch, base, title, body, draft, skipPush }) {
+    if (skipPush !== true) git(cwd, "push", "-u", "origin", branch);
     const args = ["pr", "create", "--base", base, "--head", branch, "--title", title, "--body", body];
     if (draft) args.push("--draft");
     return execFileSync("gh", args, { cwd, encoding: "utf8" }).trim();
   },
 
-  async findOpenPullRequest({ cwd, branch }) {
+  async findOpenPullRequest({ cwd, branch, base }) {
+    const args = ["pr", "list", "--state", "open", "--head", branch];
+    if (base !== undefined) args.push("--base", base);
+    args.push("--json", "number,url,headRefOid,baseRefName,isDraft,statusCheckRollup");
     let out: string;
     try {
-      out = execFileSync(
-        "gh",
-        ["pr", "list", "--state", "open", "--head", branch, "--json", "number,url,headRefOid,baseRefName,isDraft,statusCheckRollup"],
-        { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-      );
+      out = execFileSync("gh", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     } catch (error) {
       throw new Error(reasonOf(error), { cause: error });
     }
