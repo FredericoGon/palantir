@@ -533,6 +533,27 @@ The summary comment is built by Isengard from the report: an entry per comment t
 
 The ticket record has `startedBy` (`fix`, or `answer`, `run` or `watch` for a fix that carries on after its Question), the pull request's URL, the outcome (`fixed`, `check-failed`, `asked` with `question`, or `not-fixed` with `reason`), `check` when the check ran, and a `fix` object: `note` (or `null`), `comments` (the comments sent, each with `label`, `id`, `kind`, `path`, `line` and `url`; absent in older records), `report` (or `null`), `startCommit` (the ticket branch's commit the fix started from), `summaryComment` (the comment's URL, or `null`), `warnings`, `resumed: true` when the fix carried on after its Question and, when `not-fixed`, `failedRef` (the failed-branch ref that keeps its commits, or `null`). An `asked` one also keeps what the fix carries on with: each comment's text and diff excerpt, `handledThreads`, `earlierCheckFailed` and `checkFailed`. The exit status is non-zero unless the ticket was fixed or the fixer asked a Question (it is non-zero after `check-failed`). `isengard merge` accepts a `fixed` ticket under its usual rules. The fixer's runs don't count towards a ticket's provider (`latestTicketProvider`), as the merger's don't.
 
+## Finish
+
+    isengard finish
+
+Opens the final pull request from the checked-out feature branch to the project's `baseBranch`, and prints its URL. It takes no arguments and works on the feature of the current folder, from `origin` only: it starts no agent, takes no claim, writes no record, changes no local branch or tracked file, never pushes and never merges. Tracked files may have uncommitted changes.
+
+Before opening anything, `isengard finish` fetches both the feature branch and `baseBranch` from `origin` and checks them. It refuses with a non-zero exit status and opens nothing when:
+
+- the project has no `featureBranch` setting, or the checked-out branch is not a feature branch (printing how to check one out or create one);
+- `origin` can't be reached, or lacks the feature branch (printing `git push -u origin <feature branch>`) or the base branch;
+- Git is older than 2.38 (it uses `git merge-tree --write-tree` to check for conflicts without touching the working tree);
+- a ticket on `origin/<feature branch>` is neither `done` nor `wontfix` (listing every open ticket with its status), or `origin/<feature branch>` has no `done` ticket;
+- merging `origin/<feature branch>` into `origin/<baseBranch>` would conflict (naming the conflicting files and printing `git fetch origin`, `git merge origin/<baseBranch>`, resolve, `git push`);
+- merging would change nothing (for example, because the feature was already merged with a squash).
+
+It warns and carries on when `origin/<feature branch>` is behind `origin/<baseBranch>` without a conflict, and when the local feature branch has commits that are not on `origin` (local commits are never pushed).
+
+When an open pull request from the feature branch to `baseBranch` already exists (including a draft or one opened by hand), `isengard finish` opens no second one and prints its URL. An open pull request targeting another branch is ignored.
+
+For a new pull request, the title uses the spec's `#` heading on `origin/<feature branch>` without a leading `Spec:`, prefixed with the `ticketKey` match or else the feature's name; without a title in the spec, the feature's name takes its place. The text names the spec's path, lists every ticket's id and title between two hidden markers (`<!-- isengard:tickets:start -->` and `<!-- isengard:tickets:end -->`) with `wontfix` tickets marked as left out, notes that each ticket was reviewed and checked on its own while Isengard did not check the feature as a whole, and says to merge with a squash or a merge commit rather than "Rebase and merge".
+
 ## Tickets
 
     isengard tickets            # a readable list grouped by feature
