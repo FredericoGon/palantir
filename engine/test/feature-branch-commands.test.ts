@@ -136,11 +136,15 @@ function claudeAgent(
 
 /** Merges `branch` into `base` directly in the bare remote repo, as GitHub's merge commit does. */
 function mergeOnRemote(branch: string, base: string, number: number): void {
-  const baseSha = git(remote, "rev-parse", `refs/heads/${base}`);
-  const headSha = git(remote, "rev-parse", `refs/heads/${branch}`);
-  const tree = git(remote, "merge-tree", "--write-tree", baseSha, headSha).split("\n").at(0);
+  const baseSha = git(remote, "--git-dir", remote, "rev-parse", `refs/heads/${base}`);
+  const headSha = git(remote, "--git-dir", remote, "rev-parse", `refs/heads/${branch}`);
+  const tree = git(remote, "--git-dir", remote, "merge-tree", "--write-tree", baseSha, headSha)
+    .split("\n")
+    .at(0);
   if (tree === undefined) throw new Error("merge-tree returned no tree");
   const commit = git(
+    remote,
+    "--git-dir",
     remote,
     "-c",
     "user.name=GitHub",
@@ -155,7 +159,7 @@ function mergeOnRemote(branch: string, base: string, number: number): void {
     "-m",
     `Merge pull request #${String(number)} from ${branch}`,
   );
-  git(remote, "update-ref", `refs/heads/${base}`, commit);
+  git(remote, "--git-dir", remote, "update-ref", `refs/heads/${base}`, commit);
 }
 
 interface StoredPr {
@@ -391,7 +395,7 @@ describe("a whole feature through plan, two tickets and merges", () => {
       ["sandcastle/csv/02-second", "feature/csv"],
     ]);
     expect(git(dir, "rev-parse", "main")).toBe(mainBefore);
-    expect(git(remote, "rev-parse", "main")).toBe(mainBefore);
+    expect(git(remote, "--git-dir", remote, "rev-parse", "main")).toBe(mainBefore);
     expect(existsSync(join(dir, "first.txt"))).toBe(true);
     expect(existsSync(join(dir, "second.txt"))).toBe(true);
   });

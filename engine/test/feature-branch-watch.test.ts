@@ -144,11 +144,15 @@ function claudeAgent(
 }
 
 function mergeOnRemote(branch: string, base: string, number: number): void {
-  const baseSha = git(remote, "rev-parse", `refs/heads/${base}`);
-  const headSha = git(remote, "rev-parse", `refs/heads/${branch}`);
-  const tree = git(remote, "merge-tree", "--write-tree", baseSha, headSha).split("\n").at(0);
+  const baseSha = git(remote, "--git-dir", remote, "rev-parse", `refs/heads/${base}`);
+  const headSha = git(remote, "--git-dir", remote, "rev-parse", `refs/heads/${branch}`);
+  const tree = git(remote, "--git-dir", remote, "merge-tree", "--write-tree", baseSha, headSha)
+    .split("\n")
+    .at(0);
   if (tree === undefined) throw new Error("merge-tree returned no tree");
   const commit = git(
+    remote,
+    "--git-dir",
     remote,
     "-c",
     "user.name=GitHub",
@@ -163,7 +167,7 @@ function mergeOnRemote(branch: string, base: string, number: number): void {
     "-m",
     `Merge pull request #${String(number)} from ${branch}`,
   );
-  git(remote, "update-ref", `refs/heads/${base}`, commit);
+  git(remote, "--git-dir", remote, "update-ref", `refs/heads/${base}`, commit);
 }
 
 function pushRemoteCommit(branch: string, file: string, content: string): void {
@@ -689,8 +693,14 @@ describe("merge target check with featureBranch", () => {
       open: true,
     });
 
-    const mainBefore = git(remote, "rev-parse", "refs/heads/main");
-    const prHeadBefore = git(remote, "rev-parse", "refs/heads/sandcastle/csv/01-first");
+    const mainBefore = git(remote, "--git-dir", remote, "rev-parse", "refs/heads/main");
+    const prHeadBefore = git(
+      remote,
+      "--git-dir",
+      remote,
+      "rev-parse",
+      "refs/heads/sandcastle/csv/01-first",
+    );
     const err = await merge({
       cwd: dir,
       ticket: "csv/01",
@@ -705,8 +715,10 @@ describe("merge target check with featureBranch", () => {
     expect(String(err)).toContain("feature/csv");
     expect(String(err)).toMatch(/change .*base .*GitHub/i);
     expect(gh.merged).toEqual([]);
-    expect(git(remote, "rev-parse", "refs/heads/main")).toBe(mainBefore);
-    expect(git(remote, "rev-parse", "refs/heads/sandcastle/csv/01-first")).toBe(prHeadBefore);
+    expect(git(remote, "--git-dir", remote, "rev-parse", "refs/heads/main")).toBe(mainBefore);
+    expect(
+      git(remote, "--git-dir", remote, "rev-parse", "refs/heads/sandcastle/csv/01-first"),
+    ).toBe(prHeadBefore);
     expect(claimHolder(dir)).toBeUndefined();
     expect(existsSync(join(dir, ".isengard/runs.jsonl"))).toBe(false);
 

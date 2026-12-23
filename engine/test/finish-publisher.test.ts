@@ -102,7 +102,7 @@ describe("ghPublisher.openPullRequest with skipPush", () => {
     git(repo, "add", "-A");
     git(repo, "commit", "-qm", "pushed");
     git(repo, "push", "-q", "-u", "origin", "feature/csv");
-    const pushedSha = git(remote, "rev-parse", "refs/heads/feature/csv");
+    const pushedSha = git(remote, "--git-dir", remote, "rev-parse", "refs/heads/feature/csv");
 
     writeFileSync(join(repo, "file.txt"), "v3-local-only\n");
     git(repo, "add", "-A");
@@ -119,7 +119,7 @@ describe("ghPublisher.openPullRequest with skipPush", () => {
     });
 
     expect(url).toBe("https://github.com/org/repo/pull/99");
-    expect(git(remote, "rev-parse", "refs/heads/feature/csv")).toBe(pushedSha);
+    expect(git(remote, "--git-dir", remote, "rev-parse", "refs/heads/feature/csv")).toBe(pushedSha);
     const args = JSON.parse(readFileSync(argsLog, "utf8")) as string[];
     expect(args).toEqual([
       "pr",

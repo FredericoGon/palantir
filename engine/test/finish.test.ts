@@ -463,7 +463,13 @@ describe("finish: refuses without touching an open pull request", () => {
 describe("finish: warnings", () => {
   it("warns when behind base without conflicts and when local commits are unpushed, and opens without pushing", async () => {
     pushRemoteCommit("main", [["other.txt", "unrelated change on main\n"]], "advance main");
-    const originShaBefore = git(remote, "rev-parse", "refs/heads/feature/csv-export");
+    const originShaBefore = git(
+      remote,
+      "--git-dir",
+      remote,
+      "rev-parse",
+      "refs/heads/feature/csv-export",
+    );
     write(".scratch/csv-export/spec.md", "# Spec: Local unpushed title\n");
     write("src/local-only.ts", "export const local = true;\n");
     commitAll("local unpushed commit");
@@ -481,7 +487,9 @@ describe("finish: warnings", () => {
     expect(opened).toHaveLength(1);
     expect(warnings.some((w) => /behind origin\/main/i.test(w))).toBe(true);
     expect(warnings.some((w) => /local commit.*not on origin/i.test(w))).toBe(true);
-    expect(git(remote, "rev-parse", "refs/heads/feature/csv-export")).toBe(originShaBefore);
+    expect(git(remote, "--git-dir", remote, "rev-parse", "refs/heads/feature/csv-export")).toBe(
+      originShaBefore,
+    );
     expect(opened.at(0)?.title).toBe("csv-export: Export rows as CSV");
   });
 });
@@ -516,7 +524,7 @@ describe("finish: refusals 1 to 4 and feature-branch checks", () => {
     git(dir, "push", "-q", "-u", "origin", "feature/csv-export");
 
     // Missing base branch on origin
-    git(remote, "symbolic-ref", "HEAD", "refs/heads/feature/csv-export");
+    git(remote, "--git-dir", remote, "symbolic-ref", "HEAD", "refs/heads/feature/csv-export");
     git(dir, "push", "-q", "origin", "--delete", "main");
     await expect(finish({ cwd: dir, publisher, log: quiet, warn: quiet })).rejects.toThrow(
       /origin has no branch main/,

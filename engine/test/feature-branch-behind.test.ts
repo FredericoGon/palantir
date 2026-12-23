@@ -276,8 +276,8 @@ describe("fetching the base branch in run and watch", () => {
 
   it("only warns when fetching the base branch fails in run or watch", async () => {
     // Point origin's HEAD to feature/csv so main can be deleted on origin while feature/csv remains fetchable.
-    git(remote, "symbolic-ref", "HEAD", "refs/heads/feature/csv");
-    git(remote, "branch", "-D", "main");
+    git(remote, "--git-dir", remote, "symbolic-ref", "HEAD", "refs/heads/feature/csv");
+    git(remote, "--git-dir", remote, "branch", "-D", "main");
     git(dir, "update-ref", "-d", "refs/remotes/origin/main");
 
     const runWarnings: string[] = [];
