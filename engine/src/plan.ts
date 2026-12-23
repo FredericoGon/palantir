@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { checkDocker } from "./adapters/docker-ready.ts";
+import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
 import { underClaim } from "./adapters/project-claim.ts";
 import { resumeProvider } from "./choice.ts";
 import type { Config } from "./config.ts";
@@ -181,7 +182,9 @@ async function planClaimed(options: PlanOptions, config: Config): Promise<PlanRe
   checkProvider(options, provider);
   if (options.checkout === undefined) preflight(cwd, config.baseBranch);
   checkPlanQuota(options, config, ticket, provider);
+  const glossary = checkGlossary(cwd, config.glossary);
   await checkDocker(options, config, [provider]);
+  await checkDockerGlossary(options, config, glossary);
 
   const interrupts = ownInterrupts({ ...options, dryRun: false }, log, true);
   const runOptions: RunOptions = { ...interrupts.options, startedBy: options.startedBy ?? "plan" };

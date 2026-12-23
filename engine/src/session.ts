@@ -12,7 +12,7 @@ import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { checkFixUpPrompt, runProjectCheck } from "./adapters/check-fixup.ts";
 import { createReadySandbox } from "./adapters/ready-sandbox.ts";
 import { checkDocker, type DockerRunner } from "./adapters/docker-ready.ts";
-import { checkGlossary } from "./adapters/glossary.ts";
+import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
 import { glossarySandboxPath } from "./core/glossary.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { readWatchTicketStates } from "./adapters/watch-history.ts";
@@ -298,8 +298,9 @@ async function runClaimed(
         : { provider: chosen.get(ticket.id) ?? config.providers[0]! };
   const providers = [...new Set(taken.map((t) => providerOf(t).provider))];
   for (const provider of providers) checkProvider(options, provider);
-  checkGlossary(options.cwd, config.glossary, providers.length > 0);
+  const glossary = checkGlossary(options.cwd, config.glossary, providers.length > 0);
   await checkDocker(options, config, providers);
+  await checkDockerGlossary(options, config, glossary);
 
   // Starting up blocks on git, which holds signals back. Let one sent meanwhile end the run before a ticket starts.
   await new Promise((resolve) => setImmediate(resolve));
@@ -813,6 +814,7 @@ const sessionOf = (sessions: ReadonlyMap<string, string>, role: string): string 
 
 interface FollowUp {
   readonly prompt: string;
+  readonly freshSuffix: string;
   readonly session: string | undefined;
   /** Why the follow-up cannot resume, known before trying. */
   readonly unresumable: string | undefined;
@@ -829,10 +831,11 @@ function followUpFor(
     readonly provider: ProviderName;
     readonly providers: readonly ProviderName[];
     readonly lastSessions: ReadonlyMap<string, string>;
+    readonly glossary: string | undefined;
   },
 ): FollowUp | undefined {
   if (step.fixUp !== undefined) {
-    return { prompt: step.fixUp, session: sessionOf(context.lastSessions, step.role), unresumable: undefined, missing: "no agent session was captured for the role" };
+    return { prompt: step.fixUp, freshSuffix: step.fixUp, session: sessionOf(context.lastSessions, step.role), unresumable: undefined, missing: "no agent session was captured for the role" };
   }
   const { resume, provider } = context;
   if (resume === undefined) return undefined;
@@ -840,7 +843,13 @@ function followUpFor(
     resume.provider !== undefined && resume.provider !== provider
       ? (resumeProvider(context.providers, resume).staleReason ?? `the provider that asked (${resume.provider}) is not ${provider}`)
       : undefined;
-  return { prompt: buildAnswerPrompt(ticket, resume.question), session: resume.agentSession, unresumable: stale, missing: "no agent session was captured for the run that asked" };
+  return {
+    prompt: buildAnswerPrompt(ticket, resume.question, context.glossary),
+    freshSuffix: buildAnswerPrompt(ticket, resume.question),
+    session: resume.agentSession,
+    unresumable: stale,
+    missing: "no agent session was captured for the run that asked",
+  };
 }
 
 export async function runTicket(
@@ -995,7 +1004,7 @@ export async function runTicket(
         let runEndedAt: Date | undefined;
         try {
           const name = `${role}-${ticket.feature}-${ticket.number}`;
-          const followUp = followUpFor(step, ticket, { resume: runCount === 1 ? resume : undefined, provider, providers: config.providers, lastSessions });
+          const followUp = followUpFor(step, ticket, { resume: runCount === 1 ? resume : undefined, provider, providers: config.providers, lastSessions, glossary: glossaryInSandbox });
           let result;
           if (followUp) {
             let unresumable = followUp.unresumable;
@@ -1018,7 +1027,7 @@ export async function runTicket(
               runStarted = true;
               result = await sandbox.run({
                 agent,
-                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText, check: config.check, ticketKey: key, glossary: glossaryInSandbox }, options.rolesDir)}\n\n${followUp.prompt}`,
+                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText, check: config.check, ticketKey: key, glossary: glossaryInSandbox }, options.rolesDir)}\n\n${followUp.freshSuffix}`,
                 name,
                 signal: options.signal,
                 ...idle,

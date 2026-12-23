@@ -2,11 +2,13 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentProvider } from "@ai-hero/sandcastle";
+import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { fix } from "../src/adapters/fix.ts";
 import { createReadySandbox } from "../src/adapters/ready-sandbox.ts";
 import { buildSandbox } from "../src/agents.ts";
-import type { Publisher } from "../src/publisher.ts";
+import { merge } from "../src/merge.ts";
+import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
 import { run } from "../src/session.ts";
 
 const hasBwrap = spawnSync("bwrap", ["--version"], { stdio: "ignore" }).status === 0;
@@ -14,12 +16,15 @@ const quiet = (): void => undefined;
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
-function fakePublisher(): Publisher {
+function fakePublisher(pr: OpenPullRequest | null = null): Publisher {
   return {
     openPullRequest: () => Promise.resolve("https://example.test/pull/1"),
-    findOpenPullRequest: () => Promise.resolve(null),
+    findOpenPullRequest: ({ cwd, branch }) =>
+      Promise.resolve(
+        pr === null ? null : { ...pr, head: git(cwd, "rev-parse", `origin/${branch}`) },
+      ),
     mergePullRequest: () => Promise.resolve(),
-    commentOnPullRequest: () => Promise.resolve(),
+    commentOnPullRequest: () => Promise.resolve("https://example.test/pull/7#issuecomment-1"),
     markPullRequestReady: () => Promise.resolve(),
     readReviewComments: () =>
       Promise.resolve({ account: "dev", threads: [], reviews: [], comments: [] }),
@@ -167,6 +172,125 @@ describe.skipIf(!hasBwrap)("shared glossary in a real bwrap sandbox", () => {
     expect(res.results.map((r) => r.outcome)).toEqual(["done"]);
     expect(git(repo, "show", "sandcastle/f/01-a:seen.txt")).toBe(
       "committed-term\nedit-before-run\nro\nhidden",
+    );
+  });
+});
+
+function setUpRemoteBranch(root: string, repo: string): OpenPullRequest {
+  const remote = join(root, "remote");
+  mkdirSync(remote, { recursive: true });
+  git(remote, "init", "-q", "--bare", "-b", "main");
+  git(repo, "remote", "add", "origin", remote);
+  setUpRunProject(repo);
+  git(repo, "push", "-q", "-u", "origin", "main");
+  git(repo, "checkout", "-q", "-b", "sandcastle/f/01-a");
+  writeFileSync(
+    join(repo, ".scratch/f/issues/01-a.md"),
+    "# 01: A\n\n**Blocked by:** None\n\n**Status:** done\n",
+  );
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "done");
+  git(repo, "push", "-q", "origin", "sandcastle/f/01-a");
+  const head = git(repo, "rev-parse", "HEAD");
+  git(repo, "checkout", "-q", "main");
+  git(repo, "branch", "-q", "-D", "sandcastle/f/01-a");
+  writeFileSync(join(repo, "base.txt"), "base\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "advance main");
+  git(repo, "push", "-q", "origin", "main");
+  return { number: 7, url: "https://example.test/pull/7", head, draft: false, checks: [] };
+}
+
+function probeScript(real: string, realNeighbour: string): string {
+  return [
+    `cat '${real}' > seen.txt`,
+    `((echo nope >> '${real}') 2>/dev/null && echo writable || echo ro) >> seen.txt`,
+    `(test -e '${realNeighbour}' && echo visible || echo hidden) >> seen.txt`,
+  ].join(" && ");
+}
+
+function fixerProbeAgent(real: string, realNeighbour: string): AgentProvider {
+  const reply = `<fix-report>{"N":{"result":"changed","explanation":"Checked glossary."}}</fix-report>`;
+  const assistant = JSON.stringify({
+    type: "assistant",
+    message: { role: "assistant", type: "message", content: [{ type: "text", text: reply }] },
+    parent_tool_use_id: null,
+  });
+  const result = JSON.stringify({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: reply,
+  });
+  const command = `${probeScript(real, realNeighbour)} && git add seen.txt && git commit -qm fix && printf '%s\\n%s\\n' '${assistant}' '${result}'`;
+  return {
+    ...claudeCode("sonnet"),
+    name: "claude-code",
+    env: {},
+    captureSessions: false,
+    buildPrintCommand: () => ({ command }),
+  };
+}
+
+describe.skipIf(!hasBwrap)("shared glossary in merger and fixer bwrap sandboxes", () => {
+  let root: string;
+  let repo: string;
+  let glossary: string;
+  let neighbour: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "isengard-glossary-bwrap-mf-"));
+    process.env.ISENGARD_HOME = join(root, "home");
+    ({ repo, glossary, neighbour } = initTwoRepos(root));
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("mounts the glossary read-only into the merger's bwrap sandbox", async () => {
+    writeFileSync(glossary, "committed-term\nmerger-edit\n");
+    const real = realpathSync(glossary);
+    const realNeighbour = realpathSync(neighbour);
+    const pr = setUpRemoteBranch(root, repo);
+    const command = `git merge --no-edit origin/main && ${probeScript(real, realNeighbour)} && git add seen.txt && git commit -qm probe`;
+    const res = await merge({
+      cwd: repo,
+      ticket: "f/01",
+      log: quiet,
+      warn: quiet,
+      publisher: fakePublisher(pr),
+      agent: () => ({
+        name: "claude-code",
+        env: {},
+        captureSessions: false,
+        buildPrintCommand: () => ({ command }),
+        parseStreamLine: () => [],
+      }),
+    });
+    expect(res.outcome).toBe("look-again");
+    expect(git(repo, "show", "origin/sandcastle/f/01-a:seen.txt")).toBe(
+      "committed-term\nmerger-edit\nro\nhidden",
+    );
+  });
+
+  it("mounts the glossary read-only into the fixer's bwrap sandbox", async () => {
+    writeFileSync(glossary, "committed-term\nfixer-edit\n");
+    const real = realpathSync(glossary);
+    const realNeighbour = realpathSync(neighbour);
+    const pr = setUpRemoteBranch(root, repo);
+    const res = await fix({
+      cwd: repo,
+      ticket: "f/01",
+      note: "Check glossary",
+      log: quiet,
+      warn: quiet,
+      publisher: fakePublisher(pr),
+      agent: () => fixerProbeAgent(real, realNeighbour),
+    });
+    expect(res.outcome).toBe("fixed");
+    expect(git(repo, "show", "origin/sandcastle/f/01-a:seen.txt")).toBe(
+      "committed-term\nfixer-edit\nro\nhidden",
     );
   });
 });

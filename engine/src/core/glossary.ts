@@ -70,3 +70,39 @@ export function glossaryContext(fullPath: string): string {
     "Ask a Question only when it contradicts the ticket and a wrong guess would be costly.",
   ].join("\n");
 }
+
+/** Appends the shared glossary Context lines to `prompt`, or returns `prompt` unchanged when absent. */
+export function withGlossaryContext(prompt: string, sandboxPath: string | undefined): string {
+  return sandboxPath === undefined ? prompt : `${prompt}\n\n${glossaryContext(sandboxPath)}`;
+}
+
+/** One `key=value` field of `--mount`, which Docker reads as CSV: quotes go around the whole field, not the value. */
+function mountField(field: string): string {
+  return /[,"\n]/u.test(field) ? `"${field.replaceAll('"', '""')}"` : field;
+}
+
+/**
+ * The `docker` arguments for the short-lived container check that the resolved glossary reaches a container as a
+ * regular file through `--mount type=bind` (which fails when Docker cannot see the file, unlike `-v`).
+ */
+export function dockerGlossaryCheckArgs(image: string, hostPath: string): readonly string[] {
+  return [
+    "run",
+    "--rm",
+    "--entrypoint",
+    "sh",
+    "--mount",
+    `type=bind,${mountField(`source=${hostPath}`)},target=${CONTAINER_GLOSSARY_PATH},readonly`,
+    image,
+    "-c",
+    `test -f ${CONTAINER_GLOSSARY_PATH}`,
+  ];
+}
+
+/**
+ * The user-facing error when a Docker container cannot see the shared glossary as a regular file.
+ * Names the full host path and the two fixes: share its folder with Docker, or move the file into a shared folder.
+ */
+export function dockerGlossaryProblemMessage(fullPath: string): string {
+  return `Docker containers cannot see the shared glossary (${fullPath}) as a regular file. Share its folder with Docker, or move the file into a shared folder.`;
+}

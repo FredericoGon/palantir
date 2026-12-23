@@ -11,6 +11,7 @@ import { RECORDS_DIR, ensureRecordsDir, watchStartsOnDay } from "./records.ts";
 import type { AgentSettings, ProviderName } from "./roles.ts";
 import { run, type RunResult } from "./session.ts";
 import { DockerNotReadyError, type DockerRunner } from "./adapters/docker-ready.ts";
+import { GlossaryNotReadyError } from "./adapters/glossary.ts";
 import { claimProject } from "./adapters/project-claim.ts";
 import type { QuotaReader } from "./adapters/run-failure.ts";
 import { setWatchSection, type WatchSection } from "./status.ts";
@@ -54,6 +55,16 @@ export interface WatchResult {
   /** Why each failed fetch failed. */
   fetchFailures: string[];
 }
+
+const checkFailureMessage = (error: unknown): string => {
+  if (error instanceof GlossaryNotReadyError) {
+    return `The shared glossary is not ready, nothing started until the next check: ${error.message}`;
+  }
+  if (error instanceof DockerNotReadyError) {
+    return `Docker is not ready, nothing started until the next check: ${error.message}`;
+  }
+  return `The check failed: ${(error as Error).message}`;
+};
 
 const positive = (name: string, value: number | undefined): void => {
   if (value !== undefined && (!Number.isInteger(value) || value < 1)) throw new Error(`${name} needs a positive whole number`);
@@ -264,8 +275,7 @@ async function watchHeld(options: WatchOptions, config: Config, feature: Feature
       });
       if (session.ready.length > 0) result.sessions.push(session);
     } catch (error) {
-      if (error instanceof DockerNotReadyError) warn(`Docker is not ready, nothing started until the next check: ${error.message}`);
-      else warn(`The check failed: ${(error as Error).message}`);
+      warn(checkFailureMessage(error));
     }
     section.startedToday = watchStartsOnDay(cwd, now());
     setWatchSection(cwd, section);

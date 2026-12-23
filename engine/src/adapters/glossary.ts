@@ -1,6 +1,14 @@
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { glossaryProblemMessage } from "../core/glossary.ts";
+import { defaultImageName } from "@ai-hero/sandcastle/sandboxes/docker";
+import type { SandboxName } from "../config.ts";
+import { engineNotAnsweringMessage } from "../core/docker-ready.ts";
+import {
+  dockerGlossaryCheckArgs,
+  dockerGlossaryProblemMessage,
+  glossaryProblemMessage,
+} from "../core/glossary.ts";
+import { DockerNotReadyError, runDocker, type DockerRunner } from "./docker-ready.ts";
 
 /** Why the shared glossary cannot be read before an agent starts: a watch tells it apart from a failed check and tries again later. */
 export class GlossaryNotReadyError extends Error {
@@ -80,4 +88,55 @@ export function checkGlossary(
   const resolved = resolveGlossary(cwd, configured);
   if (!resolved.ok) throw new GlossaryNotReadyError(resolved.problem);
   return resolved.path;
+}
+
+export interface DockerGlossaryCheck {
+  /** The project's root directory: the Docker image is named after it. */
+  cwd: string;
+  /** Resolved host path of the shared glossary file. */
+  glossary: string;
+  run?: DockerRunner | undefined;
+}
+
+export interface DockerGlossaryProblem {
+  readonly kind: "docker" | "glossary";
+  readonly message: string;
+}
+
+/**
+ * Checks with a short-lived container from the project's image that the resolved shared glossary arrives as a regular
+ * file via `--mount type=bind`. Returns `undefined` when it does, or the problem (timeout counts as Docker not
+ * answering).
+ */
+export async function dockerGlossaryProblem(
+  check: DockerGlossaryCheck,
+): Promise<DockerGlossaryProblem | undefined> {
+  const run = check.run ?? runDocker;
+  const image = defaultImageName(check.cwd);
+  const result = await run(dockerGlossaryCheckArgs(image, check.glossary));
+  if (result.timedOut) return { kind: "docker", message: engineNotAnsweringMessage() };
+  if (!result.ok) {
+    return { kind: "glossary", message: dockerGlossaryProblemMessage(check.glossary) };
+  }
+  return undefined;
+}
+
+/**
+ * Throws `GlossaryNotReadyError` (or `DockerNotReadyError` on timeout) when using `docker` and a container cannot see
+ * the shared glossary as a regular file. Skips for other sandboxes or when no glossary is in use.
+ */
+export async function checkDockerGlossary(
+  options: { cwd: string; dockerRunner?: DockerRunner | undefined },
+  config: { sandbox: SandboxName },
+  glossary: string | undefined,
+): Promise<void> {
+  if (config.sandbox !== "docker" || glossary === undefined) return;
+  const problem = await dockerGlossaryProblem({
+    cwd: options.cwd,
+    glossary,
+    run: options.dockerRunner,
+  });
+  if (problem === undefined) return;
+  if (problem.kind === "docker") throw new DockerNotReadyError(problem.message);
+  throw new GlossaryNotReadyError(problem.message);
 }

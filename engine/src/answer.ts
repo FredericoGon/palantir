@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { basename, join } from "node:path";
 import { dockerProblem, type DockerRunner } from "./adapters/docker-ready.ts";
+import { dockerGlossaryProblem, resolveGlossary } from "./adapters/glossary.ts";
 import { claimHolder, tryClaimProject } from "./adapters/project-claim.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import type { QuotaReader } from "./adapters/run-failure.ts";
@@ -65,17 +66,34 @@ function resumePullRequest(role: string, options: MergeOptions & FixOptions): Pr
   return role === "fixer" ? fix(options) : merge(options);
 }
 
-/** Whether Docker lets the resume start; with another sandbox no Docker command runs. When not, why nothing started. */
-async function dockerResumable(
+/** Whether the shared glossary and Docker let the resume start; checks the host file first, then Docker, then container visibility. */
+async function environmentResumable(
   options: AnswerOptions,
   config: Config,
   provider: ProviderName,
 ): Promise<{ resume: boolean; hold?: string }> {
+  let glossaryPath: string | undefined;
+  if (config.glossary !== undefined) {
+    const resolved = resolveGlossary(options.cwd, config.glossary);
+    if (!resolved.ok) {
+      return { resume: false, hold: `The answer is recorded but nothing was started: ${resolved.problem}` };
+    }
+    glossaryPath = resolved.path;
+  }
   if (config.sandbox !== "docker") return { resume: true };
   const why = await dockerProblem({ cwd: options.cwd, providers: [provider], run: options.dockerRunner });
-  if (why === undefined) return { resume: true };
-  // The message ends by saying to run Isengard again: `isengard run` then picks the ticket up, `isengard plan` the spec.
-  return { resume: false, hold: `The answer is recorded but nothing was started: ${why}` };
+  if (why !== undefined) {
+    // The message ends by saying to run Isengard again: `isengard run` then picks the ticket up, `isengard plan` the spec.
+    return { resume: false, hold: `The answer is recorded but nothing was started: ${why}` };
+  }
+  if (glossaryPath === undefined) return { resume: true };
+  const glossaryWhy = await dockerGlossaryProblem({
+    cwd: options.cwd,
+    glossary: glossaryPath,
+    run: options.dockerRunner,
+  });
+  if (glossaryWhy === undefined) return { resume: true };
+  return { resume: false, hold: `The answer is recorded but nothing was started: ${glossaryWhy.message}` };
 }
 
 /** Whether the session that resumes the ticket can start now; when not, what to tell the developer. */
@@ -119,7 +137,7 @@ async function checkResumable(
       hold: `The answer is recorded, but the resume did not start: ${quotaCheck.low.reason}. ${next}`,
     };
   }
-  return dockerResumable(options, config, provider);
+  return environmentResumable(options, config, provider);
 }
 
 /** The message of the commit that records an answer: it starts with the ticket key's prefix when there is a key. */

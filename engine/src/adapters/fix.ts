@@ -42,6 +42,7 @@ import {
   quotaRefusal,
 } from "./fix-refusals.ts";
 import { checkDocker, type DockerRunner } from "./docker-ready.ts";
+import { checkDockerGlossary, checkGlossary } from "./glossary.ts";
 import { latestFailingCheck } from "./fix-check.ts";
 import { askedFix, earlierFixes, type AskedFix, type EarlierFixes } from "./fix-handled.ts";
 import { runFixer, type FixerRun, type FixResume } from "./fix-run.ts";
@@ -146,6 +147,8 @@ interface Ready {
   handledThreads: HandledThread[];
   /** Whether the latest fix of any of these comments ended `check-failed`. */
   earlierCheckFailed: boolean;
+  /** Resolved host path of the shared glossary, when configured. */
+  glossary?: string;
   /** Set when the fix carries on after its own Question. */
   resume?: Resuming;
 }
@@ -340,8 +343,16 @@ async function refuseOrPrepare(
   if (early || !pr) throw new Error(early);
   const chosen = await commentsFor(options, ticket, pr, note, resume);
   const runsOn = refuseProvider(options, config, ticket, resume);
+  const glossary = checkGlossary(cwd, config.glossary);
   await checkDocker(options, config, [runsOn.provider]);
-  return { pr, ...runsOn, ...chosen, ...(resume ? { resume } : {}) };
+  await checkDockerGlossary(options, config, glossary);
+  return {
+    pr,
+    ...runsOn,
+    ...chosen,
+    ...(glossary !== undefined ? { glossary } : {}),
+    ...(resume ? { resume } : {}),
+  };
 }
 
 /** Pushes the branch as it is, never forcing it. Returns why when the push was rejected. */
@@ -708,12 +719,26 @@ function fixInputs(cwd: string, config: Config, ticket: Ticket, ready: Ready, no
   };
 }
 
+/** Fields of `Ready` passed straight into `runFixer`. */
+function readyRunFields(ready: Ready) {
+  return {
+    provider: ready.provider,
+    settings: ready.settings,
+    staleReason: ready.staleReason,
+    comments: ready.comments,
+    handledThreads: ready.handledThreads,
+    earlierCheckFailed: ready.earlierCheckFailed,
+    glossary: ready.glossary,
+    resume: resumeOf(ready),
+  };
+}
+
 async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): Promise<FixResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
   const { cwd } = options;
   const ready = await refuseOrPrepare(options, config, ticket, normalizeNote(options.note));
-  const { pr, provider, settings, staleReason, comments } = ready;
+  const { pr, comments } = ready;
   const note = ready.resume ? ready.resume.saved.note : normalizeNote(options.note);
   const startedAt = new Date().toISOString();
   const session = randomUUID();
@@ -741,9 +766,7 @@ async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): 
       options,
       config,
       ticket,
-      provider,
-      settings,
-      staleReason,
+      ...readyRunFields(ready),
       baseBranch: config.baseBranch,
       baseCommit,
       before: head,
@@ -752,10 +775,6 @@ async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): 
       failingCheck,
       checkFailed,
       labels,
-      comments,
-      handledThreads: ready.handledThreads,
-      earlierCheckFailed: ready.earlierCheckFailed,
-      resume: resumeOf(ready),
       signal: interrupts.options.signal,
       live: status,
       log,
