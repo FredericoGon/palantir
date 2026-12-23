@@ -155,6 +155,15 @@ describe("ghPublisher.readPullRequestBody", () => {
     expect(await ghPublisher.readPullRequestBody({ cwd: nullable.bin, number: 42 })).toBe("");
   });
 
+  it("rejects when gh pr view returns an unexpected payload instead of treating it as empty", async () => {
+    for (const payload of ["{}", "null", JSON.stringify({ body: 123 })]) {
+      const { bin } = installFakeGh(payload);
+      await expect(ghPublisher.readPullRequestBody({ cwd: bin, number: 42 })).rejects.toThrow(
+        /unexpected pull request body/i,
+      );
+    }
+  });
+
   it("rejects with gh's stderr when gh pr view fails", async () => {
     const { bin } = installFakeGh("", { stderr: "pull request not found\n", exitCode: 1 });
     await expect(ghPublisher.readPullRequestBody({ cwd: bin, number: 99 })).rejects.toThrow(

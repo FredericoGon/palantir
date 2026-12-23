@@ -165,10 +165,11 @@ export const ghPublisher: Publisher = {
         stdio: ["ignore", "pipe", "pipe"],
       });
       const parsed: unknown = JSON.parse(out);
-      const body =
-        typeof parsed === "object" && parsed !== null && "body" in parsed ? parsed.body : undefined;
-      if (typeof body === "string") return Promise.resolve(body);
-      if (body === null || body === undefined) return Promise.resolve("");
+      if (typeof parsed !== "object" || parsed === null || !("body" in parsed)) {
+        return Promise.reject(new Error("gh pr view returned an unexpected pull request body."));
+      }
+      if (typeof parsed.body === "string") return Promise.resolve(parsed.body);
+      if (parsed.body === null) return Promise.resolve("");
       return Promise.reject(new Error("gh pr view returned an unexpected pull request body."));
     } catch (error) {
       return Promise.reject(new Error(reasonOf(error), { cause: error }));
