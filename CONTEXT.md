@@ -147,6 +147,10 @@ Something a retro found that only a human can fix, on their machine or in the pr
 **Run**:
 One execution of one role on one ticket, in its own sandbox.
 
+**Activity**:
+What an agent says and does during a run, in order, as it happens.
+_Avoid_: log (that is only the file Sandcastle writes)
+
 **Pipeline**:
 The ordered roles a ticket goes through, such as implementer then reviewer.
 
