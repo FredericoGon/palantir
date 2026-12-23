@@ -86,6 +86,8 @@ With it, `isengard tickets`, `run` and `plan` work on the feature whose branch i
 - when that branch exists but isn't checked out here: `git switch feature/csv-export` (after `git fetch origin`, when the branch is only on `origin`), or the path of the worktree that has it checked out;
 - when `origin` answers and has no feature branch (`run` and `plan`): `git push -u origin feature/csv-export`. When `origin` can't be reached, `run` warns and carries on as without the setting.
 
+For the full workflow, see [One pull request per feature](#one-pull-request-per-feature).
+
 ### Ticket keys
 
 `ticketKey` (optional) is a regular expression, as a non-empty string, for a project whose pull request titles start with a ticket key, such as `"PRJ-\\d+"` (JSON needs the backslash doubled). The key comes from the feature's folder name under `.scratch/`: the first match of the pattern, ignoring case, written in capitals. The feature `prj-123-export` gives `PRJ-123`. A value that is not a non-empty string, an invalid expression, or one that matches empty text is refused when the config loads, naming `ticketKey`.
@@ -576,3 +578,147 @@ The JSON has `schemaVersion` (8), `base` (the feature branch when `featureBranch
 - `skipped`: left out with the reason the session logs, or the watch's "needs a human after failed; ..." (only while a watch is alive).
 - `done`: its status is `done` on the base.
 - `not-for-agent`: any other status, such as `ready-for-human` or `needs-triage`.
+
+## One pull request per feature
+
+When a project sets `featureBranch` (see [Feature branches](#feature-branches)), each feature collects its spec, plan and tickets on its own feature branch and reaches the base branch in one final pull request. The examples below use a project folder `shop`, base branch `main`, pattern `"feature/{feature}"` and feature `csv-export`.
+
+### Start to end
+
+1. Create the feature branch from `origin/main` and push it so ticket and plan pull requests have a branch to go into:
+
+   ```sh
+   git fetch origin
+   git switch -c feature/csv-export --no-track origin/main
+   git push -u origin feature/csv-export
+   ```
+
+   `--no-track` stops Git from making the new branch follow `origin/main`; `-u` makes it follow `origin/feature/csv-export` instead.
+
+2. Write the spec (`.scratch/csv-export/spec.md`, plus any `CONTEXT.md` or `docs/adr/` changes for the feature), commit it on the feature branch and push:
+
+   ```sh
+   git add .scratch/csv-export/spec.md
+   git commit -m "Add csv-export spec"
+   git push
+   ```
+
+3. Split the spec into tickets (see [Planning](#planning)), review the plan pull request into `feature/csv-export`, and merge it (see [Merge](#merge)):
+
+   ```sh
+   isengard plan csv-export
+   isengard merge csv-export/plan
+   ```
+
+4. Work through the tickets (see [Tickets](#tickets), [Run](#run), [Watch](#watch), [Fix](#fix) and [Merge](#merge)). Each ticket gets its own pull request into `feature/csv-export`, and a blocker counts as done once its pull request is merged there:
+
+   ```sh
+   isengard tickets
+   isengard run                  # or: isengard watch
+   isengard fix csv-export/01    # if a ticket pull request needs changes
+   isengard merge csv-export/01
+   ```
+
+5. Once every ticket is `done` or `wontfix` on `origin/feature/csv-export`, Isengard tells you the feature is ready. Open the final pull request into `main` (see [Finish](#finish)):
+
+   ```sh
+   isengard finish
+   ```
+
+6. Whoever decides for the project reviews and merges the final pull request on GitHub, then you delete the feature branch (see [Merging and cherry-picking](#merging-and-cherry-picking)).
+
+### Several features at once
+
+Isengard works on the feature branch checked out in the current folder (or the one a [Watch](#watch) started on). To work on several features at once, give each its own Git worktree next to `shop`:
+
+```sh
+git fetch origin
+git worktree add --no-track -b feature/csv-export ../shop-csv-export origin/main
+cd ../shop-csv-export
+git push -u origin feature/csv-export
+```
+
+If `feature/csv-export` already exists on `origin`, create the worktree from it instead after `git fetch origin`:
+
+```sh
+git worktree add ../shop-csv-export feature/csv-export
+```
+
+Each worktree is a project folder of its own, with its own claim, live status, watch and records, and Palantír shows it as its own project. Keep three things in mind:
+
+- **Gitignored files:** a new worktree starts with tracked files only. Copy or install the ignored files the project needs, such as `node_modules` (or run `npm install`), `.env`, `.sandcastle/.env` (see [Credentials](#credentials)) and `.isengard/config.local.json` (see [Per-machine settings](#per-machine-settings)).
+- **Run history:** `.isengard/` (run records, ticket records and live status; see [Records and live status](#records-and-live-status)) lives inside the worktree folder and is gone when you remove the worktree. Role lessons and setup issues live in [Isengard's home](#isengards-home) and stay.
+- **Shared quota:** all sessions and watches across worktrees draw from the same provider accounts and share one [Quota](#quota).
+
+### Bringing in the base branch
+
+`isengard tickets` shows how many commits behind `main` the feature branch is as of the last fetch (`run`, `watch` and `finish` fetch `main` too). `isengard merge` only merges tickets and plans into the feature branch; bringing `main` into the feature branch is up to you.
+
+Always **merge** `origin/main` into the feature branch — never rebase it. Open ticket branches are built on the feature branch's commits, and rebasing rewrites their base. Do it preferably while no ticket pull request is open, so open ticket pull requests don't need an extra merge pass afterwards:
+
+```sh
+git fetch origin
+git merge origin/main
+# resolve any conflicts and commit
+git push
+```
+
+### Changes asked for in the final review
+
+`isengard fix` works on ticket pull requests only, not on the final pull request.
+
+- **Small changes:** commit them directly on `feature/csv-export` and run `git push`. The open final pull request picks them up automatically.
+- **Larger changes:** add new ticket files under `.scratch/csv-export/issues/` on `feature/csv-export`, commit and push them, run them (`isengard run` or `isengard watch`) and merge their pull requests into `feature/csv-export`. Then run `isengard finish` again (see [Finish](#finish)): it refreshes the ticket list in the open final pull request and keeps any text you wrote outside the markers.
+
+### Merging and cherry-picking
+
+Merge the final pull request on GitHub with **Squash and merge** or **Create a merge commit** — never **Rebase and merge**. Both keep the feature as one commit on `main` that can be reverted or cherry-picked as a whole; rebasing replays each ticket's commits separately onto `main`.
+
+To cherry-pick the merged feature onto another branch, switch to that branch and run:
+
+```sh
+git cherry-pick <commit>        # after Squash and merge
+git cherry-pick -m 1 <commit>   # after Create a merge commit
+```
+
+In the second command, `<commit>` is the merge commit on `main` and `-m 1` picks `main` (the first parent) as the baseline.
+
+After the final pull request is merged, delete the feature branch. Use `-D` because Git does not treat a squash-merged branch as merged into `main`:
+
+```sh
+git switch main
+git pull
+git branch -D feature/csv-export
+git push origin --delete feature/csv-export   # if GitHub did not delete it
+```
+
+If you used a Git worktree, stop any watch running in it (`isengard stop`), leave that folder, remove the worktree (pass `--force` if untracked files remain) and delete the branch:
+
+```sh
+cd ../shop
+git worktree remove ../shop-csv-export
+git branch -D feature/csv-export
+git push origin --delete feature/csv-export   # if GitHub did not delete it
+```
+
+### Holding a feature back, dropping it, or shipping part of it
+
+Because nothing reaches `main` until the final pull request is merged, none of these requires reverting commits on `main`:
+
+- **Holding a feature back:** stop any session or watch (`isengard stop`), push your local commits (`git push`), and leave the feature branch where it is. Switch to `main` or another feature branch and come back to `feature/csv-export` when you are ready.
+- **Dropping a feature:** stop any session or watch, close any open pull requests (the final pull request and any open ticket pull requests), switch off the branch (or leave and remove the worktree if you used one), and delete the feature branch and any remaining ticket branches locally and on `origin`:
+
+  ```sh
+  git switch main                               # if feature/csv-export is checked out here
+  git branch -D feature/csv-export
+  git push origin --delete feature/csv-export
+  ```
+
+- **Shipping part of a feature:** mark the tickets you are leaving out as `Status: wontfix` on `feature/csv-export`, adjust `.scratch/csv-export/spec.md` to match what ships, commit and push, then run `isengard finish`. Tickets marked `wontfix` don't hold back `isengard finish` and are marked as left out in the final pull request.
+- **Glossary and decision changes:** edits to `CONTEXT.md` or `docs/adr/` committed on the feature branch are held back (or dropped) along with the feature. If the rest of the project needs them sooner, copy or cherry-pick those commits onto `main` on their own.
+
+### Starting to use it in an existing project
+
+1. **Finish features already in progress first:** their specs and tickets live on `main`, so finish and merge them before turning `featureBranch` on.
+2. **Commit the setting to `main` before cutting the first feature branch:** add `"featureBranch": "feature/{feature}"` to `.isengard/config.json` on `main`, commit and push it first, so every feature branch starts with it.
+3. **Remove any `baseBranch` override from `.isengard/config.local.json`:** if you previously set `baseBranch` locally as a per-feature workaround, remove it so `baseBranch` stays `main` for the final pull request.
