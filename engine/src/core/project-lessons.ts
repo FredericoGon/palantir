@@ -1,4 +1,5 @@
 import type { FindingKind } from "../records.ts";
+import { GLOSSARY_RETRO_EXTRA } from "./glossary.ts";
 
 /** Where a retro's project lessons go: committed to the branch (`commit`) or only to the lesson inbox (`inbox`). */
 export const PROJECT_LESSONS = ["commit", "inbox"] as const;
@@ -8,11 +9,20 @@ export type ProjectLessons = (typeof PROJECT_LESSONS)[number];
 export const INBOX_RETRO_EXTRA =
   'This project keeps retros out of its files ("projectLessons": "inbox"). Do not edit or commit any project file in this retro, its guidance files included. Only report project lessons as findings: Isengard sends them to the lesson inbox.';
 
-/** The retro prompt's extra: the role's own extra first, then the inbox instruction when the project asks for it. */
-export function retroExtra(mode: ProjectLessons, ownExtra?: string): string | undefined {
-  const parts = [ownExtra, mode === "inbox" ? INBOX_RETRO_EXTRA : undefined].filter(
-    (part): part is string => part !== undefined && part !== "",
-  );
+/**
+ * The retro prompt's extra: the role's own extra first, then the shared glossary instruction when
+ * configured, then the inbox instruction when the project keeps retros out of its files.
+ */
+export function retroExtra(
+  mode: ProjectLessons,
+  ownExtra?: string,
+  hasGlossary = false,
+): string | undefined {
+  const parts = [
+    ownExtra,
+    hasGlossary ? GLOSSARY_RETRO_EXTRA : undefined,
+    mode === "inbox" ? INBOX_RETRO_EXTRA : undefined,
+  ].filter((part): part is string => part !== undefined && part !== "");
   return parts.length > 0 ? parts.join("\n\n") : undefined;
 }
 

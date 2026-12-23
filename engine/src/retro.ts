@@ -4,8 +4,8 @@ import { withRunTotals, withSessionId } from "./agents.ts";
 import { retroPrompt } from "./roles.ts";
 import { sumUsage, UNKNOWN_TOKENS, type FindingKind, type RetroRecord, type Tokens } from "./records.ts";
 
-const KINDS: readonly FindingKind[] = ["project-lesson", "role-lesson", "setup-issue"];
-const VERDICTS = ["expected", ...KINDS] as const;
+const KINDS: readonly FindingKind[] = ["project-lesson", "role-lesson", "setup-issue", "glossary-suggestion"];
+const VERDICTS = ["expected", "project-lesson", "role-lesson", "setup-issue"] as const;
 
 export interface Finding {
   kind: FindingKind;

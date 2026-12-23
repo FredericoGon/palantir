@@ -8,7 +8,7 @@ export function isengardHome(): string {
   return process.env.ISENGARD_HOME || join(homedir(), ".isengard");
 }
 
-export type HomeKind = "role-lesson" | "project-lesson" | "setup-issue";
+export type HomeKind = "role-lesson" | "project-lesson" | "setup-issue" | "glossary-suggestion";
 
 export interface FindingSource {
   role: string;

@@ -91,7 +91,7 @@ export type RunOutcome = "committed" | "no-commits" | "failed" | "asked";
 export type RunStart = "new" | "resumed" | "fresh";
 
 export type RetroOutcome = "done" | "skipped" | "failed";
-export type FindingKind = "project-lesson" | "role-lesson" | "setup-issue";
+export type FindingKind = "project-lesson" | "role-lesson" | "setup-issue" | "glossary-suggestion";
 
 /** What a run's retro did. Its commits and tokens are kept apart from the run's. */
 export interface RetroRecord {

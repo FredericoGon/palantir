@@ -1083,7 +1083,7 @@ export async function runTicket(
                 : asked
                   ? "the run asked a Question; the retro runs when the work ends"
                   : undefined,
-            promptExtra: retroExtra(config.projectLessons),
+            promptExtra: retroExtra(config.projectLessons, undefined, glossary !== undefined),
           });
           warnOnRetroCommit(config.projectLessons, ticket.branch, retro.commits, warn);
           warnOnUnkeyedCommits(cwd, key, ticket.branch, [...commits, ...retro.commits], warn);
