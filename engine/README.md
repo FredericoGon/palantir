@@ -706,9 +706,10 @@ git push origin --delete feature/csv-export   # if GitHub did not delete it
 Because nothing reaches `main` until the final pull request is merged, none of these requires reverting commits on `main`:
 
 - **Holding a feature back:** stop any session or watch (`isengard stop`), push your local commits (`git push`), and leave the feature branch where it is. Switch to `main` or another feature branch and come back to `feature/csv-export` when you are ready.
-- **Dropping a feature:** stop any session or watch, close any open pull requests (the final pull request and any open ticket pull requests), remove the worktree if you used one, and delete the feature branch and any remaining ticket branches locally and on `origin`:
+- **Dropping a feature:** stop any session or watch, close any open pull requests (the final pull request and any open ticket pull requests), switch off the branch (or leave and remove the worktree if you used one), and delete the feature branch and any remaining ticket branches locally and on `origin`:
 
   ```sh
+  git switch main                               # if feature/csv-export is checked out here
   git branch -D feature/csv-export
   git push origin --delete feature/csv-export
   ```
