@@ -52,8 +52,9 @@ export function fetchBaseBranch(
       },
     );
   } catch (error) {
-    const err = error as Error & { stderr?: string };
-    const raw = err.stderr !== undefined && err.stderr.trim() !== "" ? err.stderr : err.message;
+    const err = error as Error & { stderr?: string | null };
+    const stderr = err.stderr?.trim() ?? "";
+    const raw = stderr !== "" ? stderr : err.message;
     const reason =
       raw
         .split("\n")

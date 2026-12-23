@@ -307,7 +307,9 @@ describe("fetching the base branch in run and watch", () => {
     });
     expect(watchResult.fetchFailures).toEqual([]);
     expect(watchResult.sessions).toHaveLength(1);
-    expect(watchWarnings.some((w) => w.includes("main"))).toBe(true);
+    expect(watchWarnings.filter((w) => w.includes("cannot fetch base branch main"))).toHaveLength(
+      1,
+    );
   });
 });
 
