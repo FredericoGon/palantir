@@ -56,6 +56,8 @@ function fakePublisher(overrides: Partial<OpenPullRequest> | null = {}, refuse?:
     },
     readReviewComments: () => Promise.resolve({ account: "dev", threads: [], reviews: [], comments: [] }),
     convertToDraft: () => Promise.resolve(),
+    readPullRequestBody: () => Promise.resolve(""),
+    updatePullRequestBody: () => Promise.resolve(),
     async mergePullRequest({ number, head }) {
       if (refuse) throw new Error(refuse);
       merges.push({ number, head });

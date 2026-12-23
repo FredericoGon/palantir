@@ -162,6 +162,8 @@ function fakePublisher(
     readReviewComments: () =>
       Promise.resolve({ account: "dev", threads: [], reviews: [], comments: [] }),
     convertToDraft: () => Promise.resolve(),
+    readPullRequestBody: () => Promise.resolve(""),
+    updatePullRequestBody: () => Promise.resolve(),
   };
   return { requests, merged, comments, markedReady, publisher };
 }

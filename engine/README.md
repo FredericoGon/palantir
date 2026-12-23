@@ -537,9 +537,9 @@ The ticket record has `startedBy` (`fix`, or `answer`, `run` or `watch` for a fi
 
     isengard finish
 
-Opens the final pull request from the checked-out feature branch to the project's `baseBranch`, and prints its URL. It takes no arguments and works on the feature of the current folder, from `origin` only: it starts no agent, takes no claim, writes no record, changes no local branch or tracked file, never pushes and never merges. Tracked files may have uncommitted changes.
+Opens or refreshes the final pull request from the checked-out feature branch to the project's `baseBranch`, and prints whether it was opened, updated or already up to date together with its URL. It takes no arguments and works on the feature of the current folder, from `origin` only: it starts no agent, takes no claim, writes no record, changes no local branch or tracked file, never pushes and never merges. Tracked files may have uncommitted changes.
 
-Before opening anything, `isengard finish` fetches both the feature branch and `baseBranch` from `origin` and checks them. It refuses with a non-zero exit status and opens nothing when:
+Before opening or updating anything, `isengard finish` fetches both the feature branch and `baseBranch` from `origin` and checks them. It refuses with a non-zero exit status and touches nothing when:
 
 - the project has no `featureBranch` setting, or the checked-out branch is not a feature branch (printing how to check one out or create one);
 - `origin` can't be reached, or lacks the feature branch (printing `git push -u origin <feature branch>`) or the base branch;
@@ -550,7 +550,7 @@ Before opening anything, `isengard finish` fetches both the feature branch and `
 
 It warns and carries on when `origin/<feature branch>` is behind `origin/<baseBranch>` without a conflict, and when the local feature branch has commits that are not on `origin` (local commits are never pushed).
 
-When an open pull request from the feature branch to `baseBranch` already exists (including a draft or one opened by hand), `isengard finish` opens no second one and prints its URL. An open pull request targeting another branch is ignored.
+When an open pull request from the feature branch to `baseBranch` already exists (including a draft or one opened by hand), `isengard finish` opens no second one. After the same checks pass, it reads the pull request's text and replaces only what is between the two hidden markers (`<!-- isengard:tickets:start -->` and `<!-- isengard:tickets:end -->`), keeping text before and after them, the title and the draft state untouched. When either marker is missing, it adds the ticket list with its markers at the end. When nothing changed, it does not edit the pull request and reports that it is already up to date. An open pull request targeting another branch is ignored.
 
 For a new pull request, the title uses the spec's `#` heading on `origin/<feature branch>` without a leading `Spec:`, prefixed with the `ticketKey` match or else the feature's name; without a title in the spec, the feature's name takes its place. The text names the spec's path, lists every ticket's id and title between two hidden markers (`<!-- isengard:tickets:start -->` and `<!-- isengard:tickets:end -->`) with `wontfix` tickets marked as left out, notes that each ticket was reviewed and checked on its own while Isengard did not check the feature as a whole, and says to merge with a squash or a merge commit rather than "Rebase and merge".
 

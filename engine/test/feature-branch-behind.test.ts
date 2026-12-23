@@ -111,6 +111,8 @@ function fakePublisher(initialPrs: OpenPullRequest[] = []): {
     },
     markPullRequestReady: () => Promise.resolve(),
     convertToDraft: () => Promise.resolve(),
+    readPullRequestBody: () => Promise.resolve(""),
+    updatePullRequestBody: () => Promise.resolve(),
     commentOnPullRequest: () => Promise.resolve("https://example.test/comment/1"),
     readReviewComments: () =>
       Promise.resolve({ account: "dev", threads: [], reviews: [], comments: [] }),
