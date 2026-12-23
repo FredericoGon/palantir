@@ -277,7 +277,7 @@ async function readTicketTitle(projectPath, ticketPath) {
   if (typeof ticketPath !== "string" || !ticketPath || ticketPath.includes("\0") || isAbsolute(ticketPath) || ticketPath.split(/[\\/]/).includes("..")) return null;
   try {
     const text = await readFile(join(projectPath, ticketPath), "utf8");
-    return stripTicketNumber(text.match(/^#\s+(.+)$/m)?.[1]);
+    return stripTicketNumber(text.match(/^#[ \t]+(.+)$/m)?.[1]);
   } catch {
     return null;
   }

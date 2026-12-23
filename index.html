@@ -1227,6 +1227,8 @@ function mapAnchorRect(cv, w) {
 function placeHoverLabel(el, anchor) {
   if (!anchor) return;
   const vw = window.innerWidth || 1024, vh = window.innerHeight || 768;
+  el.style.left = "8px";
+  el.style.top = "0px";
   const w = el.offsetWidth || 200, h = el.offsetHeight || 44;
   const x = Math.max(8, Math.min(vw - w - 8, (anchor.left + anchor.right) / 2 - w / 2));
   let y = anchor.top - h - 8;
@@ -1276,7 +1278,11 @@ function mapLiveAgents(cv) {
 addEventListener("mousemove", (e) => {
   const cv = e.target?.matches?.("canvas.map") ? e.target : null;
   if (!cv) {
-    if (hover?.source === "map") clearHover();
+    if (hover?.source === "map") { clearHover(); return; }
+    if (hover?.source === "sprite") {
+      const sp = e.target?.closest?.("[data-run-key]");
+      if (!sp || sp.dataset.runProject !== hover.project || sp.dataset.runKey !== hover.key) clearHover();
+    }
     return;
   }
   const hit = agentAtPoint(mapLiveAgents(cv), e.clientX, e.clientY, cv.getBoundingClientRect(), cv.width, cv.height);
@@ -1290,7 +1296,7 @@ addEventListener("mousemove", (e) => {
     syncHover();
   } else {
     cv.style.cursor = "";
-    if (hover?.source === "map") clearHover();
+    if (hover) clearHover();
   }
 });
 addEventListener("mouseover", (e) => {
@@ -1308,12 +1314,15 @@ addEventListener("mouseout", (e) => {
     return;
   }
   const sp = e.target?.closest?.("[data-run-key]");
-  if (sp && sp !== e.relatedTarget?.closest?.("[data-run-key]") && hover?.source === "sprite" && hover.key === sp.dataset.runKey) {
+  const next = e.relatedTarget?.closest?.("[data-run-key]");
+  if (sp && (next?.dataset.runProject !== sp.dataset.runProject || next?.dataset.runKey !== sp.dataset.runKey)
+    && hover?.source === "sprite" && hover.project === sp.dataset.runProject && hover.key === sp.dataset.runKey) {
     clearHover();
   }
 });
 addEventListener("scroll", () => { if (hover) syncHover(); }, true);
 addEventListener("blur", () => { if (hover) clearHover(); });
+document.addEventListener?.("mouseleave", () => { if (hover) clearHover(); });
 
 // ======================= demo data (client-side only, nothing touches disk) =======================
 const DEMO_LINES = [

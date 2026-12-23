@@ -57,6 +57,7 @@ before(async () => {
   await writeJson("with-key", ".isengard/config.json", { ticketKey: "[A-Z]+-\\d+" });
   await writeText("with-key", ".scratch/eng-42-watch/issues/02-login.md", "# 02: Login flow\n\nBody text.\n");
   await writeText("with-key", ".scratch/no-key-feat/issues/04-plain.md", "# 1.5x faster scans\n\nBody text.\n");
+  await writeText("with-key", ".scratch/eng-42-watch/issues/06-blank-h1.md", "#\nBody line is not a heading\n");
   const keyRecs = [
     {
       schemaVersion: 6, kind: "run", session: "s1", project: "with-key",
@@ -79,6 +80,13 @@ before(async () => {
       provider: "claude-code", model: "opus", startedAt: iso(-300_000), endedAt: iso(-250_000),
       outcome: "committed", start: "new", tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }, commits: [],
     },
+    {
+      schemaVersion: 6, kind: "run", session: "s1", project: "with-key",
+      ticket: "eng-42-watch/06", ticketPath: ".scratch/eng-42-watch/issues/06-blank-h1.md",
+      branch: "sandcastle/eng-42-watch/06-blank-h1", role: "implementer", roleHash: "abc123456789",
+      provider: "claude-code", model: "opus", startedAt: iso(-360_000), endedAt: iso(-310_000),
+      outcome: "committed", start: "new", tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }, commits: [],
+    },
   ];
   await writeText("with-key", ".isengard/runs.jsonl", keyRecs.map((r) => JSON.stringify(r)).join("\n") + "\n");
   await writeJson("with-key", ".isengard/status.json", {
@@ -94,6 +102,7 @@ before(async () => {
   await writeLog("with-key", "sandcastle-eng-42-watch-02-login-reviewer-eng-42-watch-02.log", isengardLog(iso(-120_000), "Run complete\n"));
   await writeLog("with-key", "sandcastle-eng-42-watch-05-missing-implementer-eng-42-watch-05.log", isengardLog(iso(-240_000), "Run complete\n"));
   await writeLog("with-key", "sandcastle-no-key-feat-04-plain-implementer-no-key-feat-04.log", isengardLog(iso(-300_000), "Run complete\n"));
+  await writeLog("with-key", "sandcastle-eng-42-watch-06-blank-h1-implementer-eng-42-watch-06.log", isengardLog(iso(-360_000), "Run complete\n"));
 
   // 2. Project with Isengard but NO ticketKey setting
   await writeJson("no-setting", ".isengard/config.json", { baseBranch: "main" });
@@ -184,6 +193,11 @@ test("/state sets title and ticketKey for live runs, recorded runs, missing tick
   const noMatch = runByFile("with-key", "sandcastle-no-key-feat-04-plain-implementer-no-key-feat-04.log");
   assert.equal(noMatch.title, "1.5x faster scans");
   assert.equal(noMatch.ticketKey, null);
+
+  // Empty heading line does not pull the following body line as the title
+  const blankH1 = runByFile("with-key", "sandcastle-eng-42-watch-06-blank-h1-implementer-eng-42-watch-06.log");
+  assert.equal(blankH1.title, null);
+  assert.equal(blankH1.ticketKey, "ENG-42");
 
   // Project with no ticketKey setting
   const noSetting = runByFile("no-setting", "sandcastle-eng-99-api-01-first-implementer-eng-99-api-01.log");
@@ -361,6 +375,7 @@ test("hover label lives outside #app and survives page refreshes on a map and on
     getBoundingClientRect: () => ({ left: 20, top: 60, right: 68, bottom: 108, width: 48, height: 48 }),
   });
   const doc = {
+    addEventListener: (ev, fn) => { (listeners[`doc:${ev}`] ??= []).push(fn); },
     getElementById: (id) => (id === "hover-label" ? labelEl : null),
     querySelectorAll: (sel) => {
       if (sel === "canvas.map") return state.variant === "C" ? [mapCanvas] : [];
@@ -436,16 +451,36 @@ test("hover label lives outside #app and survives page refreshes on a map and on
 
   // Refresh rebuilds cards with brand new sprite DOM element and updated step
   const sp2 = makeSprite("alpha", "alpha|implementer-feat-01.log");
+  sp2.closest = (s) => (s === "[data-run-key]" ? sp2 : null);
   cardSprites = [sp2];
   env.setEnv({ projects: [{ name: "alpha", runs: [liveRun2] }] }, "A");
   env.syncHover();
   assert.equal(labelEl.hidden, false, "label survives card refresh");
   assert.match(labelEl.innerHTML, /implementer · Edit: index\.html/);
 
-  // Run disappears from project on next refresh: label hides
+  // An async mouseout from the old sprite to its replacement for the same run keeps the label up
+  for (const fn of listeners.mouseout) fn({ target: sp1, relatedTarget: sp2 });
+  assert.equal(labelEl.hidden, false, "label stays up when moving to replacement sprite of same run");
+
+  // Moving the pointer over non-sprite content clears a sprite hover even if mouseout was missed
+  const plainEl = { matches: () => false, closest: () => null };
+  for (const fn of listeners.mousemove) fn({ target: plainEl, clientX: 400, clientY: 300 });
+  assert.equal(labelEl.hidden, true, "mousemove off sprite clears hover if mouseout was missed");
+
+  // Hover again, then run disappears from project on next refresh: label hides
+  for (const fn of listeners.mouseover) fn({ target: sp2 });
+  assert.equal(labelEl.hidden, false);
   cardSprites = [];
   env.setEnv({ projects: [{ name: "alpha", runs: [] }] }, "A");
   env.syncHover();
+  assert.equal(labelEl.hidden, true);
+
+  // Leaving the document viewport hides an active label
+  cardSprites = [sp2];
+  env.setEnv({ projects: [{ name: "alpha", runs: [liveRun2] }] }, "A");
+  for (const fn of listeners.mouseover) fn({ target: sp2 });
+  assert.equal(labelEl.hidden, false);
+  for (const fn of listeners["doc:mouseleave"]) fn();
   assert.equal(labelEl.hidden, true);
 });
 
