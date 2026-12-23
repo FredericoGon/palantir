@@ -5,7 +5,7 @@
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,7 @@ const isengardHome = () => expandHome(process.env.ISENGARD_HOME || join(homedir(
 const PORT = Number(process.env.PORT ?? 4321);
 const LIVE_WINDOW_MS = 90_000; // no end marker + log touched within this → "running"
 const MAX_RUNS_PER_PROJECT = 12;
+const MAX_ACTIVITY_BYTES = 2 * 1024 * 1024;
 
 const PHASES = [
   "Copying to worktree",
@@ -505,12 +506,15 @@ const readBody = async (req, limit = 1_000_000) => {
 // browser on any other site send a preflight first, which this server never approves; checking Host and Origin
 // also turns away other sites and DNS-rebinding tricks that point another name at 127.0.0.1.
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"].map((h) => `${h}:${PORT}`));
-function fromOwnPage(req) {
-  if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return "the request must be JSON (content-type: application/json)";
+function fromLocalHost(req) {
   if (!LOCAL_HOSTS.has(String(req.headers.host ?? "").toLowerCase())) return "the request must be addressed to this Palantír on localhost";
   const origin = req.headers.origin;
   if (origin !== undefined && !LOCAL_HOSTS.has(origin.toLowerCase().replace(/^http:\/\//, ""))) return "the request must come from Palantír's own page";
   return null;
+}
+function fromOwnPage(req) {
+  if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return "the request must be JSON (content-type: application/json)";
+  return fromLocalHost(req);
 }
 
 async function answerQuestion(req, res) {
@@ -850,10 +854,239 @@ async function runAction(req, res) {
   reply(res, 409, { error: (r.err || r.out).trim() || `isengard exited with ${r.code ?? "an error"}` });
 }
 
+// ---------- GET /activity: parsed activity of one run's latest attempt (and its retro, if any) ----------
+const HEREDOC_RE = /(?<!<)<<(-)?\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\([A-Za-z_][A-Za-z0-9_.-]*)|([A-Za-z_][A-Za-z0-9_.-]*))/g;
+const TOOL_START_RE = /^([A-Z][A-Za-z0-9_]+)\((.*)$/;
+const SANDCASTLE_ERROR_RE = /^(Agent invocation failed|Git sync failed|Run failed|Command failed (?:in sandbox|on host)|File copy failed|Docker operation failed|Podman operation failed|Git worktree operation failed|Failed to resolve prompt|Session (?:capture|resume) failed|Agent idle for \d+ seconds\b|.* timed out after \d+ms)/;
+const SANDCASTLE_PHASE_RES = [
+  /^Iteration \d+\/\d+$/,
+  /^Copying to worktree(?:\.\.\.| done \(\d+\.\d+s\))$/,
+  /^Setting up sandbox(?: done \(\d+\.\d+s\))?$/,
+  /^Resuming session$/,
+  /^Expanding shell expressions(?:\.\.\.| done \(\d+\.\d+s\))$/,
+  /^Agent started$/,
+  /^Agent stopped$/,
+  /^Agent idle for \d+ minutes?$/,
+  /^Completion signal seen but agent process is hanging\b/,
+  /^Capturing session$/,
+  /^Syncing \d+ commits? to host(?: done \(\d+\.\d+s\))?$/,
+  /^No commits to sync out(?: done \(\d+\.\d+s\))?$/,
+  /^Merging to \S+(?: done \(\d+\.\d+s\))?$/,
+  /^Collecting commits(?: done \(\d+\.\d+s\))?$/,
+  /^Agent signaled completion after \d+ iteration\(s\)\.$/,
+  /^Reached max iterations \(\d+\)\.$/,
+  /^Run complete(?::|$)/,
+  /^Context window: /,
+];
+const isSandcastleError = (line, talking) => SANDCASTLE_ERROR_RE.test(line) || (!talking && /^error\b/i.test(line));
+const isSandcastlePhase = (line) => SANDCASTLE_PHASE_RES.some((re) => re.test(line));
+function scanHeredocs(line) {
+  const out = [];
+  if (!line.includes("<<")) return out;
+  for (const m of line.matchAll(HEREDOC_RE)) {
+    out.push({ stripTabs: Boolean(m[1]), delim: m[2] ?? m[3] ?? m[4] ?? m[5] });
+  }
+  return out;
+}
+function hasHeredocCloser(lines, from, hd) {
+  for (let j = from; j < lines.length; j++) {
+    const l = lines[j].replace(/\r$/, "");
+    const check = hd.stripTabs ? l.replace(/^\t+/, "") : l;
+    if (check === hd.delim || check === `${hd.delim})`) return true;
+  }
+  return false;
+}
+
+function parseActivity(text, truncated = false) {
+  const sections = text.split(/^--- Run started: /m);
+  let cutStart = false, earlierAttempts = 0, startedAt = null, attemptLines;
+  if (sections.length >= 2) {
+    earlierAttempts = (sections.length - 2) + (truncated && sections[0].trim() ? 1 : 0);
+    const lastLines = sections.at(-1).split("\n");
+    startedAt = lastLines[0].replace(/ ---\s*$/, "").trim() || null;
+    attemptLines = lastLines.slice(1);
+  } else {
+    cutStart = truncated;
+    attemptLines = sections[0].split("\n");
+  }
+
+  const entries = [];
+  if (cutStart) entries.push({ kind: "phase", text: "Start of this attempt omitted (log exceeds 2 MB)" });
+
+  let agentTalking = cutStart, ended = null, inTool = null, inMsg = null;
+  const flushMsg = () => {
+    if (!inMsg) return;
+    while (inMsg.length && inMsg[0].trim() === "") inMsg.shift();
+    while (inMsg.length && inMsg.at(-1).trim() === "") inMsg.pop();
+    if (inMsg.length) entries.push({ kind: "message", text: inMsg.join("\n") });
+    inMsg = null;
+  };
+  const flushTool = () => {
+    if (!inTool) return;
+    entries.push({ kind: "tool", tool: inTool.tool, text: inTool.lines.join("\n") });
+    inTool = null;
+  };
+
+  for (let i = 0; i < attemptLines.length; i++) {
+    const line = attemptLines[i].replace(/\r$/, "");
+    if (inTool !== null) {
+      if (inTool.heredocs.length > 0) {
+        const top = inTool.heredocs[0];
+        const check = top.stripTabs ? line.replace(/^\t+/, "") : line;
+        if (check === top.delim) { inTool.lines.push(line); inTool.heredocs.shift(); continue; }
+        if (inTool.heredocs.length === 1 && check === `${top.delim})`) {
+          inTool.lines.push(line.slice(0, -1));
+          inTool.heredocs.shift();
+          flushTool();
+          continue;
+        }
+        if (!hasHeredocCloser(attemptLines, i + 1, top) && (isSandcastleError(line, agentTalking) || isSandcastlePhase(line) || TOOL_START_RE.test(line))) {
+          flushTool();
+        } else {
+          inTool.lines.push(line);
+          continue;
+        }
+      } else if (isSandcastleError(line, agentTalking) || isSandcastlePhase(line) || TOOL_START_RE.test(line)) {
+        flushTool();
+      } else {
+        inTool.heredocs.push(...scanHeredocs(line));
+        if (inTool.heredocs.length === 0 && line.endsWith(")")) {
+          inTool.lines.push(line.slice(0, -1));
+          flushTool();
+        } else {
+          inTool.lines.push(line);
+        }
+        continue;
+      }
+    }
+
+    if (isSandcastleError(line, agentTalking)) {
+      flushMsg();
+      ended = "failed";
+      entries.push({ kind: "error", text: line });
+      continue;
+    }
+    if (isSandcastlePhase(line)) {
+      flushMsg();
+      if (/^Run complete(?::|$)/.test(line)) ended = "done";
+      else if (line === "Agent started") agentTalking = true;
+      else if (line === "Agent stopped") agentTalking = false;
+      entries.push({ kind: "phase", text: line });
+      continue;
+    }
+    if (!agentTalking) {
+      if (!line.trim()) continue;
+      flushMsg();
+      entries.push({ kind: "phase", text: line });
+      continue;
+    }
+    const m = line.match(TOOL_START_RE);
+    if (m) {
+      flushMsg();
+      const tool = m[1], rest = m[2], heredocs = scanHeredocs(rest);
+      if (heredocs.length === 0 && rest.endsWith(")")) {
+        entries.push({ kind: "tool", tool, text: rest.slice(0, -1) });
+      } else {
+        inTool = { tool, lines: [rest], heredocs };
+      }
+      continue;
+    }
+    if (!line.trim()) {
+      if (inMsg) inMsg.push("");
+      continue;
+    }
+    (inMsg ??= []).push(line);
+  }
+  flushTool();
+  flushMsg();
+  return { entries, earlierAttempts, startedAt, ended };
+}
+
+async function readTail(filePath, maxBytes = MAX_ACTIVITY_BYTES) {
+  const fh = await open(filePath, "r");
+  try {
+    const st = await fh.stat();
+    if (!st.isFile()) return null;
+    const truncated = st.size > maxBytes;
+    const start = truncated ? st.size - maxBytes : 0;
+    const len = st.size - start;
+    const buf = Buffer.alloc(len);
+    let offset = 0;
+    while (offset < len) {
+      const { bytesRead } = await fh.read(buf, offset, len - offset, start + offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    let text = buf.subarray(0, offset).toString("utf8");
+    if (truncated) {
+      const nl = text.indexOf("\n");
+      text = nl >= 0 ? text.slice(nl + 1) : "";
+    }
+    return { text, truncated, st };
+  } finally {
+    await fh.close();
+  }
+}
+
+async function serveActivity(req, url, res) {
+  const refused = fromLocalHost(req);
+  if (refused) return reply(res, 403, { error: refused });
+  const name = url.searchParams.get("project"), file = url.searchParams.get("file");
+  if (!(await knownProject(name))) return reply(res, 404, { error: `unknown project ${name}` });
+  if (typeof file !== "string" || !file) return reply(res, 400, { error: "file is required" });
+  if (file.includes("\0") || file.includes("/") || file.includes("\\") || file === "." || file === ".." || file.includes("..")) {
+    return reply(res, 400, { error: "file must be a plain log file name" });
+  }
+  if (!file.endsWith(".log")) return reply(res, 400, { error: "file must be a .log file" });
+  if (file.endsWith("-retro.log")) return reply(res, 400, { error: "retro logs are read through their run, not directly" });
+
+  const projectPath = join(ROOT, name);
+  const logDir = join(projectPath, ".sandcastle", "logs");
+  let realLogDir, realFile;
+  try { realLogDir = await realpath(logDir); } catch { return reply(res, 404, { error: `no log ${file}` }); }
+  try { realFile = await realpath(join(logDir, file)); } catch { return reply(res, 404, { error: `no log ${file}` }); }
+  if (dirname(realFile) !== realLogDir || !realFile.endsWith(".log")) {
+    return reply(res, 400, { error: "the file must be a .log file inside .sandcastle/logs/" });
+  }
+
+  const tail = await readTail(realFile);
+  if (!tail) return reply(res, 400, { error: "file is not a regular file" });
+  const parsed = parseActivity(tail.text, tail.truncated);
+  const runInfo = { file, agent: null, startedAt: parsed.startedAt, status: parsed.ended ?? (Date.now() - tail.st.mtimeMs < LIVE_WINDOW_MS ? "running" : "stalled") };
+  const agentLine = parsed.entries.find((e) => e.kind === "phase" && /^\s+Agent: (.+)/.test(e.text));
+  if (agentLine) runInfo.agent = agentLine.text.match(/^\s+Agent: (.+)/)[1];
+  const records = await readRecords(join(projectPath, ".isengard", "runs.jsonl"));
+  applyRecord(runInfo, records);
+
+  let retro = null;
+  const retroFile = file.replace(/\.log$/, "-retro.log");
+  try {
+    const realRetro = await realpath(join(logDir, retroFile));
+    if (dirname(realRetro) === realLogDir && realRetro.endsWith(".log")) {
+      const rt = await readTail(realRetro);
+      if (rt) {
+        const rp = parseActivity(rt.text, rt.truncated);
+        const mainStart = Date.parse(parsed.startedAt);
+        const retroStart = Date.parse(rp.startedAt);
+        if (!Number.isFinite(mainStart) || !Number.isFinite(retroStart) || retroStart >= mainStart) {
+          retro = {
+            entries: rp.entries,
+            earlierAttempts: rp.earlierAttempts,
+            status: rp.ended ?? (Date.now() - rt.st.mtimeMs < LIVE_WINDOW_MS ? "running" : "stalled"),
+          };
+        }
+      }
+    }
+  } catch {}
+
+  reply(res, 200, { entries: parsed.entries, earlierAttempts: parsed.earlierAttempts, status: runInfo.status, retro });
+}
+
 const html = new URL("./index.html", import.meta.url);
 createServer(async (req, res) => {
   if (req.method === "POST" && req.url === "/answer") { await answerQuestion(req, res); return; }
   if (req.method === "POST" && req.url === "/action") { await runAction(req, res); return; }
+  if (req.method === "GET" && (req.url === "/activity" || req.url.startsWith("/activity?"))) { await serveActivity(req, new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/tickets?")) { await ticketList(new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/quota?")) { await quotaReport(new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/pulls?")) { await pullList(new URL(req.url, "http://localhost"), res); return; }

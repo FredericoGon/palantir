@@ -175,6 +175,35 @@
   #pane header { display: flex; justify-content: space-between; gap: 8px; padding: 6px 10px; border-bottom: 2px solid var(--ink); font-size: 12px; }
   #pane .md { overflow: auto; padding: 10px 16px; font-size: 14px; }
   #pane .md pre { background: #eee; padding: 6px; overflow: auto; } #pane .md code { background: #eee; padding: 0 2px; }
+  button.spr-btn { padding: 0; border: 0; background-color: transparent; cursor: pointer; font: inherit; }
+  button.spr-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 2px; }
+  #activity-panel { position: fixed; top: 16px; right: 16px; bottom: 72px; width: min(680px, calc(100vw - 32px)); z-index: 45;
+    background: var(--win); color: var(--ink); border: 3px solid var(--ink); border-radius: 6px;
+    box-shadow: inset 0 0 0 3px var(--win), inset 0 0 0 6px var(--ink), 6px 6px 0 #0008;
+    display: flex; flex-direction: column; overflow: hidden; }
+  #activity-panel[hidden] { display: none; }
+  #act-head { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px 10px; border-bottom: 2px solid var(--ink); background: #fff; }
+  #act-head .act-meta { min-width: 0; flex: 1; }
+  #act-head .act-top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #act-head .act-who { font: 10px var(--pixel); }
+  #act-head .act-title { font-weight: bold; margin-top: 2px; }
+  #act-head .act-step { color: var(--muted); }
+  #act-close { font: 9px var(--pixel); background: var(--win); border: 2px solid var(--ink); padding: 5px 8px; cursor: pointer; flex: none; }
+  #act-body { overflow: auto; flex: 1; padding: 10px 14px; font: 14px/1.45 ui-sans-serif, system-ui, sans-serif; }
+  .act-earlier { font-size: 12px; padding: 4px 8px; margin-bottom: 8px; background: #eeeee4; border: 1px dashed var(--ink); }
+  .act-entry { margin: 6px 0; }
+  .act-message { white-space: pre-wrap; overflow-wrap: anywhere; background: #fff; border: 2px solid var(--ink); padding: 8px 10px; border-radius: 3px; }
+  .act-tool { border: 1px solid #b8b8c4; background: #f2f2ea; border-radius: 3px; font: 12px/1.35 ui-monospace, monospace; }
+  .act-tool > summary { cursor: pointer; padding: 4px 8px; display: flex; gap: 6px; align-items: baseline; list-style: none; }
+  .act-tool > summary::before { content: "▸"; flex: none; color: var(--muted); }
+  .act-tool[open] > summary::before { content: "▾"; }
+  .act-tool-name { font-weight: bold; flex: none; }
+  .act-tool-first { min-width: 0; flex: 1; }
+  .act-tool-full { margin: 0; padding: 6px 8px; border-top: 1px solid #d4d4dc; white-space: pre-wrap; overflow-wrap: anywhere; background: #fafaf4; font: inherit; }
+  .act-phase { font: 12px/1.3 ui-monospace, monospace; padding: 1px 4px; opacity: .8; }
+  .act-error { white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px 8px; background: #fdeeee; border-left: 4px solid var(--fail); color: #8c1d1d; font: 12px/1.35 ui-monospace, monospace; }
+  .act-retro { margin-top: 14px; padding-top: 10px; border-top: 2px dashed var(--ink); }
+  .act-retro-head { font: 10px var(--pixel); margin: 0 0 8px; }
 </style>
 </head>
 <body>
@@ -183,6 +212,7 @@
 <main id="app"></main>
 <div id="hover-label" role="tooltip" hidden></div>
 <div id="pane" hidden><header><b id="pane-title"></b><button id="pane-close">close</button></header><div class="md" id="pane-body"></div></div>
+<aside id="activity-panel" role="dialog" aria-modal="false" aria-labelledby="act-title" hidden><header id="act-head"></header><div id="act-body"></div></aside>
 
 <div id="switcher">
   <button id="prev" title="Previous layout (←)">←</button>
@@ -293,10 +323,14 @@ function spriteSheet(key) { // 2 frames side by side, as a data URL for CSS
 }
 const spr = (run, size = "", project = null) => {
   const C = character(run.role);
-  const attrs = project != null
-    ? ` data-run-project="${esc(project)}" data-run-key="${esc(runKey(project, run))}"`
-    : ` title="${esc(C.name)} (${esc(C.role)})"`;
-  return `<span class="spr ${size} ${run.status === "running" ? "run" : run.status}" style="background-image:url(${spriteSheet(C.key)})"${attrs}></span>`;
+  const cls = `spr ${size} ${run.status === "running" ? "run" : run.status}`;
+  const style = `background-image:url(${spriteSheet(C.key)})`;
+  if (project == null) {
+    return `<span class="${cls}" style="${style}" title="${esc(C.name)} (${esc(C.role)})"></span>`;
+  }
+  const line1 = typeof hoverLabelLines === "function" ? hoverLabelLines(run)[0] : (run.ticket ?? run.agent ?? C.role);
+  const label = `Open activity for ${C.name} (${run.role ?? C.role}): ${line1}`;
+  return `<button type="button" class="spr-btn ${cls}" style="${style}" data-run-project="${esc(project)}" data-run-key="${esc(runKey(project, run))}" aria-label="${esc(label)}"></button>`;
 };
 
 // ======================= TILES: 8×8, letters index the place palette =======================
@@ -1065,7 +1099,7 @@ async function openPane(project, path) {
   } catch (e) { body.textContent = String(e); }
 }
 document.getElementById("pane-close").onclick = () => { paneEl.hidden = true; };
-addEventListener("keydown", (e) => { if (e.key === "Escape") paneEl.hidden = true; });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && !paneEl.hidden) { paneEl.hidden = true; e.stopImmediatePropagation?.(); } });
 addEventListener("click", (e) => {
   const b = e.target.closest?.("[data-open]");
   if (b) { e.preventDefault(); e.stopPropagation(); openPane(b.dataset.project, b.dataset.open); }
@@ -1166,6 +1200,160 @@ const VARIANTS = {
       }
     } },
 };
+
+// ======================= activity panel =======================
+const runDurationText = (run, status = run.status) => {
+  if (status === "running") {
+    const started = Date.parse(run.startedAt);
+    return Number.isFinite(started) ? `running ${fmtDur(Math.max(0, Date.now() - started))}` : "running";
+  }
+  if (typeof run.durationMs === "number" && Number.isFinite(run.durationMs)) return fmtDur(run.durationMs);
+  const started = Date.parse(run.startedAt), updated = Date.parse(run.updatedAt);
+  if (Number.isFinite(started) && Number.isFinite(updated) && updated >= started) return fmtDur(updated - started);
+  return "—";
+};
+const activityHeaderHtml = (run, status = run.status) => {
+  const C = character(run.role);
+  const [line1, line2] = hoverLabelLines(run);
+  const st = status ?? run.status ?? "done";
+  const cls = `spr ${st === "running" ? "run" : st}`;
+  return `<span class="${cls}" style="background-image:url(${spriteSheet(C.key)})" aria-hidden="true"></span>
+    <div class="act-meta">
+      <div class="act-top"><span class="act-who">${esc(C.name.toUpperCase())}</span><span class="muted">${esc(run.role ?? C.role)}</span>${chip(st)}<span class="muted">${esc(runDurationText(run, st))}</span></div>
+      <div class="act-title ellipsis" id="act-title">${esc(line1)}</div>
+      <div class="act-step ellipsis">${esc(line2)}</div>
+    </div>
+    <button type="button" id="act-close" aria-label="Close activity panel">close</button>`;
+};
+const activityEntryHtml = (e) => {
+  const text = String(e?.text ?? "");
+  if (e?.kind === "tool") {
+    const first = text.split("\n")[0];
+    return `<details class="act-entry act-tool"><summary><span class="act-tool-name">${esc(e.tool ?? "Tool")}</span><span class="act-tool-first ellipsis">${esc(first)}</span></summary><pre class="act-tool-full">${esc(text)}</pre></details>`;
+  }
+  if (e?.kind === "message") return `<div class="act-entry act-message">${esc(text)}</div>`;
+  if (e?.kind === "error") return `<div class="act-entry act-error">${esc(text)}</div>`;
+  return `<div class="act-entry act-phase muted">${esc(text)}</div>`;
+};
+const activityBodyHtml = (data) => {
+  const earlier = data?.earlierAttempts > 0
+    ? `<div class="act-earlier muted">Showing latest attempt · ${data.earlierAttempts} earlier attempt${data.earlierAttempts === 1 ? "" : "s"} in this log</div>`
+    : "";
+  const list = (data?.entries ?? []).map(activityEntryHtml).join("") || `<div class="muted">No activity recorded yet.</div>`;
+  const retro = data?.retro
+    ? `<section class="act-retro"><h3 class="act-retro-head">Retro</h3>${data.retro.earlierAttempts > 0 ? `<div class="act-earlier muted">${data.retro.earlierAttempts} earlier retro attempt${data.retro.earlierAttempts === 1 ? "" : "s"}</div>` : ""}${(data.retro.entries ?? []).map(activityEntryHtml).join("") || `<div class="muted">No retro activity recorded yet.</div>`}</section>`
+    : "";
+  return earlier + list + retro;
+};
+
+let actState = null, actReq = 0, actReturnFocus = null, actTouchStart = null;
+function closeActivityPanel() {
+  const panelEl = document.getElementById("activity-panel");
+  if (panelEl) panelEl.hidden = true;
+  actState = null;
+  actReq++;
+  const back = actReturnFocus;
+  actReturnFocus = null;
+  if (back?.type === "sprite") {
+    const el = spriteElFor(back.project, back.key) ?? (back.el?.isConnected ? back.el : null);
+    el?.focus?.();
+  } else if (back?.el?.isConnected) {
+    back.el.focus?.();
+  }
+}
+async function openActivity(project, run, returnFocus = null) {
+  const panelEl = document.getElementById("activity-panel");
+  const headEl = document.getElementById("act-head");
+  const bodyEl = document.getElementById("act-body");
+  if (!panelEl || !headEl || !bodyEl || !run) return;
+  if (typeof clearHover === "function") clearHover();
+  actState = { project, key: runKey(project, run), run };
+  actReturnFocus = returnFocus;
+  const reqId = ++actReq;
+  const setHead = (status) => {
+    const keepCloseFocus = document.activeElement?.id === "act-close";
+    headEl.innerHTML = activityHeaderHtml(run, status);
+    if (keepCloseFocus) (headEl.querySelector?.("#act-close") ?? document.getElementById("act-close"))?.focus?.();
+  };
+  headEl.innerHTML = activityHeaderHtml(run, run.status);
+  bodyEl.innerHTML = `<div class="muted">Loading activity…</div>`;
+  panelEl.hidden = false;
+  (headEl.querySelector?.("#act-close") ?? document.getElementById("act-close"))?.focus?.();
+
+  const p = current?.projects?.find((x) => x.name === project);
+  if (p?.demoPlace) {
+    const data = demoActivity(run);
+    if (reqId !== actReq) return;
+    setHead(data.status ?? run.status);
+    bodyEl.innerHTML = activityBodyHtml(data);
+    bodyEl.scrollTop = bodyEl.scrollHeight;
+    return;
+  }
+  if (!run.file) {
+    bodyEl.innerHTML = `<div class="act-entry act-error">No log file for this run.</div>`;
+    return;
+  }
+  try {
+    const r = await fetch(`/activity?project=${encodeURIComponent(project)}&file=${encodeURIComponent(run.file)}`);
+    let data = null;
+    try { data = await r.json(); } catch {}
+    if (reqId !== actReq) return;
+    if (!r.ok || !data) {
+      bodyEl.innerHTML = `<div class="act-entry act-error">${esc(data?.error ?? `Could not read activity (HTTP ${r.status})`)}</div>`;
+      return;
+    }
+    setHead(data.status ?? run.status);
+    bodyEl.innerHTML = activityBodyHtml(data);
+    bodyEl.scrollTop = bodyEl.scrollHeight;
+  } catch (err) {
+    if (reqId !== actReq) return;
+    bodyEl.innerHTML = `<div class="act-entry act-error">${esc(err?.message ?? String(err))}</div>`;
+  }
+}
+addEventListener("click", (e) => {
+  if (e.target?.closest?.("#act-close")) { e.preventDefault(); closeActivityPanel(); return; }
+  const btn = e.target?.closest?.("[data-run-key]");
+  if (btn) {
+    e.preventDefault();
+    const project = btn.dataset.runProject, key = btn.dataset.runKey;
+    const p = current?.projects?.find((x) => x.name === project);
+    const run = p?.runs.find((r) => runKey(p.name, r) === key);
+    if (run) openActivity(project, run, { type: "sprite", project, key, el: btn });
+    return;
+  }
+  const cv = e.target?.matches?.("canvas.map") ? e.target : null;
+  if (cv) {
+    const hit = agentAtPoint(mapLiveAgents(cv), e.clientX, e.clientY, cv.getBoundingClientRect(), cv.width, cv.height);
+    if (hit) {
+      e.preventDefault();
+      openActivity(hit.project, hit.r, { type: "map", project: hit.project, el: cv });
+    }
+  }
+});
+addEventListener("touchstart", (e) => {
+  const cv = e.target?.matches?.("canvas.map") ? e.target : null;
+  const t = e.touches?.[0];
+  actTouchStart = cv && t ? { cv, x: t.clientX, y: t.clientY } : null;
+});
+addEventListener("touchend", (e) => {
+  const start = actTouchStart;
+  actTouchStart = null;
+  const cv = e.target?.matches?.("canvas.map") ? e.target : null;
+  const t = e.changedTouches?.[0];
+  if (!start || !cv || start.cv !== cv || !t) return;
+  if (Math.hypot(t.clientX - start.x, t.clientY - start.y) > 12) return;
+  const hit = agentAtPoint(mapLiveAgents(cv), t.clientX, t.clientY, cv.getBoundingClientRect(), cv.width, cv.height);
+  if (hit) {
+    e.preventDefault();
+    openActivity(hit.project, hit.r, { type: "map", project: hit.project, el: cv });
+  }
+});
+addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const pane = document.getElementById("pane");
+  if (pane && !pane.hidden) return;
+  if (actState) closeActivityPanel();
+});
 
 // ======================= hover label =======================
 const SPRITE_MARGIN = 3;
@@ -1479,6 +1667,55 @@ function demoProjects() {
     const watch = i % 3 === 1 ? null : demoWatch(i);
     return { name: `demo-${id} (fake)`, demoPlace: id, demoIdeasFail: i % 4 === 2, worktrees: ["a", "b"], runs, tickets, questions: tickets.filter((t) => t.question).map((t) => t.question), session: demoSession(i, feat, runs[0]), watch, setupIssues };
   });
+}
+function demoActivity(run) {
+  const title = run?.title ?? run?.ticket ?? "this ticket";
+  const status = run?.status ?? "done";
+  const entries = [
+    { kind: "phase", text: "Iteration 1/1" },
+    { kind: "phase", text: "Setting up sandbox" },
+    { kind: "phase", text: "Setting up sandbox done (0.2s)" },
+    { kind: "phase", text: "Agent started" },
+    { kind: "tool", tool: "Read", text: "src/cart/checkout.ts" },
+    { kind: "message", text: `Reading the existing code for "${title}".\nThe discount helper rounds before summing, so I'll add a failing test first.` },
+    { kind: "tool", tool: "Bash", text: "cat > tests/checkout.test.ts <<'EOF'\nimport { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { applyDiscount } from '../src/cart/checkout.ts';\n\ntest('rounds after summing', () => {\n  assert.equal(applyDiscount([10.005, 10.005], 10), 18.01);\n});\nEOF\nnpm test -- checkout" },
+    { kind: "message", text: "The new test fails as expected. Updating applyDiscount now." },
+    { kind: "tool", tool: "Edit", text: "src/cart/checkout.ts" },
+    { kind: "tool", tool: "Bash", text: "npm test && npm run typecheck" },
+  ];
+  if (status === "failed") {
+    entries.push(
+      { kind: "phase", text: "Agent stopped" },
+      { kind: "error", text: run?.error ?? "Agent invocation failed: exited with code 1" },
+    );
+    return { entries, earlierAttempts: 1, status: "failed", retro: null };
+  }
+  if (status === "running") {
+    return { entries, earlierAttempts: 0, status: "running", retro: null };
+  }
+  entries.push(
+    { kind: "message", text: `All checks pass and the change for "${title}" is committed.` },
+    { kind: "phase", text: "Agent stopped" },
+    { kind: "phase", text: "Syncing 1 commit to host" },
+    { kind: "phase", text: "Syncing 1 commit to host done (0.1s)" },
+    { kind: "phase", text: "Run complete: agent finished after 1 iteration(s)." },
+  );
+  return {
+    entries,
+    earlierAttempts: run?.role === "reviewer" ? 1 : 0,
+    status,
+    retro: {
+      earlierAttempts: 0,
+      status: "done",
+      entries: [
+        { kind: "phase", text: "Resuming session" },
+        { kind: "phase", text: "Agent started" },
+        { kind: "message", text: "Looking back at the run, everything went smoothly.\nNo unexpected failures and nothing worth changing in guidance." },
+        { kind: "phase", text: "Agent stopped" },
+        { kind: "phase", text: "Run complete: reached 1 iteration(s) without completion signal." },
+      ],
+    },
+  };
 }
 
 // ======================= wiring =======================
