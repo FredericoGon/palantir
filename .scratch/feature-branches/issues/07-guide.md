@@ -14,11 +14,11 @@ Covers story 15.
 
 **Blocked by:** 03, 06
 
-**Status:** ready-for-agent
+**Status:** done
 **Size:** small
 
-- [ ] The section covers every point above, in simple words
-- [ ] Every Git and Isengard command in it was run in a throwaway repo and works as described
-- [ ] Examples use made-up names only, such as `shop` and `csv-export`
-- [ ] `README.md` links to the section
-- [ ] `npm run check` in `engine/` passes, Prettier on `engine/README.md` included
+- [x] The section covers every point above, in simple words
+- [x] Every Git and Isengard command in it was run in a throwaway repo and works as described
+- [x] Examples use made-up names only, such as `shop` and `csv-export`
+- [x] `README.md` links to the section
+- [x] `npm run check` in `engine/` passes, Prettier on `engine/README.md` included
