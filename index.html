@@ -13,7 +13,7 @@
 <style>
   :root {
     --shell: #2b2944; --shell-dot: #34325a; --win: #f8f8f0; --ink: #202030; --muted: #6a6a80; --accent: #f8d040;
-    --run: #2f9a3a; --done: #7a7a8a; --fail: #d03838; --stall: #c88a10; --pause: #3a6fa8; --check-fail: #8c2d6b;
+    --run: #2f9a3a; --done: #7a7a8a; --fail: #d03838; --stall: #c88a10; --pause: #3a6fa8; --check-fail: #8c2d6b; --glossary: #1d7474;
     --pixel: "Press Start 2P", ui-monospace, monospace;
     --text: "VT323", ui-monospace, monospace;
   }
@@ -89,7 +89,7 @@
   .ticket .retro { margin-top: 4px; font-size: 12px; }
   .ticket .findings { margin: 2px 0 0; padding-left: 16px; }
   .ticket .findings .chip { background: var(--stall); }
-  .ticket .findings .kind-project-lesson { background: var(--done); } .ticket .findings .kind-setup-issue { background: var(--fail); }
+  .ticket .findings .kind-project-lesson { background: var(--done); } .ticket .findings .kind-setup-issue { background: var(--fail); } .ticket .findings .kind-glossary-suggestion { background: var(--glossary); }
   .ticket.asking { border-color: var(--stall); }
   .ticket.paused { border-color: var(--pause); }
   .ticket.check-failed { border-color: var(--check-fail); }
@@ -532,7 +532,7 @@ const failureHtml = (p, t) => {
   return `<details class="failure" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary class="${cls}">${esc(line || (paused ? "Paused" : "Failed"))}</summary><pre class="failure-msg${paused ? " paused-msg" : ""}">${esc(msg)}</pre></details>`;
 };
 const safeUrl = (u) => (/^https:\/\//.test(u ?? "") ? u : null);
-const KIND_WORDS = { "project-lesson": "project lesson", "role-lesson": "role lesson", "setup-issue": "setup issue" };
+const KIND_WORDS = { "project-lesson": "project lesson", "role-lesson": "role lesson", "setup-issue": "setup issue", "glossary-suggestion": "glossary suggestion" };
 const retroHtml = (r) => {
   if (!r) return "";
   const why = r.reason ? ` (${esc(r.reason)})` : "";
@@ -1185,7 +1185,7 @@ function demoTickets(feat) {
   const lowLimit = { limit: "5-hour third-party", remaining: 0.04, remainingPercent: 4, minQuotaPercent: 10, resetsAt: pauseReset, reason: `antigravity's 5-hour third-party is at 4% (minimum 10%), resets ${fmtResetTime(pauseReset)}` };
   const tickets = [
     { id: `${feat}/01`, outcome: "done", check: "passed", attempts: 1, pullRequest: "https://github.com/example/demo/pull/1", tokens: sum,
-      runs: [run("implementer", "committed", 540e3, tk(900, 4000, 60000, 7000), retro("done", rt, [{ kind: "project-lesson", summary: "Tests run with npm test, not jest" }, { kind: "role-lesson", summary: "The role should say to read CONTEXT.md first" }, { kind: "setup-issue", summary: "pandoc is not installed in the sandbox" }])), run("reviewer", "no-commits", 180e3, tk(300, 1400, 20000, 2000), retro("done", rt))], retroTokens: tk(200, 1200, 40000, 3000) },
+      runs: [run("implementer", "committed", 540e3, tk(900, 4000, 60000, 7000), retro("done", rt, [{ kind: "project-lesson", summary: "Tests run with npm test, not jest" }, { kind: "role-lesson", summary: "The role should say to read CONTEXT.md first" }, { kind: "setup-issue", summary: "pandoc is not installed in the sandbox" }, { kind: "glossary-suggestion", summary: "parcel: clarify meaning where it disagrees with CONTEXT.md" }])), run("reviewer", "no-commits", 180e3, tk(300, 1400, 20000, 2000), retro("done", rt))], retroTokens: tk(200, 1200, 40000, 3000) },
     { id: `${feat}/02`, outcome: "done", check: "fixed", attempts: 3, pullRequest: "https://github.com/example/demo/pull/2", tokens: tk(2500, 9000, 150000, 16000),
       runs: [{ ...run("implementer", "failed", 120e3, tk(500, 1000, 9000, 1000), retro("failed", tk(null, null, null, null), [], "invalid retro output")), roleHash: "9a41c07be2d6", failure: { kind: "went-silent", message: "Agent idle for 600 seconds — no output received.", limit: null, resetsAt: null } }, run("implementer", "committed", 600e3, tk(2000, 8000, 141000, 15000), retro("skipped", tk(null, null, null, null), [], "provider cannot resume")), run("reviewer", "no-commits", 90e3, tk(null, null, null, null))], retroTokens: tk(null, null, null, null) },
     { id: `${feat}/03`, outcome: "failed", failure: limitFailure, attempts: 1, pullRequest: null, tokens: tk(500, 1200, 22000, 2000),

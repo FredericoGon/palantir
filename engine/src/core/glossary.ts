@@ -60,6 +60,10 @@ function problemReason(kind: GlossaryProblemKind, detail?: string): string {
   }
 }
 
+/** Added to every retro prompt when the project uses a shared glossary. */
+export const GLOSSARY_RETRO_EXTRA =
+  'This project uses a shared glossary. If you noticed a term that is missing, unclear, or at odds with `CONTEXT.md` or the ticket, report it in `findings` with `"kind": "glossary-suggestion"`. The `summary` names the term; the `detail` gives the proposed wording and why. Do not write it into the project and do not use `glossary-suggestion` as a failed command verdict: Isengard sends glossary suggestions to the lesson inbox.';
+
 /** The Context lines that tell a role where the shared glossary is and how to use it. */
 export function glossaryContext(fullPath: string): string {
   return [

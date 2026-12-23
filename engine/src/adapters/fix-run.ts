@@ -648,7 +648,11 @@ async function workInSandbox(
     sessionId: main.sessionId,
     name,
     ...(params.signal ? { signal: params.signal } : {}),
-    promptExtra: retroExtra(params.config.projectLessons, RETRO_EXTRA),
+    promptExtra: retroExtra(
+      params.config.projectLessons,
+      RETRO_EXTRA,
+      params.glossary !== undefined,
+    ),
     ...(skipReason ? { skipReason } : {}),
   });
   warnOnRetroCommit(

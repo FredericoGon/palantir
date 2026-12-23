@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { GLOSSARY_RETRO_EXTRA } from "../src/core/glossary.ts";
 import {
   INBOX_RETRO_EXTRA,
   keepsBackLesson,
@@ -7,14 +8,26 @@ import {
 } from "../src/core/project-lessons.ts";
 
 describe("retroExtra", () => {
-  it("adds nothing with commit", () => {
+  it("adds nothing with commit and no glossary", () => {
     expect(retroExtra("commit")).toBeUndefined();
     expect(retroExtra("commit", "Own extra.")).toBe("Own extra.");
+    expect(retroExtra("commit", undefined, false)).toBeUndefined();
   });
 
   it("puts the inbox instruction after the role's own extra", () => {
     expect(retroExtra("inbox")).toBe(INBOX_RETRO_EXTRA);
     expect(retroExtra("inbox", "Own extra.")).toBe(`Own extra.\n\n${INBOX_RETRO_EXTRA}`);
+  });
+
+  it("adds the glossary instruction when a shared glossary is configured, together with inbox when both apply", () => {
+    expect(retroExtra("commit", undefined, true)).toBe(GLOSSARY_RETRO_EXTRA);
+    expect(retroExtra("commit", "Own extra.", true)).toBe(`Own extra.\n\n${GLOSSARY_RETRO_EXTRA}`);
+    expect(retroExtra("inbox", undefined, true)).toBe(
+      `${GLOSSARY_RETRO_EXTRA}\n\n${INBOX_RETRO_EXTRA}`,
+    );
+    expect(retroExtra("inbox", "Own extra.", true)).toBe(
+      `Own extra.\n\n${GLOSSARY_RETRO_EXTRA}\n\n${INBOX_RETRO_EXTRA}`,
+    );
   });
 });
 
@@ -23,7 +36,11 @@ describe("keepsBackLesson", () => {
     expect(keepsBackLesson("commit", "project-lesson", true)).toBe(true);
     expect(keepsBackLesson("commit", "project-lesson", false)).toBe(false);
     expect(keepsBackLesson("commit", "role-lesson", true)).toBe(false);
+    expect(keepsBackLesson("commit", "glossary-suggestion", true)).toBe(false);
+    expect(keepsBackLesson("commit", "glossary-suggestion", false)).toBe(false);
     expect(keepsBackLesson("inbox", "project-lesson", true)).toBe(false);
+    expect(keepsBackLesson("inbox", "glossary-suggestion", true)).toBe(false);
+    expect(keepsBackLesson("inbox", "glossary-suggestion", false)).toBe(false);
   });
 });
 
