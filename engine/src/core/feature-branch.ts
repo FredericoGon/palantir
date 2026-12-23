@@ -165,3 +165,35 @@ export function watchSettingRefusal(watchBranch: string): string {
 export function watchFeatureRefusal(watchBranch: string, named: string, branch: string): string {
   return `A watch is running on ${watchBranch}, so this folder is working on that feature, not ${named} (${branch}). Stop the watch first, or work on ${named} in a worktree of ${branch}.`;
 }
+
+/** Tickets whose status is neither `done` nor `wontfix`, so they still hold back the final pull request. */
+export function openForFinish<T extends { status: string }>(tickets: readonly T[]): T[] {
+  return tickets.filter((t) => t.status !== "done" && t.status !== "wontfix");
+}
+
+/** Whether a feature's tickets on `origin/<feature branch>` are ready for `isengard finish`: every ticket `done` or `wontfix`, with at least one `done`. */
+export function isReadyToFinish(tickets: readonly { status: string }[]): boolean {
+  return tickets.some((t) => t.status === "done") && openForFinish(tickets).length === 0;
+}
+
+/** How far behind the base branch the feature branch is, for the first line of `isengard tickets`. */
+function formatBehind(behind: number | null, into: string): string {
+  if (behind === null) return `commits behind ${into} unknown`;
+  const commits = behind === 1 ? "1 commit" : `${String(behind)} commits`;
+  return `${commits} behind ${into}`;
+}
+
+/** The first line of `isengard tickets` when the project sets `featureBranch`. */
+export function featureOverviewHeader(
+  branch: string,
+  source: "local" | "origin",
+  into: string,
+  behind: number | null,
+): string {
+  return `Feature branch ${branch} (${source}), ${formatBehind(behind, into)}`;
+}
+
+/** Shown by `tickets`, `run` and `merge` once every ticket of the feature is `done` or `wontfix` on `origin/<feature branch>`. */
+export function readyToFinishMessage(branch: string, into: string): string {
+  return `Ready to finish ${branch}. Run \`isengard finish\` to open the final pull request into ${into}.`;
+}

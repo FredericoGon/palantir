@@ -66,6 +66,24 @@ before(async () => {
   await makeProject("planner-old", { fixture: "plan-trial", version: "0.5.0", root: PLANNER });
   await makeProject("old", { fixture: "notes-trial", version: "0.5.0" });
   await makeProject("bare", { fixture: "notes-trial" });
+  const v8 = join(projects, "v8");
+  const v8Pkg = join(v8, "node_modules", "@fredericogon", "isengard");
+  await mkdir(join(v8Pkg, "dist"), { recursive: true });
+  await mkdir(join(v8, "node_modules", ".bin"), { recursive: true });
+  await mkdir(join(v8, ".isengard"), { recursive: true });
+  await writeFile(join(v8Pkg, "package.json"), JSON.stringify({ name: "@fredericogon/isengard", version: "0.21.0" }));
+  const v8Json = {
+    schemaVersion: 8, base: "feature/csv", source: "local", providers: ["claude-code"],
+    featureBranch: { feature: "csv", into: "main", behind: 2, readyToFinish: true },
+    features: [{
+      slug: "csv", specPath: ".scratch/csv/spec.md", specStatus: "planned", plan: "planned", planPaused: null, planBranch: "sandcastle/csv/plan",
+      tickets: [{ id: "csv/01", path: ".scratch/csv/issues/01-first.md", title: "01: First", branch: "sandcastle/csv/01-first", status: "done", blockedBy: [], ready: false, state: "done", reason: "done", provider: null, paused: null, pullRequest: null, commitsAhead: null, lastFix: null }],
+    }],
+  };
+  const v8Cli = join(v8Pkg, "dist", "cli.js");
+  await writeFile(v8Cli, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify(v8Json))});\n`);
+  await chmod(v8Cli, 0o755);
+  await symlink("../@fredericogon/isengard/dist/cli.js", join(v8, "node_modules", ".bin", "isengard"));
   port = await spare();
   child = spawn(process.execPath, [SERVER], {
     env: { ...process.env, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
@@ -188,4 +206,14 @@ test("plan runs from records show on their feature when Isengard is too old to l
   assert.equal(f.planRun.id, "textstats/plan");
   assert.equal(f.plan, null);
   assert.ok(!tickets(r.body).some((t) => t.id.endsWith("/plan")));
+});
+
+test("/tickets handles schema version 8 with a featureBranch object", async () => {
+  const r = await get("/tickets?project=v8");
+  assert.equal(r.status, 200);
+  assert.equal(r.body.source, "isengard");
+  assert.equal(r.body.listVersion, 8);
+  assert.equal(r.body.base, "feature/csv");
+  assert.deepEqual(r.body.features.map((f) => f.slug), ["csv"]);
+  assert.equal(tickets(r.body)[0].state, "done");
 });

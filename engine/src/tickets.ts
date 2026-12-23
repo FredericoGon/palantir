@@ -391,8 +391,17 @@ export function planTicket(config: Config, feature: string): Ticket {
   };
 }
 
-/** The ticket files committed on a branch for a feature, with their titles and blockers, in number order. */
-export function ticketsOnBranch(projectDir: string, branch: string, feature: string): { path: string; title: string; number: string; blockedBy: string[] }[] {
+export interface BranchTicket {
+  id: string;
+  path: string;
+  title: string;
+  number: string;
+  status: string;
+  blockedBy: string[];
+}
+
+/** The ticket files committed on a branch for a feature, with their titles, statuses and blockers, in number order. */
+export function ticketsOnBranch(projectDir: string, branch: string, feature: string): BranchTicket[] {
   const dir = `${SCRATCH_DIR}/${feature}/issues`;
   let listing: string;
   try {
@@ -400,19 +409,22 @@ export function ticketsOnBranch(projectDir: string, branch: string, feature: str
   } catch {
     return [];
   }
-  const found = [];
+  const found: BranchTicket[] = [];
   for (const file of listing.split("\n").sort()) {
     const match = file.match(/^(\d+)-.+\.md$/);
     if (!match) continue;
     const text = git(projectDir, "show", `${branch}:${dir}/${file}`);
+    const number = match[1].padStart(2, "0");
     found.push({
+      id: `${feature}/${number}`,
       path: `${dir}/${file}`,
-      number: match[1].padStart(2, "0"),
+      number,
       title: text.match(/^#\s+(.+)$/m)?.[1].trim() ?? file.replace(/\.md$/, ""),
+      status: parseStatus(text),
       blockedBy: parseBlockedBy(readField(text, "Blocked by")),
     });
   }
-  return found;
+  return found.sort((a, b) => Number(a.number) - Number(b.number));
 }
 
 /** The body of a plan's pull request: its tickets with their blockers. */

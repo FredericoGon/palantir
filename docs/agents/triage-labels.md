@@ -16,7 +16,7 @@ Edit the right-hand column to match whatever vocabulary you actually use.
 
 ## Final status
 
-Outside the triage roles, a finished ticket has the status `done`. The agent sets it on the ticket's own branch when the work is complete; the ticket counts as done for blocking purposes only once that branch's pull request is merged into the feature branch, or into the base branch when the feature has none.
+Outside the triage roles, a finished ticket has the status `done`. The agent sets it on the ticket's own branch when the work is complete; the ticket counts as done for blocking purposes only once that branch's pull request is merged into the feature branch, or into the base branch when the feature has none. Tickets marked `wontfix` do not hold back the final pull request: a feature is ready to finish once every ticket on `origin/<feature branch>` is `done` or `wontfix`, with at least one `done`.
 
 ## Spec statuses
 

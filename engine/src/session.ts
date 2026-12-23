@@ -5,7 +5,8 @@ import { antigravityRefusal, buildAgent, hasAttributionPreference, buildSandbox,
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import type { Config } from "./config.ts";
-import { loadFeatureConfig } from "./adapters/feature-config.ts";
+import { loadFeatureConfig, type FeatureConfig } from "./adapters/feature-config.ts";
+import { fetchBaseBranch, logIfReadyToFinish } from "./adapters/feature-state.ts";
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { checkFixUpPrompt, runProjectCheck } from "./adapters/check-fixup.ts";
@@ -158,12 +159,13 @@ function featureOfTicket(ticket: string | undefined): string | undefined {
 export async function run(options: RunOptions): Promise<RunResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
-  const { config } = loadFeatureConfig(options.cwd, {
+  const loaded = loadFeatureConfig(options.cwd, {
     rolesDir: options.rolesDir,
     named: featureOfTicket(options.ticket),
     branch: options.watch?.featureBranch,
     checkOrigin: options.watch === undefined,
   });
+  const { config } = loaded;
   const checkout = options.checkout ?? options.cwd;
   const baseRef = options.baseRef ?? config.baseBranch;
   if (options.provider !== undefined && options.provider !== "alternate" && !config.providers.some((p) => p === options.provider)) {
@@ -174,23 +176,24 @@ export async function run(options: RunOptions): Promise<RunResult> {
     else {
       const held = claimProject(options.cwd, "run", log);
       try {
-        return await runClaimed({ ...options, claim: held }, config, log, warn, checkout, baseRef);
+        return await runClaimed({ ...options, claim: held }, loaded, log, warn, checkout, baseRef);
       } finally {
         held.release();
       }
     }
   }
-  return runClaimed(options, config, log, warn, checkout, baseRef);
+  return runClaimed(options, loaded, log, warn, checkout, baseRef);
 }
 
 async function runClaimed(
   options: RunOptions,
-  config: Config,
+  loaded: FeatureConfig,
   log: (line: string) => void,
   warn: (line: string) => void,
   checkout: string,
   baseRef: string,
 ): Promise<RunResult> {
+  const { config, feature } = loaded;
   if (options.ticket !== undefined) {
     if (options.maxTickets !== undefined) throw new Error("--max-tickets means nothing with a ticket; it runs just that one.");
     const id = normalizeId(options.ticket);
@@ -210,6 +213,7 @@ async function runClaimed(
     } catch (error) {
       warn(`Warning: cannot fetch ${config.baseBranch} from origin (${(error as Error).message}); carrying on with what is known.`);
     }
+    if (feature !== undefined && options.watch === undefined) fetchBaseBranch(options.cwd, feature.into, warn);
   }
   const watching = options.watch
     ? watchSkip(options.cwd, checkout, baseRef, options.now ? options.now() : new Date())
@@ -267,6 +271,7 @@ async function runClaimed(
   const shown = ready.filter((t) => !capped.has(t));
   if (shown.length === 0) log("No ready tickets.");
   else log(`Ready tickets:\n${shown.map((t) => `  ${t.path} -> ${t.branch}`).join("\n")}`);
+  if (ready.length === 0) logIfReadyToFinish(options.cwd, feature, log);
   if (options.watch) {
     options.watch.skipped = [...skipped, ...skippedForLimit].map((s) => ({ ticket: s.ticket.id, reason: s.reason }));
   }

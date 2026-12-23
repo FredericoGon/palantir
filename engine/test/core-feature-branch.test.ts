@@ -4,10 +4,14 @@ import {
   featureBranchProblem,
   featureOfBranch,
   featureOfTicketId,
+  featureOverviewHeader,
+  isReadyToFinish,
   missingFeatureBranchRefusal,
   notCheckedOutRefusal,
   notOnFeatureBranchRefusal,
   notOnOriginRefusal,
+  openForFinish,
+  readyToFinishMessage,
   watchFeatureRefusal,
   watchSettingRefusal,
   wrongPullRequestBaseRefusal,
@@ -169,5 +173,50 @@ describe("refusals", () => {
     expect(message).toContain("feature/csv");
     expect(message).toContain("feature/other");
     expect(message).toContain("other");
+  });
+});
+
+describe("ready to finish and overview messages", () => {
+  it("isReadyToFinish requires at least one done ticket and no open tickets", () => {
+    expect(isReadyToFinish([{ status: "done" }])).toBe(true);
+    expect(isReadyToFinish([{ status: "done" }, { status: "wontfix" }])).toBe(true);
+    expect(isReadyToFinish([])).toBe(false);
+    expect(isReadyToFinish([{ status: "wontfix" }])).toBe(false);
+    expect(isReadyToFinish([{ status: "done" }, { status: "ready-for-agent" }])).toBe(false);
+    expect(isReadyToFinish([{ status: "done" }, { status: "ready-for-human" }])).toBe(false);
+    expect(isReadyToFinish([{ status: "done" }, { status: "needs-info" }])).toBe(false);
+    expect(isReadyToFinish([{ status: "done" }, { status: "" }])).toBe(false);
+  });
+
+  it("openForFinish returns tickets that are neither done nor wontfix", () => {
+    const list = [
+      { id: "csv/01", status: "done" },
+      { id: "csv/02", status: "wontfix" },
+      { id: "csv/03", status: "ready-for-agent" },
+      { id: "csv/04", status: "needs-info" },
+    ];
+    expect(openForFinish(list).map((t) => t.id)).toEqual(["csv/03", "csv/04"]);
+  });
+
+  it("featureOverviewHeader formats branch, source, base and commits behind", () => {
+    expect(featureOverviewHeader("feature/csv", "local", "main", 0)).toBe(
+      "Feature branch feature/csv (local), 0 commits behind main",
+    );
+    expect(featureOverviewHeader("feature/csv", "origin", "main", 1)).toBe(
+      "Feature branch feature/csv (origin), 1 commit behind main",
+    );
+    expect(featureOverviewHeader("feature/csv", "local", "main", 4)).toBe(
+      "Feature branch feature/csv (local), 4 commits behind main",
+    );
+    expect(featureOverviewHeader("feature/csv", "local", "main", null)).toBe(
+      "Feature branch feature/csv (local), commits behind main unknown",
+    );
+  });
+
+  it("readyToFinishMessage names isengard finish, the feature branch and the base branch", () => {
+    const message = readyToFinishMessage("feature/csv", "main");
+    expect(message).toContain("isengard finish");
+    expect(message).toContain("feature/csv");
+    expect(message).toContain("main");
   });
 });
