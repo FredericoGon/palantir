@@ -644,9 +644,10 @@ If `feature/csv-export` already exists on `origin`, create the worktree from it 
 git worktree add ../shop-csv-export feature/csv-export
 ```
 
-Each worktree is a project folder of its own, with its own claim, live status, watch and records, and Palantír shows it as its own project. Keep three things in mind:
+Each worktree is a project folder of its own, with its own claim, live status, watch and records, and Palantír shows it as its own project. Keep four things in mind:
 
 - **Gitignored files:** a new worktree starts with tracked files only. Copy or install the ignored files the project needs, such as `node_modules` (or run `npm install`), `.env`, `.sandcastle/.env` (see [Credentials](#credentials)) and `.isengard/config.local.json` (see [Per-machine settings](#per-machine-settings)).
+- **Container image:** with `docker` or `podman`, the image is named after the folder, so give the one you already built the worktree's name too: `docker tag sandcastle:shop sandcastle:shop-csv-export` (or `podman tag`).
 - **Run history:** `.isengard/` (run records, ticket records and live status; see [Records and live status](#records-and-live-status)) lives inside the worktree folder and is gone when you remove the worktree. Role lessons and setup issues live in [Isengard's home](#isengards-home) and stay.
 - **Shared quota:** all sessions and watches across worktrees draw from the same provider accounts and share one [Quota](#quota).
 
