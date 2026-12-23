@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { commitKeyLine } from "./core/commit-key.ts";
-import { glossaryContext } from "./core/glossary.ts";
+import { glossaryContext, withGlossaryContext } from "./core/glossary.ts";
 import { ANSWERED_PLAN_STATUS, ANSWERED_STATUS, type Ticket } from "./tickets.ts";
 
 export interface RunDetails {
@@ -21,11 +21,11 @@ export interface RunDetails {
 }
 
 /** The prompt for a run that picks up after a Question was answered. */
-export function buildAnswerPrompt(ticket: Ticket, question: number): string {
-  if (ticket.plan) {
-    return `A human answered Question ${question} in the spec \`${ticket.path}\`, on branch \`${ticket.branch}\`. Read the answer under that Question, then continue the plan from where you stopped: write the tickets. Isengard changed the spec's status line to \`${ANSWERED_PLAN_STATUS}\` when it recorded the answer. Set the status line to \`planned\` whatever its current value is, then read the line back to check it. If you still cannot go on, ask a new Question.`;
-  }
-  return `A human answered Question ${question} in \`${ticket.path}\`, on branch \`${ticket.branch}\`. Read the answer under that Question in the ticket, then continue the ticket from where you stopped. Note your decisions under \`## Comments\`. Isengard changed the ticket's status line to \`${ANSWERED_STATUS}\` when it recorded the answer. Set the status line to \`done\` whatever its current value is, or to \`ready-for-human\` when only a human check remains, then read the line back to check it. If you still cannot go on, ask a new Question.`;
+export function buildAnswerPrompt(ticket: Ticket, question: number, glossary?: string): string {
+  const base = ticket.plan
+    ? `A human answered Question ${question} in the spec \`${ticket.path}\`, on branch \`${ticket.branch}\`. Read the answer under that Question, then continue the plan from where you stopped: write the tickets. Isengard changed the spec's status line to \`${ANSWERED_PLAN_STATUS}\` when it recorded the answer. Set the status line to \`planned\` whatever its current value is, then read the line back to check it. If you still cannot go on, ask a new Question.`
+    : `A human answered Question ${question} in \`${ticket.path}\`, on branch \`${ticket.branch}\`. Read the answer under that Question in the ticket, then continue the ticket from where you stopped. Note your decisions under \`## Comments\`. Isengard changed the ticket's status line to \`${ANSWERED_STATUS}\` when it recorded the answer. Set the status line to \`done\` whatever its current value is, or to \`ready-for-human\` when only a human check remains, then read the line back to check it. If you still cannot go on, ask a new Question.`;
+  return withGlossaryContext(base, glossary);
 }
 
 /** The prompt for the one fix-up run after the project's check failed; lists each failing command with the end of its output. */
@@ -199,6 +199,7 @@ export function buildPrompt(role: string, details: RunDetails, rolesDir: string 
       `You are planning the feature \`${ticket.feature}\`, on branch \`${ticket.branch}\` (cut from \`${baseBranch}\`). The input is a plan: the tickets go in \`.scratch/${ticket.feature}/issues/\`.`,
       "This branch becomes a pull request that a human reviews. Everything you commit here lands in that pull request.",
       ...keyLines(details.ticketKey),
+      ...glossaryLines(details.glossary),
       `## The feature spec (\`${specPath}\`)`,
       details.ticketText ?? spec,
     ].join("\n\n");

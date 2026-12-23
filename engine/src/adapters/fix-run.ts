@@ -39,6 +39,7 @@ import {
 } from "../records.ts";
 import { runRetro } from "../retro.ts";
 import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "../core/project-lessons.ts";
+import { glossarySandboxPath, withGlossaryContext } from "../core/glossary.ts";
 import { ticketKey } from "../core/ticket-key.ts";
 import {
   buildPrompt,
@@ -104,6 +105,8 @@ export interface FixRunParams {
   handledThreads: readonly HandledThread[];
   /** Whether the latest fix of any of these comments ended `check-failed`. */
   earlierCheckFailed: boolean;
+  /** Resolved host path of the shared glossary, when configured. */
+  glossary?: string | undefined;
   /** Set when the fix carries on after its own Question. */
   resume?: FixResume | undefined;
   signal: AbortSignal | undefined;
@@ -236,6 +239,7 @@ function fixerPrompt(params: FixRunParams): string {
       ticketText: git(options.cwd, "show", `${before}:${ticket.path}`),
       check: config.check,
       ticketKey: keyOf(params),
+      glossary: glossarySandboxPath(config.sandbox, params.glossary),
     },
     options.rolesDir,
   );
@@ -284,7 +288,7 @@ async function openSandbox(params: FixRunParams): Promise<Sandbox> {
     {
       branch: ticket.branch,
       baseBranch,
-      sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider)),
+      sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider, params.glossary)),
       cwd: options.cwd,
       ...(config.copyToWorktree.length ? { copyToWorktree: config.copyToWorktree } : {}),
     },
@@ -605,8 +609,9 @@ function mainRun(params: FixRunParams, name: string): Parameters<typeof executeA
   const { resume } = params;
   if (!resume) return { prompt: fixerPrompt(params), name };
   const answer = answerPrompt(params, resume);
+  const glossaryInSandbox = glossarySandboxPath(params.config.sandbox, params.glossary);
   return {
-    prompt: answer,
+    prompt: withGlossaryContext(answer, glossaryInSandbox),
     name,
     afterAnswer: {
       freshPrompt: [fixerPrompt(params), questionAndAnswer(resume), answer].join("\n\n"),

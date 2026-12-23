@@ -10,6 +10,8 @@ import { withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { createReadySandbox } from "./adapters/ready-sandbox.ts";
 import { checkDocker, type DockerRunner } from "./adapters/docker-ready.ts";
+import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
+import { glossarySandboxPath, withGlossaryContext } from "./core/glossary.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { loadFeatureConfig, type Feature } from "./adapters/feature-config.ts";
 import { logIfReadyToFinish } from "./adapters/feature-state.ts";
@@ -246,13 +248,14 @@ async function runMerger(params: {
   baseCommit: string;
   before: string;
   session: string;
+  glossary?: string | undefined;
   resume?: MergerResume;
   signal?: AbortSignal;
   log: (line: string) => void;
   warn: (line: string) => void;
   record: (r: Omit<RunRecord, "schemaVersion" | "kind" | "session" | "project" | "ticket" | "ticketPath" | "branch">) => void;
 }): Promise<MergerRun> {
-  const { options, config, ticket, baseBranch, baseCommit, before, session, resume, signal, warn } = params;
+  const { options, config, ticket, baseBranch, baseCommit, before, session, glossary, resume, signal, warn } = params;
   const { cwd } = options;
   const key = ticketKey(config.ticketKey, ticket.feature);
   const merger = loadRoles(options.rolesDir)["merger"]!;
@@ -294,7 +297,7 @@ async function runMerger(params: {
     const created = await createReadySandbox({
       branch: ticket.branch,
       baseBranch,
-      sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider)),
+      sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider, glossary)),
       cwd,
       copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
     }, readyCommands(provider, config.setup, builtByIsengard));
@@ -310,7 +313,8 @@ async function runMerger(params: {
     ].join("\n\n");
     const watchBase = join(cwd, RECORDS_DIR, "base");
     const promptDir = options.watch !== undefined && existsSync(watchBase) ? watchBase : cwd;
-    const prompt = [buildPrompt("merger", { projectDir: promptDir, ticket, baseBranch, ticketText, ticketKey: key }, options.rolesDir), baseSection].join("\n\n");
+    const glossaryInSandbox = glossarySandboxPath(config.sandbox, glossary);
+    const prompt = [buildPrompt("merger", { projectDir: promptDir, ticket, baseBranch, ticketText, ticketKey: key, glossary: glossaryInSandbox }, options.rolesDir), baseSection].join("\n\n");
     try {
       let result;
       if (resume) {
@@ -323,7 +327,7 @@ async function runMerger(params: {
           sandbox,
           agent,
           name,
-          resumePrompt: answerPrompt,
+          resumePrompt: withGlossaryContext(answerPrompt, glossaryInSandbox),
           freshPrompt: `${prompt}\n\n${answerPrompt}`,
           agentSession: resume.agentSession,
           staleReason: resumed?.staleReason,
@@ -557,7 +561,9 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
     }
   })();
   const behind = resuming !== undefined || !gitOk(cwd, "merge-base", "--is-ancestor", `origin/${base}`, `origin/${ticket.branch}`);
+  const glossary = checkGlossary(cwd, config.glossary, behind);
   await checkDocker(options, config, behind ? [mergerProvider(config, resuming)] : []);
+  await checkDockerGlossary(options, config, glossary);
   if (behind && !options.quotaChecked) {
     const provider = mergerProvider(config, resuming);
     const quotaCheck = checkQuotaBeforeRun({
@@ -654,6 +660,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
           baseCommit,
           before,
           session,
+          glossary,
           resume: resuming ? { question: resuming.question, agentSession: resuming.agentSession, provider: resuming.provider, originStatus } : undefined,
           signal: interrupts.options.signal,
           log,

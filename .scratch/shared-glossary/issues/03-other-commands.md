@@ -15,13 +15,19 @@ Covers stories 1, 3, 4, 5 and 8 for the other commands.
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The planner's, the merger's and the fixer's prompts hold the lines, and so does the prompt after an answer; without the setting, all are unchanged
-- [ ] The merger's and the fixer's sandboxes get the mount
-- [ ] With the file missing, `plan`, `merge` and `fix` stop before any agent starts and write no run record
-- [ ] With the file missing, `answer` keeps the answer and says why nothing started
-- [ ] A watch starts the ticket at the next check once the file is there, and a relative path leads to the same file as for `run`
-- [ ] With `docker` and a file the container can't see, `run`, `plan`, `merge`, `fix`, `answer` and `watch` react as for a missing file, and the message says to share the file's folder with Docker or move the file; other sandboxes and projects without the setting start no extra container
-- [ ] A merge that needs no agent works without the file
-- [ ] `engine/README.md` is updated; the tests and `npm run check` in `engine/` pass
+- [x] The planner's, the merger's and the fixer's prompts hold the lines, and so does the prompt after an answer; without the setting, all are unchanged
+- [x] The merger's and the fixer's sandboxes get the mount
+- [x] With the file missing, `plan`, `merge` and `fix` stop before any agent starts and write no run record
+- [x] With the file missing, `answer` keeps the answer and says why nothing started
+- [x] A watch starts the ticket at the next check once the file is there, and a relative path leads to the same file as for `run`
+- [x] With `docker` and a file the container can't see, `run`, `plan`, `merge`, `fix`, `answer` and `watch` react as for a missing file, and the message says to share the file's folder with Docker or move the file; other sandboxes and projects without the setting start no extra container
+- [x] A merge that needs no agent works without the file
+- [x] `engine/README.md` is updated; the tests and `npm run check` in `engine/` pass
+
+## Comments
+
+- The Docker container visibility check runs `docker run --rm --entrypoint sh --mount type=bind,source=<real>,target=/home/agent/shared-glossary.md,readonly <image> -c 'test -f /home/agent/shared-glossary.md'`. Overriding `--entrypoint sh` is required because Sandcastle's Dockerfile uses `ENTRYPOINT ["sleep", "infinity"]`. A failure throws `GlossaryNotReadyError` (matching a missing file's reaction across all six commands); a timeout throws `DockerNotReadyError` (matching `docker image inspect`).
+- For runs that continue after an answered Question (`run`, `plan`, `merge`, `fix`), resumed sessions append the glossary context to the answer prompt via `withGlossaryContext`, while fresh fallback sessions keep it once inside `buildPrompt`'s `# Context`. Without `glossary`, every prompt stays identical word for word.
+- Merger and fixer sandbox mounts are verified both cross-platform (spying on `buildSandbox`) and in real `bwrap` sandboxes (`engine/test/glossary-sandbox.test.ts`).
