@@ -1219,7 +1219,7 @@ const shouldPollActivity = (open, data, run = null) => {
   if (!data) return Boolean(run && isLive(run));
   if (data.status === "running") return true;
   if (data.retro?.status === "running") return true;
-  if (!data.retro && data.sessionActive) return true;
+  if (data.sessionActive) return true;
   return false;
 };
 const isRetroRun = (r) => Boolean(
@@ -1361,11 +1361,11 @@ function applyActivityData(data) {
   actState.lastData = data;
   renderActivityHeader(data.status ?? actState.run.status, data.outcome ?? actState.run.outcome);
   syncOpenToolsFromDom(bodyEl);
-  const html = activityBodyHtml(data, actState.openTools, actState.run);
-  if (html !== actState.lastBodyHtml) {
+  const contentHtml = activityBodyHtml(data, null, actState.run);
+  if (contentHtml !== actState.lastBodyHtml) {
     const prevScrollTop = bodyEl.scrollTop;
-    bodyEl.innerHTML = html;
-    actState.lastBodyHtml = html;
+    bodyEl.innerHTML = activityBodyHtml(data, actState.openTools, actState.run);
+    actState.lastBodyHtml = contentHtml;
     if (actState.following) bodyEl.scrollTop = bodyEl.scrollHeight;
     else bodyEl.scrollTop = prevScrollTop;
   }
@@ -1727,7 +1727,7 @@ const DEMO_LINES = [
   ["tool", "Edit", "tests/checkout.test.ts"], ["tool", "Bash", "npm test -- checkout"], ["text", "", "Red as expected. Fixing applyDiscount."],
   ["tool", "Edit", "src/cart/checkout.ts"], ["tool", "Bash", "npm test && npm run typecheck"], ["tool", "Grep", "applyDiscount"],
 ];
-const t0 = Date.now();
+let t0 = Date.now();
 // One fake project per place, pinned to it, so every map can be checked.
 const DEMO_FIX_LIST = { schemaVersion: 1, ticket: "demo/10", pullRequest: { number: 10, url: "https://github.com/example/demo/pull/10" }, account: "you", checkFailing: false, refusal: null,
   comments: [{ id: "PRRC_demo1", kind: "thread", path: "src/cart.ts", line: 42, outdated: false, author: "you", body: "Round this to two decimals.", url: "https://github.com/example/demo/pull/10#discussion_r1" }],
@@ -2065,7 +2065,7 @@ function draw() {
 function go(d) { variant = keys[(keys.indexOf(variant) + d + keys.length) % keys.length]; setUrl(); draw(); }
 document.getElementById("prev").onclick = () => go(-1);
 document.getElementById("next").onclick = () => go(1);
-document.getElementById("demo").onchange = (e) => { demo = e.target.checked; setUrl(); draw(); };
+document.getElementById("demo").onchange = (e) => { demo = e.target.checked; if (demo) t0 = Date.now(); setUrl(); draw(); };
 addEventListener("keydown", (e) => {
   if (e.target.closest?.("input, textarea, [contenteditable]")) return;
   if (e.key === "ArrowLeft") go(-1); if (e.key === "ArrowRight") go(1);

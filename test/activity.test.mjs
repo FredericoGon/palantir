@@ -740,6 +740,21 @@ test("a quiet live run (and quiet live retro) is not taken for finished/stalled 
   const afterEnd = await rawGet(`/activity?project=quiet-live&file=${encodeURIComponent(file)}`);
   assert.equal(afterEnd.status, 200);
   assert.equal(afterEnd.json.retro.status, "stalled");
+
+  // Once a run record is written, an unended retro log with a fresh mtime is not treated as running
+  const freshNow = new Date();
+  await utimes(retroPath, freshNow, freshNow);
+  await writeFile(join(isengardDir, "runs.jsonl"), JSON.stringify({
+    schemaVersion: 10, kind: "run", session: "s-quiet", project: "quiet-live",
+    ticket: "feat/02", ticketPath: ".scratch/feat/issues/02-quiet.md", branch: "sandcastle/feat/02-quiet",
+    role: "implementer", roleHash: "abc", provider: "claude-code", model: "opus",
+    startedAt, endedAt: freshNow.toISOString(), outcome: "committed", start: "new",
+    tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 }, commits: ["deadbeef"],
+    retro: { outcome: "skipped", reason: "interrupted", tokens: { input: null, output: null, cacheRead: null, cacheWrite: null }, commits: [], findings: [] },
+  }) + "\n");
+  const afterRecord = await rawGet(`/activity?project=quiet-live&file=${encodeURIComponent(file)}`);
+  assert.equal(afterRecord.status, 200);
+  assert.equal(afterRecord.json.retro.status, "stalled", "recorded run with skipped unended retro does not keep polling");
 });
 
 test("when to keep asking (shouldPollActivity) and choosing the next run (nextRunFor)", async () => {
@@ -761,7 +776,9 @@ test("when to keep asking (shouldPollActivity) and choosing the next run (nextRu
   assert.equal(env.shouldPollActivity(true, { status: "running", retro: null }), true, "live run keeps polling");
   assert.equal(env.shouldPollActivity(true, { status: "done", retro: { status: "running", entries: [] } }), true, "finished run with live retro keeps polling");
   assert.equal(env.shouldPollActivity(true, { status: "done", retro: null, sessionActive: true }), true, "finished run whose session is still active (pre-retro) keeps polling");
+  assert.equal(env.shouldPollActivity(true, { status: "done", retro: { status: "done", entries: [] }, sessionActive: true }), true, "finished retro while session has not yet written run record keeps polling");
   assert.equal(env.shouldPollActivity(true, { status: "done", retro: { status: "done", entries: [] } }), false, "finished run with finished retro stops polling");
+  assert.equal(env.shouldPollActivity(true, { status: "done", retro: { status: "done", entries: [] }, sessionActive: false }), false, "finished run with finished retro and inactive session stops polling");
   assert.equal(env.shouldPollActivity(true, { status: "done", retro: null }), false, "finished run without retro stops polling");
   assert.equal(env.shouldPollActivity(true, { status: "failed", retro: null }), false, "failed run without retro stops polling");
   assert.equal(env.shouldPollActivity(true, { status: "stalled", retro: null }), false, "stalled run without active session stops polling");
@@ -880,6 +897,20 @@ test("live panel preserves scroll-up and expanded commands, recovers from failed
   bodyEl.scrollTop = 60;
   for (const fn of listeners.scroll ?? []) fn({ target: bodyEl });
   assert.equal(jumpBtn.hidden, false, "scrolling up shows Jump to latest");
+
+  // Unchanged poll after toggling a command does not rewrite #act-body
+  let bodyWrites = 0;
+  const origInner = Object.getOwnPropertyDescriptor(bodyEl, "innerHTML");
+  let bodyHtmlVal = bodyEl.innerHTML;
+  Object.defineProperty(bodyEl, "innerHTML", {
+    get() { return bodyHtmlVal; },
+    set(v) { bodyWrites++; bodyHtmlVal = v; },
+    configurable: true,
+  });
+  await fireTimer();
+  assert.equal(bodyWrites, 0, "unchanged poll after expanding a command leaves #act-body untouched");
+  Object.defineProperty(bodyEl, "innerHTML", origInner);
+  bodyEl.innerHTML = bodyHtmlVal;
 
   // 3. New entries arrive: scrollTop stays at 60 and expanded command stays expanded
   bodyEl.scrollHeight = 800;

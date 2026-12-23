@@ -1102,7 +1102,7 @@ async function serveActivity(req, url, res) {
   const agentLine = parsed.entries.find((e) => e.kind === "phase" && /^\s+Agent: (.+)/.test(e.text));
   if (agentLine) runInfo.agent = agentLine.text.match(/^\s+Agent: (.+)/)[1];
   const records = await readRecords(join(projectPath, ".isengard", "runs.jsonl"));
-  const rec = (parsed.startedAt || parsed.ended || !isSessionActive) ? applyRecord(runInfo, records) : null;
+  const rec = (parsed.startedAt || !isSessionActive) ? applyRecord(runInfo, records) : null;
   const sessionActive = isSessionActive && !rec;
 
   let retro = null;
@@ -1119,7 +1119,7 @@ async function serveActivity(req, url, res) {
           const retroStatus = rp.ended ?? (
             rec?.retro?.outcome === "done" ? "done"
               : rec?.retro?.outcome === "failed" ? "failed"
-                : (Date.now() - rt.st.mtimeMs < LIVE_WINDOW_MS || sessionActive) ? "running" : "stalled"
+                : (!rec && (Date.now() - rt.st.mtimeMs < LIVE_WINDOW_MS || sessionActive)) ? "running" : "stalled"
           );
           retro = {
             entries: rp.entries,
