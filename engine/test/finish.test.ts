@@ -40,17 +40,26 @@ const ticketText = (title: string, status: string): string =>
 interface RecordedPr {
   branch: string;
   base: string;
+  title: string;
+  body: string;
   pr: OpenPullRequest;
 }
 
-function fakePublisher(initial: RecordedPr[] = []): {
+interface FakePublisherState {
   opened: PullRequestRequest[];
+  updated: { number: number; body: string }[];
   findCalls: { branch: string; base?: string }[];
+  draftCalls: () => number;
+  prs: RecordedPr[];
   publisher: Publisher;
-} {
+}
+
+function fakePublisher(initial: RecordedPr[] = []): FakePublisherState {
   const opened: PullRequestRequest[] = [];
+  const updated: { number: number; body: string }[] = [];
   const findCalls: { branch: string; base?: string }[] = [];
-  const prs: RecordedPr[] = [...initial];
+  let draftChanges = 0;
+  const prs: RecordedPr[] = initial.map((item) => ({ ...item, pr: { ...item.pr } }));
   const publisher: Publisher = {
     openPullRequest(request) {
       opened.push(request);
@@ -63,6 +72,8 @@ function fakePublisher(initial: RecordedPr[] = []): {
       prs.push({
         branch: request.branch,
         base: request.base,
+        title: request.title,
+        body: request.body,
         pr: { number, url, head, base: request.base, draft: request.draft ?? false, checks: [] },
       });
       return Promise.resolve(url);
@@ -74,14 +85,32 @@ function fakePublisher(initial: RecordedPr[] = []): {
       );
       return Promise.resolve(found ? found.pr : null);
     },
+    readPullRequestBody({ number }) {
+      const found = prs.find((item) => item.pr.number === number);
+      if (!found) return Promise.reject(new Error(`No PR #${String(number)}`));
+      return Promise.resolve(found.body);
+    },
+    updatePullRequestBody({ number, body }) {
+      const found = prs.find((item) => item.pr.number === number);
+      if (!found) return Promise.reject(new Error(`No PR #${String(number)}`));
+      found.body = body;
+      updated.push({ number, body });
+      return Promise.resolve();
+    },
     mergePullRequest: () => Promise.resolve(),
-    markPullRequestReady: () => Promise.resolve(),
-    convertToDraft: () => Promise.resolve(),
+    markPullRequestReady: () => {
+      draftChanges += 1;
+      return Promise.resolve();
+    },
+    convertToDraft: () => {
+      draftChanges += 1;
+      return Promise.resolve();
+    },
     commentOnPullRequest: () => Promise.resolve("https://example.test/comment/1"),
     readReviewComments: () =>
       Promise.resolve({ account: "dev", threads: [], reviews: [], comments: [] }),
   };
-  return { opened, findCalls, publisher };
+  return { opened, updated, findCalls, draftCalls: () => draftChanges, prs, publisher };
 }
 
 function pushRemoteCommit(branch: string, files: [string, string][], message = "remote"): void {
@@ -174,10 +203,12 @@ describe("finish: opening the final pull request", () => {
       branch: "feature/csv-export",
       base: "main",
       pullRequest: "https://example.test/pull/1",
-      opened: true,
+      action: "opened",
       warnings: [],
     });
-    expect(logs.some((l) => l.includes("https://example.test/pull/1"))).toBe(true);
+    expect(logs.some((l) => /opened/i.test(l) && l.includes("https://example.test/pull/1"))).toBe(
+      true,
+    );
     expect(opened).toHaveLength(1);
     const req = opened.at(0);
     expect(req?.branch).toBe("feature/csv-export");
@@ -226,13 +257,78 @@ describe("finish: opening the final pull request", () => {
   });
 });
 
-describe("finish: existing open pull request", () => {
-  it("reuses an already-open final pull request (including a draft) without opening a second one", async () => {
+describe("finish: refreshing an open pull request", () => {
+  it("updates the list after a new ticket is merged, opens no second PR, and keeps developer text", async () => {
+    const state = fakePublisher();
+    await finish({ cwd: dir, publisher: state.publisher, log: quiet, warn: quiet });
+
+    const existing = state.prs.at(0);
+    if (!existing) throw new Error("expected opened PR");
+    const markerIndex = existing.body.indexOf(TICKET_LIST_START);
+    const endIndex = existing.body.indexOf(TICKET_LIST_END) + TICKET_LIST_END.length;
+    const before = `Developer summary before.\n\n${existing.body.slice(0, markerIndex)}`;
+    const after = `${existing.body.slice(endIndex)}\n\nDeveloper footer after.`;
+    existing.body = `${before}${existing.body.slice(markerIndex, endIndex)}${after}`;
+
+    pushRemoteCommit(
+      "feature/csv-export",
+      [[".scratch/csv-export/issues/03-third.md", ticketText("03: Review follow-up", "done")]],
+      "merge ticket 03",
+    );
+
+    const logs: string[] = [];
+    const result = await finish({
+      cwd: dir,
+      publisher: state.publisher,
+      log: (l) => logs.push(l),
+      warn: quiet,
+    });
+
+    expect(result.action).toBe("updated");
+    expect(result.pullRequest).toBe("https://example.test/pull/1");
+    expect(state.opened).toHaveLength(1);
+    expect(state.updated).toHaveLength(1);
+    expect(logs.some((l) => /updated/i.test(l) && l.includes("https://example.test/pull/1"))).toBe(
+      true,
+    );
+    expect(existing.body.startsWith(before)).toBe(true);
+    expect(existing.body.endsWith(after)).toBe(true);
+    expect(existing.body).toContain("- `csv-export/03`: 03: Review follow-up");
+  });
+
+  it("does not edit the pull request when nothing changed, including with CRLF line endings", async () => {
+    const state = fakePublisher();
+    await finish({ cwd: dir, publisher: state.publisher, log: quiet, warn: quiet });
+    const existing = state.prs.at(0);
+    if (!existing) throw new Error("expected opened PR");
+    existing.body = existing.body.replace(/\n/g, "\r\n");
+
+    const logs: string[] = [];
+    const result = await finish({
+      cwd: dir,
+      publisher: state.publisher,
+      log: (l) => logs.push(l),
+      warn: quiet,
+    });
+
+    expect(result.action).toBe("up-to-date");
+    expect(state.updated).toHaveLength(0);
+    expect(state.opened).toHaveLength(1);
+    expect(
+      logs.some((l) => /up to date/i.test(l) && l.includes("https://example.test/pull/1")),
+    ).toBe(true);
+  });
+});
+
+describe("finish: hand-opened pull request and base matching", () => {
+  it("adds the list at the end of a hand-opened draft PR without markers, keeping title and draft state", async () => {
     const head = git(dir, "rev-parse", "refs/remotes/origin/feature/csv-export");
-    const { opened, findCalls, publisher } = fakePublisher([
+    const state = fakePublisher([
       {
         branch: "feature/csv-export",
         base: "main",
+        title: "Hand-written draft title",
+        body: "Written by hand.",
         pr: {
           number: 7,
           url: "https://example.test/pull/7",
@@ -243,14 +339,32 @@ describe("finish: existing open pull request", () => {
         },
       },
     ]);
-    const logs: string[] = [];
-    const result = await finish({ cwd: dir, publisher, log: (l) => logs.push(l), warn: quiet });
+    const first = await finish({ cwd: dir, publisher: state.publisher, log: quiet, warn: quiet });
+    const pr = state.prs.at(0);
+    if (!pr) throw new Error("expected PR #7");
 
-    expect(result.opened).toBe(false);
-    expect(result.pullRequest).toBe("https://example.test/pull/7");
-    expect(opened).toHaveLength(0);
-    expect(findCalls).toEqual([{ branch: "feature/csv-export", base: "main" }]);
-    expect(logs.some((l) => l.includes("https://example.test/pull/7"))).toBe(true);
+    expect(first.action).toBe("updated");
+    expect(state.opened).toHaveLength(0);
+    expect(state.updated).toHaveLength(1);
+    expect(state.findCalls).toEqual([{ branch: "feature/csv-export", base: "main" }]);
+    expect(pr.title).toBe("Hand-written draft title");
+    expect(pr.pr.draft).toBe(true);
+    expect(state.draftCalls()).toBe(0);
+    expect(pr.body.startsWith("Written by hand.\n\n")).toBe(true);
+    expect(pr.body).toContain(TICKET_LIST_START);
+    expect(pr.body).toContain("- `csv-export/01`: 01: First ticket");
+
+    const secondLogs: string[] = [];
+    const second = await finish({
+      cwd: dir,
+      publisher: state.publisher,
+      log: (l) => secondLogs.push(l),
+      warn: quiet,
+    });
+    expect(second.action).toBe("up-to-date");
+    expect(state.updated).toHaveLength(1);
+    expect(pr.body.split(TICKET_LIST_START)).toHaveLength(2);
+    expect(secondLogs.some((l) => /up to date/i.test(l))).toBe(true);
   });
 
   it("does not mistake an open pull request to another branch for the final pull request", async () => {
@@ -259,6 +373,8 @@ describe("finish: existing open pull request", () => {
       {
         branch: "feature/csv-export",
         base: "release",
+        title: "Other PR",
+        body: "Release PR",
         pr: {
           number: 3,
           url: "https://example.test/pull/3",
@@ -271,9 +387,76 @@ describe("finish: existing open pull request", () => {
     ]);
     const result = await finish({ cwd: dir, publisher, log: quiet, warn: quiet });
 
-    expect(result.opened).toBe(true);
+    expect(result.action).toBe("opened");
     expect(opened).toHaveLength(1);
     expect(opened.at(0)?.base).toBe("main");
+  });
+});
+
+describe("finish: refuses without touching an open pull request", () => {
+  it("refuses on an open ticket and leaves the open pull request untouched", async () => {
+    const head = git(dir, "rev-parse", "refs/remotes/origin/feature/csv-export");
+    const state = fakePublisher([
+      {
+        branch: "feature/csv-export",
+        base: "main",
+        title: "Existing PR",
+        body: "Original body",
+        pr: {
+          number: 7,
+          url: "https://example.test/pull/7",
+          head,
+          base: "main",
+          draft: false,
+          checks: [],
+        },
+      },
+    ]);
+    pushRemoteCommit(
+      "feature/csv-export",
+      [[".scratch/csv-export/issues/03-open.md", ticketText("03: Still open", "ready-for-agent")]],
+      "add open ticket",
+    );
+
+    await expect(
+      finish({ cwd: dir, publisher: state.publisher, log: quiet, warn: quiet }),
+    ).rejects.toThrow(/csv-export\/03/);
+    expect(state.updated).toHaveLength(0);
+    expect(state.opened).toHaveLength(0);
+    expect(state.draftCalls()).toBe(0);
+    expect(state.prs.at(0)?.body).toBe("Original body");
+  });
+
+  it("refuses on a conflict and leaves the open pull request untouched", async () => {
+    write("src/app.ts", "export const version = 2;\n");
+    commitAll("feature edit");
+    git(dir, "push", "-q", "origin", "feature/csv-export");
+    const head = git(dir, "rev-parse", "refs/remotes/origin/feature/csv-export");
+    const state = fakePublisher([
+      {
+        branch: "feature/csv-export",
+        base: "main",
+        title: "Existing PR",
+        body: "Original body",
+        pr: {
+          number: 7,
+          url: "https://example.test/pull/7",
+          head,
+          base: "main",
+          draft: false,
+          checks: [],
+        },
+      },
+    ]);
+    pushRemoteCommit("main", [["src/app.ts", "export const version = 3;\n"]], "conflicting main");
+
+    await expect(
+      finish({ cwd: dir, publisher: state.publisher, log: quiet, warn: quiet }),
+    ).rejects.toThrow(/src\/app\.ts/);
+    expect(state.updated).toHaveLength(0);
+    expect(state.opened).toHaveLength(0);
+    expect(state.draftCalls()).toBe(0);
+    expect(state.prs.at(0)?.body).toBe("Original body");
   });
 });
 
@@ -294,7 +477,7 @@ describe("finish: warnings", () => {
       warn: (l) => warnings.push(l),
     });
 
-    expect(result.opened).toBe(true);
+    expect(result.action).toBe("opened");
     expect(opened).toHaveLength(1);
     expect(warnings.some((w) => /behind origin\/main/i.test(w))).toBe(true);
     expect(warnings.some((w) => /local commit.*not on origin/i.test(w))).toBe(true);

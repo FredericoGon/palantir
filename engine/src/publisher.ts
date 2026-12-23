@@ -58,6 +58,10 @@ export interface Publisher extends PullRequestOpener {
   readReviewComments(request: { cwd: string; number: number; pageSize?: number }): Promise<ReviewComments>;
   /** Adds one comment to the pull request. Resolves to the comment's URL (a string) when the publisher knows it. */
   commentOnPullRequest(request: { cwd: string; number: number; body: string }): Promise<unknown>;
+  /** Reads the pull request's text (`body`). Rejects with `gh`'s reason. */
+  readPullRequestBody(request: { cwd: string; number: number }): Promise<string>;
+  /** Replaces the pull request's text (`body`), leaving its title and draft state alone. Rejects with `gh`'s reason. */
+  updatePullRequestBody(request: { cwd: string; number: number; body: string }): Promise<void>;
 }
 
 interface RollupItem {
@@ -148,6 +152,37 @@ export const ghPublisher: Publisher = {
   readReviewComments({ cwd, number, pageSize }) {
     try {
       return Promise.resolve(readReviewComments(cwd, number, pageSize));
+    } catch (error) {
+      return Promise.reject(new Error(reasonOf(error), { cause: error }));
+    }
+  },
+
+  readPullRequestBody({ cwd, number }) {
+    try {
+      const out = execFileSync("gh", ["pr", "view", String(number), "--json", "body"], {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const parsed: unknown = JSON.parse(out);
+      const body =
+        typeof parsed === "object" && parsed !== null && "body" in parsed ? parsed.body : undefined;
+      if (typeof body === "string") return Promise.resolve(body);
+      if (body === null || body === undefined) return Promise.resolve("");
+      return Promise.reject(new Error("gh pr view returned an unexpected pull request body."));
+    } catch (error) {
+      return Promise.reject(new Error(reasonOf(error), { cause: error }));
+    }
+  },
+
+  updatePullRequestBody({ cwd, number, body }) {
+    try {
+      execFileSync("gh", ["pr", "edit", String(number), "--body", body], {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      return Promise.resolve();
     } catch (error) {
       return Promise.reject(new Error(reasonOf(error), { cause: error }));
     }

@@ -183,6 +183,8 @@ function fakePublisher(pr: OpenPullRequest | null = null) {
     readReviewComments: () =>
       Promise.resolve({ account: "dev", threads: [], reviews: [], comments: [] }),
     convertToDraft: () => Promise.resolve(),
+    readPullRequestBody: () => Promise.resolve(""),
+    updatePullRequestBody: () => Promise.resolve(),
   };
   return { calls, publisher };
 }

@@ -100,6 +100,8 @@ function fakePublisher(
       return Promise.resolve();
     },
     mergePullRequest: () => Promise.resolve(),
+    readPullRequestBody: () => Promise.resolve(""),
+    updatePullRequestBody: () => Promise.resolve(),
   };
   return { comments, events, publisher, isDraft: () => draft };
 }

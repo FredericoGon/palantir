@@ -51,6 +51,8 @@ const publisher: Publisher = {
     Promise.resolve({ account: "dev", threads: [], reviews: [], comments: [] }),
   convertToDraft: () => Promise.resolve(),
   commentOnPullRequest: () => Promise.resolve(),
+  readPullRequestBody: () => Promise.resolve(""),
+  updatePullRequestBody: () => Promise.resolve(),
 };
 
 const quota = (gemini: number): ProviderQuota => ({

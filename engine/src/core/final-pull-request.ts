@@ -37,12 +37,34 @@ export function finalPullRequestTitle(
 }
 
 /** The feature's ticket list between the two hidden markers, with `wontfix` tickets marked as left out. */
-export function formatTicketList(tickets: readonly FinalPullRequestTicket[]): string {
+export function formatTicketList(tickets: readonly FinalPullRequestTicket[], eol = "\n"): string {
   const lines = tickets.map((t) => {
     const suffix = t.status === "wontfix" ? " (wontfix, left out)" : "";
     return `- \`${t.id}\`: ${t.title}${suffix}`;
   });
-  return [TICKET_LIST_START, ...lines, TICKET_LIST_END].join("\n");
+  return [TICKET_LIST_START, ...lines, TICKET_LIST_END].join(eol);
+}
+
+/**
+ * Replaces the ticket list between the two hidden markers while keeping everything before and after verbatim.
+ * When either marker is missing (or the end marker only appears before the start), adds the marked list at the end.
+ */
+export function replaceTicketList(
+  body: string,
+  tickets: readonly FinalPullRequestTicket[],
+): string {
+  const eol = body.includes("\r\n") ? "\r\n" : "\n";
+  const list = formatTicketList(tickets, eol);
+  const firstStart = body.indexOf(TICKET_LIST_START);
+  const end =
+    firstStart === -1 ? -1 : body.indexOf(TICKET_LIST_END, firstStart + TICKET_LIST_START.length);
+  if (firstStart !== -1 && end !== -1) {
+    const start = body.lastIndexOf(TICKET_LIST_START, end);
+    return `${body.slice(0, start)}${list}${body.slice(end + TICKET_LIST_END.length)}`;
+  }
+  if (body.trim() === "") return list;
+  const separator = body.endsWith(`${eol}${eol}`) ? "" : body.endsWith(eol) ? eol : `${eol}${eol}`;
+  return `${body}${separator}${list}`;
 }
 
 /** The body of a new final pull request: spec path, marked ticket list, what was checked, and how to merge. */

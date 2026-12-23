@@ -116,6 +116,8 @@ function fakePublisher(
       Promise.resolve({ account: "dev", threads: [], reviews: [], comments: [] }),
     convertToDraft: () => Promise.resolve(),
     commentOnPullRequest: () => Promise.resolve(),
+    readPullRequestBody: () => Promise.resolve(""),
+    updatePullRequestBody: () => Promise.resolve(),
   };
   return { requests, publisher, lookups: () => lookups };
 }

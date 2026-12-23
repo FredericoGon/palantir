@@ -224,6 +224,8 @@ function fakeGitHub(review?: ReviewComments) {
     },
     markPullRequestReady: () => Promise.resolve(),
     convertToDraft: () => Promise.resolve(),
+    readPullRequestBody: () => Promise.resolve(""),
+    updatePullRequestBody: () => Promise.resolve(),
     commentOnPullRequest({ number, body }) {
       comments.push({ number, body });
       return Promise.resolve(`https://example.test/pull/${String(number)}#comment`);

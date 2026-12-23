@@ -12,17 +12,19 @@ Covers story 13.
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] After a new ticket is merged, `finish` updates the list and opens no second pull request
-- [ ] Text the developer wrote before and after the list is kept exactly
-- [ ] A pull request without markers gets the list at the end, and running `finish` again doesn't add it twice
-- [ ] The title and draft state don't change
-- [ ] With nothing to change, the pull request is not edited
-- [ ] With an open ticket or a conflict, `finish` refuses and doesn't touch the open pull request
-- [ ] The new publisher methods are tested against a fake `gh` script
-- [ ] `engine/README.md` is updated; `npm run check` in `engine/` passes
+- [x] After a new ticket is merged, `finish` updates the list and opens no second pull request
+- [x] Text the developer wrote before and after the list is kept exactly
+- [x] A pull request without markers gets the list at the end, and running `finish` again doesn't add it twice
+- [x] The title and draft state don't change
+- [x] With nothing to change, the pull request is not edited
+- [x] With an open ticket or a conflict, `finish` refuses and doesn't touch the open pull request
+- [x] The new publisher methods are tested against a fake `gh` script
+- [x] `engine/README.md` is updated; `npm run check` in `engine/` passes
 
 ## Comments
 
 - New `ghPublisher` methods are plain methods that return promises, not `async` ones: see `docs/agents/lessons.md`.
+- `replaceTicketList` preserves `\r\n` line endings when present in an existing pull request body so unchanged bodies edited via the GitHub web UI do not trigger spurious edits, and uses `lastIndexOf` for the start marker before the matched end marker so appending after an orphaned start marker stays idempotent on subsequent runs.
+- `FinishResult` reports `action: "opened" | "updated" | "up-to-date"` in place of `opened: boolean`.

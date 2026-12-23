@@ -14,13 +14,20 @@ function tempDir(prefix: string): string {
   return dir;
 }
 
-function installFakeGh(stdout: string): { bin: string; argsLog: string } {
+function installFakeGh(
+  stdout: string,
+  options: { stderr?: string; exitCode?: number } = {},
+): { bin: string; argsLog: string } {
   const bin = tempDir("isengard-fake-gh-");
   const argsLog = join(bin, "args.json");
+  const stderr = options.stderr ?? "";
+  const exitCode = options.exitCode ?? 0;
   const script = `#!/usr/bin/env node
 const fs = require("node:fs");
 fs.writeFileSync(${JSON.stringify(argsLog)}, JSON.stringify(process.argv.slice(2)));
-process.stdout.write(${JSON.stringify(stdout)});
+if (${JSON.stringify(stdout)}) process.stdout.write(${JSON.stringify(stdout)});
+if (${JSON.stringify(stderr)}) process.stderr.write(${JSON.stringify(stderr)});
+process.exit(${String(exitCode)});
 `;
   writeFileSync(join(bin, "gh"), script);
   chmodSync(join(bin, "gh"), 0o755);
@@ -126,5 +133,54 @@ describe("ghPublisher.openPullRequest with skipPush", () => {
       "--body",
       "Body text",
     ]);
+  });
+});
+
+describe("ghPublisher.readPullRequestBody", () => {
+  it("calls gh pr view --json body and returns the pull request text", async () => {
+    const { bin, argsLog } = installFakeGh(JSON.stringify({ body: "Intro\n\nBody text" }));
+
+    const body = await ghPublisher.readPullRequestBody({ cwd: bin, number: 42 });
+
+    expect(body).toBe("Intro\n\nBody text");
+    const args = JSON.parse(readFileSync(argsLog, "utf8")) as string[];
+    expect(args).toEqual(["pr", "view", "42", "--json", "body"]);
+  });
+
+  it("returns an empty string when gh reports a null or empty body", async () => {
+    const empty = installFakeGh(JSON.stringify({ body: "" }));
+    expect(await ghPublisher.readPullRequestBody({ cwd: empty.bin, number: 42 })).toBe("");
+
+    const nullable = installFakeGh(JSON.stringify({ body: null }));
+    expect(await ghPublisher.readPullRequestBody({ cwd: nullable.bin, number: 42 })).toBe("");
+  });
+
+  it("rejects with gh's stderr when gh pr view fails", async () => {
+    const { bin } = installFakeGh("", { stderr: "pull request not found\n", exitCode: 1 });
+    await expect(ghPublisher.readPullRequestBody({ cwd: bin, number: 99 })).rejects.toThrow(
+      /pull request not found/,
+    );
+  });
+});
+
+describe("ghPublisher.updatePullRequestBody", () => {
+  it("calls gh pr edit --body without touching title or draft state", async () => {
+    const { bin, argsLog } = installFakeGh("https://github.com/org/repo/pull/42\n");
+
+    await ghPublisher.updatePullRequestBody({
+      cwd: bin,
+      number: 42,
+      body: "Updated body\n\n- `csv/01`: First",
+    });
+
+    const args = JSON.parse(readFileSync(argsLog, "utf8")) as string[];
+    expect(args).toEqual(["pr", "edit", "42", "--body", "Updated body\n\n- `csv/01`: First"]);
+  });
+
+  it("rejects with gh's stderr when gh pr edit fails", async () => {
+    const { bin } = installFakeGh("", { stderr: "permission denied\n", exitCode: 1 });
+    await expect(
+      ghPublisher.updatePullRequestBody({ cwd: bin, number: 42, body: "Updated" }),
+    ).rejects.toThrow(/permission denied/);
   });
 });

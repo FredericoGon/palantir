@@ -1,9 +1,13 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { openForFinish } from "../core/feature-branch.ts";
-import { finalPullRequestBody, finalPullRequestTitle } from "../core/final-pull-request.ts";
+import {
+  finalPullRequestBody,
+  finalPullRequestTitle,
+  replaceTicketList,
+} from "../core/final-pull-request.ts";
 import { ticketKeyFor } from "../core/ticket-key.ts";
 import { git, gitOk } from "../git.ts";
-import { ghPublisher, type Publisher } from "../publisher.ts";
+import { ghPublisher, type OpenPullRequest, type Publisher } from "../publisher.ts";
 import type { BranchTicket } from "../tickets.ts";
 import { loadFeatureConfig, type Feature } from "./feature-config.ts";
 import { commitsBehind, originFeatureTickets } from "./feature-state.ts";
@@ -17,13 +21,14 @@ export interface FinishOptions {
   publisher?: Publisher | undefined;
 }
 
+export type FinishAction = "opened" | "updated" | "up-to-date";
+
 export interface FinishResult {
   feature: string;
   branch: string;
   base: string;
   pullRequest: string;
-  /** True when a new pull request was opened; false when an open one was already there. */
-  opened: boolean;
+  action: FinishAction;
   warnings: string[];
 }
 
@@ -181,10 +186,27 @@ function specOnBranch(cwd: string, ref: string, specPath: string): string | unde
   }
 }
 
+async function refreshOpenPullRequest(
+  cwd: string,
+  publisher: Publisher,
+  existing: OpenPullRequest,
+  tickets: readonly BranchTicket[],
+  log: (line: string) => void,
+): Promise<"updated" | "up-to-date"> {
+  const currentBody = await publisher.readPullRequestBody({ cwd, number: existing.number });
+  const nextBody = replaceTicketList(currentBody, tickets);
+  if (nextBody === currentBody) {
+    log(`Final pull request already up to date: ${existing.url}`);
+    return "up-to-date";
+  }
+  await publisher.updatePullRequestBody({ cwd, number: existing.number, body: nextBody });
+  log(`Final pull request updated: ${existing.url}`);
+  return "updated";
+}
+
 /**
- * Checks the folder's feature branch on `origin` against the base branch and opens the final pull request
- * (or prints the URL of the one already open). Takes no claim, writes no record, starts no agent, and changes
- * no local branch or file.
+ * Checks the folder's feature branch on `origin` against the base branch and opens or refreshes the final
+ * pull request. Takes no claim, writes no record, starts no agent, and changes no local branch or file.
  */
 export async function finish(options: FinishOptions): Promise<FinishResult> {
   const { cwd } = options;
@@ -218,13 +240,13 @@ export async function finish(options: FinishOptions): Promise<FinishResult> {
     base: feature.into,
   });
   if (existing !== null) {
-    log(`Final pull request already open: ${existing.url}`);
+    const action = await refreshOpenPullRequest(cwd, publisher, existing, tickets, log);
     return {
       feature: feature.name,
       branch: feature.branch,
       base: feature.into,
       pullRequest: existing.url,
-      opened: false,
+      action,
       warnings,
     };
   }
@@ -248,7 +270,7 @@ export async function finish(options: FinishOptions): Promise<FinishResult> {
     branch: feature.branch,
     base: feature.into,
     pullRequest,
-    opened: true,
+    action: "opened",
     warnings,
   };
 }
