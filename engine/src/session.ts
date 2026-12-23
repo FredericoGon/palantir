@@ -13,6 +13,7 @@ import { checkFixUpPrompt, runProjectCheck } from "./adapters/check-fixup.ts";
 import { createReadySandbox } from "./adapters/ready-sandbox.ts";
 import { checkDocker, type DockerRunner } from "./adapters/docker-ready.ts";
 import { checkGlossary } from "./adapters/glossary.ts";
+import { glossarySandboxPath } from "./core/glossary.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { readWatchTicketStates } from "./adapters/watch-history.ts";
 import {
@@ -889,6 +890,7 @@ export async function runTicket(
   const warn = options.warn ?? console.warn;
   const key = ticketKeyFor(config.ticketKey, ticket.feature, warn);
   const glossary = checkGlossary(cwd, config.glossary);
+  const glossaryInSandbox = glossarySandboxPath(config.sandbox, glossary);
   const record = (r: Omit<RunRecord, "schemaVersion" | "kind" | "session" | "project" | "ticket" | "ticketPath" | "branch">) =>
     appendRecord(cwd, {
       schemaVersion: RECORD_SCHEMA_VERSION,
@@ -1016,14 +1018,14 @@ export async function runTicket(
               runStarted = true;
               result = await sandbox.run({
                 agent,
-                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText, check: config.check, ticketKey: key, glossary }, options.rolesDir)}\n\n${followUp.prompt}`,
+                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText, check: config.check, ticketKey: key, glossary: glossaryInSandbox }, options.rolesDir)}\n\n${followUp.prompt}`,
                 name,
                 signal: options.signal,
                 ...idle,
               });
             }
           } else {
-            const prompt = buildPrompt(role, { projectDir: checkout, ticket, baseBranch, check: config.check, ticketKey: key, glossary }, options.rolesDir);
+            const prompt = buildPrompt(role, { projectDir: checkout, ticket, baseBranch, check: config.check, ticketKey: key, glossary: glossaryInSandbox }, options.rolesDir);
             runStarted = true;
             result = await sandbox.run({
               agent,

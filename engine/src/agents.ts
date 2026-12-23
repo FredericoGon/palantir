@@ -13,7 +13,7 @@ import { accessSync, constants, existsSync, realpathSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { antigravity } from "./antigravity.ts";
 import type { SandboxName } from "./config.ts";
-import { glossaryMount, type GlossaryMount } from "./core/glossary.ts";
+import { glossaryMount, glossarySandboxPath, type GlossaryMount } from "./core/glossary.ts";
 import { antigravityTokenFile } from "./home.ts";
 import { UNKNOWN_TOKENS, type Tokens } from "./records.ts";
 import type { AgentSettings, ProviderName } from "./roles.ts";
@@ -195,7 +195,8 @@ async function loadSandboxFactory(
  * Builds the sandbox provider the project chose from those Sandcastle offers. An Antigravity ticket's `bwrap`
  * sandbox gets the token file and `agy` itself read-only (the host's home is not on the sandbox's `PATH`), and has
  * the other provider's credentials blanked; any other provider's sandbox gets neither. When `glossary` is set, every
- * sandbox except `no-sandbox` mounts that file read-only at its resolved host path.
+ * sandbox except `no-sandbox` mounts that resolved host file read-only: at its host path for `bwrap` and `seatbelt`,
+ * and at `/home/agent/shared-glossary.md` for `docker` and `podman`.
  */
 export async function buildSandbox(
   name: SandboxName,
@@ -209,7 +210,8 @@ export async function buildSandbox(
       ? create()
       : ((await import("@ai-hero/sandcastle/sandboxes/no-sandbox")).noSandbox() as unknown as SandboxProvider);
   }
-  const extra = glossaryMount(resolveMountPath(glossary));
+  const hostPath = resolveMountPath(glossary);
+  const extra = glossaryMount(hostPath, glossarySandboxPath(name, hostPath));
   const opts = name === "bwrap" ? bwrapOptions(provider, extra) : extra.length > 0 ? { mounts: extra } : undefined;
   const create = await loadSandboxFactory(name, factories);
   return create(opts);

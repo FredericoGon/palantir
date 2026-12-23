@@ -17,7 +17,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { checkGlossary, GlossaryNotReadyError, glossaryProblem } from "../src/adapters/glossary.ts";
 import { buildSandbox, type SandboxFactories, type SandboxOptions } from "../src/agents.ts";
 import { loadConfig, type SandboxName } from "../src/config.ts";
-import { glossaryContext } from "../src/core/glossary.ts";
+import {
+  CONTAINER_GLOSSARY_PATH,
+  glossaryContext,
+  glossarySandboxPath,
+} from "../src/core/glossary.ts";
 import { antigravityTokenFile } from "../src/home.ts";
 import { tickets } from "../src/overview.ts";
 import type { Publisher } from "../src/publisher.ts";
@@ -190,36 +194,30 @@ describe("glossary path resolution and check", () => {
   });
 });
 
-describe("buildSandbox glossary mounts", () => {
-  const savedPath = process.env.PATH;
-
-  afterEach(() => {
-    process.env.PATH = savedPath;
-  });
-
-  function recordingFactories() {
-    const seen = new Map<string, SandboxOptions | undefined>();
-    const record =
-      (name: string) =>
-      (options?: SandboxOptions): SandboxProvider => {
-        seen.set(name, options);
-        return fakeSandbox(name);
-      };
-    const factories: SandboxFactories = {
-      bwrap: record("bwrap"),
-      docker: record("docker"),
-      podman: record("podman"),
-      seatbelt: record("seatbelt"),
-      "no-sandbox": () => {
-        seen.set("no-sandbox", undefined);
-        return fakeSandbox("no-sandbox");
-      },
+function recordingFactories() {
+  const seen = new Map<string, SandboxOptions | undefined>();
+  const record =
+    (name: string) =>
+    (options?: SandboxOptions): SandboxProvider => {
+      seen.set(name, options);
+      return fakeSandbox(name);
     };
-    return { seen, factories };
-  }
+  const factories: SandboxFactories = {
+    bwrap: record("bwrap"),
+    docker: record("docker"),
+    podman: record("podman"),
+    seatbelt: record("seatbelt"),
+    "no-sandbox": () => {
+      seen.set("no-sandbox", undefined);
+      return fakeSandbox("no-sandbox");
+    },
+  };
+  return { seen, factories };
+}
 
-  it.each(["bwrap", "docker", "podman", "seatbelt"] as const satisfies readonly SandboxName[])(
-    "adds one read-only mount with links resolved for %s, and none without a glossary",
+describe("buildSandbox glossary mounts", () => {
+  it.each(["bwrap", "seatbelt"] as const satisfies readonly SandboxName[])(
+    "adds one read-only mount at the resolved host path for %s, and none without a glossary",
     async (name) => {
       const file = join(refRepo, "glossary.md");
       writeFileSync(file, "# Glossary\n");
@@ -238,6 +236,48 @@ describe("buildSandbox glossary mounts", () => {
       expect(seen.get(name)).toBeUndefined();
     },
   );
+
+  it.each(["docker", "podman"] as const satisfies readonly SandboxName[])(
+    "mounts the resolved file read-only at the fixed container path for %s, and none without a glossary",
+    async (name) => {
+      const file = join(refRepo, "domain-terms.txt");
+      writeFileSync(file, "# Terms\n");
+      const link = join(root, "link.txt");
+      symlinkSync(file, link);
+      const real = realpathSync(file);
+      const { seen, factories } = recordingFactories();
+
+      await buildSandbox(name, "claude-code", link, factories);
+      expect(seen.get(name)).toEqual({
+        mounts: [{ hostPath: real, sandboxPath: CONTAINER_GLOSSARY_PATH, readonly: true }],
+      });
+
+      seen.clear();
+      await buildSandbox(name, "claude-code", undefined, factories);
+      expect(seen.get(name)).toBeUndefined();
+    },
+  );
+
+  it.each(["docker", "podman"] as const satisfies readonly SandboxName[])(
+    "passes Sandcastle's real %s constructor without a running engine",
+    async (name) => {
+      const file = join(refRepo, "domain-terms.txt");
+      writeFileSync(file, "# Terms\n");
+      const link = join(root, "link.txt");
+      symlinkSync(file, link);
+
+      const provider = await buildSandbox(name, "claude-code", link);
+      expect(provider.name).toBe(name);
+    },
+  );
+});
+
+describe("buildSandbox glossary mounts: Antigravity and no-sandbox", () => {
+  const savedPath = process.env.PATH;
+
+  afterEach(() => {
+    process.env.PATH = savedPath;
+  });
 
   it("keeps both Antigravity mounts in bwrap alongside the glossary mount", async () => {
     const bin = join(root, "bin");
@@ -468,4 +508,52 @@ describe("run with a shared glossary: skips when idle and resolves from project 
 
     expect(prompts.get("implementer")).toContain(glossaryContext(real));
   });
+});
+
+describe("run names the sandbox's glossary path in prompts", () => {
+  it("picks the container path for docker and podman and the host path for other sandboxes", () => {
+    expect(glossarySandboxPath("docker", "/opt/ref/terms.txt")).toBe(CONTAINER_GLOSSARY_PATH);
+    expect(glossarySandboxPath("podman", "/opt/ref/terms.txt")).toBe(CONTAINER_GLOSSARY_PATH);
+    expect(glossarySandboxPath("bwrap", "/opt/ref/terms.txt")).toBe("/opt/ref/terms.txt");
+    expect(glossarySandboxPath("seatbelt", "/opt/ref/terms.txt")).toBe("/opt/ref/terms.txt");
+    expect(glossarySandboxPath("no-sandbox", "/opt/ref/terms.txt")).toBe("/opt/ref/terms.txt");
+    expect(glossarySandboxPath("docker", undefined)).toBeUndefined();
+  });
+
+  it.each(["docker", "podman"] as const)(
+    "tells implementer and reviewer %s agents to read /home/agent/shared-glossary.md",
+    async (sandbox) => {
+      const file = join(refRepo, "domain-terms.txt");
+      writeFileSync(file, "# Shared Glossary\n");
+      const real = realpathSync(file);
+
+      setUpGitProject({
+        sandbox,
+        retro: false,
+        glossary: "../reference-repo/domain-terms.txt",
+      });
+      mkdirSync(join(project, ".sandcastle"), { recursive: true });
+      writeFileSync(join(project, ".sandcastle", ".env"), "CLAUDE_CODE_OAUTH_TOKEN=test\n");
+      addTicket();
+      const prompts = new Map<string, string>();
+      const commitStep = `echo work >> work.txt && git add work.txt && git commit -qm step`;
+
+      await run({
+        cwd: project,
+        dryRun: false,
+        log: quiet,
+        warn: quiet,
+        sandbox: noSandbox(),
+        publisher: fakePublisher(),
+        dockerRunner: () => Promise.resolve({ ok: true, timedOut: false, stdout: "" }),
+        agent: (role) =>
+          capturingAgent(prompts, role, role === "implementer" ? commitStep : "true"),
+      });
+
+      expect(prompts.get("implementer")).toContain(glossaryContext(CONTAINER_GLOSSARY_PATH));
+      expect(prompts.get("reviewer")).toContain(glossaryContext(CONTAINER_GLOSSARY_PATH));
+      expect(prompts.get("implementer")).not.toContain(real);
+      expect(prompts.get("reviewer")).not.toContain(real);
+    },
+  );
 });

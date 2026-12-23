@@ -5,13 +5,30 @@ export interface GlossaryMount {
   readonly readonly: true;
 }
 
+/** Fixed path inside a Docker or Podman sandbox where the shared glossary file is mounted read-only. */
+export const CONTAINER_GLOSSARY_PATH = "/home/agent/shared-glossary.md";
+
+export type GlossarySandbox = "bwrap" | "docker" | "podman" | "seatbelt" | "no-sandbox";
+
 export type GlossaryProblemKind = "missing" | "directory" | "not-a-file" | "unreadable";
 
-/** The read-only mount list for a resolved shared glossary path, or empty when absent. */
-export function glossaryMount(fullPath: string | undefined): readonly GlossaryMount[] {
-  return fullPath === undefined
+/** Where the shared glossary appears to an agent inside `sandbox`, or `undefined` when absent. */
+export function glossarySandboxPath(
+  sandbox: GlossarySandbox,
+  hostPath: string | undefined,
+): string | undefined {
+  if (hostPath === undefined) return undefined;
+  return sandbox === "docker" || sandbox === "podman" ? CONTAINER_GLOSSARY_PATH : hostPath;
+}
+
+/** The read-only mount list for a resolved file path (at `sandboxPath`, defaulting to `hostPath`), or empty when absent. */
+export function glossaryMount(
+  hostPath: string | undefined,
+  sandboxPath: string | undefined = hostPath,
+): readonly GlossaryMount[] {
+  return hostPath === undefined || sandboxPath === undefined
     ? []
-    : [{ hostPath: fullPath, sandboxPath: fullPath, readonly: true }];
+    : [{ hostPath, sandboxPath, readonly: true }];
 }
 
 /**

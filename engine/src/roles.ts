@@ -16,7 +16,7 @@ export interface RunDetails {
   check?: string[] | undefined;
   /** The ticket key; when set, the prompt asks for it at the start of every commit message. */
   ticketKey?: string | undefined;
-  /** The shared glossary's resolved full path; when set, the prompt tells the role where to read it. */
+  /** The shared glossary's path as seen inside the sandbox; when set, the prompt tells the role where to read it. */
   glossary?: string | undefined;
 }
 
