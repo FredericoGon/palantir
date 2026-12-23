@@ -12,6 +12,7 @@ import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { checkFixUpPrompt, runProjectCheck } from "./adapters/check-fixup.ts";
 import { createReadySandbox } from "./adapters/ready-sandbox.ts";
 import { checkDocker, type DockerRunner } from "./adapters/docker-ready.ts";
+import { checkGlossary } from "./adapters/glossary.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { readWatchTicketStates } from "./adapters/watch-history.ts";
 import {
@@ -294,8 +295,10 @@ async function runClaimed(
       : ticket.resume
         ? resumeProvider(config.providers, ticket.resume)
         : { provider: chosen.get(ticket.id) ?? config.providers[0]! };
-  for (const provider of new Set(taken.map((t) => providerOf(t).provider))) checkProvider(options, provider);
-  await checkDocker(options, config, [...new Set(taken.map((t) => providerOf(t).provider))]);
+  const providers = [...new Set(taken.map((t) => providerOf(t).provider))];
+  for (const provider of providers) checkProvider(options, provider);
+  checkGlossary(options.cwd, config.glossary, providers.length > 0);
+  await checkDocker(options, config, providers);
 
   // Starting up blocks on git, which holds signals back. Let one sent meanwhile end the run before a ticket starts.
   await new Promise((resolve) => setImmediate(resolve));
@@ -885,6 +888,7 @@ export async function runTicket(
   const projectLessons: { finding: Finding; source: FindingSource }[] = [];
   const warn = options.warn ?? console.warn;
   const key = ticketKeyFor(config.ticketKey, ticket.feature, warn);
+  const glossary = checkGlossary(cwd, config.glossary);
   const record = (r: Omit<RunRecord, "schemaVersion" | "kind" | "session" | "project" | "ticket" | "ticketPath" | "branch">) =>
     appendRecord(cwd, {
       schemaVersion: RECORD_SCHEMA_VERSION,
@@ -916,7 +920,7 @@ export async function runTicket(
     const created = await createReadySandbox({
       branch: ticket.branch,
       baseBranch,
-      sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider)),
+      sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider, glossary)),
       cwd,
       copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
     }, readyCommands(provider, config.setup, builtByIsengard));
@@ -1012,14 +1016,14 @@ export async function runTicket(
               runStarted = true;
               result = await sandbox.run({
                 agent,
-                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText, check: config.check, ticketKey: key }, options.rolesDir)}\n\n${followUp.prompt}`,
+                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText, check: config.check, ticketKey: key, glossary }, options.rolesDir)}\n\n${followUp.prompt}`,
                 name,
                 signal: options.signal,
                 ...idle,
               });
             }
           } else {
-            const prompt = buildPrompt(role, { projectDir: checkout, ticket, baseBranch, check: config.check, ticketKey: key }, options.rolesDir);
+            const prompt = buildPrompt(role, { projectDir: checkout, ticket, baseBranch, check: config.check, ticketKey: key, glossary }, options.rolesDir);
             runStarted = true;
             result = await sandbox.run({
               agent,

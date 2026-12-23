@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { commitKeyLine } from "./core/commit-key.ts";
+import { glossaryContext } from "./core/glossary.ts";
 import { ANSWERED_PLAN_STATUS, ANSWERED_STATUS, type Ticket } from "./tickets.ts";
 
 export interface RunDetails {
@@ -15,6 +16,8 @@ export interface RunDetails {
   check?: string[] | undefined;
   /** The ticket key; when set, the prompt asks for it at the start of every commit message. */
   ticketKey?: string | undefined;
+  /** The shared glossary's resolved full path; when set, the prompt tells the role where to read it. */
+  glossary?: string | undefined;
 }
 
 /** The prompt for a run that picks up after a Question was answered. */
@@ -175,6 +178,8 @@ function checkLine(commands: string[]): string {
 }
 
 const keyLines = (key: string | undefined): string[] => (key === undefined ? [] : [commitKeyLine(key)]);
+const glossaryLines = (glossary: string | undefined): string[] =>
+  glossary === undefined ? [] : [glossaryContext(glossary)];
 
 export function buildPrompt(role: string, details: RunDetails, rolesDir: string = ROLES_DIR): string {
   const roles = loadRoles(rolesDir);
@@ -206,6 +211,7 @@ export function buildPrompt(role: string, details: RunDetails, rolesDir: string 
     "This branch becomes a pull request that a human reviews. Everything you commit here lands in that pull request.",
     ...keyLines(details.ticketKey),
     ...(details.check ? [checkLine(details.check)] : []),
+    ...glossaryLines(details.glossary),
     `## The ticket (\`${ticket.path}\`)`,
     ticketText,
     `## The feature spec (\`${specPath}\`)`,

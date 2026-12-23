@@ -25,6 +25,7 @@ The project's settings live in the committed file `.isengard/config.json`. Every
       "maxTickets": 3,
       "check": ["npm run check"],
       "ticketKey": "PRJ-\\d+",
+      "glossary": "../reference-repo/glossary.md",
       "retro": true,
       "projectLessons": "commit",
       "minQuotaPercent": 10,
@@ -95,6 +96,16 @@ For the full workflow, see [One pull request per feature](#one-pull-request-per-
 With a key, every pull request title Isengard opens starts with it, in place of the feature name: `<key>: <ticket title>`, such as `PRJ-123: 01: Export as CSV`, for the normal pull request and the `check-failed` draft, and `<key>: <feature>: tickets` for a plan. When the pattern does not match the feature name, the titles stay as without the key and Isengard prints one warning for the ticket, naming the pattern and the feature. Without `ticketKey`, titles are `<feature>: <ticket title>` and `<feature>: tickets`.
 
 With a key, the `# Context` of every role's prompt (pipeline roles, check fix-ups, the planner, the merger and the fixer, also after an answer) tells the agent to start every commit message on the branch with `<key>: `, retro commits included, and the commit that `isengard answer` makes is `<key>: Answer question <n> on <id>`. After each role and its retro, Isengard prints one warning naming the new commits (short sha and subject) whose message does not start with `<key>: `. Merge commits are left out, and so are commits the merger or the fixer brought in from the base. The warning never changes a commit or the ticket's outcome: reword the commits before merging. When the pattern does not match, or without `ticketKey`, prompts and commit messages stay as they are.
+
+### Shared glossary
+
+`glossary` (optional) is a non-empty string naming one shared glossary file, for example `"../reference-repo/glossary.md"`. A relative path starts at the project folder where the command runs, never at a ticket's worktree; an absolute path works too (and suits `.isengard/config.local.json`), and `~` is not expanded. `config.local.json` replaces it, as it does every other key. A wrong type or an empty string is refused when the config loads, naming `glossary`. Loading the config does not check that the file exists, so commands that start no agent keep working without it.
+
+Before `isengard run` starts any agent (with every sandbox, and before the Docker checks), it checks that `glossary` leads to a regular file that can be read. If the file is missing, is a folder or cannot be read, the run stops before any agent starts, any branch is cut or any run record is written, with a message that gives the path as written in the config, the full path it led to, and the two fixes: get the file there, or set `glossary` in `.isengard/config.local.json`. A dry run and a run with nothing to do skip the check.
+
+With `bwrap`, `docker`, `podman` and `seatbelt`, Isengard resolves links in the path and mounts that one file read-only at the same full path as on the host (keeping Antigravity's mounts in `bwrap`). Agents see the file as it is on disk, uncommitted edits included, and nothing else from the other repo. With `no-sandbox` there is no mount: agents read the file directly, and only the prompt tells them not to edit it.
+
+When `glossary` is set, the `# Context` of every ticket role's prompt names the glossary's resolved full path and tells the role to use its vocabulary, to search it when it is long rather than read all of it, that the project's own `CONTEXT.md` wins where the two disagree, never to edit the glossary or write its path in a file, commit message or pull request, and to ask a Question only when it contradicts the ticket and a wrong guess would be costly. Without `glossary`, prompts and sandboxes stay unchanged.
 
 ### Roles
 
