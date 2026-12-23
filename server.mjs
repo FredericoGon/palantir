@@ -265,6 +265,52 @@ function buildTickets(records) {
   });
 }
 
+// Strip a leading ticket number such as "03: Watch keeps…" -> "Watch keeps…".
+const stripTicketNumber = (t) => {
+  if (typeof t !== "string") return null;
+  const s = t.trim().replace(/^\d+(?:\s*:\s*|\s*[-–—.]\s+)/, "").trim();
+  return s || null;
+};
+
+// First heading of a ticket file under the project, with any leading ticket number removed; null when missing or unsafe.
+async function readTicketTitle(projectPath, ticketPath) {
+  if (typeof ticketPath !== "string" || !ticketPath || ticketPath.includes("\0") || isAbsolute(ticketPath) || ticketPath.split(/[\\/]/).includes("..")) return null;
+  try {
+    const text = await readFile(join(projectPath, ticketPath), "utf8");
+    return stripTicketNumber(text.match(/^#\s+(.+)$/m)?.[1]);
+  } catch {
+    return null;
+  }
+}
+
+// Same rule as Isengard's pull request titles: first match in the feature name, ignoring case, in capitals.
+// A missing, invalid or empty-matching pattern gives null and never fails the scan.
+function compileTicketKey(pattern) {
+  if (typeof pattern !== "string" || pattern === "") return null;
+  try {
+    const re = new RegExp(pattern, "i");
+    return re.test("") ? null : re;
+  } catch {
+    return null;
+  }
+}
+const ticketKeyOf = (re, ticket) => {
+  if (!re || typeof ticket !== "string" || !ticket) return null;
+  return re.exec(ticket.split("/")[0])?.[0]?.toUpperCase() ?? null;
+};
+
+const runLogSuffix = (role, ticket) => `${role}-${String(ticket).replace("/", "-")}.log`.toLowerCase();
+const matchesRunLog = (file, suffix) => { const f = file.toLowerCase(); return f === suffix || f.endsWith(`-${suffix}`); };
+async function findSessionLog(logDir, current) {
+  if (!current?.role || !current?.ticket) return null;
+  const suffix = runLogSuffix(current.role, current.ticket);
+  let newest = null, newestAt = -1;
+  for (const f of (await safeReaddir(logDir)).filter((f) => matchesRunLog(f, suffix))) {
+    try { const at = (await stat(join(logDir, f))).mtimeMs; if (at > newestAt) { newest = f; newestAt = at; } } catch {}
+  }
+  return newest;
+}
+
 // A log's run takes role, outcome and duration from its record, when one was written for that attempt.
 function applyRecord(run, records) {
   const name = (run.agent ?? "").toLowerCase();
@@ -277,7 +323,7 @@ function applyRecord(run, records) {
   const isRun = (r) => r.kind === "run" || (r.kind === undefined && typeof r.role === "string");
   const rec = records.filter((r) => isRun(r) && matches(r) && (!Number.isFinite(started) || Date.parse(r.endedAt) >= started))
     .sort((a, b) => b.endedAt.localeCompare(a.endedAt))[0];
-  if (!rec) return;
+  if (!rec) return null;
   run.record = true;
   run.ticket = rec.ticket ?? null;
   run.plan = isPlanId(rec.ticket);
@@ -293,6 +339,7 @@ function applyRecord(run, records) {
   run.tokens = tokenFigures(rec.kind === "run" ? rec.tokens : null);
   run.retro = rec.kind === "run" ? retroOf(rec) : null;
   run.failure = rec.kind === "run" ? failureOf(rec) : null;
+  return rec;
 }
 
 // ---------- Isengard's live status (.isengard/status.json) ----------
@@ -314,13 +361,7 @@ async function readSession(projectPath, logDir) {
   const current = status.current ?? null;
   let actions = [];
   if (current?.role && state === "running") {
-    const name = `${current.role}-${String(current.ticket).replace("/", "-")}`.toLowerCase();
-    // Sandcastle names a log `sandcastle-<branch>-<run name>.log`; take the newest log ending in the run name.
-    const suffix = `${name}.log`;
-    let newest = null, newestAt = -1;
-    for (const f of (await safeReaddir(logDir)).filter((f) => f === suffix || f.endsWith(`-${suffix}`))) {
-      try { const at = (await stat(join(logDir, f))).mtimeMs; if (at > newestAt) { newest = f; newestAt = at; } } catch {}
-    }
+    const newest = await findSessionLog(logDir, current);
     if (newest) try { actions = parseRun(await readFile(join(logDir, newest), "utf8")).actions; } catch {}
   }
   const total = finished.length + queue.length + (current ? 1 : 0);
@@ -382,19 +423,28 @@ async function scan() {
   const home = await readHome();
   const projects = [];
   for (const name of (await safeReaddir(ROOT)).sort()) {
-    const sc = join(ROOT, name, ".sandcastle");
+    const projectPath = join(ROOT, name);
+    const sc = join(projectPath, ".sandcastle");
     const logDir = join(sc, "logs");
     const allLogs = (await safeReaddir(logDir)).filter((f) => f.endsWith(".log"));
     // A retro's log is named after its run's with "-retro" added; it belongs to that run, never a run of its own.
     const isRetroLog = (f) => f.endsWith("-retro.log");
     const logs = allLogs.filter((f) => !isRetroLog(f));
     const retroLogs = allLogs.filter(isRetroLog);
-    const records = await readRecords(join(ROOT, name, ".isengard", "runs.jsonl"));
-    const session = await readSession(join(ROOT, name), logDir);
-    const watch = await readWatch(join(ROOT, name));
+    const records = await readRecords(join(projectPath, ".isengard", "runs.jsonl"));
+    const session = await readSession(projectPath, logDir);
+    const watch = await readWatch(projectPath);
     const setupIssues = home.setupIssues.filter((i) => i.project === name);
-    const isengardInstalled = await stat(join(ROOT, name, "node_modules", ".bin", "isengard")).then(() => true, () => false);
+    const isengardInstalled = await stat(join(projectPath, "node_modules", ".bin", "isengard")).then(() => true, () => false);
     if (!logs.length && !records.length && !session && !watch?.alive && !setupIssues.length && !isengardInstalled) continue;
+    const projectConfig = await readProjectConfig(projectPath);
+    const ticketKeyRe = compileTicketKey(projectConfig.ticketKey);
+    const currentLog = session?.state === "running" ? await findSessionLog(logDir, session.current) : null;
+    const titleCache = new Map();
+    const titleOf = async (ticketPath) => {
+      if (!titleCache.has(ticketPath)) titleCache.set(ticketPath, await readTicketTitle(projectPath, ticketPath));
+      return titleCache.get(ticketPath);
+    };
     const worktrees = await safeReaddir(join(sc, "worktrees"));
     const runs = [];
     for (const file of logs) {
@@ -408,12 +458,23 @@ async function scan() {
       run.updatedAt = st.mtime.toISOString();
       const retroLog = retroLogs.find((f) => f === file.replace(/\.log$/, "-retro.log"));
       if (retroLog) try { run.actions = [...run.actions, ...parseRun(await readFile(join(logDir, retroLog), "utf8")).actions].slice(-8); } catch {}
-      applyRecord(run, records);
+      const rec = applyRecord(run, records);
+      if (rec) {
+        run.title = await titleOf(rec.ticketPath);
+      } else if (currentLog && file === currentLog) {
+        run.ticket = session.current.ticket ?? null;
+        run.plan = isPlanId(run.ticket);
+        run.role = session.current.role;
+        run.title = stripTicketNumber(session.current.title);
+      } else {
+        run.title = null;
+      }
+      run.ticketKey = ticketKeyOf(ticketKeyRe, run.ticket);
       run.worktreePresent = worktrees.some((w) => run.branch?.replaceAll("/", "-").endsWith(w) || run.branch?.endsWith(w));
       runs.push(run);
     }
     runs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    const questions = await openQuestions(join(ROOT, name), records);
+    const questions = await openQuestions(projectPath, records);
     const tickets = buildTickets(records);
     const answers = waitingAnswers(records);
     for (const t of tickets) {
@@ -421,7 +482,7 @@ async function scan() {
       t.answered = answers.get(t.id) ?? null;
     }
     const isengardVersion = isengardInstalled ? await installedVersion(name) : null;
-    const limits = await projectLimits(join(ROOT, name));
+    const limits = projectLimits(projectConfig);
     projects.push({ name, isengardInstalled, isengardVersion, limits, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets, questions, session, watch, setupIssues });
   }
   const { places = {}, roles = {}, order = [] } = await loadConfig();
@@ -679,10 +740,16 @@ const EARLY_EXIT_MS = Number(process.env.PALANTIR_EARLY_EXIT_MS ?? 8000);
 const MERGE_WAIT_MS = Number(process.env.PALANTIR_MERGE_WAIT_MS ?? 15000);
 const PLAN_RUNNABLE = new Set(["ready", "paused", "answered"]);
 const TICKET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*\/\d+$/;
+async function readProjectConfig(projectPath) {
+  try {
+    const c = JSON.parse(await readFile(join(projectPath, ".isengard", "config.json"), "utf8"));
+    return c && typeof c === "object" ? c : {};
+  } catch {
+    return {};
+  }
+}
 // The limits a project's configuration sets, with Isengard's defaults for the watch, for the confirmations.
-async function projectLimits(projectPath) {
-  let c = {};
-  try { c = JSON.parse(await readFile(join(projectPath, ".isengard", "config.json"), "utf8")) ?? {}; } catch {}
+function projectLimits(c = {}) {
   const pos = (v, d) => (Number.isInteger(v) && v >= 1 ? v : d);
   return { maxTickets: pos(c.maxTickets, null), intervalMinutes: pos(c.watch?.intervalMinutes, 5), maxTicketsPerDay: pos(c.watch?.maxTicketsPerDay, 10) };
 }
