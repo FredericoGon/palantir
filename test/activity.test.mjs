@@ -912,8 +912,15 @@ test("live panel preserves scroll-up and expanded commands, recovers from failed
   Object.defineProperty(bodyEl, "innerHTML", origInner);
   bodyEl.innerHTML = bodyHtmlVal;
 
-  // 3. New entries arrive: scrollTop stays at 60 and expanded command stays expanded
+  // 3. New entries arrive: scrollTop stays at 60, expanded command stays expanded and keeps keyboard focus
   bodyEl.scrollHeight = 800;
+  const summaryEl = () => ({
+    closest: (sel) => (sel === "#act-body [data-act-tool]" ? { dataset: { actTool: "m:1" } } : null),
+    focus(opts) { activeEl = this; this.focusOpts = opts; },
+  });
+  const oldSummary = summaryEl(), newSummary = summaryEl();
+  bodyEl.querySelector = (sel) => (sel === '[data-act-tool="m:1"] > summary' ? newSummary : null);
+  oldSummary.focus();
   fetchImpl = async () => ({
     ok: true,
     json: async () => ({
@@ -929,6 +936,9 @@ test("live panel preserves scroll-up and expanded commands, recovers from failed
   assert.equal(bodyEl.scrollTop, 60, "scrolling up is not undone by new entries");
   assert.equal(jumpBtn.hidden, false, "Jump to latest remains visible");
   assert.match(bodyEl.innerHTML, /<details[^>]*data-act-tool="m:1"[^>]*open>/, "expanded command stays expanded");
+  assert.equal(activeEl, newSummary, "keyboard focus returns to the same command");
+  assert.deepEqual(newSummary.focusOpts, { preventScroll: true }, "giving focus back does not scroll");
+  activeEl = null;
   assert.match(bodyEl.innerHTML, /New message arrived\./);
 
   // 4. Clicking Jump to latest resumes following and scrolls to newest

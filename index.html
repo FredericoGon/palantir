@@ -1364,7 +1364,10 @@ function applyActivityData(data) {
   const contentHtml = activityBodyHtml(data, null, actState.run);
   if (contentHtml !== actState.lastBodyHtml) {
     const prevScrollTop = bodyEl.scrollTop;
+    // Rewriting the body drops keyboard focus from a focused command, so give it back to the same one.
+    const focusedTool = document.activeElement?.closest?.("#act-body [data-act-tool]")?.dataset.actTool;
     bodyEl.innerHTML = activityBodyHtml(data, actState.openTools, actState.run);
+    if (focusedTool) bodyEl.querySelector(`[data-act-tool="${focusedTool}"] > summary`)?.focus({ preventScroll: true });
     actState.lastBodyHtml = contentHtml;
     if (actState.following) bodyEl.scrollTop = bodyEl.scrollHeight;
     else bodyEl.scrollTop = prevScrollTop;
