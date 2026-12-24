@@ -13,6 +13,8 @@ Real Sandcastle logs and Isengard records contain absolute paths and project nam
 
 Scan the whole diff, the commit messages and the pull request text before every push. Compare them with the folder names in the developer's projects folder.
 
+Isengard's reviewer also looks for private details before a ticket's branch is pushed, but its search doesn't replace this scan: it is not given the developer's project names, and nothing checks the commits made after it.
+
 ## Running Isengard here
 
 - This repo runs Isengard from its own build: `npm run isengard -- run` (add `--dry-run` to preview). Never a bare `npx isengard`, which downloads an unrelated package.

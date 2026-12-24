@@ -23,17 +23,21 @@ Covers stories 20 to 23, and the search of stories 17 and 18.
 
 **Blocked by:** 02, 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `engine/roles/reviewer.md` has the search step before "Done when", covering the diff, the commit messages and the ticket file, with made-up values excluded
-- [ ] It asks one Question for all findings, after committing its other refinements, naming where each is without repeating it, with the options "It's fine" and "Remove it"
-- [ ] It describes the rebuild after "Remove it": one commit from the merge base with a message that sums up the old ones without the detail, then a second read of the new history
-- [ ] "Reviewing a plan" says a plan has no search
-- [ ] `isengard answer` prints the reminder that the answer is published with the ticket
-- [ ] `engine/README.md` and `docs/agents/working-on-palantir.md` say what the spec asks
-- [ ] `engine/test/questions.test.ts` shows that a reviewer asking about a private detail ends the run `asked` with nothing pushed; and that after "Remove it", with a fake agent that rebuilds the branch in a real Git repository, no pushed commit or commit message holds the planted detail and the ticket finishes with a pull request; `npm run check` passes in `engine/` and `npm test` passes at the root
+- [x] `engine/roles/reviewer.md` has the search step before "Done when", covering the diff, the commit messages and the ticket file, with made-up values excluded
+- [x] It asks one Question for all findings, after committing its other refinements, naming where each is without repeating it, with the options "It's fine" and "Remove it"
+- [x] It describes the rebuild after "Remove it": one commit from the merge base with a message that sums up the old ones without the detail, then a second read of the new history
+- [x] "Reviewing a plan" says a plan has no search
+- [x] `isengard answer` prints the reminder that the answer is published with the ticket
+- [x] `engine/README.md` and `docs/agents/working-on-palantir.md` say what the spec asks
+- [x] `engine/test/questions.test.ts` shows that a reviewer asking about a private detail ends the run `asked` with nothing pushed; and that after "Remove it", with a fake agent that rebuilds the branch in a real Git repository, no pushed commit or commit message holds the planted detail and the ticket finishes with a pull request; `npm run check` passes in `engine/` and `npm test` passes at the root
 
 ## Comments
 
 - Decision: the spec says `isengard answer` prints the reminder because "the answer is the developer's own text". Isengard can't tell a private-detail Question from any other, so the reminder is printed for every answer on a ticket or spec. If the reviewer thinks that is too noisy, the alternative is to print it only when the reviewer asked, which `lastAskedRun` can tell.
 - The planted detail in the test must be plainly fake (no real name or key), since this repo is public.
+- Decision: the search is a `### Private details` subsection of "Steps" in `engine/roles/reviewer.md`, after the line about running the project's checks, so it comes after the other refinements and before "Done when". The role file's section list is fixed, so it could not be a section of its own.
+- Decision: the reminder reads "The answer is published with the ticket when its pull request opens: keep private details out of it." and is printed after "Answered question …" on every recorded answer, a ticket's or a spec's.
+- Decision: `questions.test.ts`'s fake agent now takes the reply text and a shell per call, so the reviewer can reply with a report and run the rebuild only on its first resumed call (its retro runs `true`). The new tests push to a bare `origin` through a fake publisher that runs `git push`, so "nothing pushed" and "no pushed commit holds the detail" are read from the remote itself; the "Remove it" resume goes through `answer()`. The planted detail is the made-up `FAKE-SECRET-0000`.
+- For the reviewer: a real agent's search and rebuild can't be tested with a fake agent; the spec's trial before the release (a made-up name and key planted in an early commit, answered "Remove it") covers that.

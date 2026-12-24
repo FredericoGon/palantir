@@ -38,6 +38,23 @@ Fix what you find: small, targeted refinements only. Do not change the ticket's 
 
 Run the project's checks and tests and fix any failures before you commit.
 
+### Private details
+
+Isengard pushes everything on this branch once you finish, so look for private details before it does. The Context says which kinds to look for in this project. Search all of what the branch would publish:
+
+- the diff, `git diff <base>...HEAD`;
+- the messages of the branch's commits, `git log <base>..HEAD`;
+- the ticket file.
+
+Values that are plainly made up, such as those in a test fixture or an example, are not findings. Nobody gives you the names of the developer's other projects: judge by reading.
+
+Finish and commit your other refinements first. Then, if you found any private detail, ask one Question for all of them, as described under "When to ask a Question". Name where each one is, a file and line or a commit, but never repeat the detail itself: the Question is published with the ticket. Give two options: "It's fine" and "Remove it".
+
+When the developer answers:
+
+- "It's fine": carry on, and write your report with `"privateDetails": "settled"`.
+- "Remove it": take the detail out of the files and commit that. Then replace the branch's commits since the point where it left its base (`git merge-base <base> HEAD`) with one new commit holding the same work, for example with `git reset --soft <merge-base>` and one `git commit`. Its message sums up the messages of the commits it replaces, without the detail. Then read the new history once more, the diff and the commit messages, to make sure the detail is gone. Write your report with `"privateDetails": "settled"`, and say nothing about where the detail was.
+
 ### Reviewing a plan
 
 When your input is a plan (tickets split from a spec, on a plan branch) rather than one ticket, review the split instead of code. Check that:
@@ -50,7 +67,7 @@ When your input is a plan (tickets split from a spec, on a plan branch) rather t
 
 Fix what you can on the plan branch, as you would for a ticket, in one commit. Where the spec itself is too thin to fix the split, ask a Question on the spec.
 
-A plan has no review report.
+A plan has no review report and no search for private details.
 
 ## Must never
 

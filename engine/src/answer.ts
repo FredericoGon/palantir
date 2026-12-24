@@ -286,6 +286,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
         resumed: resume,
       });
       log(`Answered question ${open.number} on ${id}, committed on ${ticket.branch}.`);
+      log("The answer is published with the ticket when its pull request opens: keep private details out of it.");
       if (hold) log(hold);
       else if (resume) log(`Resuming ${id}.`);
     } finally {
