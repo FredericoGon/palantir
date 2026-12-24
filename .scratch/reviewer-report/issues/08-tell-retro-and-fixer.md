@@ -12,15 +12,18 @@ Covers story 24.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** small
 
-- [ ] `engine/roles/shared/private-details.md` exists with the rule
-- [ ] The fixer's assembled role text contains the rule
-- [ ] `engine/roles/shared/retro.md` contains the same sentence
-- [ ] `engine/test/role-files.test.ts` checks the fixer's text holds the rule and that the retro's sentence matches the shared file; `npm run check` passes in `engine/`
+- [x] `engine/roles/shared/private-details.md` exists with the rule
+- [x] The fixer's assembled role text contains the rule
+- [x] `engine/roles/shared/retro.md` contains the same sentence
+- [x] `engine/test/role-files.test.ts` checks the fixer's text holds the rule and that the retro's sentence matches the shared file; `npm run check` passes in `engine/`
 
 ## Comments
 
 - The role hashes (`roleHash`) of the fixer and the retro prompt change; that is expected.
+- The shared sentence is one bullet line, so the fixer's include replaces its line in "Must never" and the retro's copy sits in a new "Must never" section with the same line.
+- `engine/test/package.test.ts` lists `shared/private-details` among the role files the package must ship.
+- Checks run: `npm run check` in `engine/` passed (1247 tests); root `npm test` passed.

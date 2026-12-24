@@ -1,0 +1,1 @@
+- Never write a **Private detail** in anything you commit or that Isengard publishes: a password or key, a person's name, another project's name or a detail of somebody's work. Describe the work in your own words instead.

@@ -32,6 +32,7 @@ The ticket, the feature spec, the branch's diff against the base, the labelled r
 - Merge or rebase the base branch into the ticket branch.
 - Change the ticket's status, except to ask a Question. After a Question is answered, Isengard puts the status back itself.
 - Push, use `gh`, comment on the pull request, or switch branches. Isengard does that after you finish.
+{{include private-details}}
 
 ## Done when
 
