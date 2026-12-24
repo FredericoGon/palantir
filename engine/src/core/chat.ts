@@ -10,6 +10,16 @@ export const FOLLOW_UP_CHAT_NOTE = [
   "You are now in the project's main folder, not the run's sandbox, so files may have changed since the run. Read them again before describing what is currently in them.",
 ].join(" ");
 
+/** Read-only permission rules passed to `agy --settings` for one follow-up chat start. */
+export const ANTIGRAVITY_READ_ONLY_SETTINGS = JSON.stringify({
+  permissions: {
+    deny: ["write_file(*)", "command(*)", "mcp(*)", "execute_url(*)"],
+  },
+});
+
+/** First interactive message sent to `agy` on a new follow-up chat so it receives the note. */
+export const ANTIGRAVITY_INITIAL_PROMPT = `${FOLLOW_UP_CHAT_NOTE} Reply in one short line to confirm you are ready for the developer's questions.`;
+
 /** The fields of a run record that follow-up chat listing reads. */
 export interface ChatRunRecord {
   readonly ticket: string;
@@ -206,9 +216,6 @@ export function cannotOpenReason(availability: ChatAvailability): string | null 
   if (availability.provider !== "claude-code" && availability.provider !== "antigravity") {
     return `follow-up chats are not supported for ${availability.provider}`;
   }
-  if (availability.provider === "antigravity") {
-    return "follow-up chats with Antigravity are not supported yet";
-  }
   if (!availability.sessionExists) {
     return "the conversation file was not found on this computer";
   }
@@ -290,6 +297,7 @@ function formatConversationSummary(item: ChatConversation): string {
     formatSize(item.size),
   ];
   if (!item.canOpen && item.reason !== null) parts.push(`(cannot open: ${item.reason})`);
+  else if (item.continuesEarlierChat) parts.push("(continues earlier chat)");
   return parts.join("  ");
 }
 
@@ -404,6 +412,24 @@ export function claudeCodeChatArgs(params: {
   return args;
 }
 
+/** Arguments passed directly to `agy` for a read-only follow-up chat. */
+export function antigravityChatArgs(params: {
+  readonly id: string;
+  readonly model: string | null;
+  readonly continuesEarlierChat: boolean;
+  readonly prompt?: string;
+}): string[] {
+  const args = ["--conversation", params.id];
+  if (params.model !== null && params.model !== "") {
+    args.push("--model", params.model);
+  }
+  args.push("--settings", ANTIGRAVITY_READ_ONLY_SETTINGS);
+  if (!params.continuesEarlierChat) {
+    args.push("--prompt-interactive", params.prompt ?? ANTIGRAVITY_INITIAL_PROMPT);
+  }
+  return args;
+}
+
 /** Program, arguments, and effective model for opening one follow-up chat. */
 export interface ChatLaunchSpec {
   readonly program: string;
@@ -428,6 +454,17 @@ export function chatLaunchSpec(
       model,
     };
   }
+  if (conversation.provider === "antigravity") {
+    return {
+      program: "agy",
+      args: antigravityChatArgs({
+        id: conversation.id,
+        model,
+        continuesEarlierChat: conversation.continuesEarlierChat,
+      }),
+      model,
+    };
+  }
   throw new Error(
     `Follow-up chats are not supported for ${conversation.provider ?? "unknown provider"}.`,
   );
@@ -441,5 +478,12 @@ export function formatChatOpening(conversation: ChatConversation, model: string 
     model ?? "default model",
     formatSize(conversation.size),
   ];
-  return `Opening follow-up chat: ${parts.join("  ")}`;
+  if (conversation.provider === "antigravity" && conversation.continuesEarlierChat) {
+    parts.push("continues earlier chat");
+  }
+  const lines = [`Opening follow-up chat: ${parts.join("  ")}`];
+  if (conversation.provider === "antigravity" && !conversation.continuesEarlierChat) {
+    lines.push("The conversation is sent as soon as the chat opens.");
+  }
+  return lines.join("\n");
 }

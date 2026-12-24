@@ -2,8 +2,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  ANTIGRAVITY_INITIAL_PROMPT,
+  ANTIGRAVITY_READ_ONLY_SETTINGS,
   CHAT_LIST_SCHEMA_VERSION,
   FOLLOW_UP_CHAT_NOTE,
+  antigravityChatArgs,
   cannotOpenReason,
   chatLaunchSpec,
   claudeCodeChatArgs,
@@ -202,11 +205,19 @@ describe("conversationSize with real scrubbed logs", () => {
 });
 
 describe("cannotOpenReason", () => {
-  it("returns null when claude-code conversation exists and program is on PATH", () => {
+  it("returns null when claude-code or antigravity conversation exists and program is on PATH", () => {
     expect(
       cannotOpenReason({
         id: "sess-1",
         provider: "claude-code",
+        sessionExists: true,
+        programOnPath: true,
+      }),
+    ).toBeNull();
+    expect(
+      cannotOpenReason({
+        id: "sess-2",
+        provider: "antigravity",
         sessionExists: true,
         programOnPath: true,
       }),
@@ -230,15 +241,6 @@ describe("cannotOpenReason", () => {
     });
     expect(otherProvider).toContain("codex");
 
-    const agy = cannotOpenReason({
-      id: "sess-1",
-      provider: "antigravity",
-      sessionExists: true,
-      programOnPath: true,
-    });
-    expect(agy).toMatch(/antigravity/i);
-    expect(agy).toMatch(/not supported yet/i);
-
     const gone = cannotOpenReason({
       id: "sess-1",
       provider: "claude-code",
@@ -246,6 +248,14 @@ describe("cannotOpenReason", () => {
       programOnPath: true,
     });
     expect(gone).toMatch(/not found|gone/i);
+
+    const agyGone = cannotOpenReason({
+      id: "sess-1",
+      provider: "antigravity",
+      sessionExists: false,
+      programOnPath: true,
+    });
+    expect(agyGone).toMatch(/not found|gone/i);
 
     const noProgram = cannotOpenReason({
       id: "sess-1",
@@ -255,6 +265,15 @@ describe("cannotOpenReason", () => {
     });
     expect(noProgram).toContain("claude");
     expect(noProgram).toContain("PATH");
+
+    const noAgy = cannotOpenReason({
+      id: "sess-1",
+      provider: "antigravity",
+      sessionExists: true,
+      programOnPath: false,
+    });
+    expect(noAgy).toContain("agy");
+    expect(noAgy).toContain("PATH");
   });
 });
 
@@ -409,6 +428,65 @@ describe("FOLLOW_UP_CHAT_NOTE and claudeCodeChatArgs", () => {
   });
 });
 
+describe("antigravityChatArgs and chatLaunchSpec", () => {
+  it("builds complete Antigravity arguments with all deny rules and sends the note only on the first chat", () => {
+    expect(ANTIGRAVITY_READ_ONLY_SETTINGS).toBe(
+      '{"permissions":{"deny":["write_file(*)","command(*)","mcp(*)","execute_url(*)"]}}',
+    );
+    expect(ANTIGRAVITY_INITIAL_PROMPT).toContain(FOLLOW_UP_CHAT_NOTE);
+    expect(ANTIGRAVITY_INITIAL_PROMPT).toMatch(/one.*line/i);
+
+    const firstArgs = antigravityChatArgs({
+      id: "conv-1",
+      model: "claude-sonnet-5-5-medium",
+      continuesEarlierChat: false,
+    });
+    expect(firstArgs).toEqual([
+      "--conversation",
+      "conv-1",
+      "--model",
+      "claude-sonnet-5-5-medium",
+      "--settings",
+      '{"permissions":{"deny":["write_file(*)","command(*)","mcp(*)","execute_url(*)"]}}',
+      "--prompt-interactive",
+      ANTIGRAVITY_INITIAL_PROMPT,
+    ]);
+    expect(firstArgs).not.toContain("--mode");
+
+    const continuedArgs = antigravityChatArgs({
+      id: "conv-1",
+      model: "claude-sonnet-5-5-medium",
+      continuesEarlierChat: true,
+    });
+    expect(continuedArgs).toEqual([
+      "--conversation",
+      "conv-1",
+      "--model",
+      "claude-sonnet-5-5-medium",
+      "--settings",
+      '{"permissions":{"deny":["write_file(*)","command(*)","mcp(*)","execute_url(*)"]}}',
+    ]);
+    expect(continuedArgs).not.toContain("--prompt-interactive");
+    expect(continuedArgs).not.toContain("--mode");
+
+    const agyConv = makeConversation({
+      id: "conv-1",
+      provider: "antigravity",
+      model: "claude-sonnet-5-5-medium",
+      continuesEarlierChat: false,
+    });
+    expect(chatLaunchSpec(agyConv, "gemini-4-carbon-high")).toEqual({
+      program: "agy",
+      model: "gemini-4-carbon-high",
+      args: antigravityChatArgs({
+        id: "conv-1",
+        model: "gemini-4-carbon-high",
+        continuesEarlierChat: false,
+      }),
+    });
+  });
+});
+
 describe("chat picking, selection, and opening banner", () => {
   it("numbers every conversation and refuses picking an unopenable one with its reason", () => {
     const convs = [
@@ -464,8 +542,10 @@ describe("chat picking, selection, and opening banner", () => {
       /feat\/01/,
     );
   });
+});
 
-  it("formats the opening banner with role, time, model, and approximate size", () => {
+describe("formatChatOpening and continued list display", () => {
+  it("formats the opening banner for Claude Code and Antigravity (first and continued)", () => {
     const banner = formatChatOpening(
       makeConversation({ role: "reviewer", size: 144_000 }),
       "haiku",
@@ -474,5 +554,51 @@ describe("chat picking, selection, and opening banner", () => {
     expect(banner).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
     expect(banner).toContain("haiku");
     expect(banner).toContain("about 144,000 tokens");
+
+    const agyFirst = formatChatOpening(
+      makeConversation({
+        role: "implementer",
+        provider: "antigravity",
+        model: "claude-sonnet-5-5-medium",
+        size: 80_000,
+        continuesEarlierChat: false,
+      }),
+      "claude-sonnet-5-5-medium",
+    );
+    expect(agyFirst).toContain("implementer");
+    expect(agyFirst).toContain("about 80,000 tokens");
+    expect(agyFirst).toMatch(/sent.*opens/i);
+    expect(agyFirst).not.toMatch(/continues/i);
+
+    const agyContinued = formatChatOpening(
+      makeConversation({
+        role: "implementer",
+        provider: "antigravity",
+        model: "claude-sonnet-5-5-medium",
+        size: 80_000,
+        continuesEarlierChat: true,
+      }),
+      "claude-opus-5-5-medium",
+    );
+    expect(agyContinued).toContain("claude-opus-5-5-medium");
+    expect(agyContinued).toMatch(/continues earlier chat/i);
+    expect(agyContinued).not.toMatch(/sent.*opens/i);
+  });
+
+  it("notes continues earlier chat in the text list and picker", () => {
+    const list: ChatList = {
+      schemaVersion: CHAT_LIST_SCHEMA_VERSION,
+      ticket: "feat/01",
+      working: false,
+      conversations: [
+        makeConversation({
+          provider: "antigravity",
+          model: "claude-sonnet-5-5-medium",
+          continuesEarlierChat: true,
+        }),
+      ],
+    };
+    expect(formatChatList(list)).toContain("(continues earlier chat)");
+    expect(formatChatPicker(list)).toContain("(continues earlier chat)");
   });
 });

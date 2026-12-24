@@ -1,16 +1,21 @@
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   accessSync,
   constants,
+  copyFileSync,
   existsSync,
+  linkSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
 } from "node:fs";
-import { constants as osConstants } from "node:os";
-import { delimiter, join } from "node:path";
+import { homedir, constants as osConstants } from "node:os";
+import { basename, delimiter, dirname, join } from "node:path";
 import { antigravity } from "../antigravity.ts";
 import type { Terminal } from "../choice.ts";
 import { loadConfig, type Config } from "../config.ts";
@@ -44,6 +49,8 @@ export interface ListChatOptions {
   readonly ticket: string;
   /** Override `PATH` when checking for provider programs (defaults to `process.env.PATH`). */
   readonly pathEnv?: string | undefined;
+  /** Override the developer's home directory when checking Antigravity follow-up copies. */
+  readonly homeDir?: string | undefined;
   /** Override session storage lookup (defaults to each provider's own `sessionStorage`). */
   readonly sessionStorageFor?: ((provider: string) => AgentProvider["sessionStorage"]) | undefined;
   /** Override roles directory when loading project config. */
@@ -207,6 +214,55 @@ class LogReader {
   }
 }
 
+function developerHomeDir(options: {
+  readonly homeDir?: string | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+}): string {
+  return nonEmptyString(options.homeDir) ?? nonEmptyString(options.env?.HOME) ?? homedir();
+}
+
+function antigravityDeveloperConversationPath(
+  homeDir: string,
+  id: string | null,
+): string | undefined {
+  if (id === null || id === "" || id.includes("/") || id.includes("\\") || id.includes("..")) {
+    return undefined;
+  }
+  return join(homeDir, ".gemini", "antigravity-cli", "conversations", `${id}.db`);
+}
+
+function errorCode(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
+  return typeof error.code === "string" ? error.code : undefined;
+}
+
+function copyAntigravityConversation(
+  source: string,
+  target: string,
+  copyFile: (from: string, to: string) => void = copyFileSync,
+): { readonly continued: boolean } {
+  if (existsSync(target)) return { continued: true };
+  const dir = dirname(target);
+  mkdirSync(dir, { recursive: true });
+  const temp = join(dir, `.${basename(target)}.tmp-${String(process.pid)}-${randomUUID()}`);
+  try {
+    copyFile(source, temp);
+    try {
+      linkSync(temp, target);
+      return { continued: false };
+    } catch (error) {
+      if (errorCode(error) === "EEXIST") return { continued: true };
+      throw error;
+    }
+  } finally {
+    try {
+      rmSync(temp, { force: true });
+    } catch {
+      // Best-effort cleanup of the temporary file.
+    }
+  }
+}
+
 async function sessionFileExists(
   storageFor: (provider: string) => AgentProvider["sessionStorage"],
   hostRepoDir: string,
@@ -239,6 +295,7 @@ export async function listChat(options: ListChatOptions): Promise<ChatList> {
   const selected = selectConversations(ticketRuns, id);
   const logs = new LogReader(cwd);
   const hostRepoDir = safeRealpath(cwd);
+  const devHome = developerHomeDir(options);
   const storageFor = options.sessionStorageFor ?? defaultSessionStorage;
   const programCache = new Map<string, boolean>();
   const isProgramOnPath = (provider: string | null): boolean => {
@@ -266,6 +323,11 @@ export async function listChat(options: ListChatOptions): Promise<ChatList> {
       programOnPath: isProgramOnPath(record.provider),
     });
     const nextStartMs = nextRoleRunStartMs(ticketRuns, record);
+    const devCopyPath =
+      record.provider === "antigravity"
+        ? antigravityDeveloperConversationPath(devHome, record.agentSession)
+        : undefined;
+    const continuesEarlierChat = devCopyPath !== undefined && existsSync(devCopyPath);
     conversations.push({
       id: record.agentSession,
       role: record.role,
@@ -277,7 +339,7 @@ export async function listChat(options: ListChatOptions): Promise<ChatList> {
       size: logs.sizeFor(record, nextStartMs),
       canOpen: reason === null,
       reason,
-      continuesEarlierChat: false,
+      continuesEarlierChat,
       models: modelChoices(
         record.model,
         record.provider,
@@ -305,6 +367,8 @@ export interface OpenChatOptions extends ListChatOptions {
   readonly terminal: Terminal | undefined;
   /** Override child process environment (defaults to `process.env`). */
   readonly env?: NodeJS.ProcessEnv | undefined;
+  /** Override file copy for Antigravity conversations (defaults to `copyFileSync`). */
+  readonly copyFile?: ((source: string, destination: string) => void) | undefined;
 }
 
 async function readPickLoop(terminal: Terminal, list: ChatList): Promise<ChatConversation> {
@@ -388,6 +452,7 @@ function listOptionsFromOpen(options: OpenChatOptions, id: string): ListChatOpti
   return {
     cwd: options.cwd,
     ticket: id,
+    homeDir: developerHomeDir(options),
     ...(effectivePath !== undefined ? { pathEnv: effectivePath } : {}),
     ...(options.sessionStorageFor !== undefined
       ? { sessionStorageFor: options.sessionStorageFor }
@@ -398,7 +463,31 @@ function listOptionsFromOpen(options: OpenChatOptions, id: string): ListChatOpti
 
 function childEnvFor(options: OpenChatOptions): NodeJS.ProcessEnv {
   const baseEnv = options.env ?? process.env;
-  return options.pathEnv !== undefined ? { ...baseEnv, PATH: options.pathEnv } : baseEnv;
+  return {
+    ...baseEnv,
+    ...(options.homeDir !== undefined ? { HOME: options.homeDir } : {}),
+    ...(options.pathEnv !== undefined ? { PATH: options.pathEnv } : {}),
+  };
+}
+
+function prepareAntigravityConversation(
+  chosen: ChatConversation,
+  options: OpenChatOptions,
+): ChatConversation {
+  if (chosen.provider !== "antigravity" || chosen.id === null) return chosen;
+  const storageFor = options.sessionStorageFor ?? defaultSessionStorage;
+  const source = storageFor("antigravity")?.hostSessionFilePath(
+    safeRealpath(options.cwd),
+    chosen.id,
+  );
+  const target = antigravityDeveloperConversationPath(developerHomeDir(options), chosen.id);
+  if (source === undefined || target === undefined) {
+    throw new Error(`Invalid Antigravity conversation id: ${chosen.id}`);
+  }
+  const { continued } = copyAntigravityConversation(source, target, options.copyFile);
+  return continued === chosen.continuesEarlierChat
+    ? chosen
+    : { ...chosen, continuesEarlierChat: continued };
 }
 
 /**
@@ -421,7 +510,8 @@ export async function openChat(options: OpenChatOptions): Promise<number> {
       ? resolveChatSelection(list, { role: options.role, conversation: options.conversation })
       : await askConversation(options.terminal, list);
   if (chosen === undefined) return 128 + osConstants.signals.SIGINT;
-  const spec = chatLaunchSpec(chosen, options.model);
-  options.terminal.print(formatChatOpening(chosen, spec.model));
+  const prepared = prepareAntigravityConversation(chosen, options);
+  const spec = chatLaunchSpec(prepared, options.model);
+  options.terminal.print(formatChatOpening(prepared, spec.model));
   return await runInteractive(spec.program, spec.args, options.cwd, childEnvFor(options));
 }
