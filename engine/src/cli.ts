@@ -352,7 +352,7 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else if (args[0] === "login") {
-  process.exitCode = login(args.slice(1));
+  process.exitCode = await login(args.slice(1));
 } else if (args[0] === "watch") {
   const usage = "Usage: isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]";
   const flags: Record<string, number> = {};
@@ -370,5 +370,5 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else {
-  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate] [--ignore-quota]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature> [--ignore-quota]\n       isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--ignore-quota]\n       isengard fix <feature>/<NN> [--note \"<text>\" | --note-file <path>] [--ignore-quota]\n       isengard fix <feature>/<NN> --list [--json]\n       isengard chat <feature>/<NN | plan> [--role <role> | --conversation <id>] [--model <model>]\n       isengard chat <feature>/<NN | plan> --list [--json]\n       isengard finish\n       isengard tickets [--json]\n       isengard quota [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard login antigravity [--remove]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume] [--ignore-quota]", 2);
+  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate] [--ignore-quota]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature> [--ignore-quota]\n       isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--ignore-quota]\n       isengard fix <feature>/<NN> [--note \"<text>\" | --note-file <path>] [--ignore-quota]\n       isengard fix <feature>/<NN> --list [--json]\n       isengard chat <feature>/<NN | plan> [--role <role> | --conversation <id>] [--model <model>]\n       isengard chat <feature>/<NN | plan> --list [--json]\n       isengard finish\n       isengard tickets [--json]\n       isengard quota [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard login antigravity [--remove]\n       isengard login codex [--remove]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume] [--ignore-quota]", 2);
 }

@@ -13,11 +13,13 @@ import {
 import { join } from "node:path";
 import {
   CLAIM_SCHEMA_VERSION,
+  type AtomicStore,
   type Claim,
   type ClaimStore,
+  type OwnedRecord,
   type ProcessCheck,
   type ProcessState,
-  type StoredClaim,
+  type StoredRecord,
 } from "../core/claim.ts";
 import { ensureRecordsDir, RECORDS_DIR } from "../records.ts";
 
@@ -68,30 +70,41 @@ function lockTaken(lock: string): boolean {
   }
 }
 
-/** The claim as one file in the project's Isengard folder. Files appear whole through a hard link or a rename, never in place. */
-export function claimFileStore(projectDir: string): ClaimStore {
-  const dir = join(projectDir, RECORDS_DIR);
-  const file = join(dir, CLAIM_FILE);
-  const lock = join(dir, LOCK_DIR);
+export interface AtomicFileStoreOptions<T extends OwnedRecord> {
+  readonly dir: string;
+  readonly fileName: string;
+  readonly lockName: string;
+  readonly ensureDir: () => void;
+  readonly parse: (raw: string) => T | undefined;
+  readonly mode?: number | undefined;
+}
+
+/** An atomic file-backed store for a process-owned claim or hold. Files appear whole through a hard link or rename. */
+export function atomicFileStore<T extends OwnedRecord>(
+  options: AtomicFileStoreOptions<T>,
+): AtomicStore<T> {
+  const { dir, fileName, lockName, ensureDir, parse: parseRecord, mode } = options;
+  const file = join(dir, fileName);
+  const lock = join(dir, lockName);
   let counter = 0;
 
-  const stage = (claim: Claim): string => {
-    ensureRecordsDir(projectDir);
-    const temp = join(dir, `${CLAIM_FILE}.${String(process.pid)}.${String(counter++)}.tmp`);
-    writeFileSync(temp, `${JSON.stringify(claim)}\n`);
+  const stage = (record: T): string => {
+    ensureDir();
+    const temp = join(dir, `${fileName}.${String(process.pid)}.${String(counter++)}.tmp`);
+    writeFileSync(temp, `${JSON.stringify(record)}\n`, mode !== undefined ? { mode } : undefined);
     return temp;
   };
-  const read = (): StoredClaim | undefined => {
+  const read = (): StoredRecord<T> | undefined => {
     try {
       const raw = readFileSync(file, "utf8");
-      return { raw, claim: parse(raw) };
+      return { raw, claim: parseRecord(raw) };
     } catch {
       return undefined;
     }
   };
   return {
-    create(claim) {
-      const temp = stage(claim);
+    create(record) {
+      const temp = stage(record);
       try {
         linkSync(temp, file);
         return true;
@@ -103,14 +116,14 @@ export function claimFileStore(projectDir: string): ClaimStore {
       }
     },
     read,
-    replace(expectedRaw, claim) {
-      const temp = stage(claim);
+    replace(expectedRaw, record) {
+      const temp = stage(record);
       try {
-        // Only a holder of the lock removes a claim it found stale, so it cannot remove a winner's new one.
+        // Only a holder of the lock removes a record it found stale, so it cannot remove a winner's new one.
         if (!lockTaken(lock)) return "changed";
         try {
           if (read()?.raw !== expectedRaw) return "changed";
-          // In one step, so that no moment without a claim lets another process create its own.
+          // In one step, so that no moment without a record lets another process create its own.
           renameSync(temp, file);
           return "replaced";
         } finally {
@@ -120,12 +133,12 @@ export function claimFileStore(projectDir: string): ClaimStore {
         rmSync(temp, { force: true });
       }
     },
-    removeIfSame(claim) {
+    removeIfSame(record) {
       const current = read()?.claim;
       if (
-        current?.pid !== claim.pid ||
-        current.claimedAt !== claim.claimedAt ||
-        current.processStart !== claim.processStart
+        current?.pid !== record.pid ||
+        current.claimedAt !== record.claimedAt ||
+        current.processStart !== record.processStart
       )
         return;
       try {
@@ -135,6 +148,19 @@ export function claimFileStore(projectDir: string): ClaimStore {
       }
     },
   };
+}
+
+/** The claim as one file in the project's Isengard folder. Files appear whole through a hard link or a rename, never in place. */
+export function claimFileStore(projectDir: string): ClaimStore {
+  return atomicFileStore<Claim>({
+    dir: join(projectDir, RECORDS_DIR),
+    fileName: CLAIM_FILE,
+    lockName: LOCK_DIR,
+    ensureDir: () => {
+      ensureRecordsDir(projectDir);
+    },
+    parse,
+  });
 }
 
 /** When a process started, in a form that stays the same for that process whatever the locale, zone or clock. */

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Finding } from "./retro.ts";
@@ -64,4 +64,69 @@ export function antigravityEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.Pr
   const env: NodeJS.ProcessEnv = { ...base, HOME: antigravityHome(), DBUS_SESSION_BUS_ADDRESS: "disabled:" };
   delete env.XDG_RUNTIME_DIR;
   return env;
+}
+
+/** The sign-in made for Isengard alone: `CODEX_HOME` for every `codex` command Isengard runs. */
+export const codexHome = (): string => join(isengardHome(), "codex");
+
+/** Where Codex keeps its ChatGPT sign-in under `CODEX_HOME`. Treated as private: never printed or copied. */
+export const codexAuthFile = (): string => join(codexHome(), "auth.json");
+
+/** Controlled settings Isengard writes into `<Isengard's home>/codex/config.toml` before every use. */
+export const codexConfigFile = (): string => join(codexHome(), "config.toml");
+
+export const CODEX_CONFIG_TOML = [
+  'cli_auth_credentials_store = "file"',
+  'forced_login_method = "chatgpt"',
+  'project_doc_fallback_filenames = ["CLAUDE.md"]',
+  "",
+].join("\n");
+
+/** The environment for running `codex` on the host against Isengard's sign-in: isolated `CODEX_HOME` and no API keys. */
+export function codexEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base, CODEX_HOME: codexHome() };
+  delete env.OPENAI_API_KEY;
+  delete env.CODEX_API_KEY;
+  return env;
+}
+
+function errorCode(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
+  return typeof error.code === "string" ? error.code : undefined;
+}
+
+function lstatOrUndefined(path: string): Stats | undefined {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Prepares Isengard's isolated Codex home before every use: ensures mode 0700, refuses an existing `auth.json` that is
+ * not an ordinary file, removes every other entry and rewrites Isengard's controlled `config.toml`. Works on first use
+ * when `auth.json` does not exist yet.
+ */
+export function prepareCodexHome(folder: string = codexHome()): string {
+  const existing = lstatOrUndefined(folder);
+  if (existing !== undefined && !existing.isDirectory()) {
+    throw new Error(`Codex sign-in path ${folder} is not a directory.`);
+  }
+  if (existing === undefined) mkdirSync(folder, { recursive: true, mode: 0o700 });
+  chmodSync(folder, 0o700);
+  const authPath = join(folder, "auth.json");
+  const authStat = lstatOrUndefined(authPath);
+  if (authStat !== undefined && !authStat.isFile()) {
+    throw new Error(
+      `Codex sign-in file ${authPath} is not an ordinary file. Remove it with \`isengard login codex --remove\` and sign in again.`,
+    );
+  }
+  for (const entry of readdirSync(folder)) {
+    if (entry === "auth.json") continue;
+    rmSync(join(folder, entry), { recursive: true, force: true });
+  }
+  writeFileSync(join(folder, "config.toml"), CODEX_CONFIG_TOML, { mode: 0o600 });
+  return folder;
 }
