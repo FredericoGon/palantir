@@ -12,15 +12,21 @@ Covers stories 11, 12 and 13, and the terminal part of 17.
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] In the tests a small script stands in for the terminal and writes down its arguments; no test opens a real one
-- [ ] A log path with spaces and quotes arrives as one argument, unchanged
-- [ ] No setting, a setting that isn't a list of texts, one without `{log}`, a missing program, and a program that fails at once each give the answer the spec describes
-- [ ] The program keeps running after the server stops
-- [ ] Every file and project that `/activity` refuses is refused here too, and so is a request from another site; nothing is started
-- [ ] No answer to the page contains the configured command
-- [ ] The copied command is quoted correctly for a path with a space and a single quote
-- [ ] `npm test` at the root passes
+- [x] In the tests a small script stands in for the terminal and writes down its arguments; no test opens a real one
+- [x] A log path with spaces and quotes arrives as one argument, unchanged
+- [x] No setting, a setting that isn't a list of texts, one without `{log}`, a missing program, and a program that fails at once each give the answer the spec describes
+- [x] The program keeps running after the server stops
+- [x] Every file and project that `/activity` refuses is refused here too, and so is a request from another site; nothing is started
+- [x] No answer to the page contains the configured command
+- [x] The copied command is quoted correctly for a path with a space and a single quote
+- [x] `npm test` at the root passes
 
 ## Comments
+
+- `/state` reports `config.terminal` as `{ configured: boolean, error: string | null }` (never the configured command or arguments). `POST /terminal` maps spawn errors by `err.code` (instead of forwarding Node's `err.message`, which embeds the command) and redacts configured command tokens from early stderr output so no response to the page leaks the configured command.
+- `POST /terminal` shares `resolveRunLog` with `GET /activity` so both apply identical project/file/symlink/retro/regular-file refusals, and uses `fromOwnPage` (`application/json`, localhost `Host`, same-origin `Origin`).
+- To catch immediate failures while guaranteeing the terminal outlives Palantír without `SIGPIPE`, `POST /terminal` spawns detached with `shell: false` and stdout/stderr pointed at a mode-0600 temporary file whose descriptor is closed in the parent immediately after spawn, waits briefly (`PALANTIR_TERMINAL_WAIT_MS`, default 500 ms), then unrefs the child and removes the temp directory (an exit with code 0 within the wait window also counts as success for client-server terminal launchers).
+- `palantir.config.example.json` was left without a `terminal` entry and `README.md` documents `terminal` and `{log}` without naming untried terminals; ticket 05 adds examples verified by hand on Linux and macOS.
+- `scan()` now skips non-regular entries ending in `.log` (such as directories named `*.log`) instead of failing with `EISDIR`.

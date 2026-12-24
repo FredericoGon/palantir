@@ -189,6 +189,15 @@
   #act-head .act-title { font-weight: bold; margin-top: 2px; }
   #act-head .act-step { color: var(--muted); }
   #act-close { font: 9px var(--pixel); background: var(--win); border: 2px solid var(--ink); padding: 5px 8px; cursor: pointer; flex: none; }
+  #act-term { padding: 7px 14px; border-bottom: 2px solid var(--ink); background: #f8f8f0; font-size: 12px; }
+  #act-term[hidden] { display: none; }
+  #act-term .act-term-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #act-term-btn { font: 9px var(--pixel); background: var(--win); border: 2px solid var(--ink); padding: 4px 8px; cursor: pointer; flex: none; }
+  #act-term-btn[aria-disabled="true"] { opacity: .6; cursor: default; }
+  #act-term .act-term-err { color: #8c1d1d; font: 12px/1.35 ui-monospace, monospace; overflow-wrap: anywhere; }
+  #act-term .act-term-msg { color: var(--muted); font-size: 12px; }
+  #act-term .act-term-fallback { margin-top: 6px; }
+  #act-term .copyfallback { width: 100%; box-sizing: border-box; font: 12px monospace; margin-top: 3px; }
   #act-notice { padding: 6px 14px; background: #fdeeee; border-bottom: 2px solid var(--fail); color: #8c1d1d; font: 12px/1.35 ui-monospace, monospace; }
   #act-notice[hidden] { display: none; }
   #act-body { overflow: auto; flex: 1; padding: 10px 14px; font: 14px/1.45 ui-sans-serif, system-ui, sans-serif; }
@@ -223,7 +232,7 @@
 <main id="app"></main>
 <div id="hover-label" role="tooltip" hidden></div>
 <div id="pane" hidden><header><b id="pane-title"></b><button id="pane-close">close</button></header><div class="md" id="pane-body"></div></div>
-<aside id="activity-panel" role="dialog" aria-modal="false" aria-labelledby="act-title" hidden><header id="act-head"></header><div id="act-notice" role="status" hidden></div><div id="act-body"></div><footer id="act-foot" hidden><button type="button" id="act-jump" hidden>Jump to latest</button><button type="button" id="act-next" class="linkbtn" hidden></button></footer></aside>
+<aside id="activity-panel" role="dialog" aria-modal="false" aria-labelledby="act-title" hidden><header id="act-head"></header><div id="act-term" hidden></div><div id="act-notice" role="status" hidden></div><div id="act-body"></div><footer id="act-foot" hidden><button type="button" id="act-jump" hidden>Jump to latest</button><button type="button" id="act-next" class="linkbtn" hidden></button></footer></aside>
 
 <div id="switcher">
   <button id="prev" title="Previous layout (←)">←</button>
@@ -1214,6 +1223,26 @@ const VARIANTS = {
 
 // ======================= activity panel =======================
 const ACTIVITY_POLL_MS = 2000;
+const shellQuote = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
+const runLogPath = (root, project, file) => {
+  if (!root || !project || !file) return null;
+  const s = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+  const base = root.endsWith(s) ? root.slice(0, -1) : root;
+  return [base, project, ".sandcastle", "logs", file].join(s);
+};
+const tailCommandFor = (path) => `tail -n +1 -F ${shellQuote(path)}`;
+const activityTerminalHtml = (st, termCfg) => {
+  if (!st) return "";
+  if (st.demo) {
+    return `<div class="act-term-row"><button type="button" id="act-term-btn">Open in terminal</button>${st.termMsg ? `<span class="act-term-msg" role="status">${esc(st.termMsg.text)}</span>` : ""}</div>`;
+  }
+  if (termCfg?.error) return `<div class="act-term-err" role="status">${esc(termCfg.error)}</div>`;
+  if (!st.run?.file) return `<div class="act-term-msg">No log file for this run.</div>`;
+  if (termCfg?.configured) {
+    return `<div class="act-term-row"><button type="button" id="act-term-btn"${st.termBusy ? ' aria-disabled="true"' : ""}>${st.termBusy ? "Opening…" : "Open in terminal"}</button>${st.termMsg ? `<span class="${st.termMsg.kind === "error" ? "act-term-err" : "act-term-msg"}" role="status">${esc(st.termMsg.text)}</span>` : ""}</div>`;
+  }
+  return `<div class="act-term-row"><button type="button" id="act-term-btn">${st.termCopied ? "Copied" : "Copy command"}</button>${st.termMsg ? `<span class="${st.termMsg.kind === "error" ? "act-term-err" : "act-term-msg"}" role="status">${esc(st.termMsg.text)}</span>` : ""}</div>${st.termCopyFallback ? `<div class="act-term-fallback"><div class="muted">Copying was refused here; copy it yourself:</div><input class="copyfallback" id="act-term-fallback" readonly value="${esc(st.termCopyFallback)}" onfocus="this.select()"></div>` : ""}`;
+};
 const shouldPollActivity = (open, data, run = null) => {
   if (!open) return false;
   if (!data) return Boolean(run && isLive(run));
@@ -1308,12 +1337,120 @@ const activityBodyHtml = (data, openTools = null, run = null) => {
   return earlier + list + outcome + retro;
 };
 
-let actState = null, actReq = 0, actTimer = null, actReturnFocus = null, actTouchStart = null;
+let actState = null, actReq = 0, actTimer = null, actTermTimer = null, actReturnFocus = null, actTouchStart = null;
 function clearActivityTimer() {
   if (actTimer !== null) {
     clearTimeout(actTimer);
     actTimer = null;
   }
+}
+function clearActivityTermTimer() {
+  if (actTermTimer !== null) {
+    clearTimeout(actTermTimer);
+    actTermTimer = null;
+  }
+}
+function renderActivityTerminal(selectFallback = false) {
+  const el = document.getElementById("act-term");
+  if (!el) return;
+  if (!actState) {
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  const html = activityTerminalHtml(actState, current?.config?.terminal ?? null);
+  if (html !== actState.lastTermHtml) {
+    // The busy button is aria-disabled, not disabled: a disabled one can't hold keyboard focus.
+    const keepBtnFocus = !selectFallback && document.activeElement?.id === "act-term-btn";
+    el.innerHTML = html;
+    el.hidden = !html;
+    actState.lastTermHtml = html;
+    if (keepBtnFocus) {
+      const btn = el.querySelector?.("#act-term-btn") ?? document.getElementById("act-term-btn");
+      btn?.focus?.();
+    }
+  }
+  if (selectFallback) {
+    const inp = el.querySelector?.("#act-term-fallback");
+    inp?.focus?.();
+    inp?.select?.();
+  }
+}
+async function handleTerminalAction() {
+  if (!actState) return;
+  const reqId = actReq;
+  if (actState.demo) {
+    actState.termMsg = { kind: "info", text: "Demo runs have no log file to open." };
+    renderActivityTerminal();
+    return;
+  }
+  const termCfg = current?.config?.terminal ?? null;
+  if (termCfg?.error) { renderActivityTerminal(); return; }
+  if (!actState.run?.file) {
+    actState.termMsg = { kind: "error", text: "No log file for this run." };
+    renderActivityTerminal();
+    return;
+  }
+  if (termCfg?.configured) {
+    if (actState.termBusy) return;
+    actState.termBusy = true;
+    actState.termMsg = null;
+    renderActivityTerminal();
+    try {
+      const r = await fetch("/terminal", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ project: actState.project, file: actState.run.file }),
+      });
+      let data = null;
+      try { data = await r.json(); } catch {}
+      if (reqId !== actReq || !actState) return;
+      actState.termBusy = false;
+      if (r.ok && data?.ok) actState.termMsg = { kind: "ok", text: "Opened in terminal." };
+      else actState.termMsg = { kind: "error", text: data?.error ?? `Could not open terminal (HTTP ${r.status})` };
+    } catch (err) {
+      if (reqId !== actReq || !actState) return;
+      actState.termBusy = false;
+      actState.termMsg = { kind: "error", text: err?.message ?? String(err) };
+    }
+    renderActivityTerminal();
+    return;
+  }
+  const logPath = runLogPath(current?.root, actState.project, actState.run.file);
+  if (!logPath) {
+    actState.termMsg = { kind: "error", text: "No log file path available." };
+    renderActivityTerminal();
+    return;
+  }
+  const cmd = tailCommandFor(logPath);
+  const focused = document.activeElement;
+  const ta = Object.assign(document.createElement("textarea"), { value: cmd });
+  ta.style.cssText = "position:fixed;opacity:0"; document.body.append(ta); ta.select();
+  let copied = false; try { copied = document.execCommand("copy"); } catch {} ta.remove();
+  if (focused?.id === "act-term-btn") focused.focus?.(); // the textarea took it
+  const done = (ok) => {
+    if (reqId !== actReq || !actState) return;
+    clearActivityTermTimer();
+    if (ok) {
+      actState.termCopyFallback = null;
+      actState.termMsg = null;
+      actState.termCopied = true;
+      renderActivityTerminal();
+      actTermTimer = setTimeout(() => {
+        actTermTimer = null;
+        if (reqId !== actReq || !actState) return;
+        actState.termCopied = false;
+        renderActivityTerminal();
+      }, 3000);
+    } else {
+      actState.termCopied = false;
+      actState.termMsg = null;
+      actState.termCopyFallback = cmd;
+      renderActivityTerminal(true);
+    }
+  };
+  if (copied) done(true);
+  else (navigator.clipboard?.writeText(cmd) ?? Promise.reject()).then(() => done(true), () => done(false));
 }
 function setActivityNotice(msg) {
   const el = document.getElementById("act-notice");
@@ -1387,6 +1524,7 @@ function syncActivityPanel() {
   const latest = p.runs.find((r) => runKey(p.name, r) === actState.key);
   if (latest) actState.run = latest;
   renderActivityHeader(actState.lastData?.status ?? actState.run.status, actState.lastData?.outcome ?? actState.run.outcome);
+  renderActivityTerminal();
   syncActivityNextRun(p);
 }
 function scheduleActivityPoll(reqId) {
@@ -1452,10 +1590,12 @@ async function pollActivity(reqId) {
 }
 function closeActivityPanel() {
   clearActivityTimer();
+  clearActivityTermTimer();
   const panelEl = document.getElementById("activity-panel");
   if (panelEl) panelEl.hidden = true;
   actState = null;
   actReq++;
+  renderActivityTerminal();
   setActivityNotice(null);
   updateActivityFooter();
   const back = actReturnFocus;
@@ -1474,6 +1614,7 @@ async function openActivity(project, run, returnFocus = null) {
   if (!panelEl || !headEl || !bodyEl || !run) return;
   if (typeof clearHover === "function") clearHover();
   clearActivityTimer();
+  clearActivityTermTimer();
   const p = current?.projects?.find((x) => x.name === project);
   actState = {
     project,
@@ -1484,12 +1625,18 @@ async function openActivity(project, run, returnFocus = null) {
     openTools: new Set(),
     lastData: null,
     lastBodyHtml: null,
+    lastTermHtml: null,
+    termBusy: false,
+    termCopied: false,
+    termCopyFallback: null,
+    termMsg: null,
     nextRun: null,
   };
   actReturnFocus = returnFocus;
   const reqId = ++actReq;
   setActivityNotice(null);
   headEl.innerHTML = activityHeaderHtml(run, run.status, run.outcome);
+  renderActivityTerminal();
   bodyEl.innerHTML = `<div class="muted">Loading activity…</div>`;
   syncActivityNextRun();
   panelEl.hidden = false;
@@ -1510,6 +1657,7 @@ addEventListener("scroll", (e) => {
 }, true);
 addEventListener("click", (e) => {
   if (e.target?.closest?.("#act-close")) { e.preventDefault(); closeActivityPanel(); return; }
+  if (e.target?.closest?.("#act-term-btn")) { e.preventDefault(); handleTerminalAction(); return; }
   if (e.target?.closest?.("#act-jump")) {
     e.preventDefault();
     if (!actState) return;

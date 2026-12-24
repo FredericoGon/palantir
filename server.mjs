@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { mkdir, mkdtemp, open, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, isAbsolute, resolve, sep } from "node:path";
+import { basename, dirname, join, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Optional local settings, gitignored: see palantir.config.example.json.
@@ -23,6 +23,19 @@ const PORT = Number(process.env.PORT ?? 4321);
 const LIVE_WINDOW_MS = 90_000; // no end marker + log touched within this → "running"
 const MAX_RUNS_PER_PROJECT = 12;
 const MAX_ACTIVITY_BYTES = 2 * 1024 * 1024;
+const TERMINAL_WAIT_MS = Number(process.env.PALANTIR_TERMINAL_WAIT_MS ?? 500);
+
+function parseTerminalConfig(raw) {
+  if (raw === undefined || raw === null) return { status: "unset", error: null };
+  if (!Array.isArray(raw) || raw.length === 0 || !raw.every((x) => typeof x === "string") || !raw[0].trim()) {
+    return { status: "invalid", error: "terminal in palantir.config.json must be a list of strings starting with a program name" };
+  }
+  const [cmd, ...args] = raw;
+  if (!args.some((a) => a.includes("{log}"))) {
+    return { status: "invalid", error: "terminal in palantir.config.json must include {log} in its arguments" };
+  }
+  return { status: "ok", error: null, cmd, args };
+}
 
 const PHASES = [
   "Copying to worktree",
@@ -457,7 +470,9 @@ async function scan() {
     const runs = [];
     for (const file of logs) {
       const path = join(logDir, file);
-      const [st, text] = await Promise.all([stat(path), readFile(path, "utf8")]);
+      const st = await stat(path).catch(() => null);
+      if (!st?.isFile()) continue;
+      const text = await readFile(path, "utf8");
       const run = parseRun(text);
       const age = Date.now() - st.mtimeMs;
       const isSessionActive = Boolean(currentLog && file === currentLog && sessionRoleWorking(session));
@@ -494,11 +509,12 @@ async function scan() {
     const limits = projectLimits(projectConfig);
     projects.push({ name, isengardInstalled, isengardVersion, limits, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets, questions, session, watch, setupIssues });
   }
-  const { places = {}, roles = {}, order = [] } = await loadConfig();
+  const { places = {}, roles = {}, order = [], terminal } = await loadConfig();
+  const term = parseTerminalConfig(terminal);
   // Projects named in "order" come first, in that order; the rest follow by name.
   const rank = (p) => { const i = order.indexOf(p.name); return i < 0 ? order.length : i; };
   projects.sort((a, b) => rank(a) - rank(b));
-  return { root: ROOT, scannedAt: new Date().toISOString(), config: { places, roles }, lessonInbox: home.lessonInbox, projects };
+  return { root: ROOT, scannedAt: new Date().toISOString(), config: { places, roles, terminal: { configured: term.status === "ok", error: term.error } }, lessonInbox: home.lessonInbox, projects };
 }
 
 // ---------- POST /answer: runs the project's own installed Isengard, never a shell, global copy or npx ----------
@@ -1066,26 +1082,124 @@ async function readTail(filePath, maxBytes = MAX_ACTIVITY_BYTES) {
   }
 }
 
+async function resolveRunLog(name, file) {
+  if (!(await knownProject(name))) return { ok: false, status: 404, error: `unknown project ${name}` };
+  if (typeof file !== "string" || !file) return { ok: false, status: 400, error: "file is required" };
+  if (file.includes("\0") || file.includes("/") || file.includes("\\") || file === "." || file === ".." || file.includes("..")) {
+    return { ok: false, status: 400, error: "file must be a plain log file name" };
+  }
+  if (!file.endsWith(".log")) return { ok: false, status: 400, error: "file must be a .log file" };
+  if (file.endsWith("-retro.log")) return { ok: false, status: 400, error: "retro logs are read through their run, not directly" };
+
+  const projectPath = join(ROOT, name);
+  const logDir = join(projectPath, ".sandcastle", "logs");
+  let realLogDir, realFile, st;
+  try { realLogDir = await realpath(logDir); } catch { return { ok: false, status: 404, error: `no log ${file}` }; }
+  try { realFile = await realpath(join(logDir, file)); } catch { return { ok: false, status: 404, error: `no log ${file}` }; }
+  if (dirname(realFile) !== realLogDir || !realFile.endsWith(".log") || realFile.endsWith("-retro.log")) {
+    return { ok: false, status: 400, error: "the file must be a non-retro .log file inside .sandcastle/logs/" };
+  }
+  try { st = await stat(realFile); } catch { return { ok: false, status: 404, error: `no log ${file}` }; }
+  if (!st.isFile()) return { ok: false, status: 400, error: "file is not a regular file" };
+  return { ok: true, projectPath, logDir, realLogDir, realFile };
+}
+
+function terminalSpawnError(err) {
+  if (err?.code === "ENOENT") return "Configured terminal program was not found (ENOENT). Check terminal in palantir.config.json.";
+  if (err?.code === "EACCES" || err?.code === "EPERM") return `Configured terminal program could not be executed (${err.code}). Check permissions and terminal in palantir.config.json.`;
+  return `Could not start the configured terminal${err?.code ? ` (${err.code})` : ""}. Check terminal in palantir.config.json.`;
+}
+
+function sanitizeTerminalOutput(text, term, expandedCmd) {
+  let out = String(text ?? "").trim().slice(0, 4096);
+  if (!out) return "";
+  const cmdNames = [expandedCmd, term.cmd, basename(expandedCmd), basename(term.cmd)];
+  const argParts = term.args.flatMap((a) => a.split("{log}")).filter((p) => p.length >= 4);
+  const tokens = [...new Set([...cmdNames, ...argParts])]
+    .filter((t) => typeof t === "string" && (t.length >= 4 || t.includes("/") || t.includes("\\")))
+    .sort((a, b) => b.length - a.length);
+  for (const tok of tokens) out = out.split(tok).join("[terminal]");
+  for (const shortCmd of new Set(cmdNames.filter((t) => typeof t === "string" && t.length > 0 && t.length < 4 && !t.includes("/") && !t.includes("\\")))) {
+    const escaped = shortCmd.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    out = out.replace(new RegExp(`(^|\\n)${escaped}(?=:)`, "g"), "$1[terminal]");
+  }
+  return out.slice(0, 500);
+}
+
+// ---------- POST /terminal: opens a run's log in the developer's configured terminal, detached, never through a shell ----------
+async function openTerminal(req, res) {
+  const refused = fromOwnPage(req);
+  if (refused) return reply(res, 403, { error: refused });
+  let input;
+  try { input = JSON.parse(await readBody(req)); } catch { return reply(res, 400, { error: "the request body must be JSON" }); }
+  const { project, file } = input ?? {};
+  const resolved = await resolveRunLog(project, file);
+  if (!resolved.ok) return reply(res, resolved.status, { error: resolved.error });
+
+  const term = parseTerminalConfig((await loadConfig()).terminal);
+  if (term.status === "unset") return reply(res, 409, { error: "No terminal is configured in palantir.config.json." });
+  if (term.status === "invalid") return reply(res, 409, { error: term.error });
+
+  const cmd = expandHome(term.cmd);
+  const args = term.args.map((a) => a.split("{log}").join(resolved.realFile));
+  let dir, errPath, fd;
+  try {
+    dir = await mkdtemp(join(tmpdir(), "palantir-term-"));
+    errPath = join(dir, "out.log");
+    fd = openSync(errPath, "a+", 0o600);
+  } catch (e) {
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+    return reply(res, 500, { error: `Could not prepare terminal launch (${e?.code ?? "error"}).` });
+  }
+  const cleanup = () => rm(dir, { recursive: true, force: true }).catch(() => {});
+  let child;
+  try {
+    child = spawn(cmd, args, { cwd: resolved.projectPath, shell: false, detached: true, stdio: ["ignore", fd, fd] });
+  } catch (e) {
+    closeSync(fd);
+    await cleanup();
+    return reply(res, 500, { error: terminalSpawnError(e) });
+  }
+  closeSync(fd);
+
+  let done = false;
+  const claim = () => {
+    if (done) return false;
+    done = true;
+    clearTimeout(timer);
+    return true;
+  };
+  const finalize = async (status, body) => {
+    await cleanup();
+    if (!res.writableEnded) reply(res, status, body);
+  };
+  const timer = setTimeout(() => {
+    if (!claim()) return;
+    child.unref();
+    finalize(200, { ok: true });
+  }, TERMINAL_WAIT_MS);
+  child.on("error", (e) => {
+    if (!claim()) return;
+    finalize(500, { error: terminalSpawnError(e) });
+  });
+  child.on("exit", async (code, signal) => {
+    if (!claim()) return;
+    if (code === 0) return finalize(200, { ok: true });
+    let out = "";
+    try { out = await readFile(errPath, "utf8"); } catch {}
+    const msg = sanitizeTerminalOutput(out, term, cmd);
+    const fallback = signal ? `The configured terminal exited with signal ${signal}.` : `The configured terminal exited with code ${code}.`;
+    finalize(500, { error: msg || fallback });
+  });
+}
+
 async function serveActivity(req, url, res) {
   const refused = fromLocalHost(req);
   if (refused) return reply(res, 403, { error: refused });
   const name = url.searchParams.get("project"), file = url.searchParams.get("file");
-  if (!(await knownProject(name))) return reply(res, 404, { error: `unknown project ${name}` });
-  if (typeof file !== "string" || !file) return reply(res, 400, { error: "file is required" });
-  if (file.includes("\0") || file.includes("/") || file.includes("\\") || file === "." || file === ".." || file.includes("..")) {
-    return reply(res, 400, { error: "file must be a plain log file name" });
-  }
-  if (!file.endsWith(".log")) return reply(res, 400, { error: "file must be a .log file" });
-  if (file.endsWith("-retro.log")) return reply(res, 400, { error: "retro logs are read through their run, not directly" });
-
-  const projectPath = join(ROOT, name);
-  const logDir = join(projectPath, ".sandcastle", "logs");
-  let realLogDir, realFile;
-  try { realLogDir = await realpath(logDir); } catch { return reply(res, 404, { error: `no log ${file}` }); }
-  try { realFile = await realpath(join(logDir, file)); } catch { return reply(res, 404, { error: `no log ${file}` }); }
-  if (dirname(realFile) !== realLogDir || !realFile.endsWith(".log") || realFile.endsWith("-retro.log")) {
-    return reply(res, 400, { error: "the file must be a non-retro .log file inside .sandcastle/logs/" });
-  }
+  const resolved = await resolveRunLog(name, file);
+  if (!resolved.ok) return reply(res, resolved.status, { error: resolved.error });
+  const { projectPath, logDir, realLogDir, realFile } = resolved;
 
   const tail = await readTail(realFile);
   if (!tail) return reply(res, 400, { error: "file is not a regular file" });
@@ -1145,6 +1259,7 @@ const html = new URL("./index.html", import.meta.url);
 createServer(async (req, res) => {
   if (req.method === "POST" && req.url === "/answer") { await answerQuestion(req, res); return; }
   if (req.method === "POST" && req.url === "/action") { await runAction(req, res); return; }
+  if (req.method === "POST" && req.url === "/terminal") { await openTerminal(req, res); return; }
   if (req.method === "GET" && (req.url === "/activity" || req.url.startsWith("/activity?"))) { await serveActivity(req, new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/tickets?")) { await ticketList(new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/quota?")) { await quotaReport(new URL(req.url, "http://localhost"), res); return; }
