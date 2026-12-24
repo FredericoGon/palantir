@@ -1360,9 +1360,14 @@ function renderActivityTerminal(selectFallback = false) {
   }
   const html = activityTerminalHtml(actState, current?.config?.terminal ?? null);
   if (html !== actState.lastTermHtml) {
+    const keepBtnFocus = !selectFallback && document.activeElement?.id === "act-term-btn";
     el.innerHTML = html;
     el.hidden = !html;
     actState.lastTermHtml = html;
+    if (keepBtnFocus) {
+      const btn = el.querySelector?.("#act-term-btn") ?? document.getElementById("act-term-btn");
+      if (btn && !btn.disabled) btn.focus?.();
+    }
   }
   if (selectFallback) {
     const inp = el.querySelector?.("#act-term-fallback");

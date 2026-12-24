@@ -263,18 +263,19 @@ test("no setting, bad settings, missing program, and immediate failure give the 
   assert.match(res.json.error, /cannot open display :99/);
   assert.doesNotMatch(res.body, /fail-secret-terminal|--secret-fail-arg/);
 
-  // 5b. Program that echoes its own binary path and flag to stderr still never leaks them
+  // 5b. Program that echoes its full path, basename, and flags (including a {log}-bearing flag) to stderr still never leaks them
   const echoFailScript = join(tmp, "echo-fail-secret-bin.mjs");
   await writeFile(echoFailScript, `#!/usr/bin/env node
-process.stderr.write(process.argv[1] + ": unknown option " + process.argv[2] + "\\n");
+import { basename } from "node:path";
+process.stderr.write(process.argv[1] + " (" + basename(process.argv[1]) + "): unknown option " + process.argv[2] + " with " + process.argv[3] + "\\n");
 process.exit(1);
 `);
   await chmod(echoFailScript, 0o755);
-  await setConfig({ terminal: [echoFailScript, "--secret-echo-flag", "{log}"] });
+  await setConfig({ terminal: [echoFailScript, "--secret-echo-flag", "--secret-file={log}"] });
   res = await postTerminal({ project: "alpha", file: "run.log" });
   assert.equal(res.status, 500, res.body);
   assert.match(res.json.error, /unknown option/);
-  assert.doesNotMatch(res.body, /echo-fail-secret-bin|--secret-echo-flag/);
+  assert.doesNotMatch(res.body, /echo-fail-secret-bin|--secret-echo-flag|--secret-file=/);
 
   // 6. Program that fails at once with no output still reports its exit code
   await setConfig({ terminal: [quietFailScript, "--secret-quiet-arg", "{log}"] });

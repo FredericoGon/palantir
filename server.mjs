@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { mkdir, mkdtemp, open, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, isAbsolute, resolve, sep } from "node:path";
+import { basename, dirname, join, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Optional local settings, gitignored: see palantir.config.example.json.
@@ -1111,13 +1111,19 @@ function terminalSpawnError(err) {
 }
 
 function sanitizeTerminalOutput(text, term, expandedCmd) {
-  let out = String(text ?? "").trim().slice(0, 500);
+  let out = String(text ?? "").trim().slice(0, 4096);
   if (!out) return "";
-  const tokens = [...new Set([expandedCmd, term.cmd, ...term.args.filter((a) => a !== "{log}" && a.length >= 4)])]
+  const cmdNames = [expandedCmd, term.cmd, basename(expandedCmd), basename(term.cmd)];
+  const argParts = term.args.flatMap((a) => a.split("{log}")).filter((p) => p.length >= 4);
+  const tokens = [...new Set([...cmdNames, ...argParts])]
     .filter((t) => typeof t === "string" && (t.length >= 4 || t.includes("/") || t.includes("\\")))
     .sort((a, b) => b.length - a.length);
   for (const tok of tokens) out = out.split(tok).join("[terminal]");
-  return out;
+  for (const shortCmd of new Set(cmdNames.filter((t) => typeof t === "string" && t.length > 0 && t.length < 4 && !t.includes("/") && !t.includes("\\")))) {
+    const escaped = shortCmd.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    out = out.replace(new RegExp(`(^|\\n)${escaped}(?=:)`, "g"), "$1[terminal]");
+  }
+  return out.slice(0, 500);
 }
 
 // ---------- POST /terminal: opens a run's log in the developer's configured terminal, detached, never through a shell ----------
@@ -1157,26 +1163,33 @@ async function openTerminal(req, res) {
   closeSync(fd);
 
   let done = false;
-  const finish = async (status, body) => {
-    if (done) return;
+  const claim = () => {
+    if (done) return false;
     done = true;
     clearTimeout(timer);
+    return true;
+  };
+  const finalize = async (status, body) => {
     await cleanup();
-    reply(res, status, body);
+    if (!res.writableEnded) reply(res, status, body);
   };
   const timer = setTimeout(() => {
+    if (!claim()) return;
     child.unref();
-    finish(200, { ok: true });
+    finalize(200, { ok: true });
   }, TERMINAL_WAIT_MS);
-  child.on("error", (e) => finish(500, { error: terminalSpawnError(e) }));
+  child.on("error", (e) => {
+    if (!claim()) return;
+    finalize(500, { error: terminalSpawnError(e) });
+  });
   child.on("exit", async (code, signal) => {
-    if (done) return;
-    if (code === 0) return finish(200, { ok: true });
+    if (!claim()) return;
+    if (code === 0) return finalize(200, { ok: true });
     let out = "";
     try { out = await readFile(errPath, "utf8"); } catch {}
     const msg = sanitizeTerminalOutput(out, term, cmd);
     const fallback = signal ? `The configured terminal exited with signal ${signal}.` : `The configured terminal exited with code ${code}.`;
-    finish(500, { error: msg || fallback });
+    finalize(500, { error: msg || fallback });
   });
 }
 
