@@ -1405,7 +1405,7 @@ export async function runTicket(
       const backup = dropBranch(cwd, ticket.branch, baseBranch, clock());
       if (backup) log(`${ticket.path} failed; branch ${ticket.branch} removed so it can start over.${backupNote(backup)}`);
     }
-    if (runCount === 0) {
+    if (runCount === 0 && outcome === "failed") {
       const now = (failureEndedAt ?? clock()).toISOString();
       const firstRole = roles.at(0) ?? pipeline.at(0) ?? "";
       record({

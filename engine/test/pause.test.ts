@@ -522,7 +522,7 @@ describe("continuing a paused ticket", () => {
   });
 });
 
-function reviewerWithReport(): AgentProvider {
+function reviewerWithReport(provider = "claude-code"): AgentProvider {
   const report: ReviewReport = {
     verdict: "ready",
     requirements: [{ criterion: 1, text: "First", checked: true, how: "read the code" }],
@@ -531,7 +531,10 @@ function reviewerWithReport(): AgentProvider {
     privateDetails: "none",
   };
   return {
-    ...fakeAgent(`printf '%s\\n' '<review-report>${JSON.stringify(report)}</review-report>'`),
+    ...fakeAgent(
+      `printf '%s\\n' '<review-report>${JSON.stringify(report)}</review-report>'`,
+      provider,
+    ),
     parseStreamLine: (line) => [{ type: "text", text: line }],
   };
 }
@@ -637,6 +640,59 @@ describe("the reviewer's report across a pause before the check fix-up", () => {
       expect(requests.at(-1)?.body.split("\n").at(0)).toBe(NO_REVIEW_REPORT);
     },
   );
+});
+
+describe("the reviewer's report when the check fix-up hits a limit", () => {
+  it("keeps the previous report when the fix-up committed enough for the recheck to pass", async () => {
+    writeConfig({
+      check: ["test -f checked.txt"],
+      retro: false,
+      providers: [{ name: "antigravity" }],
+    });
+    const { requests, publisher } = fakePublisher();
+    const options = {
+      ...checkedTicket(publisher),
+      providerRefusal: () => undefined,
+      ignoreQuota: true,
+    };
+    const reviewers = [
+      reviewerWithReport("antigravity"),
+      scriptedAgyAgent(
+        "claude-sonnet-5-5-medium",
+        "touch checked.txt && git add checked.txt && git commit -qm 'fix the check'",
+        [AGY_LIMIT_EVENT],
+      ),
+    ];
+    const paused = await run({
+      ...options,
+      now: () => NOW,
+      agent: (role) => {
+        if (role === "implementer") return fakeAgent(markDone(T1), "antigravity");
+        const reviewer = reviewers.shift();
+        if (!reviewer) throw new Error("unexpected reviewer run");
+        return reviewer;
+      },
+    });
+    expect(paused.results.map((r) => r.outcome)).toEqual(["paused"]);
+    expect(ticketRecords().at(-1)?.pause).toMatchObject({ role: "reviewer", checkFixUp: true });
+    expect(runRecords().at(-1)).toMatchObject({ outcome: "failed", report: null });
+    const runsBeforeContinuation = runRecords();
+    expect(requests).toEqual([]);
+    const reviewed = git(dir, "rev-parse", "--short", `${B1}^`);
+    const fixed = git(dir, "rev-parse", "--short", B1);
+
+    const continued = await run({
+      ...options,
+      now: () => AFTER_RESET,
+      agent: () => {
+        throw new Error("the passing recheck should finish without running a role");
+      },
+    });
+    expect(continued.results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(runRecords()).toEqual(runsBeforeContinuation);
+    expect(requests.at(0)?.body).toContain(`*Written by the reviewer at \`${reviewed}\`.*`);
+    expect(requests.at(0)?.body).toContain(`Commits after the review: \`${fixed}\` fix the check.`);
+  });
 });
 
 describe("continuing a paused ticket with --ignore-quota and single-ticket run", () => {
