@@ -1,6 +1,6 @@
 # Spec: Chat with the agent of a finished run
 
-**Status:** ready-for-planner
+**Status:** planned
 
 Idea #194. It uses the terms Follow-up chat, Run, Run record, Retro, Provider, Role, Ticket, Claim and Live status in `CONTEXT.md`. "Conversation" here means what a provider keeps of one agent's work and can reopen. A run and its retro share one conversation, and so does a run resumed after a Question.
 
@@ -138,15 +138,14 @@ Test what a developer or the page can observe, through the seams the tests alrea
 
 ### Already tried
 
-Tried on Linux with Claude Code 2.1.330 and `agy` 1.6.3, with single questions rather than interactive chats:
+Tried on Linux with Claude Code 2.1.330 and `agy` 1.6.3, with single questions unless it says otherwise:
 
 - both providers answered from the finished run's memory, and the originals were unchanged;
 - with the options above, Claude Code had only its three reading tools;
 - with the deny rules, `agy` could read but not write a file or run a command. The `mcp` and `execute_url` rules were not tried;
 - Claude Code received the note only with `--system-prompt-snapshot off`;
+- an interactive `agy` chat, opened with `--conversation`, the deny rules and `--prompt-interactive`, took the note and answered it from memory;
 - `xfce4-terminal` started in the right folder and passed on arguments with spaces and quotes intact.
-
-`--prompt-interactive` with `--conversation` has not been tried. The Antigravity ticket checks it first. If the two don't work together, the note is shown to the developer instead of the agent.
 
 ## Out of Scope
 
