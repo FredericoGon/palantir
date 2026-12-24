@@ -14,15 +14,16 @@ Covers stories 13 and 16, story 9 for the failed check, and story 14 for fix-up 
 
 **Blocked by:** 02, 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A check fix-up by the reviewer that gives a report puts the new report on the pull request, naming the fix-up's commit
-- [ ] A check fix-up by the reviewer without a report keeps the earlier report and lists the fix-up's commits as later
-- [ ] A `check-failed` draft starts with the report and the first line "Look at this first: the project's check failed", or with the "no report" line when there is none
-- [ ] A ticket paused before its check fix-up and continued in a later session gets the report from before the pause
-- [ ] A report from before a retry, or from an earlier finished pipeline of the ticket, is not used
-- [ ] `engine/test/check-with-fixup.test.ts` covers a fix-up with a new report, one without a report keeping the old one with the later-commits line, and a failed check as the first line's reason; `engine/test/pause.test.ts` covers the report surviving a pause before the fix-up; `npm run check` passes in `engine/`
+- [x] A check fix-up by the reviewer that gives a report puts the new report on the pull request, naming the fix-up's commit
+- [x] A check fix-up by the reviewer without a report keeps the earlier report and lists the fix-up's commits as later
+- [x] A `check-failed` draft starts with the report and the first line "Look at this first: the project's check failed", or with the "no report" line when there is none
+- [x] A ticket paused before its check fix-up and continued in a later session gets the report from before the pause
+- [x] A report from before a retry, or from an earlier finished pipeline of the ticket, is not used
+- [x] `engine/test/check-with-fixup.test.ts` covers a fix-up with a new report, one without a report keeping the old one with the later-commits line, and a failed check as the first line's reason; `engine/test/pause.test.ts` covers the report surviving a pause before the fix-up; `npm run check` passes in `engine/`
 
 ## Comments
 
 - Decision: the spec says "the latest report of this attempt at the ticket" without defining an attempt. I took it as the reviewer's run records written since the ticket last ended in anything other than `paused` (so a paused pipeline and its continuation are one attempt), and whose report's commit is still on the branch (so a retry that started the branch over drops it). The implementer may choose an equivalent rule; the reviewer should check it against the two cases above.
+- The implementation uses that attempt boundary and checks Git ancestry when preparing the pull request. The retry and finished-pipeline tests deliberately keep the old report's commit in the new branch's history to verify that the ticket record still ends the attempt.

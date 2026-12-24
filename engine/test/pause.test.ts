@@ -9,6 +9,7 @@ import { answer } from "../src/answer.ts";
 import { antigravity } from "../src/antigravity.ts";
 import type { Terminal } from "../src/choice.ts";
 import { formatLocalDateTime } from "../src/core/quota.ts";
+import { NO_REVIEW_REPORT, type ReviewReport } from "../src/core/review-report.ts";
 import type { OpenPullRequest, Publisher, PullRequestRequest } from "../src/publisher.ts";
 import type { ProviderQuota } from "../src/quota.ts";
 import { RECORDS_DIR, RECORDS_FILE, type RunRecord, type TicketRecord } from "../src/records.ts";
@@ -518,6 +519,179 @@ describe("continuing a paused ticket", () => {
     expect(continued.results.map((r) => r.outcome)).toEqual(["done"]);
     expect(requests.map((r) => r.branch)).toEqual([B1]);
     expect(runRecords().at(-1)).toMatchObject({ role: "reviewer", start: "new" });
+  });
+});
+
+function reviewerWithReport(provider = "claude-code"): AgentProvider {
+  const report: ReviewReport = {
+    verdict: "ready",
+    requirements: [{ criterion: 1, text: "First", checked: true, how: "read the code" }],
+    triedOn: "a throwaway project",
+    fixed: [],
+    privateDetails: "none",
+  };
+  return {
+    ...fakeAgent(
+      `printf '%s\\n' '<review-report>${JSON.stringify(report)}</review-report>'`,
+      provider,
+    ),
+    parseStreamLine: (line) => [{ type: "text", text: line }],
+  };
+}
+
+function checkedTicket(publisher: Publisher) {
+  return { cwd: dir, dryRun: false, log: noop, warn: noop, sandbox: noSandbox(), publisher };
+}
+
+async function pauseBeforeCheckFixUp(publisher: Publisher, reviewer: AgentProvider) {
+  let low = false;
+  const result = await run({
+    ...checkedTicket(publisher),
+    now: () => NOW,
+    readQuota: () => claudeQuota(low ? 0.05 : 0.8),
+    agent: (role) => {
+      if (role === "implementer") return fakeAgent(markDone(T1));
+      low = true;
+      return reviewer;
+    },
+  });
+  expect(result.results.map((r) => r.outcome)).toEqual(["paused"]);
+  expect(ticketRecords().at(-1)?.pause).toMatchObject({ role: "reviewer", checkFixUp: true });
+}
+
+async function continueCheckFixUp(publisher: Publisher) {
+  const result = await run({
+    ...checkedTicket(publisher),
+    now: () => AFTER_RESET,
+    ignoreQuota: true,
+    agent: (role) => {
+      expect(role).toBe("reviewer");
+      return fakeAgent(
+        "touch checked.txt && git add checked.txt && git commit -qm 'fix the check'",
+      );
+    },
+  });
+  expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
+  expect(runRecords().at(-1)).toMatchObject({ checkFixUp: true, report: null });
+}
+
+describe("the reviewer's report across a pause before the check fix-up", () => {
+  it("uses the report from the earlier session when the check fix-up gives none", async () => {
+    writeConfig({ check: ["test -f checked.txt"], retro: false });
+    const { requests, publisher } = fakePublisher();
+    await pauseBeforeCheckFixUp(publisher, reviewerWithReport());
+    expect(requests).toEqual([]);
+    const reviewed = git(dir, "rev-parse", B1);
+    const shortReviewed = git(dir, "rev-parse", "--short", reviewed);
+    expect(runRecords().at(-1)?.report?.commit).toBe(reviewed);
+
+    await continueCheckFixUp(publisher);
+    const fixed = git(dir, "rev-parse", "--short", B1);
+    const body = requests.at(0)?.body;
+    expect(body).toMatch(/^\*\*Ready for you\*\*/);
+    expect(body).toContain(`*Written by the reviewer at \`${shortReviewed}\`.*`);
+    expect(body).toContain(`Commits after the review: \`${fixed}\` fix the check.`);
+  });
+
+  it.each(["finished pipeline", "retry of a kept branch"])(
+    "ignores an earlier report after a %s",
+    async (ending) => {
+      writeConfig({ retro: false });
+      const { requests, publisher } = fakePublisher();
+      const publishFails = ending === "retry of a kept branch";
+      const first = await run({
+        ...checkedTicket(
+          publishFails
+            ? {
+                ...publisher,
+                openPullRequest: () => Promise.reject(new Error("could not open pull request")),
+              }
+            : publisher,
+        ),
+        ignoreQuota: true,
+        agent: (role) => (role === "implementer" ? fakeAgent(markDone(T1)) : reviewerWithReport()),
+      });
+      expect(first.results.map((r) => r.outcome)).toEqual([publishFails ? "failed" : "done"]);
+      const old = git(dir, "rev-parse", B1);
+      expect(runRecords().at(-1)?.report?.commit).toBe(old);
+      if (publishFails) {
+        retry({ cwd: dir, ticket: "f/01", log: noop });
+        expect(branchList()).not.toContain(B1);
+      } else {
+        git(dir, "push", "-q", "origin", "--delete", B1);
+        git(dir, "branch", "-D", B1);
+      }
+
+      // Keep the old reviewed commit in the new branch's ancestry to exercise the record boundary.
+      git(dir, "merge", "--ff-only", old);
+      writeFileSync(join(dir, T1), ticketText("First"));
+      writeFileSync(
+        join(dir, ".isengard/config.json"),
+        JSON.stringify({
+          check: ["test -f checked.txt"],
+          retro: false,
+        }),
+      );
+      git(dir, "add", "--", T1, ".isengard/config.json");
+      git(dir, "commit", "-qm", "start a new attempt");
+      git(dir, "push", "-q", "origin", "main");
+      await pauseBeforeCheckFixUp(publisher, fakeAgent("true"));
+      await continueCheckFixUp(publisher);
+      expect(requests.at(-1)?.body.split("\n").at(0)).toBe(NO_REVIEW_REPORT);
+    },
+  );
+});
+
+describe("the reviewer's report when the check fix-up hits a limit", () => {
+  it("keeps the previous report when the fix-up committed enough for the recheck to pass", async () => {
+    writeConfig({
+      check: ["test -f checked.txt"],
+      retro: false,
+      providers: [{ name: "antigravity" }],
+    });
+    const { requests, publisher } = fakePublisher();
+    const options = {
+      ...checkedTicket(publisher),
+      providerRefusal: () => undefined,
+      ignoreQuota: true,
+    };
+    const reviewers = [
+      reviewerWithReport("antigravity"),
+      scriptedAgyAgent(
+        "claude-sonnet-5-5-medium",
+        "touch checked.txt && git add checked.txt && git commit -qm 'fix the check'",
+        [AGY_LIMIT_EVENT],
+      ),
+    ];
+    const paused = await run({
+      ...options,
+      now: () => NOW,
+      agent: (role) => {
+        if (role === "implementer") return fakeAgent(markDone(T1), "antigravity");
+        const reviewer = reviewers.shift();
+        if (!reviewer) throw new Error("unexpected reviewer run");
+        return reviewer;
+      },
+    });
+    expect(paused.results.map((r) => r.outcome)).toEqual(["paused"]);
+    expect(ticketRecords().at(-1)?.pause).toMatchObject({ role: "reviewer", checkFixUp: true });
+    expect(runRecords().at(-1)).toMatchObject({ outcome: "failed", report: null });
+    const runsBeforeContinuation = runRecords();
+    expect(requests).toEqual([]);
+    const reviewed = git(dir, "rev-parse", "--short", `${B1}^`);
+    const fixed = git(dir, "rev-parse", "--short", B1);
+
+    const continued = await run({
+      ...options,
+      now: () => AFTER_RESET,
+      agent: () => {
+        throw new Error("the passing recheck should finish without running a role");
+      },
+    });
+    expect(continued.results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(runRecords()).toEqual(runsBeforeContinuation);
+    expect(requests.at(0)?.body).toContain(`*Written by the reviewer at \`${reviewed}\`.*`);
+    expect(requests.at(0)?.body).toContain(`Commits after the review: \`${fixed}\` fix the check.`);
   });
 });
 

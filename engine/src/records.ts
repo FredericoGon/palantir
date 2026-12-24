@@ -454,6 +454,30 @@ export function lastRoleSession(projectDir: string, ticketId: string, role: stri
   return found;
 }
 
+/** Reports from the current attempt, newest first. A pause keeps the attempt open. */
+export function reviewReportsForAttempt(projectDir: string, ticketId: string): Record<string, unknown>[] {
+  let text: string;
+  try {
+    text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
+  } catch {
+    return [];
+  }
+  const reports: Record<string, unknown>[] = [];
+  for (const line of text.split("\n").reverse()) {
+    try {
+      const record: unknown = JSON.parse(line);
+      if (!isJsonObject(record) || record.ticket !== ticketId) continue;
+      if (record.kind === "ticket" && typeof record.outcome === "string" && record.outcome !== "paused") break;
+      if (record.kind === "run" && record.role === "reviewer" && isJsonObject(record.report)) {
+        reports.push(record.report);
+      }
+    } catch {
+      // A torn or foreign line says nothing about a reviewer's report.
+    }
+  }
+  return reports;
+}
+
 /** The role, provider and agent session of a ticket's latest run record that asked a Question. */
 export function lastAskedRun(
   projectDir: string,
