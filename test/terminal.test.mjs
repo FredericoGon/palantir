@@ -427,11 +427,31 @@ async function loadPanelEnv({ current, fetchImpl, execCommandResult = true, clip
   const doc = {
     activeElement: null,
     body: { append(el) { lastCopiedTa = el; } },
-    createElement(tag) { return { tag, value: "", style: {}, select() { this.selected = true; }, remove() {} }; },
+    createElement(tag) {
+      return {
+        tag, value: "", style: {},
+        select() { this.selected = true; doc.activeElement = this; },
+        remove() { if (doc.activeElement === this) doc.activeElement = null; },
+      };
+    },
     execCommand(cmd) { return cmd === "copy" ? execCommandResult : false; },
     getElementById: (id) => byId[id] ?? null,
     querySelectorAll: () => [],
   };
+  // As in a browser: rewriting #act-term replaces its button and drops focus, and a disabled button can't take it.
+  let termHtml = "", termBtn = null;
+  Object.defineProperty(termEl, "innerHTML", {
+    get: () => termHtml,
+    set(v) {
+      termHtml = v;
+      if (termBtn && doc.activeElement === termBtn) doc.activeElement = null;
+      const tag = v.match(/<button[^>]*id="act-term-btn"[^>]*>/)?.[0];
+      const disabled = / disabled/.test(tag ?? "");
+      termBtn = tag ? { id: "act-term-btn", focus() { if (!disabled && termBtn === this) doc.activeElement = this; } } : null;
+    },
+  });
+  const findInTerm = termEl.querySelector;
+  termEl.querySelector = (sel) => (sel === "#act-term-btn" ? termBtn : findInTerm.call(termEl, sel));
   const nav = {
     clipboard: clipboardWrite ? { writeText: clipboardWrite } : undefined,
   };
@@ -461,7 +481,7 @@ async function loadPanelEnv({ current, fetchImpl, execCommandResult = true, clip
     await new Promise((r) => setTimeout(r, 15));
   };
 
-  return { env, html, termEl, fallbackInput, clickTermBtn, getLastTa: () => lastCopiedTa };
+  return { env, html, doc, termEl, fallbackInput, clickTermBtn, getLastTa: () => lastCopiedTa };
 }
 
 test("copied command is quoted correctly for a path with a space and a single quote", async () => {
@@ -560,4 +580,33 @@ test("activity panel shows Open in terminal, Copy command with fallback, config 
   assert.equal(demoFetches, 0, "demo button never fetches /terminal");
   assert.match(c5.termEl.innerHTML, /demo.*no log/i);
   c5.env.closeActivityPanel();
+});
+
+test("pressing the terminal button from the keyboard keeps focus on it", async () => {
+  const run = { file: "run.log", role: "implementer", status: "done", outcome: "committed", ticket: "feat/01", title: "Test", startedAt: "2026-12-20T10:00:00.000Z", actions: [] };
+  const setup = async (configured) => {
+    const c = await loadPanelEnv({
+      current: { root: "/home/dev/projects", config: { terminal: { configured, error: null } }, projects: [{ name: "my app", runs: [run] }] },
+      fetchImpl: async (url) => {
+        if (url !== "/terminal") return { ok: true, json: async () => ({ status: "done", earlierAttempts: 0, entries: [], retro: null }) };
+        assert.match(c.termEl.innerHTML, /Opening…/);
+        assert.equal(c.doc.activeElement?.id, "act-term-btn", "focus stays while the terminal opens");
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      },
+    });
+    await c.env.openActivity("my app", run);
+    c.termEl.querySelector("#act-term-btn").focus();
+    await c.clickTermBtn();
+    return c;
+  };
+
+  const opened = await setup(true);
+  assert.match(opened.termEl.innerHTML, /Opened in terminal\./);
+  assert.equal(opened.doc.activeElement?.id, "act-term-btn", "focus stays after the terminal opened");
+  opened.env.closeActivityPanel();
+
+  const copied = await setup(false);
+  assert.match(copied.termEl.innerHTML, /Copied/);
+  assert.equal(copied.doc.activeElement?.id, "act-term-btn", "focus returns after copying");
+  copied.env.closeActivityPanel();
 });

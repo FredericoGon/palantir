@@ -193,7 +193,7 @@
   #act-term[hidden] { display: none; }
   #act-term .act-term-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   #act-term-btn { font: 9px var(--pixel); background: var(--win); border: 2px solid var(--ink); padding: 4px 8px; cursor: pointer; flex: none; }
-  #act-term-btn[disabled] { opacity: .6; cursor: default; }
+  #act-term-btn[aria-disabled="true"] { opacity: .6; cursor: default; }
   #act-term .act-term-err { color: #8c1d1d; font: 12px/1.35 ui-monospace, monospace; overflow-wrap: anywhere; }
   #act-term .act-term-msg { color: var(--muted); font-size: 12px; }
   #act-term .act-term-fallback { margin-top: 6px; }
@@ -1239,7 +1239,7 @@ const activityTerminalHtml = (st, termCfg) => {
   if (termCfg?.error) return `<div class="act-term-err" role="status">${esc(termCfg.error)}</div>`;
   if (!st.run?.file) return `<div class="act-term-msg">No log file for this run.</div>`;
   if (termCfg?.configured) {
-    return `<div class="act-term-row"><button type="button" id="act-term-btn"${st.termBusy ? " disabled" : ""}>${st.termBusy ? "Opening…" : "Open in terminal"}</button>${st.termMsg ? `<span class="${st.termMsg.kind === "error" ? "act-term-err" : "act-term-msg"}" role="status">${esc(st.termMsg.text)}</span>` : ""}</div>`;
+    return `<div class="act-term-row"><button type="button" id="act-term-btn"${st.termBusy ? ' aria-disabled="true"' : ""}>${st.termBusy ? "Opening…" : "Open in terminal"}</button>${st.termMsg ? `<span class="${st.termMsg.kind === "error" ? "act-term-err" : "act-term-msg"}" role="status">${esc(st.termMsg.text)}</span>` : ""}</div>`;
   }
   return `<div class="act-term-row"><button type="button" id="act-term-btn">${st.termCopied ? "Copied" : "Copy command"}</button>${st.termMsg ? `<span class="${st.termMsg.kind === "error" ? "act-term-err" : "act-term-msg"}" role="status">${esc(st.termMsg.text)}</span>` : ""}</div>${st.termCopyFallback ? `<div class="act-term-fallback"><div class="muted">Copying was refused here; copy it yourself:</div><input class="copyfallback" id="act-term-fallback" readonly value="${esc(st.termCopyFallback)}" onfocus="this.select()"></div>` : ""}`;
 };
@@ -1360,13 +1360,14 @@ function renderActivityTerminal(selectFallback = false) {
   }
   const html = activityTerminalHtml(actState, current?.config?.terminal ?? null);
   if (html !== actState.lastTermHtml) {
+    // The busy button is aria-disabled, not disabled: a disabled one can't hold keyboard focus.
     const keepBtnFocus = !selectFallback && document.activeElement?.id === "act-term-btn";
     el.innerHTML = html;
     el.hidden = !html;
     actState.lastTermHtml = html;
     if (keepBtnFocus) {
       const btn = el.querySelector?.("#act-term-btn") ?? document.getElementById("act-term-btn");
-      if (btn && !btn.disabled) btn.focus?.();
+      btn?.focus?.();
     }
   }
   if (selectFallback) {
@@ -1422,9 +1423,11 @@ async function handleTerminalAction() {
     return;
   }
   const cmd = tailCommandFor(logPath);
+  const focused = document.activeElement;
   const ta = Object.assign(document.createElement("textarea"), { value: cmd });
   ta.style.cssText = "position:fixed;opacity:0"; document.body.append(ta); ta.select();
   let copied = false; try { copied = document.execCommand("copy"); } catch {} ta.remove();
+  if (focused?.id === "act-term-btn") focused.focus?.(); // the textarea took it
   const done = (ok) => {
     if (reqId !== actReq || !actState) return;
     clearActivityTermTimer();
