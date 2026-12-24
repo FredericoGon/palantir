@@ -7,7 +7,7 @@ import type {
   CheckRecord,
 } from "./core/check.ts";
 import type { FailureKind, RunFailure } from "./core/failure.ts";
-import type { ReviewReport } from "./core/review-report.ts";
+import type { ReviewReport, ReviewVerdict } from "./core/review-report.ts";
 
 export type {
   CheckAttempt,
@@ -169,6 +169,8 @@ export interface TicketRecord {
   /** Result of the project's check when it ran in this pipeline. */
   check?: CheckRecord;
   pullRequest: string | null;
+  /** The verdict shown when a ticket's pipeline with a reviewer opened its pull request. */
+  review?: { readonly verdict: ReviewVerdict | "none"; readonly reason?: string };
   /** The Question the pipeline stopped on, when the outcome is `asked`. */
   question?: { number: number; text: string; role: string };
   /** Why the pull request was not merged or the ticket not fixed, when the outcome is `not-merged` or `not-fixed`. */

@@ -110,7 +110,10 @@ function fakePublisher(
     },
     mergePullRequest: () => Promise.resolve(),
     readPullRequestBody: () => Promise.resolve(""),
-    updatePullRequestBody: () => Promise.resolve(),
+    updatePullRequestBody: () => {
+      events.push("update body");
+      return Promise.resolve();
+    },
   };
   return { comments, events, publisher, isDraft: () => draft };
 }
@@ -799,7 +802,7 @@ describe("isengard fix and the report", () => {
   it("asks the same session once for a missing entry, and uses what it answers", async () => {
     pushBranch();
     const calls: Calls = { kinds: [], prompts: [] };
-    const { comments, publisher } = fakePublisher();
+    const { comments, events, publisher } = fakePublisher();
     const result = await go(publisher, {
       agent: fakeFixer({ text: "I renamed it.", ask: NOTE_DONE }, calls),
     });
@@ -807,6 +810,8 @@ describe("isengard fix and the report", () => {
     expect(calls.kinds).toEqual(["work", "ask", "retro"]);
     expect(calls.prompts[1]).toMatch(/no <fix-report> tag.*each of N/);
     expect(comments[0]?.body).toContain("Renamed the helper.");
+    expect(events).not.toContain("update body");
+    expect(records().at(-1)).not.toHaveProperty("review");
   });
 
   it("ends not-fixed with nothing pushed when the report is still incomplete after asking once", async () => {

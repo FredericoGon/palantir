@@ -150,6 +150,7 @@ describe("isengard plan", () => {
     expect(prompts.at(0)).toContain("A plan has no review report.");
     expect(requests.at(0)?.body.startsWith("Tickets for `.scratch/f/spec.md`, written by the planner and checked by the reviewer.")).toBe(true);
     expect(records().at(1)).not.toHaveProperty("report");
+    expect(records().at(-1)).not.toHaveProperty("review");
     expect(requests.at(0)?.body).not.toContain("**Requirements**");
   });
 

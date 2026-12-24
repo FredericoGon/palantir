@@ -704,6 +704,7 @@ describe("the reviewer's report", () => {
     const [implementer, reviewer] = readRecords();
     expect(implementer).not.toHaveProperty("report");
     expect(reviewer).toMatchObject({ role: "reviewer", outcome, report: { ...reviewReport, commit } });
+    expect(readRecords().at(-1)).toMatchObject({ kind: "ticket", review: { verdict: "ready" } });
     expect(requests.at(0)?.body).toMatch(/^\*\*Ready for you\*\*/);
     expect(requests.at(0)?.body).toContain("- ✅ Add the thing: *read the code*");
     expect(requests.at(0)?.body).toContain(`*Written by the reviewer at \`${shortCommit}\`.*\n\n${implementsLine}\n\nThe agent marked the ticket done.`);
@@ -718,6 +719,7 @@ describe("the reviewer's report", () => {
     const { requests } = await runWith(`${addChecklist} && ${setStatus("done")}`, undefined, undefined, reply || "true");
     expect(readRecords().at(1)).toMatchObject({ role: "reviewer", report: null });
     expect(requests.at(0)?.body.startsWith(`${NO_REVIEW_REPORT}\n\n${implementsLine}`)).toBe(true);
+    expect(readRecords().at(-1)).toMatchObject({ kind: "ticket", review: { verdict: "none" } });
   });
 
   it("puts the report above the human check instructions in the draft", async () => {
@@ -725,6 +727,7 @@ describe("the reviewer's report", () => {
     expect(requests.at(0)?.body).toMatch(/^\*\*Look at this first:\*\* a check is left for you/);
     expect(requests.at(0)?.body).toContain(`${implementsLine}\n\nThe agent finished the work but left a check only a human can do:`);
     expect(requests.at(0)?.draft).toBe(true);
+    expect(readRecords().at(-1)).toMatchObject({ kind: "ticket", review: { verdict: "look-first", reason: "a check is left for you" } });
   });
 
   it("flags an unchecked criterion without making the pull request a draft", async () => {
@@ -743,13 +746,41 @@ describe("the reviewer's report", () => {
     expect(roles).toEqual(["planner", "implementer"]);
     expect(readRecords().at(1)).toMatchObject({ role: "implementer", outcome: "no-commits" });
     expect(requests.at(0)?.body.startsWith(`${NO_REVIEW_REPORT}\n\n${implementsLine}`)).toBe(true);
+    expect(readRecords().at(-1)).toMatchObject({ kind: "ticket", review: { verdict: "none" } });
   });
 
   it("keeps the existing body when there is no reviewer", async () => {
     configure(["implementer"]);
     const { requests } = await runWith(`${setStatus("done")} && ${replyWith(reviewReport)}`);
     expect(readRecords().at(0)).not.toHaveProperty("report");
+    expect(readRecords().at(-1)).not.toHaveProperty("review");
     expect(requests.at(0)?.body).toBe(`${implementsLine}\n\nThe agent marked the ticket done. Review the code and the ticket's ticked acceptance criteria.`);
+  });
+});
+
+describe("the review on the ticket record", () => {
+  it("keeps the shortened, inert reason shown in the pull request", async () => {
+    const text = "x".repeat(285);
+    const report: ReviewReport = { ...reviewReport, verdict: "look-first", reason: `Ask @dev\nabout ${text}drop this` };
+    const { requests } = await runWith(setStatus("done"), undefined, undefined, replyWith(report));
+    const reason = `\` Ask @dev about ${text} \``;
+    expect(requests.at(0)?.body.split("\n").at(0)).toBe(`**Look at this first:** ${reason}`);
+    expect(readRecords().at(-1)).toMatchObject({ kind: "ticket", review: { verdict: "look-first", reason } });
+  });
+
+  it("omits the review when opening the pull request fails", async () => {
+    const result = await run({
+      cwd: dir,
+      dryRun: false,
+      log: () => undefined,
+      warn: () => undefined,
+      sandbox: noSandbox(),
+      agent: (role) => fakeAgent(role === "reviewer" ? replyWith(reviewReport) : setStatus("done")),
+      publisher: { openPullRequest: () => Promise.reject(new Error("could not open pull request")) },
+    });
+    expect(result.results.at(0)).toMatchObject({ outcome: "failed", error: "could not open pull request" });
+    expect(readRecords().at(-1)).toMatchObject({ kind: "ticket", outcome: "failed", pullRequest: null });
+    expect(readRecords().at(-1)).not.toHaveProperty("review");
   });
 });
 
@@ -763,6 +794,7 @@ describe("a report from a reviewer that stops", () => {
     expect(result.results.at(0)?.outcome).toBe(ticketOutcome);
     expect(readRecords().at(1)).toMatchObject({ role: "reviewer", outcome: runOutcome, report: null });
     expect(requests).toEqual([]);
+    expect(readRecords().at(-1)).not.toHaveProperty("review");
   });
 });
 
