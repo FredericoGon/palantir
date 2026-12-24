@@ -4,9 +4,17 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A project can add a single Codex entry and get the specified default for each of the five roles, with no smaller model for small tickets
-- [ ] A per-role model or effort override applies to that role on Codex only. Existing provider settings and legacy configurations continue to load as before
-- [ ] A developer can accept or change the terminal choice to Codex or pass `--provider codex`, with the chosen provider and merged settings reaching the ticket's roles
-- [ ] `engine/test/project-config.test.ts` covers the defaults and overrides. Exercise command arguments and the terminal choice with the fake terminal in `engine/test/choice.test.ts` and the normal run path with a fake agent
+- [x] A project can add a single Codex entry and get the specified default for each of the five roles, with no smaller model for small tickets
+- [x] A per-role model or effort override applies to that role on Codex only. Existing provider settings and legacy configurations continue to load as before
+- [x] A developer can accept or change the terminal choice to Codex or pass `--provider codex`, with the chosen provider and merged settings reaching the ticket's roles
+- [x] `engine/test/project-config.test.ts` covers the defaults and overrides. Exercise command arguments and the terminal choice with the fake terminal in `engine/test/choice.test.ts` and the normal run path with a fake agent
+
+## Comments
+
+- Codex's defaults live in `engine/src/core/codex.ts` (`codexDefaults(role)`), as the ticket asks, rather than next to `antigravity.ts` in `engine/src/`, since new modules must go under `core/`, `adapters/` or `entrypoints/`. A role other than the five (a project's own role) still needs a `model` in Codex's entry, as for Antigravity.
+- `engine/src/config.ts` takes the defaults for a `codex` entry and counts Codex as having a fixer model. `effort` stays accepted per role, unlike Antigravity. `smallModel` was already dropped for every provider other than Claude Code, so a small ticket on Codex keeps `gpt-6.2-sol`.
+- `choice.ts`, `session.ts` and `run-command.ts` needed no change: they already work for any listed provider. The new tests in `engine/test/choice.test.ts` show `--provider codex`, moving a ticket to Codex at the terminal question and accepting a suggested Codex, all reaching the roles with the merged settings.
+- Tests that relied on Codex having no default model or fixer model (in `project-config.test.ts` and `fix.test.ts`) now use `copilot`, which still has no defaults, so those rules are still covered.
+- `engine/README.md`'s Providers section now gives Codex's defaults and says that it needs `bwrap`. Ticket 13 still covers the rest of the Codex documentation.

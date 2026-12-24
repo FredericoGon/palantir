@@ -418,7 +418,7 @@ describe("isengard fix refusals about what there is to fix", () => {
     writeConfig({
       providers: [
         { name: "claude-code" },
-        { name: "codex", agents: { implementer: { model: "m" }, reviewer: { model: "m" } } },
+        { name: "copilot", agents: { implementer: { model: "m" }, reviewer: { model: "m" } } },
       ],
     });
     appendRecord(dir, {
@@ -431,7 +431,7 @@ describe("isengard fix refusals about what there is to fix", () => {
       branch: BRANCH,
       role: "implementer",
       roleHash: "h",
-      provider: "codex",
+      provider: "copilot",
       model: "m",
       startedAt: "t",
       endedAt: "t",
@@ -448,7 +448,7 @@ describe("isengard fix refusals about what there is to fix", () => {
     });
     const before = readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8");
     await expect(go(fakePublisher().publisher, { agent: noAgent })).rejects.toThrow(
-      /no model for codex.*"fixer" setting/,
+      /no model for copilot.*"fixer" setting/,
     );
     expect(readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")).toBe(before);
     writeConfig({});
@@ -1690,7 +1690,7 @@ describe("isengard fix --list, refusals and no side effects", () => {
     writeConfig({
       providers: [
         { name: "claude-code" },
-        { name: "codex", agents: { implementer: { model: "m" }, reviewer: { model: "m" } } },
+        { name: "copilot", agents: { implementer: { model: "m" }, reviewer: { model: "m" } } },
       ],
     });
     appendRecord(dir, {
@@ -1703,7 +1703,7 @@ describe("isengard fix --list, refusals and no side effects", () => {
       branch: BRANCH,
       role: "implementer",
       roleHash: "h",
-      provider: "codex",
+      provider: "copilot",
       model: "m",
       startedAt: "t",
       endedAt: "t",
@@ -1718,7 +1718,7 @@ describe("isengard fix --list, refusals and no side effects", () => {
         findings: [],
       },
     });
-    expect((await listIt()).refusal).toMatch(/no model for codex/);
+    expect((await listIt()).refusal).toMatch(/no model for copilot/);
   });
 
   it("gives the reason the provider can't run", async () => {

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ANTIGRAVITY_DEFAULT_MODELS } from "./antigravity.ts";
+import { codexDefaults } from "./core/codex.ts";
 import { PROJECT_LESSONS, type ProjectLessons } from "./core/project-lessons.ts";
 import { featureBranchProblem } from "./core/feature-branch.ts";
 import { ticketKeyProblem } from "./core/ticket-key.ts";
@@ -178,6 +179,8 @@ function providerSettings(roles: Record<string, Role>, entry: ProviderEntry, ind
     merged = { ...roles[role]!.defaults };
   } else if (entry.name === "antigravity") {
     merged = { provider: "antigravity", model: ANTIGRAVITY_DEFAULT_MODELS[role] ?? "" };
+  } else if (entry.name === "codex") {
+    merged = { provider: "codex", ...(codexDefaults(role) ?? { model: "" }) };
   } else {
     merged = { provider: entry.name, model: "" };
   }
@@ -195,7 +198,7 @@ function providerSettings(roles: Record<string, Role>, entry: ProviderEntry, ind
 
 /** Whether the fixer has no model for this provider: no default and no setting. That leaves the project valid and only refuses a fix on this provider. */
 function fixerHasNoModel(entry: ProviderEntry, index: number, agentChanges: Record<string, unknown>): boolean {
-  const hasDefault = entry.name === "claude-code" || (entry.name === "antigravity" && "fixer" in ANTIGRAVITY_DEFAULT_MODELS);
+  const hasDefault = entry.name === "claude-code" || entry.name === "codex" || (entry.name === "antigravity" && "fixer" in ANTIGRAVITY_DEFAULT_MODELS);
   const configured = entry.agents.fixer !== undefined || (index === 0 && agentChanges.fixer !== undefined);
   return !hasDefault && !configured;
 }
