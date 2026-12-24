@@ -205,7 +205,7 @@ describe("the retro", () => {
     });
     const impl = runRecord("implementer");
     expect(impl).toMatchObject({
-      schemaVersion: 10,
+      schemaVersion: 11,
       outcome: "committed",
       tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 },
       retro: {
@@ -220,7 +220,7 @@ describe("the retro", () => {
     });
     expect(impl.retro).not.toHaveProperty("reason");
     expect(runRecord("reviewer").retro).toMatchObject({ outcome: "done", findings: [] });
-    expect(records().find((r) => r.kind === "ticket")).toMatchObject({ schemaVersion: 10, outcome: "done" });
+    expect(records().find((r) => r.kind === "ticket")).toMatchObject({ schemaVersion: 11, outcome: "done" });
   });
 
   it("records the retro's commits apart from the run's", async () => {
@@ -370,6 +370,26 @@ describe("where findings go", () => {
   const empty = retroText({ findings: [], failedCommands: [] });
   const commitLesson = `echo "Use npm test." >> CLAUDE.md && git add -A && git commit -qm "Add lesson"`;
   const files = (folder: string) => (existsSync(join(home, folder)) ? readdirSync(join(home, folder)).sort() : []);
+
+  it("lists the reviewer's retro lesson after the commit the report covers", async () => {
+    const report = `<review-report>\n${JSON.stringify({
+      verdict: "ready",
+      requirements: [{ criterion: 1, text: "Add the thing", checked: true, how: "read the code" }],
+      triedOn: "a throwaway project",
+      fixed: [],
+      privateDetails: "none",
+    })}\n</review-report>`;
+    const review = retroStep("s-rev", report, "git commit --allow-empty -qm refine");
+    const { requests } = await runWith({
+      implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", empty)],
+      reviewer: [review, retroStep("s-rev-2", retroText(RETRO_JSON), `git tag ${BRANCH} && ${commitLesson}`)],
+    });
+    const covered = git(dir, "rev-parse", `refs/heads/${BRANCH}^`);
+    const coveredShort = git(dir, "rev-parse", "--short", covered);
+    const later = git(dir, "rev-parse", "--short", `refs/heads/${BRANCH}`);
+    expect(runRecord("reviewer")).toMatchObject({ report: { commit: covered } });
+    expect(requests.at(0)?.body).toContain(`*Written by the reviewer at \`${coveredShort}\`.*\nCommits after the review: \`${later}\` Add lesson.\n\nImplements`);
+  });
 
   it("writes role lessons and setup issues as one file each under Isengard's home", async () => {
     await runWith({

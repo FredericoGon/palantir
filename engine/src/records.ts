@@ -7,6 +7,7 @@ import type {
   CheckRecord,
 } from "./core/check.ts";
 import type { FailureKind, RunFailure } from "./core/failure.ts";
+import type { ReviewReport } from "./core/review-report.ts";
 
 export type {
   CheckAttempt,
@@ -17,7 +18,7 @@ export type {
   RunFailure,
 };
 
-export const RECORD_SCHEMA_VERSION = 10;
+export const RECORD_SCHEMA_VERSION = 11;
 export const RECORDS_DIR = ".isengard";
 export const RECORDS_FILE = "runs.jsonl";
 
@@ -103,6 +104,10 @@ export interface RetroRecord {
   findings: { kind: FindingKind; summary: string }[];
 }
 
+export interface RecordedReviewReport extends ReviewReport {
+  readonly commit: string;
+}
+
 /** One per run, appended as soon as the run ends. `outcome` is how the run itself ended, not the ticket. */
 export interface RunRecord {
   schemaVersion: typeof RECORD_SCHEMA_VERSION;
@@ -134,6 +139,8 @@ export interface RunRecord {
   branch: string;
   commits: string[];
   retro: RetroRecord;
+  /** The report for a ticket's reviewer run, or null when no report was accepted. */
+  report?: RecordedReviewReport | null;
 }
 
 /** One per ticket per session, appended once the ticket's pipeline ends, after its run records. */

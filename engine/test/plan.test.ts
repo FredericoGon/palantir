@@ -131,14 +131,26 @@ describe("isengard plan", () => {
     const all = records();
     const runs = all.filter((r) => r.kind === "run");
     expect(runs.map((r) => [r.ticket, r.role, r.schemaVersion])).toEqual([
-      ["f/plan", "planner", 10],
-      ["f/plan", "reviewer", 10],
+      ["f/plan", "planner", 11],
+      ["f/plan", "reviewer", 11],
     ]);
     const roleFiles = loadRoles();
     expect(runs.map((r) => r.roleHash)).toEqual([hashRoleText(roleFiles.planner!.text), hashRoleText(roleFiles.reviewer!.text)]);
     expect(runs[0]).toMatchObject({ ticketPath: SPEC, branch: BRANCH, retro: { outcome: expect.any(String) } });
     const ticket = all.find((r) => r.kind === "ticket");
-    expect(ticket).toMatchObject({ ticket: "f/plan", outcome: "done", pullRequest: "https://example.test/pull/1", startedBy: "plan", schemaVersion: 10 });
+    expect(ticket).toMatchObject({ ticket: "f/plan", outcome: "done", pullRequest: "https://example.test/pull/1", startedBy: "plan", schemaVersion: 11 });
+  });
+
+  it("tells the plan's reviewer to omit the report and keeps the plan description", async () => {
+    const prompts: string[] = [];
+    const { requests, promise } = go(PLANNER, "true", {
+      agent: (role) => role === "reviewer" ? fakeAgent("true", prompts) : fakeAgent(PLANNER),
+    });
+    await promise;
+    expect(prompts.at(0)).toContain("A plan has no review report.");
+    expect(requests.at(0)?.body.startsWith("Tickets for `.scratch/f/spec.md`, written by the planner and checked by the reviewer.")).toBe(true);
+    expect(records().at(1)).not.toHaveProperty("report");
+    expect(requests.at(0)?.body).not.toContain("**Requirements**");
   });
 
   it("gives the planner the spec and the plan branch in its prompt, and uses Opus with medium effort by default", async () => {

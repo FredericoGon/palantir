@@ -182,7 +182,7 @@ function appendRun(record: Record<string, unknown>): void {
       return "";
     }
   })();
-  writeFileSync(file, `${prev}${JSON.stringify({ schemaVersion: 10, kind: "run", ...record })}\n`);
+  writeFileSync(file, `${prev}${JSON.stringify({ schemaVersion: 11, kind: "run", ...record })}\n`);
 }
 
 function copyLog(fixtureName: string, destName: string): void {
