@@ -28,7 +28,7 @@ import { formatLocalDateTime, type LowLimit } from "./core/quota.ts";
 import { decideWatchSkip } from "./core/watch.ts";
 import { dropBranch, removeBranchWorktrees } from "./adapters/branches.ts";
 import { git, gitOk } from "./git.ts";
-import { asPublisher, ghPublisher, type OpenPullRequest, type PullRequestOpener } from "./publisher.ts";
+import { asPublisher, ghPublisher, type OpenPullRequest, type PullRequestOpener, type Visibility } from "./publisher.ts";
 import { fix } from "./adapters/fix.ts";
 import { merge } from "./merge.ts";
 import { appendRecord, latestTicketProvider, lastRoleSession, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type RecordedLowLimit, type RecordedReviewReport, type StartedBy, type TicketPause, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
@@ -141,6 +141,8 @@ export interface RunOptions {
   rolesDir?: string;
   sandbox?: SandboxProvider;
   publisher?: PullRequestOpener;
+  /** Internal: the repository's visibility, read once per session before the first reviewer run; unknown counts as public. */
+  visibility?: Visibility | undefined;
 }
 
 export interface RunResult {
@@ -392,6 +394,7 @@ async function runClaimed(
     return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
   }
 
+  options = { ...options, visibility: await sessionVisibility(options, config.pipeline, taken) };
   const single = options.ticket !== undefined ? taken.at(0) : undefined;
   let singleHold: CodexHoldHandle | undefined;
   if (single !== undefined) {
@@ -688,6 +691,16 @@ export async function openPullRequestOn(
   }
   const full = asPublisher(options.publisher);
   return full ? full.findOpenPullRequest({ cwd: options.cwd, branch }) : null;
+}
+
+/**
+ * Reads, on the host, whether the project's repository is public, for the reviewer's prompt. Only a session that runs
+ * tickets with a reviewer in its pipeline asks; a test's publisher that only opens pull requests is never asked.
+ */
+async function sessionVisibility(options: RunOptions, pipeline: string[], taken: Ticket[]): Promise<Visibility | undefined> {
+  if (taken.length === 0 || !pipeline.includes("reviewer")) return undefined;
+  const publisher = options.publisher === undefined ? ghPublisher : asPublisher(options.publisher);
+  return publisher?.readVisibility({ cwd: options.cwd });
 }
 
 export function modelForRole(
@@ -1183,14 +1196,14 @@ export async function runTicket(
               runStarted = true;
               result = await sandbox.run({
                 agent,
-                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText, check: config.check, ticketKey: key, glossary: glossaryInSandbox }, options.rolesDir)}\n\n${followUp.freshSuffix}`,
+                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText, check: config.check, ticketKey: key, glossary: glossaryInSandbox, visibility: options.visibility }, options.rolesDir)}\n\n${followUp.freshSuffix}`,
                 name,
                 signal: options.signal,
                 ...idle,
               });
             }
           } else {
-            const prompt = buildPrompt(role, { projectDir: checkout, ticket, baseBranch, check: config.check, ticketKey: key, glossary: glossaryInSandbox }, options.rolesDir);
+            const prompt = buildPrompt(role, { projectDir: checkout, ticket, baseBranch, check: config.check, ticketKey: key, glossary: glossaryInSandbox, visibility: options.visibility }, options.rolesDir);
             runStarted = true;
             result = await sandbox.run({
               agent,

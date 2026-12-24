@@ -71,6 +71,7 @@ function fakePublisher(overrides: Partial<OpenPullRequest> | null = {}, refuse?:
       bodyUpdates.push(number);
       return Promise.resolve();
     },
+    readVisibility: () => Promise.resolve("public"),
     async mergePullRequest({ number, head }) {
       if (refuse) throw new Error(refuse);
       merges.push({ number, head });

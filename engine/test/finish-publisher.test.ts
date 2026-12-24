@@ -193,3 +193,60 @@ describe("ghPublisher.updatePullRequestBody", () => {
     ).rejects.toThrow(/permission denied/);
   });
 });
+
+/** A stub `gh` that answers only `gh repo view --json visibility`, and fails on any other arguments. */
+function installVisibilityGh(answer: {
+  stdout?: string;
+  stderr?: string;
+  exitCode?: number;
+}): string {
+  const bin = tempDir("isengard-fake-gh-visibility-");
+  const script = `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (JSON.stringify(args) !== JSON.stringify(["repo", "view", "--json", "visibility"])) {
+  process.stderr.write("unexpected arguments: " + args.join(" "));
+  process.exit(64);
+}
+process.stdout.write(${JSON.stringify(answer.stdout ?? "")});
+process.stderr.write(${JSON.stringify(answer.stderr ?? "")});
+process.exit(${String(answer.exitCode ?? 0)});
+`;
+  writeFileSync(join(bin, "gh"), script);
+  chmodSync(join(bin, "gh"), 0o755);
+  process.env.PATH = `${bin}:${savedPath ?? ""}`;
+  return bin;
+}
+
+describe("ghPublisher.readVisibility", () => {
+  const cases: {
+    name: string;
+    answer: { stdout?: string; stderr?: string; exitCode?: number };
+    expected: string;
+  }[] = [
+    { name: "PRIVATE", answer: { stdout: '{"visibility":"PRIVATE"}\n' }, expected: "not-public" },
+    { name: "INTERNAL", answer: { stdout: '{"visibility":"INTERNAL"}\n' }, expected: "not-public" },
+    { name: "PUBLIC", answer: { stdout: '{"visibility":"PUBLIC"}\n' }, expected: "public" },
+    {
+      name: "an unknown value",
+      answer: { stdout: '{"visibility":"SECRET"}\n' },
+      expected: "public",
+    },
+    {
+      name: "output that is not JSON",
+      answer: { stdout: "visibility: private\n" },
+      expected: "public",
+    },
+    {
+      name: "a gh error",
+      answer: { stderr: "not a git repository\n", exitCode: 1 },
+      expected: "public",
+    },
+  ];
+
+  for (const { name, answer, expected } of cases) {
+    it(`resolves to ${expected} for ${name}`, async () => {
+      const bin = installVisibilityGh(answer);
+      await expect(ghPublisher.readVisibility({ cwd: bin })).resolves.toBe(expected);
+    });
+  }
+});

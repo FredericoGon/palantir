@@ -113,6 +113,7 @@ function fakePublisher(
     commentOnPullRequest: () => Promise.resolve(),
     readPullRequestBody: () => Promise.resolve(""),
     updatePullRequestBody: () => Promise.resolve(),
+    readVisibility: () => Promise.resolve("public"),
   };
   return { requests, publisher, lookups: () => lookups };
 }

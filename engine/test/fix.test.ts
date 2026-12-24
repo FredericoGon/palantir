@@ -114,6 +114,7 @@ function fakePublisher(
       events.push("update body");
       return Promise.resolve();
     },
+    readVisibility: () => Promise.resolve("public"),
   };
   return { comments, events, publisher, isDraft: () => draft };
 }

@@ -62,6 +62,26 @@ export interface Publisher extends PullRequestOpener {
   readPullRequestBody(request: { cwd: string; number: number }): Promise<string>;
   /** Replaces the pull request's text (`body`), leaving its title and draft state alone. Rejects with `gh`'s reason. */
   updatePullRequestBody(request: { cwd: string; number: number; body: string }): Promise<void>;
+  /**
+   * Whether the repository pull requests open in is public. `PRIVATE` and `INTERNAL` are `not-public`; anything else,
+   * a failed lookup included, is `public`, so a lookup that fails never weakens the search for private details. Never rejects.
+   */
+  readVisibility(request: { cwd: string }): Promise<Visibility>;
+}
+
+/** Whether the project's repository is public: `public` also stands for a visibility that could not be read. */
+export type Visibility = "public" | "not-public";
+
+/** The visibility `gh repo view --json visibility` printed: `not-public` only for `PRIVATE` and `INTERNAL`. */
+function visibilityOf(out: string): Visibility {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(out);
+  } catch {
+    return "public";
+  }
+  if (typeof parsed !== "object" || parsed === null || !("visibility" in parsed)) return "public";
+  return parsed.visibility === "PRIVATE" || parsed.visibility === "INTERNAL" ? "not-public" : "public";
 }
 
 interface RollupItem {
@@ -186,6 +206,20 @@ export const ghPublisher: Publisher = {
       return Promise.resolve();
     } catch (error) {
       return Promise.reject(new Error(reasonOf(error), { cause: error }));
+    }
+  },
+
+  readVisibility({ cwd }) {
+    try {
+      const out = execFileSync("gh", ["repo", "view", "--json", "visibility"], {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 30_000,
+      });
+      return Promise.resolve(visibilityOf(out));
+    } catch {
+      return Promise.resolve("public");
     }
   },
 

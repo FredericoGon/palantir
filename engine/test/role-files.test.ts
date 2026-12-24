@@ -132,3 +132,39 @@ describe("role prompts and the project check", () => {
     expect(buildPrompt("merger", { projectDir: project, ticket: merge, baseBranch: "main", ticketText: "T" }, roles)).not.toContain("check commands");
   });
 });
+
+const ONLY_KEYS = "This project's repository is not public: when you look for private details, look for passwords and keys only.";
+const ALSO_NAMES = "This project's repository is public, or its visibility could not be read: when you look for private details, look for passwords and keys, and also for names of people, other projects and work details.";
+
+describe("role prompts and the repository's visibility", () => {
+  const ticket = { path: ".scratch/f/issues/01-a.md", branch: "b", feature: "f" } as never;
+  const details = { ticket, baseBranch: "main", ticketText: "T-TEXT" };
+
+  it("tell the reviewer of a ticket to look for passwords and keys only when the repository is not public", () => {
+    const prompt = buildPrompt("reviewer", { ...details, projectDir: project, visibility: "not-public" }, roles);
+    expect(prompt).toContain(ONLY_KEYS);
+    expect(prompt).not.toContain(ALSO_NAMES);
+    expect(prompt.indexOf(ONLY_KEYS)).toBeGreaterThan(prompt.indexOf("# Context"));
+    expect(prompt.indexOf(ONLY_KEYS)).toBeLessThan(prompt.indexOf("## The ticket"));
+  });
+
+  it("tell the reviewer of a ticket to look for names too when the repository is public or its visibility is unknown", () => {
+    for (const visibility of ["public", undefined] as const) {
+      const prompt = buildPrompt("reviewer", { ...details, projectDir: project, visibility }, roles);
+      expect(prompt).toContain(ALSO_NAMES);
+      expect(prompt).not.toContain(ONLY_KEYS);
+    }
+  });
+
+  it("give the implementer and a plan's roles no such line", () => {
+    const plan = { path: ".scratch/f/spec.md", branch: "b", feature: "f", plan: true } as never;
+    for (const visibility of ["public", "not-public", undefined] as const) {
+      const prompts = [
+        buildPrompt("implementer", { ...details, projectDir: project, visibility }, roles),
+        buildPrompt("planner", { ...details, projectDir: project, ticket: plan, visibility }, roles),
+        buildPrompt("reviewer", { ...details, projectDir: project, ticket: plan, visibility }, roles),
+      ];
+      for (const prompt of prompts) expect(prompt).not.toMatch(/repository is (not )?public/);
+    }
+  });
+});
