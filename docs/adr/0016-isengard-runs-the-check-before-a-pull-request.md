@@ -4,7 +4,7 @@ A project that adopts a coding-standards kit has one check command, and its guid
 
 A project now lists its check commands in `.isengard/config.json` under `check`. When the list is there, Isengard runs every command, inside the ticket's sandbox, after the last role and its retro and before it opens the pull request. Running them inside the sandbox matters: the commands run code the agents wrote. When a command fails, the last role gets one fix-up: Isengard resumes its session with the failing commands and their output, then checks again. If the check still fails, Isengard opens a **draft** pull request that names the failing commands, and the ticket ends `check-failed`. So a normal pull request never opens on a failing check, and the work is never stranded on a branch with nothing to review.
 
-The gate covers tickets that are about to get a pull request, `done` or `ready-for-human`. Plans and merges are left out for now: a plan's pull request holds only ticket files, and the merger already waits for the pull request's own checks.
+The gate covers tickets that are about to get a pull request, `done` or `ready-for-human`. *(ADR 0026 changes this for merges.)* Plans and merges are left out for now: a plan's pull request holds only ticket files, and the merger already waits for the pull request's own checks.
 
 ## Considered options
 

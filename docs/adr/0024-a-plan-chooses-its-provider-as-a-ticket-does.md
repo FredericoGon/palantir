@@ -6,7 +6,7 @@ So a plan now chooses its provider as a ticket does. With two or more providers 
 
 The whole plan stays on that provider: the planner, its reviewer, their retros, and a resume after a pause or a Question. If the provider can't run, the plan is refused. Isengard never moves it to another.
 
-This replaces what ADR 0023 says about the planner. The merger and the watch keep using the primary provider.
+This replaces what ADR 0023 says about the planner. The merger and the watch keep using the primary provider. *(ADR 0026 changes this for the merger.)*
 
 ## Considered options
 
