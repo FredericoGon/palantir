@@ -63,7 +63,7 @@ Where a ticket stands when the merger had to change code the human has not seen:
 _Avoid_: re-review, needs approval
 
 **Check**:
-The project's own check commands, listed under `check` in its Isengard config, that Isengard runs in the ticket's sandbox before it opens a pull request. A failing check gets one fix-up by the last role; if it still fails, the pull request opens as a draft and the ticket ends `check-failed`.
+The project's own check commands, listed under `check` in its Isengard config, that Isengard runs in the ticket's sandbox before it opens a pull request. A failing check gets one fix-up by the last role; if it still fails, the pull request opens as a draft and the ticket ends `check-failed`. Isengard also runs it when it brings an accepted branch up to date; if it still fails after the merger tried, nothing is pushed or merged.
 _Avoid_: CI, gate (in prose), verify
 
 **Check fix-up**:
@@ -97,10 +97,10 @@ The coding tool whose agents a run uses, such as Claude Code, Antigravity or Cod
 _Avoid_: engine, backend
 
 **Primary provider**:
-The first provider a project lists. The merger and the watch always use it, because nobody is asked about them.
+The first provider a project lists. The watch always uses it for new tickets, because nobody is asked about them.
 
 **Reserve provider**:
-A provider a project keeps for last: Isengard suggests it for a ticket or a plan only when none of the project's other providers can take it. A human can still choose it for any of them. The primary provider can also be a reserve provider; the merger and the watch then still use it.
+A provider a project keeps for last: Isengard suggests it for a ticket or a plan, and takes it for the merger, only when none of the project's other providers can run. A human can still choose it for any of them. The primary provider can also be a reserve provider; the watch then still uses it.
 _Avoid_: fallback provider (Isengard never switches by itself)
 
 **Limit**:
@@ -120,7 +120,7 @@ What a human types when starting the fixer, on top of or instead of comments on 
 _Avoid_: comment (a comment is on the pull request), instruction
 
 **Merger**:
-The role that gets an accepted pull request ready to merge: it brings the ticket branch up to date with the feature branch, or the base branch when the feature has none, resolves conflicts and runs the tests. Only a human starts it, by accepting one ticket's pull request. Isengard then merges it, unless the merger had to change code the human has not seen; in that case the human looks again and accepts once more.
+The role that solves what stops an accepted pull request from merging: a conflict with the feature branch, or the base branch when the feature has none, or a check that broke when the two came together. Isengard brings the branch up to date and runs the check itself, and starts the merger only when one of those fails. In a project with no check, the merger runs whenever the branch is behind. Only a human starts a merge, by accepting one ticket's pull request. When the merger had to change code the human has not seen, the human looks again and accepts once more.
 
 **Reviewer's report**:
 What the reviewer says about a ticket when it finishes: whether the work is ready for the human or what to look at first, and how each acceptance criterion was checked or why it wasn't. Isengard puts it at the top of the pull request. It covers the code as it was at one commit, and it only informs: it never makes a pull request a draft or stops a merge.

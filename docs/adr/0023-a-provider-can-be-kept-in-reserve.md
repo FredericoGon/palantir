@@ -4,7 +4,7 @@ ADR 0012 suggests a project's providers in turn. A developer may want to save on
 
 It is still only a suggestion: the human accepts it or picks another provider, and Isengard never switches a ticket by itself.
 
-*ADR 0024 replaces this paragraph for the planner.* The mark doesn't affect work that nobody is asked about. The planner, the merger and the watch keep using the primary provider, even when that one is in reserve. This looks odd, but the two settings answer different questions: which provider the developer trusts most when they aren't there to choose, and which one they would rather save when they are.
+*ADR 0024 replaces this paragraph for the planner, and ADR 0026 for the merger.* The mark doesn't affect work that nobody is asked about. The planner, the merger and the watch keep using the primary provider, even when that one is in reserve. This looks odd, but the two settings answer different questions: which provider the developer trusts most when they aren't there to choose, and which one they would rather save when they are.
 
 ## Considered options
 
