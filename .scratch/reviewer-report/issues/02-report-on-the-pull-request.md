@@ -32,22 +32,24 @@ Covers stories 1 to 8, 11 and 12, 14 (for retro commits), 27 and 28; in part sto
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `engine/roles/reviewer.md` asks for the report last, for a ticket only, with the format, the "how" wording rule and the ban on private details and pasted output; "Reviewing a plan" says a plan has no report
-- [ ] After a reviewer run on a ticket that committed or committed nothing, the run record has `report` with the parsed report and the branch's commit, or `null` when the reply had none or it was incomplete
-- [ ] A failed, paused or asking reviewer run is not read for a report
-- [ ] `RECORD_SCHEMA_VERSION` is one higher, and records of older versions still read
-- [ ] The description of a done ticket, and of a `ready-for-human` draft, starts with the report, above "Implements …", with the rest unchanged
-- [ ] The report's last line names its commit, and a retro's lesson committed after the review is listed as a later commit
-- [ ] A `ready-for-human` ticket, or one with an unchecked criterion, never starts with "Ready for you"; and no pull request becomes a draft because of the report
-- [ ] With a reviewer in the pipeline and no report, including a skipped reviewer, the description starts with the "no report" line
-- [ ] A pipeline without a reviewer and a plan's pull request have the descriptions they have today
-- [ ] `engine/README.md` describes the report after "Check" and the `report` field
-- [ ] Tests through `run()` in `engine/test/run.test.ts` with a fake agent and fake publisher cover the description with a report, with none, with a reviewer that committed nothing, with a skipped reviewer, for a `ready-for-human` ticket and for a pipeline with no reviewer; `engine/test/retro.test.ts` covers a lesson listed as later; `engine/test/plan.test.ts` shows a plan has no report and is not asked for one; `npm run check` passes in `engine/` and `npm test` passes at the root
+- [x] `engine/roles/reviewer.md` asks for the report last, for a ticket only, with the format, the "how" wording rule and the ban on private details and pasted output; "Reviewing a plan" says a plan has no report
+- [x] After a reviewer run on a ticket that committed or committed nothing, the run record has `report` with the parsed report and the branch's commit, or `null` when the reply had none or it was incomplete
+- [x] A failed, paused or asking reviewer run is not read for a report
+- [x] `RECORD_SCHEMA_VERSION` is one higher, and records of older versions still read
+- [x] The description of a done ticket, and of a `ready-for-human` draft, starts with the report, above "Implements …", with the rest unchanged
+- [x] The report's last line names its commit, and a retro's lesson committed after the review is listed as a later commit
+- [x] A `ready-for-human` ticket, or one with an unchecked criterion, never starts with "Ready for you"; and no pull request becomes a draft because of the report
+- [x] With a reviewer in the pipeline and no report, including a skipped reviewer, the description starts with the "no report" line
+- [x] A pipeline without a reviewer and a plan's pull request have the descriptions they have today
+- [x] `engine/README.md` describes the report after "Check" and the `report` field
+- [x] Tests through `run()` in `engine/test/run.test.ts` with a fake agent and fake publisher cover the description with a report, with none, with a reviewer that committed nothing, with a skipped reviewer, for a `ready-for-human` ticket and for a pipeline with no reviewer; `engine/test/retro.test.ts` covers a lesson listed as later; `engine/test/plan.test.ts` shows a plan has no report and is not asked for one; `npm run check` passes in `engine/` and `npm test` passes at the root
 
 ## Comments
 
 - Decision: the record field is added and the schema bumped here, in the first ticket that writes a new field. Ticket 05's `review` field on the ticket record uses the same new version and does not bump again, since the spec asks for one bump for the whole feature.
 - Decision: the spec says the report is read "after each run of the reviewer on a ticket"; this ticket takes the reviewer to be the role named `reviewer` in the pipeline, the same role whose presence turns on the "no report" line.
 - Fake agents need an `{"type":"assistant",...}` stream line for `result.stdout` to hold the report (see `docs/agents/lessons.md`); copy the stream helper from `engine/test/questions.test.ts` or `engine/test/fix.test.ts`.
+- Isengard resolves the ticket branch to a commit before reading the checklist. The checklist and the recorded commit refer to the same snapshot, even if the retro adds a commit later.
+- The integration tests use real Git branches and Sandcastle's Claude Code stream parser with scripted replies and a fake publisher. The feature trial covers a live reviewer and GitHub rendering.

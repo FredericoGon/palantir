@@ -2,12 +2,13 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentProvider } from "@ai-hero/sandcastle";
+import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ROLES_DIR, buildPrompt, loadRoles } from "../src/roles.ts";
 import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
 import { sumUsage } from "../src/records.ts";
+import { NO_REVIEW_REPORT, type ReviewReport } from "../src/core/review-report.ts";
 import { run } from "../src/session.ts";
 import { holdClaim } from "./hold-claim.ts";
 
@@ -22,6 +23,7 @@ const BRANCH = "sandcastle/f/01-a";
 
 /** A fake agent: runs a shell script in the sandbox's worktree instead of calling a model. */
 function fakeAgent(script: string, seen?: { prompts: string[] }, name = "fake"): AgentProvider {
+  const parser = claudeCode("sonnet");
   return {
     name,
     env: {},
@@ -30,7 +32,7 @@ function fakeAgent(script: string, seen?: { prompts: string[] }, name = "fake"):
       seen?.prompts.push(prompt);
       return { command: `sh -c '${script.replaceAll("'", "'\\''")}'` };
     },
-    parseStreamLine: () => [],
+    parseStreamLine: (line) => parser.parseStreamLine(line),
   };
 }
 
@@ -473,7 +475,7 @@ describe("run records", () => {
     expect(rest).toEqual([]);
     expect(reviewer).toMatchObject({ kind: "run", role: "reviewer", outcome: "no-commits", commits: [] });
     expect(ticket).toMatchObject({
-      schemaVersion: 10,
+      schemaVersion: 11,
       kind: "ticket",
       ticket: "f/01",
       ticketPath: TICKET,
@@ -482,7 +484,7 @@ describe("run records", () => {
       pullRequest: "https://example.test/pull/1",
     });
     expect(r).toMatchObject({
-      schemaVersion: 10,
+      schemaVersion: 11,
       kind: "run",
       project: expect.any(String),
       ticket: "f/01",
@@ -646,6 +648,114 @@ describe("the reviewer role", () => {
     expect(text).toMatch(/AGENTS\.md/);
     expect(text).toMatch(/docs\/adr/);
     expect(text).toMatch(/coding standards/);
+  });
+});
+
+const reviewReport: ReviewReport = {
+  verdict: "ready",
+  requirements: [{ criterion: 1, text: "Add the thing", checked: true, how: "read the code" }],
+  triedOn: "a throwaway project",
+  fixed: [],
+  privateDetails: "none",
+};
+
+function replyWith(value: ReviewReport) {
+  const text = `<review-report>\n${JSON.stringify(value)}\n</review-report>`;
+  const stream = [
+    { type: "system", subtype: "init", cwd: "/work", session_id: "s-review", model: "claude-sonnet-5-5", permissionMode: "default" },
+    {
+      type: "assistant",
+      message: { role: "assistant", type: "message", content: [{ type: "text", text }], usage: { input_tokens: 1, output_tokens: 1 } },
+      parent_tool_use_id: null,
+      session_id: "s-review",
+    },
+    {
+      type: "result", subtype: "success", is_error: false, session_id: "s-review",
+      usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      result: text,
+    },
+  ];
+  return `printf '%s\\n' ${stream.map((line) => `'${JSON.stringify(line)}'`).join(" ")}`;
+}
+
+const readRecords = (): unknown[] =>
+  readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8").trim().split("\n").map((line): unknown => JSON.parse(line));
+
+describe("the reviewer's report", () => {
+  const configure = (pipeline: string[]) => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ pipeline }));
+  };
+  const implementsLine = `Implements \`${TICKET}\`.`;
+
+  it.each([
+    ["no-commits", "true"],
+    ["committed", "git commit --allow-empty -qm refine"],
+  ])("records the covered commit and publishes the report when the reviewer ends %s", async (outcome, review) => {
+    const { requests } = await runWith(setStatus("done"), undefined, undefined, `${review} && ${replyWith(reviewReport)}`);
+    const commit = git(dir, "rev-parse", BRANCH);
+    const [implementer, reviewer] = readRecords();
+    expect(implementer).not.toHaveProperty("report");
+    expect(reviewer).toMatchObject({ role: "reviewer", outcome, report: { ...reviewReport, commit } });
+    expect(requests.at(0)?.body).toMatch(/^\*\*Ready for you\*\*/);
+    expect(requests.at(0)?.body).toContain("- ✅ Add the thing: *read the code*");
+    expect(requests.at(0)?.body).toContain(`*Written by the reviewer at \`${commit}\`.*\n\n${implementsLine}\n\nThe agent marked the ticket done.`);
+    expect(requests.at(0)?.draft).toBeUndefined();
+  });
+
+  it.each([
+    ["no reply", ""],
+    ["an incomplete reply", replyWith(reviewReport)],
+  ])("publishes the fallback with %s", async (_case, reply) => {
+    const addChecklist = `printf '\\n- [x] Add the thing\\n- [ ] Check the result\\n' >> ${TICKET}`;
+    const { requests } = await runWith(`${addChecklist} && ${setStatus("done")}`, undefined, undefined, reply || "true");
+    expect(readRecords().at(1)).toMatchObject({ role: "reviewer", report: null });
+    expect(requests.at(0)?.body.startsWith(`${NO_REVIEW_REPORT}\n\n${implementsLine}`)).toBe(true);
+  });
+
+  it("puts the report above the human check instructions in the draft", async () => {
+    const { requests } = await runWith(setStatus("ready-for-human"), undefined, undefined, replyWith(reviewReport));
+    expect(requests.at(0)?.body).toMatch(/^\*\*Look at this first:\*\* a check is left for you/);
+    expect(requests.at(0)?.body).toContain(`${implementsLine}\n\nThe agent finished the work but left a check only a human can do:`);
+    expect(requests.at(0)?.draft).toBe(true);
+  });
+
+  it("flags an unchecked criterion without making the pull request a draft", async () => {
+    const unchecked = { ...reviewReport, requirements: [{ criterion: 1, text: "Add the thing", checked: false, how: "needs a browser" }] };
+    const { requests } = await runWith(setStatus("done"), undefined, undefined, replyWith(unchecked));
+    expect(requests.at(0)?.body).toMatch(/^\*\*Look at this first:\*\* 1 unchecked criterion/);
+    expect(requests.at(0)?.body).toContain("- ⚠️ Add the thing: *needs a browser*");
+    expect(requests.at(0)?.draft).toBeUndefined();
+  });
+
+  it("publishes the fallback when the implementer commits nothing and the reviewer is skipped", async () => {
+    configure(["planner", "implementer", "reviewer"]);
+    const roles: string[] = [];
+    const script = `if test "$(git log -1 --format=%s)" != work; then ${setStatus("done")}; fi`;
+    const { requests } = await runWith(script, undefined, undefined, replyWith(reviewReport), roles);
+    expect(roles).toEqual(["planner", "implementer"]);
+    expect(readRecords().at(1)).toMatchObject({ role: "implementer", outcome: "no-commits" });
+    expect(requests.at(0)?.body.startsWith(`${NO_REVIEW_REPORT}\n\n${implementsLine}`)).toBe(true);
+  });
+
+  it("keeps the existing body when there is no reviewer", async () => {
+    configure(["implementer"]);
+    const { requests } = await runWith(`${setStatus("done")} && ${replyWith(reviewReport)}`);
+    expect(readRecords().at(0)).not.toHaveProperty("report");
+    expect(requests.at(0)?.body).toBe(`${implementsLine}\n\nThe agent marked the ticket done. Review the code and the ticket's ticked acceptance criteria.`);
+  });
+});
+
+describe("a report from a reviewer that stops", () => {
+  it.each([
+    ["failed", "failed", "exit 1"],
+    ["paused", "failed", "echo '5-hour third-party usage limit reached. Resets in 43m33s.' >&2; exit 1"],
+    ["asked", "asked", `printf '\\n## Questions\\n\\n### Question 1\\n\\nWhich way?\\n' >> ${TICKET} && ${setStatus("needs-info")}`],
+  ])("ignores the reply when the ticket ends %s", async (ticketOutcome, runOutcome, stop) => {
+    const { requests, result } = await runWith(setStatus("done"), undefined, undefined, `${replyWith(reviewReport)}; ${stop}`);
+    expect(result.results.at(0)?.outcome).toBe(ticketOutcome);
+    expect(readRecords().at(1)).toMatchObject({ role: "reviewer", outcome: runOutcome, report: null });
+    expect(requests).toEqual([]);
   });
 });
 

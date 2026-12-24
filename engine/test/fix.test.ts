@@ -520,7 +520,7 @@ describe("isengard fix with a note", () => {
         retro: { outcome: "done" },
       });
       expect(all.at(-1)).toMatchObject({
-        schemaVersion: 10,
+        schemaVersion: 11,
         kind: "ticket",
         startedBy: "fix",
         outcome: "fixed",
@@ -1030,7 +1030,7 @@ describe("isengard fix putting the branch back after other endings", () => {
 
 describe("a not-fixed record after each earlier state", () => {
   const line = (outcome: string, extra: object = {}) => ({
-    schemaVersion: 10,
+    schemaVersion: 11,
     kind: "ticket",
     session: "s",
     project: "p",
@@ -1108,7 +1108,7 @@ describe("a not-fixed record after each earlier state", () => {
 });
 
 const CHECK_FAILED_LINE = (output: string, extra: object = {}) => ({
-  schemaVersion: 10,
+  schemaVersion: 11,
   kind: "ticket",
   session: "s",
   project: "p",

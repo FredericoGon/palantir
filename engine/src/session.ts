@@ -16,6 +16,7 @@ import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
 import { glossarySandboxPath } from "./core/glossary.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { readWatchTicketStates } from "./adapters/watch-history.ts";
+import { ticketReviewReports } from "./adapters/review-report-run.ts";
 import {
   buildCheckRecord,
   type CheckAttempt,
@@ -30,7 +31,7 @@ import { git, gitOk } from "./git.ts";
 import { asPublisher, ghPublisher, type OpenPullRequest, type PullRequestOpener } from "./publisher.ts";
 import { fix } from "./adapters/fix.ts";
 import { merge } from "./merge.ts";
-import { appendRecord, latestTicketProvider, lastRoleSession, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type RecordedLowLimit, type StartedBy, type TicketPause, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
+import { appendRecord, latestTicketProvider, lastRoleSession, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type RecordedLowLimit, type RecordedReviewReport, type StartedBy, type TicketPause, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
 import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "./core/project-lessons.ts";
@@ -1075,6 +1076,7 @@ export async function runTicket(
   let branchStatus: string | undefined;
   let checkRecord: CheckRecord | undefined;
   const checkAttempts: CheckAttempt[] = [];
+  const reviews = ticketReviewReports(cwd, ticket, pipeline);
   const lastSessions = sessionsForContinuedFixUp(cwd, ticket, provider);
   const idle = options.idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds: options.idleTimeoutSeconds } : {};
   try {
@@ -1154,6 +1156,7 @@ export async function runTicket(
         let runStarted = false;
         let runFailure: RunFailure | undefined;
         let runEndedAt: Date | undefined;
+        let report: RecordedReviewReport | null = null;
         try {
           const name = `${role}-${ticket.feature}-${ticket.number}`;
           const followUp = followUpFor(step, ticket, { resume: runCount === 1 ? resume : undefined, provider, providers: config.providers, lastSessions, glossary: glossaryInSandbox });
@@ -1203,6 +1206,7 @@ export async function runTicket(
           runOutcome = commits.length > 0 ? "committed" : "no-commits";
           asked = openQuestionOnBranch(cwd, ticket.branch, ticket);
           if (asked) runOutcome = "asked";
+          report = reviews.capture(role, result.stdout, asked !== undefined);
         } catch (error) {
           // The branch may hold commits, so it is treated as if it does: it must not be removed.
           anyCommits ||= error instanceof UnreadableCommitsError;
@@ -1273,6 +1277,7 @@ export async function runTicket(
             tokens: runTokens,
             commits,
             retro,
+            ...reviews.recordFields(role, report),
           });
         }
         if (pausedAt) break;
@@ -1352,7 +1357,7 @@ export async function runTicket(
       branch: ticket.branch,
       base: config.baseBranch,
       title: pullRequestTitle(ticket, key),
-      body: withCheckResults(
+      body: reviews.prepend(withCheckResults(
         [
           `Implements \`${ticket.path}\`.`,
           "",
@@ -1361,7 +1366,7 @@ export async function runTicket(
             : "The agent marked the ticket done. Review the code and the ticket's ticked acceptance criteria.",
         ].join("\n"),
         checkRecord,
-      ),
+      ), status, checkRecord),
       ...(humanCheck ? { draft: true } : {}),
     });
     log(`${humanCheck ? "Draft pull request" : "Pull request"} opened: ${pullRequest}`);

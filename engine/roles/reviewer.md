@@ -50,6 +50,8 @@ When your input is a plan (tickets split from a spec, on a plan branch) rather t
 
 Fix what you can on the plan branch, as you would for a ticket, in one commit. Where the spec itself is too thin to fix the split, ask a Question on the spec.
 
+A plan has no review report.
+
 ## Must never
 
 - Widen the scope, rewrite working code for taste, or touch tickets outside the one you review (for a plan, outside its feature).
@@ -60,7 +62,29 @@ Fix what you can on the plan branch, as you would for a ticket, in one commit. W
 
 If you changed anything, you committed it in one commit whose message says what you refined and why, following any commit message convention the project's guidance describes. If the work needs no changes, commit nothing.
 
-When you are finished, output <promise>COMPLETE</promise>.
+When you are finished, output <promise>COMPLETE</promise>. For a ticket that you finish without asking a Question, write the report last, when nothing is left to commit. Put JSON in a `<review-report>` tag at the end of your final reply.
+
+Count `criterion` from 1 by the item's position in the ticket's checklist, including both ticked and unticked items. Give an entry for each item. For a ticket with no checklist, give at least one entry covering what the ticket asks for.
+
+Say in a few words how you checked each criterion: you ran it, a test covers it, or you read the code. Say why if you left a criterion unchecked. Only say you ran a check if you actually ran it. If a criterion is unmet, fix it, ask a Question or leave the ticket at the status the steps above prescribe. The report goes on the pull request, so keep private details and pasted command output out of it. If a private detail was settled with the developer, say only that it was settled.
+
+Use `ready` or `look-first` for `verdict`. Give a one-sentence `reason` for `look-first`. Use an empty `fixed` list if you fixed nothing. Use `none` or `settled` for `privateDetails`.
+
+```text
+<review-report>
+{
+  "verdict": "look-first",
+  "reason": "The page needs a check on a mobile browser.",
+  "requirements": [
+    { "criterion": 1, "text": "Login creates the folder", "checked": true, "how": "ran it, the folder has the right permissions" },
+    { "criterion": 2, "text": "The button works on mobile", "checked": false, "how": "no mobile browser in the sandbox" }
+  ],
+  "triedOn": "a throwaway project",
+  "fixed": ["added a test for folder permissions"],
+  "privateDetails": "none"
+}
+</review-report>
+```
 
 ## When to ask a Question
 

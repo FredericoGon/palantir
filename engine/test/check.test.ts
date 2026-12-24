@@ -171,7 +171,7 @@ describe("passing check", () => {
     expect(requirePr(requests).draft).toBeUndefined();
 
     const record = requireRecord();
-    expect(record.schemaVersion).toBe(10);
+    expect(record.schemaVersion).toBe(11);
     expect(record.outcome).toBe("done");
     expect(record.check?.outcome).toBe("passed");
     const cmds = record.check?.attempts.at(0)?.commands ?? [];
@@ -407,7 +407,8 @@ describe("check results in the pull request body", () => {
     expect(body).toContain(".isengard/runs.jsonl");
   });
 
-  it("leaves the body unchanged without a check", async () => {
+  it("leaves the body unchanged without a check or reviewer", async () => {
+    writeConfig({ pipeline: ["implementer"] });
     const { requests } = await runTicketOnce(`printf 'no-check%s' -secret && ${setStatus("done")}`);
     expect(bodyWithoutOutput(requests, "no-check-secret")).toBe(
       [
@@ -566,9 +567,9 @@ const LEGACY_RECORDS = [
   { schemaVersion: 10, kind: "ticket", ticket: "a/09", outcome: "not-fixed", pullRequest: null },
 ];
 
-describe("record schema version 10 compatibility", () => {
-  it("uses schemaVersion 10 and still reads records of versions 1 to 9", () => {
-    expect(RECORD_SCHEMA_VERSION).toBe(10);
+describe("record schema version 11 compatibility", () => {
+  it("uses schemaVersion 11 and still reads records of versions 1 to 10", () => {
+    expect(RECORD_SCHEMA_VERSION).toBe(11);
     mkdirSync(join(dir, ".isengard"), { recursive: true });
     writeFileSync(
       join(dir, ".isengard/runs.jsonl"),
