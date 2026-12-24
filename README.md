@@ -19,7 +19,7 @@ Open http://localhost:4321. The server listens on your own machine only.
 - `?variant=A|B|C` or the ← → keys switch layout: Council (board), Chronicle (24-hour timeline), Realms (maps, the default).
 - Tick **demo** (or add `&demo=1`) to add one fake project per place, each with agents at work, so you can check every map.
 - **Hover label:** pointing at a live agent on a map, or at a run's sprite on a card or the timeline, shows a two-line label with the ticket's key and title (or agent and branch without Isengard) and the role with its latest step or outcome. A walking agent pauses while pointed at so you can click it.
-- **Activity panel:** clicking or tapping an agent on a map, or activating its sprite button on a card or the timeline (mouse or keyboard), opens the activity panel for that run's latest attempt: agent messages as plain text, commands that fold to their first line and expand on click, dimmed Sandcastle phase lines, highlighted errors, the count of earlier attempts in the log, and the run's retro under its own heading. Press Escape or click **close** to close the panel and return focus.
+- **Activity panel:** clicking or tapping an agent on a map, or activating its sprite button on a card or the timeline (mouse or keyboard), opens the activity panel for that run's latest attempt: agent messages as plain text, commands that fold to their first line and expand on click, dimmed Sandcastle phase lines, highlighted errors, the count of earlier attempts in the log, and the run's retro under its own heading. From the panel, **Open in terminal** opens the run's log in your configured terminal (or **Copy command** copies a `tail` command when none is set). Press Escape or click **close** to close the panel and return focus.
 
 ## Where it looks
 
@@ -105,7 +105,13 @@ Run it from the base branch with no uncommitted changes to tracked files. It exi
 
 ## Config
 
-Copy `palantir.config.example.json` to `palantir.config.json` (gitignored) to choose the projects folder, give projects their places, choose which come first (`order`; unlisted projects follow by name), and map extra roles to characters (`gandalf`, `sam`, `legolas`, `gimli`, `aragorn`, `boromir`, `frodo`, `merry`, `pippin`). Changes to places, order and roles apply without a restart; `projectsDir` needs one.
+Copy `palantir.config.example.json` to `palantir.config.json` (gitignored) to choose the projects folder, give projects their places, choose which come first (`order`; unlisted projects follow by name), map extra roles to characters (`gandalf`, `sam`, `legolas`, `gimli`, `aragorn`, `boromir`, `frodo`, `merry`, `pippin`), and optionally set `terminal`. Changes to `places`, `order`, `roles`, and `terminal` apply without a restart; `projectsDir` needs one.
+
+### Opening a log in your terminal
+
+Set `terminal` in `palantir.config.json` to a list of strings: the program to run followed by its arguments, with `{log}` standing for the run's log file path. Palantír replaces `{log}` with the full path and starts the program directly (never through a shell), detached so the terminal stays open if Palantír stops.
+
+Because `palantir.config.json` is local to each computer, each machine sets the terminal it has. If your terminal needs a launch file or extra setup, point `terminal` at a small script of your own that takes `{log}` as an argument. With `terminal` omitted, the activity panel shows **Copy command** instead, copying `tail -n +1 -F '<path>'` quoted for a shell.
 
 ## Art
 
