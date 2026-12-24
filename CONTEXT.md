@@ -122,6 +122,14 @@ _Avoid_: comment (a comment is on the pull request), instruction
 **Merger**:
 The role that gets an accepted pull request ready to merge: it brings the ticket branch up to date with the feature branch, or the base branch when the feature has none, resolves conflicts and runs the tests. Only a human starts it, by accepting one ticket's pull request. Isengard then merges it, unless the merger had to change code the human has not seen; in that case the human looks again and accepts once more.
 
+**Reviewer's report**:
+What the reviewer says about a ticket when it finishes: whether the work is ready for the human or what to look at first, and how each acceptance criterion was checked or why it wasn't. Isengard puts it at the top of the pull request. It covers the code as it was at one commit, and it only informs: it never makes a pull request a draft or stops a merge.
+_Avoid_: retro (that looks at how the work went), check (that is the project's own commands), final check
+
+**Private detail**:
+Something that must not be published with a project: a password or key in any project, and in a public one also a person's name, another project's name or a detail of somebody's work. The reviewer looks for them before anything is pushed and asks a Question when it finds one, without repeating it.
+_Avoid_: secret (that is only a password or key), leak
+
 **Retro**:
 The last step of every run: the role looks back at its own work, both what went wrong and how efficiently it got there, and works out why each failed command failed, to find what should change so future runs go better. Every role does its own retro; there is no separate retro role.
 _Avoid_: postmortem, review (a review checks the code; a retro checks how the work went)
