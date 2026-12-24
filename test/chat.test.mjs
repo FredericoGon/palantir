@@ -471,12 +471,12 @@ async function loadChatPanelEnv({ current, fetchImpl, execCommandResult = true, 
         const dlgListeners = {};
         let htmlVal = "";
         let modelValue = "";
-        const statusEl = { textContent: "", className: "" };
         const errEl = { innerHTML: "", hidden: true };
         const fallbackBox = { innerHTML: "", hidden: true, querySelector: () => fallbackInp };
         const fallbackInp = { selected: false, focused: false, focus() { this.focused = true; }, select() { this.selected = true; } };
         const goBtn = {
-          disabled: false, textContent: "",
+          disabled: false, textContent: "", focused: false,
+          focus() { this.focused = true; },
           closest: (s) => (s === "[data-chat-go]" ? goBtn : null),
           getAttribute: () => null,
         };
@@ -507,7 +507,6 @@ async function loadChatPanelEnv({ current, fetchImpl, execCommandResult = true, 
           querySelector(sel) {
             if (sel === "#chat-model") return htmlVal.includes('id="chat-model"') ? { get value() { return modelValue; }, set value(v) { modelValue = v; } } : null;
             if (sel === "[data-chat-go]") return goBtn;
-            if (sel === "[data-chat-status]") return statusEl;
             if (sel === "[data-chat-err]") return errEl;
             if (sel === "[data-chat-fallback]") return fallbackBox;
             if (sel === "#chat-copy-fallback") return fallbackInp;
@@ -522,7 +521,6 @@ async function loadChatPanelEnv({ current, fetchImpl, execCommandResult = true, 
             await new Promise((r) => setTimeout(r, 15));
           },
           _goBtn: goBtn,
-          _statusEl: statusEl,
           _errEl: errEl,
           _fallbackBox: fallbackBox,
           _fallbackInp: fallbackInp,
@@ -774,6 +772,8 @@ test("activity panel fetches /chat-list on finished run, opens confirmation, pos
   await c1.dialogs[0]._clickGo();
   assert.deepEqual(posted, [{ project: "v23", ticket: "feat/01", conversation: "conv-impl-1", model: "sonnet" }]);
   assert.equal(c1.dialogs[0].closed, true);
+  assert.match(c1.chatEl.innerHTML, /Opened in terminal\./);
+  assert.doesNotMatch(c1.chatEl.innerHTML, /Checking conversation/);
   c1.env.closeActivityPanel();
 
   // 2. No terminal configured: confirmation copies shell-quoted command
@@ -795,6 +795,7 @@ test("activity panel fetches /chat-list on finished run, opens confirmation, pos
     c2.getLastTa()?.value,
     `cd '/home/dev/my projects/app '\\''one'\\''' && ./node_modules/.bin/isengard chat 'feat/01' --conversation 'conv-impl-1' --model 'claude-opus-4-6'`,
   );
+  assert.equal(c2.dialogs[0]._goBtn.focused, true);
   c2.env.closeActivityPanel();
 
   // 3. Demo run: button only says demo has no conversation to open, fetches nothing

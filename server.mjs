@@ -1259,7 +1259,7 @@ async function openChat(req, res) {
   if (!fetched.ok) return reply(res, fetched.status, fetched.body);
   const entry = fetched.list.conversations.find((c) => typeof c?.id === "string" && c.id === conversation);
   if (!entry) return reply(res, 409, { error: `conversation ${conversation} is not in ${ticket}'s list` });
-  if (!entry.canOpen) return reply(res, 409, { error: entry.reason || `conversation ${conversation} cannot be opened` });
+  if (entry.canOpen !== true) return reply(res, 409, { error: entry.reason || `conversation ${conversation} cannot be opened` });
   if (model !== undefined && model !== null) {
     const models = Array.isArray(entry.models) ? entry.models : [];
     if (!models.includes(model)) return reply(res, 409, { error: `model ${model} is not in the list for this conversation` });

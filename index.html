@@ -1313,7 +1313,6 @@ const chatConfirmHtml = ({ project, ticket, conversation, working, termCfg }) =>
     ${termCfg?.error ? `<div class="reply bad">${esc(termCfg.error)}</div>` : ""}
     <div class="reply bad" data-chat-err hidden></div>
     <div data-chat-fallback hidden></div>
-    <p class="muted" data-chat-status role="status"></p>
     <div class="buttons"><button value="cancel">Cancel</button><button type="button" data-chat-go${termCfg?.error ? " disabled" : ""}>${esc(goLabel)}</button></div></form>`;
 };
 const activityTerminalHtml = (st, termCfg) => {
@@ -1567,10 +1566,14 @@ async function maybeFetchChatList(reqId) {
   if (!p?.isengardInstalled || !chatVersionAtLeast(p.isengardVersion, CHAT_NEEDS)) return;
   const key = `${actState.project}|${actState.run.ticket}|${actState.run.conversation}`;
   if (actState.chatFetchedKey === key) return;
+  const isRefresh = actState.chatFetchedKey === null && actState.chatList !== null;
   actState.chatFetchedKey = key;
-  actState.chatLoading = true;
-  actState.chatListError = null;
-  renderActivityChat();
+  if (!isRefresh) {
+    actState.chatList = null;
+    actState.chatLoading = true;
+    actState.chatListError = null;
+    renderActivityChat();
+  }
   try {
     const r = await fetch(`/chat-list?project=${encodeURIComponent(actState.project)}&ticket=${encodeURIComponent(actState.run.ticket)}`);
     let data = null;
@@ -1682,6 +1685,7 @@ function handleChatAction() {
       const fb = dlg.querySelector("[data-chat-fallback]");
       if (ok) {
         go.textContent = "Copied";
+        go.focus?.();
         if (fb) { fb.innerHTML = ""; fb.hidden = true; }
       } else {
         go.textContent = "Copy command";
