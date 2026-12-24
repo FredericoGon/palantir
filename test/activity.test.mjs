@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
-import { mkdtemp, mkdir, copyFile, readFile, writeFile, symlink, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, copyFile, readFile, writeFile, appendFile, utimes, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -507,6 +507,7 @@ test("activity panel lives outside #app, opens from keyboard on card and timelin
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(prevented, true, "map tap on agent prevents duplicate click");
   assert.equal(panelEl.hidden, false, "map tap opens the panel");
+  env.closeActivityPanel();
 });
 
 test("a redraw keeps keyboard focus on the same agent's sprite button", async () => {
@@ -590,4 +591,521 @@ test("demo runs have made-up activity with multi-line commands, messages, phases
   const failedAct = demoActivity(failed);
   assert.equal(failedAct.status, "failed");
   assert.ok(failedAct.entries.some((e) => e.kind === "error"), "failed demo run has an error entry");
+});
+
+test("over HTTP, activity grows as lines are added, and status and retro change when the run ends", async () => {
+  const proj = join(projects, "live-follow");
+  const logDir = join(proj, ".sandcastle", "logs");
+  const isengardDir = join(proj, ".isengard");
+  await mkdir(logDir, { recursive: true });
+  await mkdir(isengardDir, { recursive: true });
+
+  const file = "sandcastle-feat-01-x-implementer-feat-01.log";
+  const logPath = join(logDir, file);
+  const retroPath = join(logDir, file.replace(/\.log$/, "-retro.log"));
+  const startedAt = new Date(Date.now() - 30_000).toISOString();
+
+  const writeLiveStatus = async (overrides = {}) => {
+    await writeFile(join(isengardDir, "status.json"), JSON.stringify({
+      schemaVersion: 1, session: "s-live-follow", startedAt, isengardVersion: "0.18.0", pid: process.pid,
+      state: "running", queue: [], skipped: [], finished: [],
+      current: {
+        ticket: "feat/01", path: ".scratch/feat/issues/01-x.md", title: "01: Follow live",
+        role: "implementer", startedAt, pipeline: [{ role: "implementer", state: "working" }, { role: "reviewer", state: "waiting" }],
+      },
+      updatedAt: new Date().toISOString(),
+      ...overrides,
+    }));
+  };
+
+  await writeLiveStatus();
+  await writeFile(logPath, `\n--- Run started: ${startedAt} ---\nIteration 1/1\nAgent started\nRead(src/app.ts)\n`);
+
+  const step1 = await rawGet(`/activity?project=live-follow&file=${encodeURIComponent(file)}`);
+  assert.equal(step1.status, 200);
+  assert.equal(step1.json.status, "running");
+  assert.equal(step1.json.retro, null);
+  const count1 = step1.json.entries.length;
+
+  // Append new activity lines
+  await appendFile(logPath, "Found the issue.\nBash(npm test)\n");
+  const step2 = await rawGet(`/activity?project=live-follow&file=${encodeURIComponent(file)}`);
+  assert.equal(step2.status, 200);
+  assert.equal(step2.json.status, "running");
+  assert.ok(step2.json.entries.length > count1, "entries grew after appending lines");
+  assert.ok(step2.json.entries.some((e) => e.kind === "message" && e.text === "Found the issue."));
+  assert.ok(step2.json.entries.some((e) => e.kind === "tool" && e.tool === "Bash" && e.text === "npm test"));
+
+  // Main run finishes while session is still active (retro starting)
+  await appendFile(logPath, "Agent stopped\nRun complete: agent finished after 1 iteration(s).\n");
+  const step3 = await rawGet(`/activity?project=live-follow&file=${encodeURIComponent(file)}`);
+  assert.equal(step3.status, 200);
+  assert.equal(step3.json.status, "done");
+  assert.equal(step3.json.retro, null);
+  assert.equal(step3.json.sessionActive, true, "session is still active on this run before retro starts");
+
+  // Retro log starts and grows
+  const retroStart = new Date(Date.now() - 5_000).toISOString();
+  await writeFile(retroPath, `\n--- Run started: ${retroStart} ---\nIteration 1/1\nResuming session\nAgent started\nLooking back at the run.\n`);
+  const step4 = await rawGet(`/activity?project=live-follow&file=${encodeURIComponent(file)}`);
+  assert.equal(step4.status, 200);
+  assert.equal(step4.json.status, "done");
+  assert.ok(step4.json.retro, "retro appeared");
+  assert.equal(step4.json.retro.status, "running");
+  const retroCount1 = step4.json.retro.entries.length;
+
+  await appendFile(retroPath, "No lessons needed.\nAgent stopped\nRun complete: reached 1 iteration(s) without completion signal.\n");
+  const endedAt = new Date().toISOString();
+  await writeFile(join(isengardDir, "runs.jsonl"), JSON.stringify({
+    schemaVersion: 10, kind: "run", session: "s-live-follow", project: "live-follow",
+    ticket: "feat/01", ticketPath: ".scratch/feat/issues/01-x.md", branch: "sandcastle/feat/01-x",
+    role: "implementer", roleHash: "abc", provider: "claude-code", model: "opus",
+    startedAt, endedAt, outcome: "committed", start: "new",
+    tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 }, commits: ["deadbeef"],
+    retro: { outcome: "done", tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }, commits: [], findings: [] },
+  }) + "\n");
+  await writeLiveStatus({ state: "ended", current: null });
+
+  const step5 = await rawGet(`/activity?project=live-follow&file=${encodeURIComponent(file)}`);
+  assert.equal(step5.status, 200);
+  assert.equal(step5.json.status, "done");
+  assert.equal(step5.json.outcome, "committed");
+  assert.equal(step5.json.retro.status, "done");
+  assert.ok(step5.json.retro.entries.length > retroCount1, "retro entries grew");
+  assert.equal(step5.json.sessionActive, false);
+});
+
+test("a quiet live run (and quiet live retro) is not taken for finished/stalled while its session still runs", async () => {
+  const proj = join(projects, "quiet-live");
+  const logDir = join(proj, ".sandcastle", "logs");
+  const isengardDir = join(proj, ".isengard");
+  await mkdir(logDir, { recursive: true });
+  await mkdir(isengardDir, { recursive: true });
+
+  const file = "sandcastle-feat-02-quiet-implementer-feat-02.log";
+  const otherFile = "sandcastle-feat-99-old-implementer-feat-99.log";
+  const startedAt = new Date(Date.now() - 5 * 60_000).toISOString();
+  const fiveMinAgo = new Date(Date.now() - 5 * 60_000);
+
+  await writeFile(join(logDir, file), `\n--- Run started: ${startedAt} ---\nIteration 1/1\nAgent started\nBash(npm run check)\n`);
+  await utimes(join(logDir, file), fiveMinAgo, fiveMinAgo);
+
+  // Another unended old log not owned by the active session should still be stalled
+  await writeFile(join(logDir, otherFile), `\n--- Run started: ${startedAt} ---\nIteration 1/1\nAgent started\nBash(sleep)\n`);
+  await utimes(join(logDir, otherFile), fiveMinAgo, fiveMinAgo);
+
+  const statusPath = join(isengardDir, "status.json");
+  await writeFile(statusPath, JSON.stringify({
+    schemaVersion: 1, session: "s-quiet", startedAt, isengardVersion: "0.18.0", pid: process.pid,
+    state: "running", queue: [], skipped: [], finished: [],
+    current: {
+      ticket: "feat/02", path: ".scratch/feat/issues/02-quiet.md", title: "02: Quiet run",
+      role: "implementer", startedAt, pipeline: [{ role: "implementer", state: "working" }],
+    },
+    updatedAt: new Date().toISOString(),
+  }));
+
+  // Over /activity: quiet live run stays "running" while session runs; unrelated old log is "stalled"
+  const act = await rawGet(`/activity?project=quiet-live&file=${encodeURIComponent(file)}`);
+  assert.equal(act.status, 200);
+  assert.equal(act.json.status, "running", "quiet live run must stay running while its session is active");
+
+  const otherAct = await rawGet(`/activity?project=quiet-live&file=${encodeURIComponent(otherFile)}`);
+  assert.equal(otherAct.status, 200);
+  assert.equal(otherAct.json.status, "stalled", "quiet log not owned by the running session stays stalled");
+
+  // Over /state: quiet live run also stays "running"
+  const st = await rawGet("/state");
+  const qProj = st.json.projects.find((p) => p.name === "quiet-live");
+  assert.equal(qProj.runs.find((r) => r.file === file).status, "running");
+  assert.equal(qProj.runs.find((r) => r.file === otherFile).status, "stalled");
+
+  // Quiet live retro (> 90s old mtime, no end marker) stays "running" while session runs
+  await appendFile(join(logDir, file), "Agent stopped\nRun complete: agent finished after 1 iteration(s).\n");
+  const retroPath = join(logDir, file.replace(/\.log$/, "-retro.log"));
+  await writeFile(retroPath, `\n--- Run started: ${new Date(Date.now() - 4 * 60_000).toISOString()} ---\nIteration 1/1\nAgent started\nThinking...\n`);
+  await utimes(retroPath, fiveMinAgo, fiveMinAgo);
+
+  const retroQuiet = await rawGet(`/activity?project=quiet-live&file=${encodeURIComponent(file)}`);
+  assert.equal(retroQuiet.status, 200);
+  assert.equal(retroQuiet.json.status, "done");
+  assert.equal(retroQuiet.json.retro.status, "running", "quiet live retro stays running while session runs");
+
+  // Once the session ends, the unended quiet retro is no longer kept running
+  await writeFile(statusPath, JSON.stringify({
+    schemaVersion: 1, session: "s-quiet", startedAt, isengardVersion: "0.18.0", pid: process.pid,
+    state: "ended", queue: [], skipped: [], finished: [], current: null,
+    updatedAt: new Date().toISOString(),
+  }));
+  const afterEnd = await rawGet(`/activity?project=quiet-live&file=${encodeURIComponent(file)}`);
+  assert.equal(afterEnd.status, 200);
+  assert.equal(afterEnd.json.retro.status, "stalled");
+
+  // Once a run record is written, an unended retro log with a fresh mtime is not treated as running
+  const freshNow = new Date();
+  await utimes(retroPath, freshNow, freshNow);
+  await writeFile(join(isengardDir, "runs.jsonl"), JSON.stringify({
+    schemaVersion: 10, kind: "run", session: "s-quiet", project: "quiet-live",
+    ticket: "feat/02", ticketPath: ".scratch/feat/issues/02-quiet.md", branch: "sandcastle/feat/02-quiet",
+    role: "implementer", roleHash: "abc", provider: "claude-code", model: "opus",
+    startedAt, endedAt: freshNow.toISOString(), outcome: "committed", start: "new",
+    tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 }, commits: ["deadbeef"],
+    retro: { outcome: "skipped", reason: "interrupted", tokens: { input: null, output: null, cacheRead: null, cacheWrite: null }, commits: [], findings: [] },
+  }) + "\n");
+  const afterRecord = await rawGet(`/activity?project=quiet-live&file=${encodeURIComponent(file)}`);
+  assert.equal(afterRecord.status, 200);
+  assert.equal(afterRecord.json.retro.status, "stalled", "recorded run with skipped unended retro does not keep polling");
+});
+
+test("when to keep asking (shouldPollActivity) and choosing the next run (nextRunFor)", async () => {
+  const s = await loadPanelHelpers();
+  const fakeDoc = { getElementById: () => null, querySelectorAll: () => [] };
+  const env = new Function(
+    "document", "addEventListener", "character", "spriteSheet", "fetch", "demoActivity",
+    `${s.escSrc}\n${s.shortBranchSrc}\n${s.runWordSrc}\n${s.fmtDurSrc}\n${s.statusWordsSrc}\n${s.chipSrc}\n${s.isLiveSrc}\n${s.dimsSrc}\n${s.runKeySrc}\n${s.hoverHelpersSrc}
+    let current = null, places = {}, variant = "C";
+    function mapLiveAgents() { return []; }
+    function spriteElFor() { return null; }
+    ${s.panelSrc}
+    return { shouldPollActivity, nextRunFor };`,
+  )(
+    fakeDoc, () => {}, () => ({ key: "sam", name: "Samwise", role: "implementer" }), () => "data:image/png;base64,x", () => Promise.resolve(), () => null,
+  );
+
+  // shouldPollActivity: live run, finished run with live retro, finished run waiting for retro, finished run with ended retro, finished run without retro, closed panel
+  assert.equal(env.shouldPollActivity(true, { status: "running", retro: null }), true, "live run keeps polling");
+  assert.equal(env.shouldPollActivity(true, { status: "done", retro: { status: "running", entries: [] } }), true, "finished run with live retro keeps polling");
+  assert.equal(env.shouldPollActivity(true, { status: "done", retro: null, sessionActive: true }), true, "finished run whose session is still active (pre-retro) keeps polling");
+  assert.equal(env.shouldPollActivity(true, { status: "done", retro: { status: "done", entries: [] }, sessionActive: true }), true, "finished retro while session has not yet written run record keeps polling");
+  assert.equal(env.shouldPollActivity(true, { status: "done", retro: { status: "done", entries: [] } }), false, "finished run with finished retro stops polling");
+  assert.equal(env.shouldPollActivity(true, { status: "done", retro: { status: "done", entries: [] }, sessionActive: false }), false, "finished run with finished retro and inactive session stops polling");
+  assert.equal(env.shouldPollActivity(true, { status: "done", retro: null }), false, "finished run without retro stops polling");
+  assert.equal(env.shouldPollActivity(true, { status: "failed", retro: null }), false, "failed run without retro stops polling");
+  assert.equal(env.shouldPollActivity(true, { status: "stalled", retro: null }), false, "stalled run without active session stops polling");
+  assert.equal(env.shouldPollActivity(false, { status: "running", retro: null }), false, "closed panel stops polling even for a live run");
+  assert.equal(env.shouldPollActivity(false, { status: "done", retro: { status: "running", entries: [] } }), false, "closed panel stops polling even for a live retro");
+
+  // nextRunFor: same ticket & started later; never earlier, another ticket, self, or retro
+  const impl = { file: "implementer-feat-01.log", role: "implementer", ticket: "feat/01", startedAt: "2026-12-20T10:00:00.000Z" };
+  const earlier = { file: "planner-feat-01.log", role: "planner", ticket: "feat/01", startedAt: "2026-12-20T09:50:00.000Z" };
+  const sameTime = { file: "same-feat-01.log", role: "reviewer", ticket: "feat/01", startedAt: "2026-12-20T10:00:00.000Z" };
+  const otherTicket = { file: "implementer-feat-02.log", role: "implementer", ticket: "feat/02", startedAt: "2026-12-20T10:02:00.000Z" };
+  const retroLike = { file: "implementer-feat-01-retro.log", role: "implementer", ticket: "feat/01", startedAt: "2026-12-20T10:03:00.000Z" };
+  const retroRole = { file: "retro-feat-01.log", role: "retro", ticket: "feat/01", startedAt: "2026-12-20T10:04:00.000Z" };
+  const reviewer = { file: "reviewer-feat-01.log", role: "reviewer", ticket: "feat/01", startedAt: "2026-12-20T10:05:00.000Z" };
+  const fixer = { file: "fixer-feat-01.log", role: "fixer", ticket: "feat/01", startedAt: "2026-12-20T10:15:00.000Z" };
+
+  assert.equal(env.nextRunFor([impl, earlier, sameTime, otherTicket, retroLike, retroRole], impl), null, "ignores earlier, same-time, other-ticket, and retro runs");
+  assert.equal(env.nextRunFor([fixer, otherTicket, retroLike, reviewer, impl, earlier], impl), reviewer, "picks the earliest run on the same ticket started later");
+  assert.equal(env.nextRunFor([fixer, reviewer, impl], reviewer), fixer, "chains to the next later run");
+  assert.equal(env.nextRunFor([fixer, reviewer, impl], fixer), null, "last run has no next run");
+  assert.equal(env.nextRunFor([reviewer], { file: "standalone.log", role: "worker", ticket: null, startedAt: "2026-12-20T09:00:00.000Z" }), null, "run without ticket has no next run");
+});
+
+test("live panel preserves scroll-up and expanded commands, recovers from failed polls, stops after retro, offers next agent, and drops stale answers", async () => {
+  const s = await loadPanelHelpers();
+  const listeners = {};
+  const timers = new Map();
+  let nextTimerId = 1;
+  const fakeSetTimeout = (fn, ms) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, ms });
+    return id;
+  };
+  const fakeClearTimeout = (id) => { timers.delete(id); };
+  const fireTimer = async () => {
+    const first = timers.entries().next();
+    assert.ok(!first.done, "expected a scheduled poll timer");
+    const [id, { fn }] = first.value;
+    timers.delete(id);
+    await fn();
+  };
+
+  let activeEl = null;
+  const makeEl = (id) => ({
+    id, hidden: true, innerHTML: "", textContent: "", scrollTop: 0, scrollHeight: 500, clientHeight: 200,
+    focus() { activeEl = this; },
+    querySelector(sel) { return sel === "#act-close" ? closeBtn : null; },
+    querySelectorAll() { return []; },
+  });
+  const panelEl = makeEl("activity-panel");
+  const headEl = makeEl("act-head");
+  const noticeEl = makeEl("act-notice");
+  const bodyEl = makeEl("act-body");
+  const footEl = makeEl("act-foot");
+  const jumpBtn = makeEl("act-jump");
+  const nextBtn = makeEl("act-next");
+  const closeBtn = makeEl("act-close");
+  const paneEl = makeEl("pane");
+  const byId = {
+    "activity-panel": panelEl, "act-head": headEl, "act-notice": noticeEl,
+    "act-body": bodyEl, "act-foot": footEl, "act-jump": jumpBtn, "act-next": nextBtn,
+    "act-close": closeBtn, pane: paneEl,
+  };
+  const doc = {
+    get activeElement() { return activeEl; },
+    getElementById: (id) => byId[id] ?? null,
+    querySelectorAll: () => [],
+  };
+
+  const runA = { file: "implementer-feat-01.log", role: "implementer", status: "running", phase: "working", ticket: "feat/01", title: "Follow live", startedAt: "2026-12-20T10:00:00.000Z", actions: [] };
+  const runB = { file: "reviewer-feat-01.log", role: "reviewer", status: "running", phase: "working", ticket: "feat/01", title: "Follow live", startedAt: "2026-12-20T10:05:00.000Z", actions: [] };
+
+  let fetchImpl = async () => ({ ok: true, json: async () => ({ status: "running", earlierAttempts: 0, entries: [], retro: null }) });
+  const env = new Function(
+    "document", "addEventListener", "setTimeout", "clearTimeout", "character", "spriteSheet", "fetch", "demoActivity",
+    `${s.escSrc}\n${s.shortBranchSrc}\n${s.runWordSrc}\n${s.fmtDurSrc}\n${s.statusWordsSrc}\n${s.chipSrc}\n${s.isLiveSrc}\n${s.dimsSrc}\n${s.runKeySrc}\n${s.hoverHelpersSrc}
+    let current = { projects: [{ name: "alpha", runs: [] }] }, places = { alpha: { id: "shire" } }, variant = "A";
+    function setRuns(runs) { current = { projects: [{ name: "alpha", runs }] }; }
+    function mapLiveAgents() { return []; }
+    function spriteElFor() { return null; }
+    ${s.panelSrc}
+    return { setRuns, openActivity, closeActivityPanel, syncActivityPanel, getState: () => actState };`,
+  )(
+    doc,
+    (ev, fn) => { (listeners[ev] ??= []).push(fn); },
+    fakeSetTimeout,
+    fakeClearTimeout,
+    (role) => ({ key: role === "reviewer" ? "legolas" : "sam", name: role === "reviewer" ? "Legolas" : "Samwise", role }),
+    () => "data:image/png;base64,x",
+    (url) => fetchImpl(url),
+    () => null,
+  );
+
+  env.setRuns([runA]);
+
+  // 1. Open live run -> renders entries, scrolls to bottom, schedules 2s poll
+  fetchImpl = async () => ({
+    ok: true,
+    json: async () => ({
+      status: "running", earlierAttempts: 0, retro: null,
+      entries: [
+        { kind: "phase", text: "Agent started" },
+        { kind: "tool", tool: "Bash", text: "echo first\necho second" },
+      ],
+    }),
+  });
+  await env.openActivity("alpha", runA);
+  assert.equal(panelEl.hidden, false);
+  assert.equal(bodyEl.scrollTop, bodyEl.scrollHeight, "opens at newest");
+  assert.equal(jumpBtn.hidden, true, "Jump to latest is hidden while following");
+  assert.equal(timers.size, 1, "schedules next poll");
+  assert.equal([...timers.values()][0].ms, 2000, "polls every 2 seconds");
+
+  // 2. Expand the command and scroll up
+  for (const fn of listeners.toggle ?? []) fn({ target: { dataset: { actTool: "m:1" }, open: true } });
+  bodyEl.scrollTop = 60;
+  for (const fn of listeners.scroll ?? []) fn({ target: bodyEl });
+  assert.equal(jumpBtn.hidden, false, "scrolling up shows Jump to latest");
+
+  // Unchanged poll after toggling a command does not rewrite #act-body
+  let bodyWrites = 0;
+  const origInner = Object.getOwnPropertyDescriptor(bodyEl, "innerHTML");
+  let bodyHtmlVal = bodyEl.innerHTML;
+  Object.defineProperty(bodyEl, "innerHTML", {
+    get() { return bodyHtmlVal; },
+    set(v) { bodyWrites++; bodyHtmlVal = v; },
+    configurable: true,
+  });
+  await fireTimer();
+  assert.equal(bodyWrites, 0, "unchanged poll after expanding a command leaves #act-body untouched");
+  Object.defineProperty(bodyEl, "innerHTML", origInner);
+  bodyEl.innerHTML = bodyHtmlVal;
+
+  // 3. New entries arrive: scrollTop stays at 60, expanded command stays expanded and keeps keyboard focus
+  bodyEl.scrollHeight = 800;
+  const summaryEl = () => ({
+    closest: (sel) => (sel === "#act-body [data-act-tool]" ? { dataset: { actTool: "m:1" } } : null),
+    focus(opts) { activeEl = this; this.focusOpts = opts; },
+  });
+  const oldSummary = summaryEl(), newSummary = summaryEl();
+  bodyEl.querySelector = (sel) => (sel === '[data-act-tool="m:1"] > summary' ? newSummary : null);
+  oldSummary.focus();
+  fetchImpl = async () => ({
+    ok: true,
+    json: async () => ({
+      status: "running", earlierAttempts: 0, retro: null,
+      entries: [
+        { kind: "phase", text: "Agent started" },
+        { kind: "tool", tool: "Bash", text: "echo first\necho second" },
+        { kind: "message", text: "New message arrived." },
+      ],
+    }),
+  });
+  await fireTimer();
+  assert.equal(bodyEl.scrollTop, 60, "scrolling up is not undone by new entries");
+  assert.equal(jumpBtn.hidden, false, "Jump to latest remains visible");
+  assert.match(bodyEl.innerHTML, /<details[^>]*data-act-tool="m:1"[^>]*open>/, "expanded command stays expanded");
+  assert.equal(activeEl, newSummary, "keyboard focus returns to the same command");
+  assert.deepEqual(newSummary.focusOpts, { preventScroll: true }, "giving focus back does not scroll");
+  activeEl = null;
+  assert.match(bodyEl.innerHTML, /New message arrived\./);
+
+  // 4. Clicking Jump to latest resumes following and scrolls to newest
+  for (const fn of listeners.click ?? []) fn({ target: { closest: (sel) => (sel === "#act-jump" ? jumpBtn : null) }, preventDefault() {} });
+  assert.equal(bodyEl.scrollTop, 800, "Jump to latest scrolls to newest");
+  assert.equal(jumpBtn.hidden, true, "Jump to latest hides again");
+
+  // 5. Failed request shows notice, keeps existing entries, and schedules retry
+  fetchImpl = async () => { throw new Error("connection lost"); };
+  await fireTimer();
+  assert.equal(noticeEl.hidden, false, "failed request shows a notice in the panel");
+  assert.match(noticeEl.textContent, /connection lost/);
+  assert.match(bodyEl.innerHTML, /New message arrived\./, "failed request does not clear shown activity");
+  assert.equal(timers.size, 1, "still schedules retry after failed request");
+
+  // 6. Next working request clears notice, scrolls to newest (since following), and shows outcome + live retro
+  bodyEl.scrollHeight = 950;
+  fetchImpl = async () => ({
+    ok: true,
+    json: async () => ({
+      status: "done", outcome: "committed", earlierAttempts: 0,
+      entries: [
+        { kind: "phase", text: "Agent started" },
+        { kind: "tool", tool: "Bash", text: "echo first\necho second" },
+        { kind: "message", text: "New message arrived." },
+        { kind: "phase", text: "Run complete: agent finished after 1 iteration(s)." },
+      ],
+      retro: { status: "running", earlierAttempts: 0, entries: [{ kind: "message", text: "Retro starting." }] },
+    }),
+  });
+  await fireTimer();
+  assert.equal(noticeEl.hidden, true, "successful request clears error notice");
+  assert.equal(bodyEl.scrollTop, 950, "following brings new entries into view");
+  assert.match(bodyEl.innerHTML, /committed/i, "shows run outcome");
+  assert.match(bodyEl.innerHTML, /Retro starting\./, "shows live retro");
+  assert.equal(timers.size, 1, "keeps polling while retro is live");
+
+  // 7. Retro finishes -> polling stops
+  fetchImpl = async () => ({
+    ok: true,
+    json: async () => ({
+      status: "done", outcome: "committed", earlierAttempts: 0, sessionActive: false,
+      entries: [
+        { kind: "phase", text: "Agent started" },
+        { kind: "tool", tool: "Bash", text: "echo first\necho second" },
+        { kind: "message", text: "New message arrived." },
+        { kind: "phase", text: "Run complete: agent finished after 1 iteration(s)." },
+      ],
+      retro: { status: "done", earlierAttempts: 0, entries: [{ kind: "message", text: "Retro starting." }, { kind: "message", text: "Retro finished." }] },
+    }),
+  });
+  await fireTimer();
+  assert.match(bodyEl.innerHTML, /Retro finished\./);
+  assert.equal(timers.size, 0, "stops polling once run and retro are over");
+
+  // 8. Next agent starts on the same ticket -> link appears, panel does NOT switch by itself
+  env.setRuns([{ ...runA, status: "done", outcome: "committed" }, runB]);
+  env.syncActivityPanel();
+  assert.equal(env.getState().run.file, runA.file, "panel never switches by itself");
+  assert.equal(nextBtn.hidden, false, "next agent link appears");
+  assert.match(nextBtn.textContent, /Legolas.*reviewer/i);
+
+  // Clicking the Next agent link moves the panel to runB
+  fetchImpl = async () => ({
+    ok: true,
+    json: async () => ({
+      status: "done", outcome: "no-commits", earlierAttempts: 0, retro: null,
+      entries: [{ kind: "message", text: "Reviewer activity via link." }],
+    }),
+  });
+  for (const fn of listeners.click ?? []) await fn({ target: { closest: (sel) => (sel === "#act-next" ? nextBtn : null) }, preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(env.getState().run.file, runB.file, "clicking Next agent switches to the next run");
+  assert.match(bodyEl.innerHTML, /Reviewer activity via link\./);
+
+  // 9. Stale response (both resolved and rejected) arriving after moving to another run is dropped
+  let resolveStale, rejectStale;
+  fetchImpl = () => new Promise((resolve) => { resolveStale = resolve; });
+  const slowOpenA = env.openActivity("alpha", runA);
+
+  fetchImpl = async () => ({
+    ok: true,
+    json: async () => ({
+      status: "done", outcome: "no-commits", earlierAttempts: 0, retro: null,
+      entries: [{ kind: "message", text: "Reviewer activity only." }],
+    }),
+  });
+  await env.openActivity("alpha", runB);
+  assert.match(bodyEl.innerHTML, /Reviewer activity only\./);
+  assert.equal(timers.size, 0, "finished runB does not poll");
+
+  // Resolve stale runA response (with status: "running" and different text)
+  resolveStale({
+    ok: true,
+    json: async () => ({
+      status: "running", earlierAttempts: 0, retro: null,
+      entries: [{ kind: "message", text: "STALE_IMPLEMENTER_DATA" }],
+    }),
+  });
+  await slowOpenA;
+  assert.doesNotMatch(bodyEl.innerHTML, /STALE_IMPLEMENTER_DATA/, "stale resolved response is dropped");
+  assert.match(bodyEl.innerHTML, /Reviewer activity only\./, "current run's activity stays intact");
+  assert.equal(timers.size, 0, "stale running response does not restart polling");
+
+  // Also drop a stale rejected response from runA after switching to runB
+  fetchImpl = () => new Promise((_, reject) => { rejectStale = reject; });
+  const slowFailA = env.openActivity("alpha", runA);
+  fetchImpl = async () => ({
+    ok: true,
+    json: async () => ({
+      status: "done", outcome: "no-commits", earlierAttempts: 0, retro: null,
+      entries: [{ kind: "message", text: "Reviewer stays clean." }],
+    }),
+  });
+  await env.openActivity("alpha", runB);
+  rejectStale(new Error("STALE_NETWORK_ERROR"));
+  await slowFailA;
+  assert.equal(noticeEl.hidden, true, "stale rejection does not show an error on the new run");
+  assert.match(bodyEl.innerHTML, /Reviewer stays clean\./);
+  env.closeActivityPanel();
+});
+
+test("demo live run activity grows, and one run ends with a retro and is followed by another on the same ticket", async () => {
+  const html = await readFile(INDEX, "utf8");
+  const rangeSrc = html.match(/const range = .*\n/)[0];
+  const fmtResetSrc = html.match(/const fmtResetTime = [\s\S]*?\n};\n/)[0];
+  const demoBlock = html.slice(
+    html.indexOf("// ======================= demo data"),
+    html.indexOf("// ======================= wiring"),
+  );
+  const fn = new Function(
+    "PLACE_ORDER",
+    `${rangeSrc}\n${fmtResetSrc}\n${demoBlock}\nreturn { t0, demoProjects, demoActivity };`,
+  );
+  const { t0, demoProjects, demoActivity } = fn(["shire", "rivendell"]);
+
+  // At t0: first run is live
+  const p0 = demoProjects(t0)[0];
+  const impl0 = p0.runs[0];
+  assert.equal(impl0.status, "running");
+  const act0 = demoActivity(impl0, t0);
+  assert.equal(act0.status, "running");
+  assert.equal(act0.retro, null);
+
+  // A few seconds later: its activity has grown
+  const actLater = demoActivity(impl0, t0 + 6000);
+  assert.equal(actLater.status, "running");
+  assert.ok(actLater.entries.length > act0.entries.length, "live demo run activity grows over time");
+
+  // Mid-handoff: the run ends and its retro runs
+  const pMid = demoProjects(t0 + 14_000)[0];
+  const implMid = pMid.runs.find((r) => r.agent === impl0.agent && r.branch === impl0.branch);
+  assert.equal(implMid.status, "done");
+  assert.equal(implMid.outcome, "committed");
+  const actMid = demoActivity(implMid, t0 + 14_000);
+  assert.equal(actMid.status, "done");
+  assert.ok(actMid.retro && actMid.retro.status === "running", "demo run has a live retro after ending");
+
+  // After handoff: retro is done and a next agent started later on the same ticket
+  const pEnd = demoProjects(t0 + 22_000)[0];
+  const implEnd = pEnd.runs.find((r) => r.agent === impl0.agent && r.branch === impl0.branch);
+  const actEnd = demoActivity(implEnd, t0 + 22_000);
+  assert.equal(actEnd.retro.status, "done");
+  const next = pEnd.runs.find((r) => r.ticket === implEnd.ticket && r.agent !== implEnd.agent && Date.parse(r.startedAt) > Date.parse(implEnd.startedAt));
+  assert.ok(next, "another run starts on the same ticket after the first ends");
+  assert.equal(next.status, "running");
+  const nextAct1 = demoActivity(next, t0 + 22_000);
+  const nextAct2 = demoActivity(next, t0 + 28_000);
+  assert.ok(nextAct2.entries.length > nextAct1.entries.length, "follow-up demo run activity grows too");
 });

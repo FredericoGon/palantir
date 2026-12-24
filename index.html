@@ -189,6 +189,8 @@
   #act-head .act-title { font-weight: bold; margin-top: 2px; }
   #act-head .act-step { color: var(--muted); }
   #act-close { font: 9px var(--pixel); background: var(--win); border: 2px solid var(--ink); padding: 5px 8px; cursor: pointer; flex: none; }
+  #act-notice { padding: 6px 14px; background: #fdeeee; border-bottom: 2px solid var(--fail); color: #8c1d1d; font: 12px/1.35 ui-monospace, monospace; }
+  #act-notice[hidden] { display: none; }
   #act-body { overflow: auto; flex: 1; padding: 10px 14px; font: 14px/1.45 ui-sans-serif, system-ui, sans-serif; }
   .act-earlier { font-size: 12px; padding: 4px 8px; margin-bottom: 8px; background: #eeeee4; border: 1px dashed var(--ink); }
   .act-entry { margin: 6px 0; }
@@ -203,8 +205,16 @@
   .act-tool-full { margin: 0; padding: 6px 8px; border-top: 1px solid #d4d4dc; white-space: pre-wrap; overflow-wrap: anywhere; background: #fafaf4; font: inherit; }
   .act-phase { font: 12px/1.3 ui-monospace, monospace; padding: 1px 4px; opacity: .8; }
   .act-error { white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px 8px; background: #fdeeee; border-left: 4px solid var(--fail); color: #8c1d1d; font: 12px/1.35 ui-monospace, monospace; }
+  .act-outcome { margin: 12px 0 4px; padding: 6px 10px; border: 2px solid var(--ink); border-radius: 3px; background: #eef6ee; font-weight: bold; font-size: 13px; }
+  .act-outcome-failed { background: #fdeeee; border-color: var(--fail); color: #8c1d1d; }
+  .act-outcome-asked { background: #fff8e1; border-color: #b7791f; color: #744210; }
+  .act-outcome-stalled { background: #f0f0f4; border-color: var(--muted); color: var(--muted); }
   .act-retro { margin-top: 14px; padding-top: 10px; border-top: 2px dashed var(--ink); }
-  .act-retro-head { font: 10px var(--pixel); margin: 0 0 8px; }
+  .act-retro-head { font: 10px var(--pixel); margin: 0 0 8px; display: flex; gap: 8px; align-items: center; }
+  #act-foot { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 8px 14px; border-top: 2px solid var(--ink); background: #fff; }
+  #act-foot[hidden], #act-jump[hidden], #act-next[hidden] { display: none; }
+  #act-jump { font: 9px var(--pixel); background: var(--win); border: 2px solid var(--ink); padding: 5px 8px; cursor: pointer; }
+  #act-next { font-weight: bold; font-size: 13px; margin-left: auto; }
 </style>
 </head>
 <body>
@@ -213,7 +223,7 @@
 <main id="app"></main>
 <div id="hover-label" role="tooltip" hidden></div>
 <div id="pane" hidden><header><b id="pane-title"></b><button id="pane-close">close</button></header><div class="md" id="pane-body"></div></div>
-<aside id="activity-panel" role="dialog" aria-modal="false" aria-labelledby="act-title" hidden><header id="act-head"></header><div id="act-body"></div></aside>
+<aside id="activity-panel" role="dialog" aria-modal="false" aria-labelledby="act-title" hidden><header id="act-head"></header><div id="act-notice" role="status" hidden></div><div id="act-body"></div><footer id="act-foot" hidden><button type="button" id="act-jump" hidden>Jump to latest</button><button type="button" id="act-next" class="linkbtn" hidden></button></footer></aside>
 
 <div id="switcher">
   <button id="prev" title="Previous layout (←)">←</button>
@@ -1203,6 +1213,48 @@ const VARIANTS = {
 };
 
 // ======================= activity panel =======================
+const ACTIVITY_POLL_MS = 2000;
+const shouldPollActivity = (open, data, run = null) => {
+  if (!open) return false;
+  if (!data) return Boolean(run && isLive(run));
+  if (data.status === "running") return true;
+  if (data.retro?.status === "running") return true;
+  if (data.sessionActive) return true;
+  return false;
+};
+const isRetroRun = (r) => Boolean(
+  !r || r.role === "retro" || (typeof r.file === "string" && r.file.endsWith("-retro.log")),
+);
+const sameRunIdentity = (a, b) => {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.file || b.file) return Boolean(a.file && a.file === b.file);
+  return a.agent === b.agent && a.branch === b.branch;
+};
+const nextRunFor = (runs, run) => {
+  if (!run?.ticket || !Array.isArray(runs)) return null;
+  const baseStart = Date.parse(run.startedAt);
+  if (!Number.isFinite(baseStart)) return null;
+  const candidates = runs.filter((r) => {
+    if (isRetroRun(r) || sameRunIdentity(r, run)) return false;
+    if (r.ticket !== run.ticket) return false;
+    const t = Date.parse(r.startedAt);
+    return Number.isFinite(t) && t > baseStart;
+  });
+  candidates.sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+  return candidates[0] ?? null;
+};
+const isAtBottom = (el, threshold = 24) => {
+  if (!el) return true;
+  const max = (el.scrollHeight ?? 0) - (el.clientHeight ?? 0);
+  if (max <= 0) return true;
+  return (el.scrollTop ?? 0) >= max - threshold;
+};
+const runOutcomeText = (status, outcome, error) => {
+  const word = runWord(outcome ?? status ?? "");
+  const label = word ? `Outcome: ${word}` : "Run ended";
+  return error ? `${label} — ${error}` : label;
+};
 const runDurationText = (run, status = run.status) => {
   if (status === "running") {
     const started = Date.parse(run.startedAt);
@@ -1213,10 +1265,12 @@ const runDurationText = (run, status = run.status) => {
   if (Number.isFinite(started) && Number.isFinite(updated) && updated >= started) return fmtDur(updated - started);
   return "—";
 };
-const activityHeaderHtml = (run, status = run.status) => {
+const activityHeaderHtml = (run, status = run.status, outcome = run.outcome) => {
   const C = character(run.role);
   const st = status ?? run.status ?? "done";
-  const [line1, line2] = hoverLabelLines(st === run.status ? run : { ...run, status: st });
+  const out = outcome ?? run.outcome;
+  const shown = st === run.status && out === run.outcome ? run : { ...run, status: st, outcome: out };
+  const [line1, line2] = hoverLabelLines(shown);
   const cls = `spr ${st === "running" ? "run" : st}`;
   return `<span class="${cls}" style="background-image:url(${spriteSheet(C.key)})" aria-hidden="true"></span>
     <div class="act-meta">
@@ -1226,33 +1280,184 @@ const activityHeaderHtml = (run, status = run.status) => {
     </div>
     <button type="button" id="act-close" aria-label="Close activity panel">close</button>`;
 };
-const activityEntryHtml = (e) => {
+const activityEntryHtml = (e, toolKey = null, openTools = null) => {
   const text = String(e?.text ?? "");
   if (e?.kind === "tool") {
     const first = text.split("\n")[0];
-    return `<details class="act-entry act-tool"><summary><span class="act-tool-name">${esc(e.tool ?? "Tool")}</span><span class="act-tool-first ellipsis">${esc(first)}</span></summary><pre class="act-tool-full">${esc(text)}</pre></details>`;
+    const keyAttr = toolKey ? ` data-act-tool="${esc(toolKey)}"` : "";
+    const openAttr = toolKey && openTools?.has(toolKey) ? " open" : "";
+    return `<details class="act-entry act-tool"${keyAttr}${openAttr}><summary><span class="act-tool-name">${esc(e.tool ?? "Tool")}</span><span class="act-tool-first ellipsis">${esc(first)}</span></summary><pre class="act-tool-full">${esc(text)}</pre></details>`;
   }
   if (e?.kind === "message") return `<div class="act-entry act-message">${esc(text)}</div>`;
   if (e?.kind === "error") return `<div class="act-entry act-error">${esc(text)}</div>`;
   return `<div class="act-entry act-phase muted">${esc(text)}</div>`;
 };
-const activityBodyHtml = (data) => {
+const activityBodyHtml = (data, openTools = null, run = null) => {
   const earlier = data?.earlierAttempts > 0
     ? `<div class="act-earlier muted">Showing latest attempt · ${data.earlierAttempts} earlier attempt${data.earlierAttempts === 1 ? "" : "s"} in this log</div>`
     : "";
-  const list = (data?.entries ?? []).map(activityEntryHtml).join("") || `<div class="muted">No activity recorded yet.</div>`;
-  const retro = data?.retro
-    ? `<section class="act-retro"><h3 class="act-retro-head">Retro</h3>${data.retro.earlierAttempts > 0 ? `<div class="act-earlier muted">${data.retro.earlierAttempts} earlier retro attempt${data.retro.earlierAttempts === 1 ? "" : "s"}</div>` : ""}${(data.retro.entries ?? []).map(activityEntryHtml).join("") || `<div class="muted">No retro activity recorded yet.</div>`}</section>`
+  const list = (data?.entries ?? []).map((e, i) => activityEntryHtml(e, e?.kind === "tool" ? `m:${i}` : null, openTools)).join("") || `<div class="muted">No activity recorded yet.</div>`;
+  const st = data?.status;
+  const outcomeCls = ["done", "failed", "asked", "stalled"].includes(st) ? st : "done";
+  const outcome = st && st !== "running"
+    ? `<div class="act-outcome act-outcome-${outcomeCls}">${esc(runOutcomeText(st, data?.outcome ?? run?.outcome, st === "failed" ? run?.error : null))}</div>`
     : "";
-  return earlier + list + retro;
+  const retro = data?.retro
+    ? `<section class="act-retro"><h3 class="act-retro-head">Retro${data.retro.status === "running" ? ` ${chip("running")}` : ""}</h3>${data.retro.earlierAttempts > 0 ? `<div class="act-earlier muted">${data.retro.earlierAttempts} earlier retro attempt${data.retro.earlierAttempts === 1 ? "" : "s"}</div>` : ""}${(data.retro.entries ?? []).map((e, i) => activityEntryHtml(e, e?.kind === "tool" ? `r:${i}` : null, openTools)).join("") || `<div class="muted">No retro activity recorded yet.</div>`}</section>`
+    : "";
+  return earlier + list + outcome + retro;
 };
 
-let actState = null, actReq = 0, actReturnFocus = null, actTouchStart = null;
+let actState = null, actReq = 0, actTimer = null, actReturnFocus = null, actTouchStart = null;
+function clearActivityTimer() {
+  if (actTimer !== null) {
+    clearTimeout(actTimer);
+    actTimer = null;
+  }
+}
+function setActivityNotice(msg) {
+  const el = document.getElementById("act-notice");
+  if (!el) return;
+  el.textContent = msg ?? "";
+  el.hidden = !msg;
+}
+function updateActivityFooter() {
+  const footEl = document.getElementById("act-foot");
+  const jumpBtn = document.getElementById("act-jump");
+  const nextBtn = document.getElementById("act-next");
+  const showJump = Boolean(actState && !actState.following);
+  const next = actState?.nextRun ?? null;
+  if (jumpBtn) jumpBtn.hidden = !showJump;
+  if (nextBtn) {
+    if (next) {
+      const C = character(next.role);
+      nextBtn.textContent = `Next agent: ${C.name} (${next.role ?? C.role}) →`;
+      nextBtn.hidden = false;
+    } else {
+      nextBtn.textContent = "";
+      nextBtn.hidden = true;
+    }
+  }
+  if (footEl) footEl.hidden = !showJump && !next;
+}
+function renderActivityHeader(status, outcome) {
+  const headEl = document.getElementById("act-head");
+  if (!headEl || !actState) return;
+  const keepCloseFocus = document.activeElement?.id === "act-close";
+  headEl.innerHTML = activityHeaderHtml(actState.run, status, outcome);
+  if (keepCloseFocus) (headEl.querySelector?.("#act-close") ?? document.getElementById("act-close"))?.focus?.();
+}
+function syncOpenToolsFromDom(bodyEl) {
+  if (!actState || typeof bodyEl?.querySelectorAll !== "function") return;
+  for (const el of bodyEl.querySelectorAll("details[data-act-tool]")) {
+    const k = el.dataset?.actTool;
+    if (k) el.open ? actState.openTools.add(k) : actState.openTools.delete(k);
+  }
+}
+function applyActivityData(data) {
+  const bodyEl = document.getElementById("act-body");
+  if (!bodyEl || !actState) return;
+  setActivityNotice(null);
+  actState.lastData = data;
+  renderActivityHeader(data.status ?? actState.run.status, data.outcome ?? actState.run.outcome);
+  syncOpenToolsFromDom(bodyEl);
+  const contentHtml = activityBodyHtml(data, null, actState.run);
+  if (contentHtml !== actState.lastBodyHtml) {
+    const prevScrollTop = bodyEl.scrollTop;
+    // Rewriting the body drops keyboard focus from a focused command, so give it back to the same one.
+    const focusedTool = document.activeElement?.closest?.("#act-body [data-act-tool]")?.dataset.actTool;
+    bodyEl.innerHTML = activityBodyHtml(data, actState.openTools, actState.run);
+    if (focusedTool) bodyEl.querySelector(`[data-act-tool="${focusedTool}"] > summary`)?.focus({ preventScroll: true });
+    actState.lastBodyHtml = contentHtml;
+    if (actState.following) bodyEl.scrollTop = bodyEl.scrollHeight;
+    else bodyEl.scrollTop = prevScrollTop;
+  }
+  updateActivityFooter();
+}
+function syncActivityNextRun(projectObj = null) {
+  if (!actState) return;
+  const p = projectObj ?? current?.projects?.find((x) => x.name === actState.project);
+  actState.nextRun = p ? nextRunFor(p.runs, actState.run) : null;
+  updateActivityFooter();
+}
+function syncActivityPanel() {
+  if (!actState) return;
+  const p = current?.projects?.find((x) => x.name === actState.project);
+  if (!p) return;
+  const latest = p.runs.find((r) => runKey(p.name, r) === actState.key);
+  if (latest) actState.run = latest;
+  renderActivityHeader(actState.lastData?.status ?? actState.run.status, actState.lastData?.outcome ?? actState.run.outcome);
+  syncActivityNextRun(p);
+}
+function scheduleActivityPoll(reqId) {
+  clearActivityTimer();
+  if (!actState || reqId !== actReq) return;
+  if (!shouldPollActivity(true, actState.lastData, actState.run)) return;
+  actTimer = setTimeout(() => {
+    actTimer = null;
+    pollActivity(reqId);
+  }, ACTIVITY_POLL_MS);
+}
+function handleActivityError(msg, reqId) {
+  if (!actState || reqId !== actReq) return;
+  const willRetry = shouldPollActivity(true, actState.lastData, actState.run);
+  const text = willRetry ? `${msg} — retrying…` : msg;
+  const noticeEl = document.getElementById("act-notice");
+  const bodyEl = document.getElementById("act-body");
+  if (noticeEl) {
+    setActivityNotice(text);
+    if (!actState.lastData && !willRetry && bodyEl) bodyEl.innerHTML = "";
+  } else if (!actState.lastData && bodyEl) {
+    bodyEl.innerHTML = `<div class="act-entry act-error">${esc(text)}</div>`;
+  }
+  if (willRetry) scheduleActivityPoll(reqId);
+}
+async function pollActivity(reqId) {
+  if (!actState || reqId !== actReq) return;
+  const project = actState.project;
+  const p = current?.projects?.find((x) => x.name === project);
+  const latest = p?.runs?.find((r) => runKey(p.name, r) === actState.key);
+  if (latest) actState.run = latest;
+  const run = actState.run;
+
+  if (actState.demo) {
+    if (!p) return;
+    const data = demoActivity(run);
+    if (reqId !== actReq || !actState) return;
+    applyActivityData(data);
+    syncActivityNextRun(p);
+    scheduleActivityPoll(reqId);
+    return;
+  }
+  if (!run.file) {
+    handleActivityError("No log file for this run.", reqId);
+    return;
+  }
+  try {
+    const r = await fetch(`/activity?project=${encodeURIComponent(project)}&file=${encodeURIComponent(run.file)}`);
+    let data = null;
+    try { data = await r.json(); } catch {}
+    if (reqId !== actReq || !actState) return;
+    if (!r.ok || !data) {
+      handleActivityError(data?.error ?? `Could not read activity (HTTP ${r.status})`, reqId);
+      return;
+    }
+    applyActivityData(data);
+    syncActivityNextRun(p);
+    scheduleActivityPoll(reqId);
+  } catch (err) {
+    if (reqId !== actReq || !actState) return;
+    handleActivityError(err?.message ?? String(err), reqId);
+  }
+}
 function closeActivityPanel() {
+  clearActivityTimer();
   const panelEl = document.getElementById("activity-panel");
   if (panelEl) panelEl.hidden = true;
   actState = null;
   actReq++;
+  setActivityNotice(null);
+  updateActivityFooter();
   const back = actReturnFocus;
   actReturnFocus = null;
   if (back?.type === "sprite") {
@@ -1268,51 +1473,57 @@ async function openActivity(project, run, returnFocus = null) {
   const bodyEl = document.getElementById("act-body");
   if (!panelEl || !headEl || !bodyEl || !run) return;
   if (typeof clearHover === "function") clearHover();
-  actState = { project, key: runKey(project, run), run };
+  clearActivityTimer();
+  const p = current?.projects?.find((x) => x.name === project);
+  actState = {
+    project,
+    key: runKey(project, run),
+    run,
+    demo: Boolean(p?.demoPlace),
+    following: true,
+    openTools: new Set(),
+    lastData: null,
+    lastBodyHtml: null,
+    nextRun: null,
+  };
   actReturnFocus = returnFocus;
   const reqId = ++actReq;
-  const setHead = (status) => {
-    const keepCloseFocus = document.activeElement?.id === "act-close";
-    headEl.innerHTML = activityHeaderHtml(run, status);
-    if (keepCloseFocus) (headEl.querySelector?.("#act-close") ?? document.getElementById("act-close"))?.focus?.();
-  };
-  headEl.innerHTML = activityHeaderHtml(run, run.status);
+  setActivityNotice(null);
+  headEl.innerHTML = activityHeaderHtml(run, run.status, run.outcome);
   bodyEl.innerHTML = `<div class="muted">Loading activity…</div>`;
+  syncActivityNextRun();
   panelEl.hidden = false;
   (headEl.querySelector?.("#act-close") ?? document.getElementById("act-close"))?.focus?.();
-
-  const p = current?.projects?.find((x) => x.name === project);
-  if (p?.demoPlace) {
-    const data = demoActivity(run);
-    if (reqId !== actReq) return;
-    setHead(data.status ?? run.status);
-    bodyEl.innerHTML = activityBodyHtml(data);
-    bodyEl.scrollTop = bodyEl.scrollHeight;
-    return;
-  }
-  if (!run.file) {
-    bodyEl.innerHTML = `<div class="act-entry act-error">No log file for this run.</div>`;
-    return;
-  }
-  try {
-    const r = await fetch(`/activity?project=${encodeURIComponent(project)}&file=${encodeURIComponent(run.file)}`);
-    let data = null;
-    try { data = await r.json(); } catch {}
-    if (reqId !== actReq) return;
-    if (!r.ok || !data) {
-      bodyEl.innerHTML = `<div class="act-entry act-error">${esc(data?.error ?? `Could not read activity (HTTP ${r.status})`)}</div>`;
-      return;
-    }
-    setHead(data.status ?? run.status);
-    bodyEl.innerHTML = activityBodyHtml(data);
-    bodyEl.scrollTop = bodyEl.scrollHeight;
-  } catch (err) {
-    if (reqId !== actReq) return;
-    bodyEl.innerHTML = `<div class="act-entry act-error">${esc(err?.message ?? String(err))}</div>`;
-  }
+  await pollActivity(reqId);
 }
+addEventListener("toggle", (e) => {
+  const k = e.target?.dataset?.actTool;
+  if (k && actState) e.target.open ? actState.openTools.add(k) : actState.openTools.delete(k);
+}, true);
+addEventListener("scroll", (e) => {
+  if (e.target?.id !== "act-body" || !actState) return;
+  const atBottom = isAtBottom(e.target);
+  if (actState.following !== atBottom) {
+    actState.following = atBottom;
+    updateActivityFooter();
+  }
+}, true);
 addEventListener("click", (e) => {
   if (e.target?.closest?.("#act-close")) { e.preventDefault(); closeActivityPanel(); return; }
+  if (e.target?.closest?.("#act-jump")) {
+    e.preventDefault();
+    if (!actState) return;
+    actState.following = true;
+    const bodyEl = document.getElementById("act-body");
+    if (bodyEl) bodyEl.scrollTop = bodyEl.scrollHeight;
+    updateActivityFooter();
+    return;
+  }
+  if (e.target?.closest?.("#act-next")) {
+    e.preventDefault();
+    if (actState?.nextRun) openActivity(actState.project, actState.nextRun, actReturnFocus);
+    return;
+  }
   const btn = e.target?.closest?.("[data-run-key]");
   if (btn) {
     e.preventDefault();
@@ -1519,7 +1730,7 @@ const DEMO_LINES = [
   ["tool", "Edit", "tests/checkout.test.ts"], ["tool", "Bash", "npm test -- checkout"], ["text", "", "Red as expected. Fixing applyDiscount."],
   ["tool", "Edit", "src/cart/checkout.ts"], ["tool", "Bash", "npm test && npm run typecheck"], ["tool", "Grep", "applyDiscount"],
 ];
-const t0 = Date.now();
+let t0 = Date.now();
 // One fake project per place, pinned to it, so every map can be checked.
 const DEMO_FIX_LIST = { schemaVersion: 1, ticket: "demo/10", pullRequest: { number: 10, url: "https://github.com/example/demo/pull/10" }, account: "you", checkFailing: false, refusal: null,
   comments: [{ id: "PRRC_demo1", kind: "thread", path: "src/cart.ts", line: 42, outdated: false, author: "you", body: "Round this to two decimals.", url: "https://github.com/example/demo/pull/10#discussion_r1" }],
@@ -1637,27 +1848,76 @@ const DEMO_TITLES = [
   "Validate shipping addresses on save",
   "Retry timed-out payment checks",
 ];
-function demoProjects() {
-  const tk = Math.floor((Date.now() - t0) / 1500);
+const DEMO_HANDOFF_END_MS = 12_000;
+const DEMO_HANDOFF_NEXT_MS = 18_000;
+const DEMO_STEP_MS = 2_000;
+const DEMO_LIVE_EXTRA = [
+  { kind: "message", text: "Checking edge cases around zero and negative coupon values." },
+  { kind: "tool", tool: "Grep", text: "applyDiscount src/" },
+  { kind: "tool", tool: "Edit", text: "src/cart/checkout.ts" },
+  { kind: "tool", tool: "Bash", text: "npm test -- checkout --reporter=spec" },
+  { kind: "message", text: "All checkout cases pass, including currency rounding on split items." },
+  { kind: "tool", tool: "Bash", text: "git diff --stat" },
+];
+const DEMO_REVIEW_EXTRA = [
+  { kind: "tool", tool: "Bash", text: "git log -n 3 --oneline" },
+  { kind: "message", text: "Reviewing the checkout diff and verifying test coverage." },
+  { kind: "tool", tool: "Read", text: "tests/checkout.test.ts" },
+  { kind: "tool", tool: "Bash", text: "npm test && npm run typecheck" },
+  { kind: "message", text: "The implementation matches the spec and every check is green." },
+];
+const DEMO_RETRO_STEPS = [
+  { kind: "phase", text: "Resuming session" },
+  { kind: "phase", text: "Agent started" },
+  { kind: "message", text: "Looking back at the run, everything went smoothly.\nNo unexpected failures and nothing worth changing in guidance." },
+  { kind: "phase", text: "Agent stopped" },
+  { kind: "phase", text: "Run complete: reached 1 iteration(s) without completion signal." },
+];
+function demoProjects(now = Date.now()) {
+  const elapsed = Math.max(0, now - t0);
+  const tk = Math.floor(elapsed / 1500);
   const mk = (agent, branch, startMinAgo, k, status = "running", extra = {}) => {
     const actions = Array.from({ length: 5 }, (_, i) => { const [kind, tool, text] = DEMO_LINES[(tk + k + i) % DEMO_LINES.length]; return { kind, tool, text }; });
     return { agent, role: agent.split(/[-:_/ ]/)[0], branch, status, phase: status === "running" ? "working" : status, iteration: 1, maxIter: 3,
-      toolCalls: 3 + tk + k * 4, actions, startedAt: new Date(Date.now() - startMinAgo * 60e3).toISOString(), updatedAt: new Date().toISOString(), error: null,
+      toolCalls: 3 + tk + k * 4, actions, startedAt: new Date(t0 - startMinAgo * 60e3).toISOString(), updatedAt: new Date(now).toISOString(), error: null,
       ticket: null, title: null, ticketKey: null, ...extra };
   };
   return PLACE_ORDER.map((id, i) => {
     const feat = id.replace(/-.*/, "");
     const live = 2 + (i % 3);
+    const figures = (outcome, min) => ({ roleHash: "e35b317bf4ac", outcome, model: "opus", durationMs: min * 60e3, tokens: { input: 900, output: 4000, cacheRead: 60000, cacheWrite: 7000, total: 71900 } });
     const runs = range(0, live).map((j) => {
-      const role = DEMO_ROLES[(i + j * 3) % DEMO_ROLES.length], ticket = `0${j + 1}-${feat}`;
+      const ticket = `0${j + 1}-${feat}`;
+      if (j === 0) {
+        const done = elapsed >= DEMO_HANDOFF_END_MS;
+        return {
+          ...mk(`implementer:${ticket}`, `sandcastle/${feat}/${ticket}`, 5 + i, i, done ? "done" : "running", {
+            ticket: `${feat}/01`,
+            title: DEMO_TITLES[i % DEMO_TITLES.length],
+            ticketKey: `DEMO-${41 + i}`,
+            demoKind: "handoff",
+          }),
+          ...(done ? { ...figures("committed", 5 + i), updatedAt: new Date(t0 + DEMO_HANDOFF_END_MS).toISOString() } : {}),
+        };
+      }
+      const role = DEMO_ROLES[(i + j * 3) % DEMO_ROLES.length];
       return mk(role === "agent" || role === "planner" ? role : `${role}:${ticket}`, `sandcastle/${feat}/${ticket}`, 5 + j * 12 + i, i + j * 2, "running", {
         ticket: `${feat}/0${j + 1}`,
         title: DEMO_TITLES[(i + j) % DEMO_TITLES.length],
-        ticketKey: j === 0 ? `DEMO-${41 + i}` : null,
+        ticketKey: null,
+        demoKind: "live",
       });
     });
-    const old = new Date(Date.now() - (3 + i % 4) * 3600e3).toISOString();
-    const figures = (outcome, min) => ({ roleHash: "e35b317bf4ac", outcome, model: "opus", durationMs: min * 60e3, tokens: { input: 900, output: 4000, cacheRead: 60000, cacheWrite: 7000, total: 71900 } });
+    if (elapsed >= DEMO_HANDOFF_NEXT_MS) {
+      runs.push(mk(`reviewer:01-${feat}`, `sandcastle/${feat}/01-${feat}`, 0, i + 7, "running", {
+        ticket: `${feat}/01`,
+        title: DEMO_TITLES[i % DEMO_TITLES.length],
+        ticketKey: `DEMO-${41 + i}`,
+        startedAt: new Date(t0 + DEMO_HANDOFF_NEXT_MS).toISOString(),
+        demoKind: "followup",
+      }));
+    }
+    const old = new Date(t0 - (3 + i % 4) * 3600e3).toISOString();
     runs.push(i % 2
       ? { ...mk(`fixer:00-${feat}`, `sandcastle/${feat}/00-${feat}`, 300, i, "failed", { ticket: `${feat}/00`, title: "Fix rounding on tax totals" }), ...figures("failed", 4), updatedAt: old, error: "Agent invocation failed: exited with code 1" }
       : { ...mk("agent", `sandcastle/${feat}/00-setup`, 400, i, "done", { ticket: `${feat}/00`, title: "Set up project layout" }), ...figures("committed", 9), updatedAt: old });
@@ -1669,8 +1929,9 @@ function demoProjects() {
     return { name: `demo-${id} (fake)`, demoPlace: id, demoIdeasFail: i % 4 === 2, worktrees: ["a", "b"], runs, tickets, questions: tickets.filter((t) => t.question).map((t) => t.question), session: demoSession(i, feat, runs[0]), watch, setupIssues };
   });
 }
-function demoActivity(run) {
+function demoActivity(run, now = Date.now()) {
   const title = run?.title ?? run?.ticket ?? "this ticket";
+  const elapsed = Math.max(0, now - t0);
   const status = run?.status ?? "done";
   const entries = [
     { kind: "phase", text: "Iteration 1/1" },
@@ -1684,15 +1945,60 @@ function demoActivity(run) {
     { kind: "tool", tool: "Edit", text: "src/cart/checkout.ts" },
     { kind: "tool", tool: "Bash", text: "npm test && npm run typecheck" },
   ];
+  if (run?.demoKind === "handoff") {
+    if (elapsed < DEMO_HANDOFF_END_MS) {
+      const steps = Math.min(DEMO_LIVE_EXTRA.length, Math.floor(elapsed / DEMO_STEP_MS));
+      entries.push(...DEMO_LIVE_EXTRA.slice(0, steps));
+      return { entries, earlierAttempts: 0, status: "running", outcome: null, sessionActive: true, retro: null };
+    }
+    entries.push(
+      ...DEMO_LIVE_EXTRA,
+      { kind: "message", text: `All checks pass and the change for "${title}" is committed.` },
+      { kind: "phase", text: "Agent stopped" },
+      { kind: "phase", text: "Syncing 1 commit to host" },
+      { kind: "phase", text: "Syncing 1 commit to host done (0.1s)" },
+      { kind: "phase", text: "Run complete: agent finished after 1 iteration(s)." },
+    );
+    const retroDone = elapsed >= DEMO_HANDOFF_NEXT_MS;
+    const retroCount = retroDone
+      ? DEMO_RETRO_STEPS.length
+      : Math.min(DEMO_RETRO_STEPS.length - 2, 2 + Math.floor((elapsed - DEMO_HANDOFF_END_MS) / DEMO_STEP_MS));
+    return {
+      entries,
+      earlierAttempts: 0,
+      status: "done",
+      outcome: "committed",
+      sessionActive: !retroDone,
+      retro: {
+        earlierAttempts: 0,
+        status: retroDone ? "done" : "running",
+        entries: DEMO_RETRO_STEPS.slice(0, retroCount),
+      },
+    };
+  }
+  if (run?.demoKind === "followup") {
+    const followElapsed = Math.max(0, elapsed - DEMO_HANDOFF_NEXT_MS);
+    const steps = Math.min(DEMO_REVIEW_EXTRA.length, Math.floor(followElapsed / DEMO_STEP_MS));
+    const reviewEntries = [
+      { kind: "phase", text: "Iteration 1/1" },
+      { kind: "phase", text: "Setting up sandbox done (0.2s)" },
+      { kind: "phase", text: "Agent started" },
+      { kind: "message", text: `Starting review of "${title}".` },
+      ...DEMO_REVIEW_EXTRA.slice(0, steps),
+    ];
+    return { entries: reviewEntries, earlierAttempts: 0, status: "running", outcome: null, sessionActive: true, retro: null };
+  }
   if (status === "failed") {
     entries.push(
       { kind: "phase", text: "Agent stopped" },
       { kind: "error", text: run?.error ?? "Agent invocation failed: exited with code 1" },
     );
-    return { entries, earlierAttempts: 1, status: "failed", retro: null };
+    return { entries, earlierAttempts: 1, status: "failed", outcome: "failed", sessionActive: false, retro: null };
   }
   if (status === "running") {
-    return { entries, earlierAttempts: 0, status: "running", retro: null };
+    const steps = Math.min(DEMO_LIVE_EXTRA.length, Math.floor(elapsed / DEMO_STEP_MS));
+    entries.push(...DEMO_LIVE_EXTRA.slice(0, steps));
+    return { entries, earlierAttempts: 0, status: "running", outcome: null, sessionActive: true, retro: null };
   }
   entries.push(
     { kind: "message", text: `All checks pass and the change for "${title}" is committed.` },
@@ -1705,16 +2011,12 @@ function demoActivity(run) {
     entries,
     earlierAttempts: run?.role === "reviewer" ? 1 : 0,
     status,
+    outcome: run?.outcome ?? status,
+    sessionActive: false,
     retro: {
       earlierAttempts: 0,
       status: "done",
-      entries: [
-        { kind: "phase", text: "Resuming session" },
-        { kind: "phase", text: "Agent started" },
-        { kind: "message", text: "Looking back at the run, everything went smoothly.\nNo unexpected failures and nothing worth changing in guidance." },
-        { kind: "phase", text: "Agent stopped" },
-        { kind: "phase", text: "Run complete: reached 1 iteration(s) without completion signal." },
-      ],
+      entries: DEMO_RETRO_STEPS,
     },
   };
 }
@@ -1761,11 +2063,12 @@ function draw() {
   redrawing = false;
   layoutKey = key;
   syncHover();
+  if (typeof syncActivityPanel === "function") syncActivityPanel();
 }
 function go(d) { variant = keys[(keys.indexOf(variant) + d + keys.length) % keys.length]; setUrl(); draw(); }
 document.getElementById("prev").onclick = () => go(-1);
 document.getElementById("next").onclick = () => go(1);
-document.getElementById("demo").onchange = (e) => { demo = e.target.checked; setUrl(); draw(); };
+document.getElementById("demo").onchange = (e) => { demo = e.target.checked; if (demo) t0 = Date.now(); setUrl(); draw(); };
 addEventListener("keydown", (e) => {
   if (e.target.closest?.("input, textarea, [contenteditable]")) return;
   if (e.key === "ArrowLeft") go(-1); if (e.key === "ArrowRight") go(1);

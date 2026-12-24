@@ -350,7 +350,14 @@ const pidAlive = (pid) => {
 };
 
 // A running session is lost when its status went stale or its process is gone from this machine.
-async function readSession(projectPath, logDir) {
+const sessionRoleWorking = (session) => {
+  if (session?.state !== "running" || !session.current?.role) return false;
+  const pipe = session.current.pipeline;
+  if (!Array.isArray(pipe) || !pipe.length) return true;
+  const step = pipe.find((p) => p.role === session.current.role);
+  return !step || step.state === "working";
+};
+async function readSession(projectPath, logDir, { withActions = true } = {}) {
   let status;
   try { status = JSON.parse(await readFile(join(projectPath, ".isengard", "status.json"), "utf8")); } catch { return null; }
   // A watch that has run no session yet writes a placeholder with an empty session id: that is no session.
@@ -361,7 +368,7 @@ async function readSession(projectPath, logDir) {
   const queue = status.queue ?? [], skipped = status.skipped ?? [], finished = status.finished ?? [];
   const current = status.current ?? null;
   let actions = [];
-  if (current?.role && state === "running") {
+  if (withActions && current?.role && state === "running") {
     const newest = await findSessionLog(logDir, current);
     if (newest) try { actions = parseRun(await readFile(join(logDir, newest), "utf8")).actions; } catch {}
   }
@@ -453,7 +460,8 @@ async function scan() {
       const [st, text] = await Promise.all([stat(path), readFile(path, "utf8")]);
       const run = parseRun(text);
       const age = Date.now() - st.mtimeMs;
-      run.status = run.ended ?? (age < LIVE_WINDOW_MS ? "running" : "stalled");
+      const isSessionActive = Boolean(currentLog && file === currentLog && sessionRoleWorking(session));
+      run.status = run.ended ?? (age < LIVE_WINDOW_MS || isSessionActive ? "running" : "stalled");
       run.role = roleOf(run.agent);
       run.file = file;
       run.updatedAt = st.mtime.toISOString();
@@ -1082,11 +1090,20 @@ async function serveActivity(req, url, res) {
   const tail = await readTail(realFile);
   if (!tail) return reply(res, 400, { error: "file is not a regular file" });
   const parsed = parseActivity(tail.text, tail.truncated);
-  const runInfo = { file, agent: null, startedAt: parsed.startedAt, status: parsed.ended ?? (Date.now() - tail.st.mtimeMs < LIVE_WINDOW_MS ? "running" : "stalled") };
+  const session = await readSession(projectPath, logDir, { withActions: false });
+  const currentLog = session?.state === "running" ? await findSessionLog(logDir, session.current) : null;
+  const isSessionActive = Boolean(currentLog && file === currentLog && sessionRoleWorking(session));
+  const runInfo = {
+    file,
+    agent: null,
+    startedAt: parsed.startedAt,
+    status: parsed.ended ?? (Date.now() - tail.st.mtimeMs < LIVE_WINDOW_MS || isSessionActive ? "running" : "stalled"),
+  };
   const agentLine = parsed.entries.find((e) => e.kind === "phase" && /^\s+Agent: (.+)/.test(e.text));
   if (agentLine) runInfo.agent = agentLine.text.match(/^\s+Agent: (.+)/)[1];
   const records = await readRecords(join(projectPath, ".isengard", "runs.jsonl"));
-  applyRecord(runInfo, records);
+  const rec = (parsed.startedAt || !isSessionActive) ? applyRecord(runInfo, records) : null;
+  const sessionActive = isSessionActive && !rec;
 
   let retro = null;
   const retroFile = file.replace(/\.log$/, "-retro.log");
@@ -1099,17 +1116,29 @@ async function serveActivity(req, url, res) {
         const mainStart = Date.parse(parsed.startedAt);
         const retroStart = Date.parse(rp.startedAt);
         if (!Number.isFinite(mainStart) || !Number.isFinite(retroStart) || retroStart >= mainStart) {
+          const retroStatus = rp.ended ?? (
+            rec?.retro?.outcome === "done" ? "done"
+              : rec?.retro?.outcome === "failed" ? "failed"
+                : (!rec && (Date.now() - rt.st.mtimeMs < LIVE_WINDOW_MS || sessionActive)) ? "running" : "stalled"
+          );
           retro = {
             entries: rp.entries,
             earlierAttempts: rp.earlierAttempts,
-            status: rp.ended ?? (Date.now() - rt.st.mtimeMs < LIVE_WINDOW_MS ? "running" : "stalled"),
+            status: retroStatus,
           };
         }
       }
     }
   } catch {}
 
-  reply(res, 200, { entries: parsed.entries, earlierAttempts: parsed.earlierAttempts, status: runInfo.status, retro });
+  reply(res, 200, {
+    entries: parsed.entries,
+    earlierAttempts: parsed.earlierAttempts,
+    status: runInfo.status,
+    outcome: runInfo.outcome ?? null,
+    sessionActive,
+    retro,
+  });
 }
 
 const html = new URL("./index.html", import.meta.url);
