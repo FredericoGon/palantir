@@ -404,6 +404,9 @@ export function claudeCodeChatArgs(params: {
     "--tools",
     "Read,Grep,Glob",
     "--strict-mcp-config",
+    // Tools a plugin registers itself pass both options above.
+    "--disallowedTools",
+    "mcp__*",
     "--append-system-prompt",
     note,
     "--system-prompt-snapshot",

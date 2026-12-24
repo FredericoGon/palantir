@@ -756,6 +756,8 @@ describe("openChat: Claude Code arguments and folder", () => {
       "--tools",
       "Read,Grep,Glob",
       "--strict-mcp-config",
+      "--disallowedTools",
+      "mcp__*",
       "--append-system-prompt",
       FOLLOW_UP_CHAT_NOTE,
       "--system-prompt-snapshot",
