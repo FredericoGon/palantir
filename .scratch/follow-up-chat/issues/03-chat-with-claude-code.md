@@ -13,14 +13,20 @@ Covers stories 1, 2, 3, 4, 5, 6, 7, 8 and 12 for Claude Code.
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The tests use a stand-in `claude` on the `PATH` that writes down its arguments and folder; no test calls a real provider
-- [ ] One test checks the complete arguments, so that dropping any option above fails
-- [ ] Picking from the list, `--role`, `--conversation` and `--model` each open the right conversation with the right model
-- [ ] A conversation that can't be opened can't be picked, and `--role` and `--conversation` give its reason
-- [ ] `--conversation` refuses an id that isn't one of the ticket's
-- [ ] Without a terminal the command refuses and points to `--list`; nothing is started
-- [ ] The command exits with the program's exit code
-- [ ] It opens while a claim is held, and the claim, live status, run records and original conversation are unchanged byte for byte
-- [ ] The tests and `npm run check` in `engine/` pass
+- [x] The tests use a stand-in `claude` on the `PATH` that writes down its arguments and folder; no test calls a real provider
+- [x] One test checks the complete arguments, so that dropping any option above fails
+- [x] Picking from the list, `--role`, `--conversation` and `--model` each open the right conversation with the right model
+- [x] A conversation that can't be opened can't be picked, and `--role` and `--conversation` give its reason
+- [x] `--conversation` refuses an id that isn't one of the ticket's
+- [x] Without a terminal the command refuses and points to `--list`; nothing is started
+- [x] The command exits with the program's exit code
+- [x] It opens while a claim is held, and the claim, live status, run records and original conversation are unchanged byte for byte
+- [x] The tests and `npm run check` in `engine/` pass
+
+## Comments
+
+- Reused `Terminal` from `engine/src/choice.ts` and `standardTerminal()` from `engine/src/run-command.ts` for interactive picking and opening output, keeping pure picker formatting, answer parsing, selector resolution, the fixed note, and Claude Code argument building in `engine/src/core/chat.ts`.
+- When a ticket has conversations but none can be opened, interactive `isengard chat <ticket>` prints the numbered list with each reason and refuses instead of looping on an unpickable prompt.
+- Verified `engine/src/cli.ts chat` interactively over a real Linux PTY with a stand-in `claude` on `PATH` (numbered list shown even with 1 run, picking `1`, opening banner printed without confirmation, all 12 arguments passed in the project's main folder, exit code propagated). Interactive trial with the real `claude` CLI is left to ticket 06 as planned.

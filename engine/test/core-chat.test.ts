@@ -3,12 +3,19 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   CHAT_LIST_SCHEMA_VERSION,
+  FOLLOW_UP_CHAT_NOTE,
   cannotOpenReason,
+  chatLaunchSpec,
+  claudeCodeChatArgs,
   conversationSize,
   formatChatList,
+  formatChatOpening,
+  formatChatPicker,
   modelChoices,
   nextRoleRunStartMs,
+  parseChatPick,
   parseContextWindowLine,
+  resolveChatSelection,
   selectConversations,
   type ChatConversation,
   type ChatList,
@@ -339,5 +346,133 @@ describe("formatChatList", () => {
     expect(text).toContain("failed");
     expect(text).toContain("size unknown");
     expect(text).toContain("the run recorded no conversation id");
+  });
+});
+
+function makeConversation(overrides: Partial<ChatConversation> = {}): ChatConversation {
+  return {
+    id: "sess-1",
+    role: "implementer",
+    provider: "claude-code",
+    model: "opus",
+    startedAt: "2026-12-09T21:33:43.708Z",
+    endedAt: "2026-12-09T21:34:02.442Z",
+    outcome: "committed",
+    size: 144_000,
+    canOpen: true,
+    reason: null,
+    continuesEarlierChat: false,
+    models: ["opus", "sonnet", "haiku"],
+    ...overrides,
+  };
+}
+
+describe("FOLLOW_UP_CHAT_NOTE and claudeCodeChatArgs", () => {
+  it("writes the fixed note covering copy, read-only, and main folder freshness", () => {
+    expect(FOLLOW_UP_CHAT_NOTE).toMatch(/over/i);
+    expect(FOLLOW_UP_CHAT_NOTE).toMatch(/copy/i);
+    expect(FOLLOW_UP_CHAT_NOTE).toMatch(/read/i);
+    expect(FOLLOW_UP_CHAT_NOTE).toMatch(/main folder/i);
+    expect(FOLLOW_UP_CHAT_NOTE).toMatch(/changed|differ/i);
+  });
+
+  it("builds the complete Claude Code arguments including both read-only and note flags", () => {
+    const args = claudeCodeChatArgs({ id: "sess-42", model: "sonnet" });
+    expect(args).toEqual([
+      "--resume",
+      "sess-42",
+      "--fork-session",
+      "--model",
+      "sonnet",
+      "--tools",
+      "Read,Grep,Glob",
+      "--strict-mcp-config",
+      "--append-system-prompt",
+      FOLLOW_UP_CHAT_NOTE,
+      "--system-prompt-snapshot",
+      "off",
+    ]);
+  });
+
+  it("uses --model when given, otherwise the conversation's own model", () => {
+    const conv = makeConversation({ id: "sess-9", model: "opus" });
+    expect(chatLaunchSpec(conv)).toEqual({
+      program: "claude",
+      model: "opus",
+      args: claudeCodeChatArgs({ id: "sess-9", model: "opus" }),
+    });
+    expect(chatLaunchSpec(conv, "haiku")).toEqual({
+      program: "claude",
+      model: "haiku",
+      args: claudeCodeChatArgs({ id: "sess-9", model: "haiku" }),
+    });
+  });
+});
+
+describe("chat picking, selection, and opening banner", () => {
+  it("numbers every conversation and refuses picking an unopenable one with its reason", () => {
+    const convs = [
+      makeConversation({
+        id: "sess-gone",
+        role: "implementer",
+        canOpen: false,
+        reason: "the conversation file was not found on this computer",
+      }),
+      makeConversation({ id: "sess-ok", role: "reviewer", model: "sonnet", size: null }),
+    ];
+    const list: ChatList = {
+      schemaVersion: CHAT_LIST_SCHEMA_VERSION,
+      ticket: "feat/01",
+      working: false,
+      conversations: convs,
+    };
+    const picker = formatChatPicker(list);
+    expect(picker).toContain("1. implementer");
+    expect(picker).toContain("the conversation file was not found on this computer");
+    expect(picker).toContain("2. reviewer");
+
+    const blocked = parseChatPick("1", convs);
+    expect(blocked.kind).toBe("invalid");
+    if (blocked.kind === "invalid") {
+      expect(blocked.message).toContain("not found");
+    }
+    expect(parseChatPick("2", convs)).toEqual({ kind: "pick", conversation: convs.at(1) });
+    expect(parseChatPick("", convs).kind).toBe("invalid");
+    expect(parseChatPick("9", convs).kind).toBe("invalid");
+  });
+
+  it("resolves --role to the latest run of that role without falling back, and checks --conversation", () => {
+    const list: ChatList = {
+      schemaVersion: CHAT_LIST_SCHEMA_VERSION,
+      ticket: "feat/01",
+      working: false,
+      conversations: [
+        makeConversation({
+          id: "sess-new",
+          role: "implementer",
+          canOpen: false,
+          reason: "the conversation file was not found on this computer",
+        }),
+        makeConversation({ id: "sess-old", role: "implementer", canOpen: true }),
+      ],
+    };
+    expect(() => resolveChatSelection(list, { role: "implementer" })).toThrow(/not found/);
+    expect(() => resolveChatSelection(list, { role: "merger" })).toThrow(/merger/);
+    expect(resolveChatSelection(list, { conversation: "sess-old" }).id).toBe("sess-old");
+    expect(() => resolveChatSelection(list, { conversation: "sess-new" })).toThrow(/not found/);
+    expect(() => resolveChatSelection(list, { conversation: "other-ticket-id" })).toThrow(
+      /feat\/01/,
+    );
+  });
+
+  it("formats the opening banner with role, time, model, and approximate size", () => {
+    const banner = formatChatOpening(
+      makeConversation({ role: "reviewer", size: 144_000 }),
+      "haiku",
+    );
+    expect(banner).toContain("reviewer");
+    expect(banner).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+    expect(banner).toContain("haiku");
+    expect(banner).toContain("about 144,000 tokens");
   });
 });

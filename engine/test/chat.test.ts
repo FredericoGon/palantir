@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -11,12 +12,13 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants as osConstants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeHostSessionPath } from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { listChat } from "../src/adapters/chat.ts";
-import { CHAT_LIST_SCHEMA_VERSION, type ChatList } from "../src/core/chat.ts";
+import { listChat, openChat } from "../src/adapters/chat.ts";
+import type { Terminal } from "../src/choice.ts";
+import { CHAT_LIST_SCHEMA_VERSION, FOLLOW_UP_CHAT_NOTE, type ChatList } from "../src/core/chat.ts";
 import { holdClaim } from "./hold-claim.ts";
 
 const cli = join(import.meta.dirname, "../src/cli.ts");
@@ -26,6 +28,8 @@ let root: string;
 let project: string;
 let home: string;
 let bin: string;
+let callRecord: string;
+let savedHome: string | undefined;
 
 function writeTicket(feature: string, file: string, title = "A ticket"): void {
   const dir = join(project, ".scratch", feature, "issues");
@@ -42,11 +46,67 @@ function writeSpec(feature: string): void {
   writeFileSync(join(dir, "spec.md"), `# Spec: ${feature}\n\n**Status:** planned\n`);
 }
 
-function writeFakeProgram(dir: string, name: string): void {
+interface ClaudeInvocation {
+  readonly cwd: string;
+  readonly args: readonly string[];
+}
+
+function writeRecordingClaude(dir: string, recordFile: string): void {
   mkdirSync(dir, { recursive: true });
-  const file = join(dir, name);
-  writeFileSync(file, "#!/bin/sh\nexit 0\n");
+  const helper = join(dir, "record-claude.mjs");
+  writeFileSync(
+    helper,
+    [
+      'import { writeFileSync } from "node:fs";',
+      `writeFileSync(${JSON.stringify(recordFile)}, JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }));`,
+      "process.exit(Number(process.env.FAKE_CLAUDE_EXIT ?? 0));",
+      "",
+    ].join("\n"),
+  );
+  const file = join(dir, "claude");
+  writeFileSync(
+    file,
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(helper)} "$@"\n`,
+  );
   chmodSync(file, 0o755);
+}
+
+function readClaudeInvocation(): ClaudeInvocation {
+  return JSON.parse(readFileSync(callRecord, "utf8")) as ClaudeInvocation;
+}
+
+function fakeTerminal(answers: string[] = []): {
+  readonly printed: string[];
+  readonly asked: string[];
+  readonly terminal: Terminal;
+} {
+  const printed: string[] = [];
+  const asked: string[] = [];
+  const queue = [...answers];
+  const terminal: Terminal = {
+    print: (line) => {
+      printed.push(line);
+    },
+    ask: (prompt) => {
+      asked.push(prompt);
+      const next = queue.shift();
+      if (next === undefined) {
+        return Promise.reject(new Error(`Unexpected prompt: ${prompt}`));
+      }
+      return Promise.resolve(next);
+    },
+  };
+  return { printed, asked, terminal };
+}
+
+function chatEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    HOME: home,
+    PATH: bin,
+    ISENGARD_HOME: join(home, ".isengard"),
+    ...extra,
+  };
 }
 
 function writeClaudeSession(sessionId: string): void {
@@ -224,16 +284,21 @@ function writeMultiProviderConfig(): void {
 }
 
 beforeEach(() => {
+  savedHome = process.env.HOME;
   root = mkdtempSync(join(tmpdir(), "isengard-chat-"));
   project = join(root, "project");
   home = join(root, "home");
   bin = join(root, "bin");
+  callRecord = join(root, "claude-call.json");
   mkdirSync(project, { recursive: true });
   mkdirSync(home, { recursive: true });
-  writeFakeProgram(bin, "claude");
+  process.env.HOME = home;
+  writeRecordingClaude(bin, callRecord);
 });
 
 afterEach(() => {
+  if (savedHome === undefined) delete process.env.HOME;
+  else process.env.HOME = savedHome;
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -433,23 +498,29 @@ describe("isengard chat --list: unknown ticket, empty runs, and claims", () => {
   });
 });
 
-describe("isengard chat: stub without --list, flags, and project models", () => {
-  it("says opening a chat comes later without --list and validates bad flag combinations", () => {
-    writeTicket("feat", "01-a.md");
-    const later = runCli(["chat", "feat/01"]);
-    expect(later.status).toBe(1);
-    expect(later.stderr).toMatch(/not implemented|comes later|later/i);
+describe("isengard chat: no terminal, flags, and project models", () => {
+  it("refuses without a terminal, points to --list, starts nothing, and validates bad flag combinations", () => {
+    seedSharedAndFailedRuns();
+    const noTty = runCli(["chat", "services/01"]);
+    expect(noTty.status).toBe(1);
+    expect(noTty.stderr).toContain("--list");
+    expect(existsSync(callRecord)).toBe(false);
 
-    const badJson = runCli(["chat", "feat/01", "--json"]);
+    const noTtyRole = runCli(["chat", "services/01", "--role", "implementer"]);
+    expect(noTtyRole.status).toBe(1);
+    expect(noTtyRole.stderr).toContain("--list");
+    expect(existsSync(callRecord)).toBe(false);
+
+    const badJson = runCli(["chat", "services/01", "--json"]);
     expect(badJson.status).toBe(2);
     expect(badJson.stderr).toContain("Usage: isengard chat");
 
-    const badCombo = runCli(["chat", "feat/01", "--list", "--role", "implementer"]);
+    const badCombo = runCli(["chat", "services/01", "--list", "--role", "implementer"]);
     expect(badCombo.status).toBe(2);
 
     const bothSelectors = runCli([
       "chat",
-      "feat/01",
+      "services/01",
       "--role",
       "implementer",
       "--conversation",
@@ -457,7 +528,7 @@ describe("isengard chat: stub without --list, flags, and project models", () => 
     ]);
     expect(bothSelectors.status).toBe(2);
 
-    expect(runCli(["chat", "feat/01", "feat/01", "--list"]).status).toBe(2);
+    expect(runCli(["chat", "services/01", "services/01", "--list"]).status).toBe(2);
     expect(runCli(["chat", "../feat/plan", "--list"]).status).toBe(2);
     expect(runCli(["chat", "a/b/01", "--list"]).status).toBe(2);
   });
@@ -497,5 +568,374 @@ describe("isengard chat: stub without --list, flags, and project models", () => 
       "opus",
       "haiku",
     ]);
+  });
+});
+
+function seedOlderAndGoneImplementerRuns(): void {
+  writeTicket("feat", "01-a.md");
+  writeClaudeSession("sess-old");
+  appendRun({
+    ticket: "feat/01",
+    role: "implementer",
+    provider: "claude-code",
+    model: "opus",
+    startedAt: "2026-12-09T10:00:00.000Z",
+    endedAt: "2026-12-09T10:01:00.000Z",
+    outcome: "committed",
+    agentSession: "sess-old",
+  });
+  appendRun({
+    ticket: "feat/01",
+    role: "implementer",
+    provider: "claude-code",
+    model: "opus",
+    startedAt: "2026-12-09T12:00:00.000Z",
+    endedAt: "2026-12-09T12:01:00.000Z",
+    outcome: "committed",
+    agentSession: "sess-gone",
+  });
+}
+
+function seedTwoOpenableImplementerRuns(): void {
+  writeTicket("feat", "01-a.md");
+  writeClaudeSession("sess-older");
+  writeClaudeSession("sess-latest");
+  appendRun({
+    ticket: "feat/01",
+    role: "implementer",
+    provider: "claude-code",
+    model: "opus",
+    startedAt: "2026-12-09T10:00:00.000Z",
+    endedAt: "2026-12-09T10:01:00.000Z",
+    outcome: "committed",
+    agentSession: "sess-older",
+  });
+  appendRun({
+    ticket: "feat/01",
+    role: "implementer",
+    provider: "claude-code",
+    model: "sonnet",
+    startedAt: "2026-12-09T12:00:00.000Z",
+    endedAt: "2026-12-09T12:01:00.000Z",
+    outcome: "committed",
+    agentSession: "sess-latest",
+  });
+}
+
+function seedTwoTicketRuns(): void {
+  writeTicket("feat", "01-a.md");
+  writeTicket("feat", "02-b.md");
+  writeClaudeSession("sess-1");
+  writeClaudeSession("sess-2");
+  appendRun({
+    ticket: "feat/01",
+    role: "implementer",
+    provider: "claude-code",
+    model: "opus",
+    startedAt: "2026-12-09T10:00:00.000Z",
+    endedAt: "2026-12-09T10:01:00.000Z",
+    outcome: "committed",
+    agentSession: "sess-1",
+  });
+  appendRun({
+    ticket: "feat/02",
+    role: "implementer",
+    provider: "claude-code",
+    model: "opus",
+    startedAt: "2026-12-09T11:00:00.000Z",
+    endedAt: "2026-12-09T11:01:00.000Z",
+    outcome: "committed",
+    agentSession: "sess-2",
+  });
+}
+
+describe("openChat: Claude Code arguments and folder", () => {
+  it("passes the complete read-only and note arguments to claude in the project's main folder", async () => {
+    seedSharedAndFailedRuns();
+    const { printed, asked, terminal } = fakeTerminal();
+
+    const code = await openChat({
+      cwd: project,
+      ticket: "services/01",
+      role: "implementer",
+      terminal,
+      pathEnv: bin,
+      env: chatEnv(),
+    });
+
+    expect(code).toBe(0);
+    expect(asked).toEqual([]);
+    const banner = printed.join("\n");
+    expect(banner).toContain("implementer");
+    expect(banner).toContain("opus");
+    expect(banner).toContain("about 26,000 tokens");
+
+    const call = readClaudeInvocation();
+    expect(call.cwd).toBe(realpathSync(project));
+    expect(call.args).toEqual([
+      "--resume",
+      "sess-shared",
+      "--fork-session",
+      "--model",
+      "opus",
+      "--tools",
+      "Read,Grep,Glob",
+      "--strict-mcp-config",
+      "--append-system-prompt",
+      FOLLOW_UP_CHAT_NOTE,
+      "--system-prompt-snapshot",
+      "off",
+    ]);
+  });
+});
+
+describe("openChat: picking from the list, --conversation, and --model", () => {
+  it("shows a numbered list even with one conversation, picks from it, and applies --model", async () => {
+    writeTicket("feat", "01-one.md");
+    writeClaudeSession("sess-only");
+    appendRun({
+      ticket: "feat/01",
+      role: "implementer",
+      provider: "claude-code",
+      model: "opus",
+      startedAt: "2026-12-09T21:33:11.190Z",
+      endedAt: "2026-12-09T21:33:26.585Z",
+      outcome: "committed",
+      agentSession: "sess-only",
+    });
+    const { printed, asked, terminal } = fakeTerminal(["1"]);
+
+    const code = await openChat({
+      cwd: project,
+      ticket: "feat/01",
+      model: "haiku",
+      terminal,
+      pathEnv: bin,
+      env: chatEnv(),
+    });
+
+    expect(code).toBe(0);
+    expect(asked).toHaveLength(1);
+    expect(printed.join("\n")).toContain("1. implementer");
+    expect(printed.join("\n")).toContain("haiku");
+    const call = readClaudeInvocation();
+    expect(call.args).toContain("sess-only");
+    expect(call.args).toContain("haiku");
+    expect(call.args).not.toContain("opus");
+  });
+
+  it("opens the exact conversation for --conversation with --model", async () => {
+    seedSharedAndFailedRuns();
+    const { terminal } = fakeTerminal();
+
+    await openChat({
+      cwd: project,
+      ticket: "services/01",
+      conversation: "sess-rev",
+      model: "haiku",
+      terminal,
+      pathEnv: bin,
+      env: chatEnv(),
+    });
+    expect(readClaudeInvocation().args.slice(0, 5)).toEqual([
+      "--resume",
+      "sess-rev",
+      "--fork-session",
+      "--model",
+      "haiku",
+    ]);
+  });
+
+  it("opens that role's latest conversation for --role when several exist", async () => {
+    seedTwoOpenableImplementerRuns();
+
+    await openChat({
+      cwd: project,
+      ticket: "feat/01",
+      role: "implementer",
+      terminal: fakeTerminal().terminal,
+      pathEnv: bin,
+      env: chatEnv(),
+    });
+    expect(readClaudeInvocation().args.slice(0, 5)).toEqual([
+      "--resume",
+      "sess-latest",
+      "--fork-session",
+      "--model",
+      "sonnet",
+    ]);
+  });
+});
+
+describe("openChat: unopenable conversations and wrong ids", () => {
+  it("refuses picking an unopenable conversation, and --role/--conversation report its reason without fallback", async () => {
+    seedOlderAndGoneImplementerRuns();
+
+    const { printed, terminal } = fakeTerminal(["1", "2"]);
+    await openChat({ cwd: project, ticket: "feat/01", terminal, pathEnv: bin, env: chatEnv() });
+    expect(printed.join("\n")).toMatch(/cannot be opened.*not found/i);
+    expect(readClaudeInvocation().args.slice(0, 2)).toEqual(["--resume", "sess-old"]);
+
+    await expect(
+      openChat({
+        cwd: project,
+        ticket: "feat/01",
+        role: "implementer",
+        terminal: fakeTerminal().terminal,
+        pathEnv: bin,
+        env: chatEnv(),
+      }),
+    ).rejects.toThrow(/not found/);
+
+    await expect(
+      openChat({
+        cwd: project,
+        ticket: "feat/01",
+        conversation: "sess-gone",
+        terminal: fakeTerminal().terminal,
+        pathEnv: bin,
+        env: chatEnv(),
+      }),
+    ).rejects.toThrow(/not found/);
+  });
+
+  it("prints reasons and refuses without asking when no conversation can be opened", async () => {
+    writeTicket("feat", "01-a.md");
+    appendRun({
+      ticket: "feat/01",
+      role: "implementer",
+      provider: "claude-code",
+      model: "opus",
+      startedAt: "2026-12-09T10:00:00.000Z",
+      endedAt: "2026-12-09T10:01:00.000Z",
+      outcome: "committed",
+      agentSession: "sess-missing",
+    });
+    const { printed, asked, terminal } = fakeTerminal();
+
+    await expect(
+      openChat({ cwd: project, ticket: "feat/01", terminal, pathEnv: bin, env: chatEnv() }),
+    ).rejects.toThrow(/can be opened/i);
+    expect(asked).toEqual([]);
+    expect(printed.join("\n")).toContain("not found");
+    expect(existsSync(callRecord)).toBe(false);
+  });
+
+  it("refuses --conversation for an id belonging to another ticket and refuses without a terminal", async () => {
+    seedTwoTicketRuns();
+
+    await expect(
+      openChat({
+        cwd: project,
+        ticket: "feat/01",
+        conversation: "sess-2",
+        terminal: fakeTerminal().terminal,
+        pathEnv: bin,
+        env: chatEnv(),
+      }),
+    ).rejects.toThrow(/feat\/01/);
+    expect(existsSync(callRecord)).toBe(false);
+
+    await expect(
+      openChat({
+        cwd: project,
+        ticket: "feat/01",
+        role: "implementer",
+        terminal: undefined,
+        pathEnv: bin,
+        env: chatEnv(),
+      }),
+    ).rejects.toThrow(/--list/);
+    expect(existsSync(callRecord)).toBe(false);
+  });
+});
+
+describe("openChat: exit code and byte-for-byte preservation under a claim", () => {
+  it("exits with claude's exit code and leaves claim, live status, records and original conversation unchanged", async () => {
+    seedSharedAndFailedRuns();
+    holdClaim(project, "run");
+    writeFileSync(
+      join(project, ".isengard", "status.json"),
+      JSON.stringify({ schemaVersion: 2, state: "running", updatedAt: "2026-12-10T00:00:00.000Z" }),
+    );
+    const beforeProject = snapshotTree(project);
+    const beforeHome = snapshotTree(home);
+
+    const code = await openChat({
+      cwd: project,
+      ticket: "services/01",
+      role: "implementer",
+      terminal: fakeTerminal().terminal,
+      pathEnv: bin,
+      env: chatEnv({ FAKE_CLAUDE_EXIT: "7" }),
+    });
+
+    expect(code).toBe(7);
+    const afterProject = snapshotTree(project);
+    const afterHome = snapshotTree(home);
+    expect([...afterProject.keys()]).toEqual([...beforeProject.keys()]);
+    for (const [key, bytes] of beforeProject) expect(afterProject.get(key)).toEqual(bytes);
+    expect([...afterHome.keys()]).toEqual([...beforeHome.keys()]);
+    for (const [key, bytes] of beforeHome) expect(afterHome.get(key)).toEqual(bytes);
+  });
+});
+
+describe("openChat: Ctrl-C handling", () => {
+  it("cancels cleanly on Ctrl-C at the picker without starting claude", async () => {
+    seedSharedAndFailedRuns();
+    const listenersBefore = process.listenerCount("SIGINT");
+    let closed = false;
+    const terminal: Terminal = {
+      print: () => undefined,
+      ask: () =>
+        new Promise<string>((_resolve, reject) => {
+          queueMicrotask(() => {
+            process.emit("SIGINT");
+            reject(new Error("closed"));
+          });
+        }),
+      close: () => {
+        closed = true;
+      },
+    };
+
+    const code = await openChat({
+      cwd: project,
+      ticket: "services/01",
+      terminal,
+      pathEnv: bin,
+      env: chatEnv(),
+    });
+
+    expect(code).toBe(128 + osConstants.signals.SIGINT);
+    expect(closed).toBe(true);
+    expect(existsSync(callRecord)).toBe(false);
+    expect(process.listenerCount("SIGINT")).toBe(listenersBefore);
+  });
+
+  it("ignores parent SIGINT while claude runs and returns claude's exit code", async () => {
+    seedSharedAndFailedRuns();
+    const listenersBefore = process.listenerCount("SIGINT");
+    let listenersDuringChild = -1;
+    const terminal: Terminal = {
+      print: () => {
+        queueMicrotask(() => {
+          listenersDuringChild = process.listenerCount("SIGINT");
+          process.emit("SIGINT");
+        });
+      },
+      ask: () => Promise.reject(new Error("Unexpected prompt")),
+    };
+    const code = await openChat({
+      cwd: project,
+      ticket: "services/01",
+      role: "implementer",
+      terminal,
+      pathEnv: bin,
+      env: chatEnv({ FAKE_CLAUDE_EXIT: "3" }),
+    });
+    expect(listenersDuringChild).toBe(listenersBefore + 1);
+    expect(code).toBe(3);
+    expect(process.listenerCount("SIGINT")).toBe(listenersBefore);
   });
 });

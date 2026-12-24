@@ -553,6 +553,25 @@ The summary comment is built by Isengard from the report: an entry per comment t
 
 The ticket record has `startedBy` (`fix`, or `answer`, `run` or `watch` for a fix that carries on after its Question), the pull request's URL, the outcome (`fixed`, `check-failed`, `asked` with `question`, or `not-fixed` with `reason`), `check` when the check ran, and a `fix` object: `note` (or `null`), `comments` (the comments sent, each with `label`, `id`, `kind`, `path`, `line` and `url`; absent in older records), `report` (or `null`), `startCommit` (the ticket branch's commit the fix started from), `summaryComment` (the comment's URL, or `null`), `warnings`, `resumed: true` when the fix carried on after its Question and, when `not-fixed`, `failedRef` (the failed-branch ref that keeps its commits, or `null`). An `asked` one also keeps what the fix carries on with: each comment's text and diff excerpt, `handledThreads`, `earlierCheckFailed` and `checkFailed`. The exit status is non-zero unless the ticket was fixed or the fixer asked a Question (it is non-zero after `check-failed`). `isengard merge` accepts a `fixed` ticket under its usual rules. The fixer's runs don't count towards a ticket's provider (`latestTicketProvider`), as the merger's don't.
 
+## Chat
+
+    isengard chat <feature>/<NN | plan> [--role <role> | --conversation <id>] [--model <model>]
+    isengard chat <feature>/<NN | plan> --list [--json]
+
+Opens a read-only **follow-up chat** with a copy of a finished run's conversation in your terminal, so you can ask the agent why it did something without touching the original conversation Isengard may still resume.
+
+- Without `--role` or `--conversation`, it lists the ticket's finished conversations newest first (even when there is only one) with each run's role, time, outcome, provider, model and approximate size, and asks for a number. Conversations that cannot be opened are shown with their reason and cannot be picked.
+- `--role <role>` opens that role's latest conversation on the ticket. If that latest conversation cannot be opened, the command refuses and says why instead of falling back to an older one.
+- `--conversation <id>` opens one exact conversation of that ticket. An id that does not belong to the ticket, or cannot be opened, is refused.
+- `--model <model>` opens the chat with another model instead of the run's own.
+- `--list [--json]` prints the ticket's conversations without opening anything or requiring a terminal. The JSON has `schemaVersion` (1), `ticket`, `working` (whether a live claim is held in the project) and `conversations`, each with `id`, `role`, `provider`, `model`, `startedAt`, `endedAt`, `outcome`, `size` (approximate token count from the last `Context window:` line in the retro's or run's log, or `null`), `canOpen`, `reason`, `continuesEarlierChat` and `models`.
+
+Opening a chat requires a real terminal; without one the command refuses and points to `--list`. Before starting the provider's program it prints the role, run time, model and approximate size without asking to confirm, then starts the program directly in the project's main folder with your terminal handed over and exits with its exit code.
+
+For Claude Code, `isengard chat` starts `claude` with `--resume <id> --fork-session --model <model> --tools "Read,Grep,Glob" --strict-mcp-config --append-system-prompt <note> --system-prompt-snapshot off`, so the chat is a separate copy, can only read files (with no connected MCP services), and is told that the run is over and files in the project's main folder may have changed since the run.
+
+A follow-up chat takes no claim and leaves live status, run records and the original conversation untouched, so it works while a session or a watch is running. Isengard does not record follow-up chats, and a chat's tokens are not included in Isengard's token totals. The copy stays in the provider's own history; reopening a copy directly in the provider's program (without Isengard) is not read-only.
+
 ## Finish
 
     isengard finish

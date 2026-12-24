@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { answer } from "./answer.ts";
-import { listChat } from "./adapters/chat.ts";
+import { listChat, openChat } from "./adapters/chat.ts";
 import { finish } from "./adapters/finish.ts";
 import { fix, readNote } from "./adapters/fix.ts";
 import { formatFixList, listFix } from "./adapters/fix-list.ts";
@@ -252,10 +252,14 @@ async function chatCommand(rest: string[]): Promise<void> {
     console.log(parsed.json ? JSON.stringify(list, null, 2) : formatChatList(list));
     return;
   }
-  fail(
-    "Opening a follow-up chat comes later and is not implemented yet. Use --list to inspect available conversations.",
-    1,
-  );
+  process.exitCode = await openChat({
+    cwd: process.cwd(),
+    ticket: parsed.ticket,
+    terminal: standardTerminal(),
+    ...(parsed.role !== undefined ? { role: parsed.role } : {}),
+    ...(parsed.conversation !== undefined ? { conversation: parsed.conversation } : {}),
+    ...(parsed.model !== undefined ? { model: parsed.model } : {}),
+  });
 }
 
 async function planCommand(rest: string[]): Promise<void> {
