@@ -25,3 +25,4 @@ Covers story 10, and story 11 for the cases where the second try fails.
 
 - Decision: a limit met on the second try does not pause the ticket, since the spec says "the ticket carries on in every one of these cases" and the reviewer's work is already committed.
 - The second reply can supply just the missing entries. Isengard combines valid entries and checks the result against the committed ticket before the retro. If a retry fails after it committed, Git still supplies those commits for the run record.
+- An explicit stop during the report request stops the ticket and keeps the branch, as it does during the reviewer's work.

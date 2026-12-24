@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
+import { claudeCode, codex, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ROLES_DIR, buildPrompt, loadRoles } from "../src/roles.ts";
@@ -678,8 +678,11 @@ function reviewStream(text: string) {
       result: text,
     },
   ];
-  return `printf '%s\\n' ${stream.map((line) => `'${JSON.stringify(line)}'`).join(" ")}`;
+  return printStream(stream);
 }
+
+const printStream = (stream: readonly object[]) =>
+  `printf '%s\\n' ${stream.map((line) => `'${JSON.stringify(line)}'`).join(" ")}`;
 
 const readRecords = (): unknown[] =>
   readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8").trim().split("\n").map((line): unknown => JSON.parse(line));
@@ -768,9 +771,11 @@ interface ReviewRetryOptions {
   second: string;
   resume?: "missing" | "unsupported";
   retro?: string;
+  provider?: AgentProvider;
+  stop?: AbortController;
 }
 
-async function runWithReviewRetry({ first, second, resume, retro }: ReviewRetryOptions) {
+async function runWithReviewRetry({ first, second, resume, retro, provider, stop }: ReviewRetryOptions) {
   const { requests, publisher } = fakePublisher();
   const calls: { prompt: string; session: string | undefined }[] = [];
   const lookedUp: string[] = [];
@@ -786,12 +791,14 @@ async function runWithReviewRetry({ first, second, resume, retro }: ReviewRetryO
     },
   };
   const reviewer: AgentProvider = {
-    ...fakeAgent(first, undefined, "claude-code"),
+    ...(provider ?? fakeAgent(first, undefined, "claude-code")),
+    captureSessions: false,
     ...(resume === "unsupported" ? {} : { sessionStorage }),
     buildPrintCommand: (options) => {
       calls.push({ prompt: options.prompt, session: options.resumeSession });
       if (!options.resumeSession) return fakeAgent(first).buildPrintCommand(options);
       const script = options.prompt.startsWith("Your report is incomplete") ? second : (retro ?? "exit 1");
+      stop?.abort(new Error("The session was stopped at once."));
       return fakeAgent(script).buildPrintCommand(options);
     },
   };
@@ -806,6 +813,7 @@ async function runWithReviewRetry({ first, second, resume, retro }: ReviewRetryO
     agent: (role) => (role === "reviewer" ? reviewer : fakeAgent(`${addChecklist} && ${setStatus("done")}`)),
     sandbox: noSandbox(),
     publisher,
+    ...(stop ? { signal: stop.signal } : {}),
   });
   return { requests, result, calls, lookedUp };
 }
@@ -874,6 +882,37 @@ describe("the reviewer's report on a second try", () => {
     expect(readRecords().at(1)).toMatchObject({ role: "reviewer", outcome: "no-commits", report: null });
     expect(result.results.at(0)?.outcome).toBe("done");
     expect(requests.at(0)?.body.startsWith(NO_REVIEW_REPORT)).toBe(true);
+  });
+});
+
+describe("a report retry interrupted after it starts", () => {
+  it("keeps usage emitted by the provider before a failed retry", async () => {
+    const stream = (input: number, output: number) => printStream([
+      { type: "thread.started", thread_id: "s-review" },
+      { type: "turn.completed", usage: { input_tokens: input, cached_input_tokens: 1, output_tokens: output } },
+    ]);
+    const { requests } = await runWithReviewRetry({
+      first: stream(3, 5),
+      second: `${stream(7, 11)}; exit 1`,
+      provider: codex("gpt-6.2-sol"),
+    });
+    expect(readRecords().at(1)).toMatchObject({
+      report: null, tokens: { input: 8, output: 16, cacheRead: 2, cacheWrite: 0 },
+    });
+    expect(requests.at(0)?.body.startsWith(NO_REVIEW_REPORT)).toBe(true);
+  });
+
+  it("keeps the branch and ends the ticket when explicitly stopped during the retry", async () => {
+    const { requests, result, calls } = await runWithReviewRetry({
+      first: reviewStream("Done"),
+      second: completeRetryReport,
+      stop: new AbortController(),
+    });
+    expect(calls.map((call) => call.session)).toEqual([undefined, "s-review"]);
+    expect(result.results.at(0)?.outcome).toBe("failed");
+    expect(readRecords().at(1)).toMatchObject({ report: null, failure: { kind: "stopped" } });
+    expect(git(dir, "rev-parse", BRANCH)).not.toBe("");
+    expect(requests).toEqual([]);
   });
 });
 

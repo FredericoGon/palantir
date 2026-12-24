@@ -1208,11 +1208,12 @@ export async function runTicket(
             { role, stdout: result.stdout, asked: asked !== undefined, commits, tokens: runTokens },
             { agent: baseAgent, sandbox, sessionId: lastSessions.get(role), signal: options.signal, idleTimeoutSeconds: options.idleTimeoutSeconds, clock },
           ));
+          options.signal?.throwIfAborted();
           runOutcome = commits.length > 0 ? "committed" : "no-commits";
           if (asked) runOutcome = "asked";
         } catch (error) {
           // The branch may hold commits, so it is treated as if it does: it must not be removed.
-          anyCommits ||= error instanceof UnreadableCommitsError;
+          anyCommits ||= commits.length > 0 || error instanceof UnreadableCommitsError;
           runEndedAt = clock();
           runFailure = resolveRunFailure({
             error,

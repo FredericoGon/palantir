@@ -1,4 +1,4 @@
-import type { AgentProvider, Sandbox } from "@ai-hero/sandcastle";
+import type { AgentProvider, IterationUsage, Sandbox } from "@ai-hero/sandcastle";
 import { withRunTotals } from "../agents.ts";
 import type { CheckRecord } from "../core/check.ts";
 import {
@@ -73,9 +73,18 @@ async function askAgain(
 ) {
   const { sandbox, signal, idleTimeoutSeconds, clock } = resume;
   const totals = withRunTotals(withQuotaRecording(resume.agent, clock));
+  const streamed: { usage?: IterationUsage } = {};
+  const agent: AgentProvider = {
+    ...totals.agent,
+    parseStreamLine(line) {
+      const events = totals.agent.parseStreamLine(line);
+      for (const event of events) if (event.type === "usage") streamed.usage = event.usage;
+      return events;
+    },
+  };
   try {
     const result = await sandbox.run({
-      agent: totals.agent,
+      agent,
       prompt: request.prompt,
       name: `reviewer-${ticket.feature}-${ticket.number}-report`,
       resumeSession: request.sessionId,
@@ -83,16 +92,16 @@ async function askAgain(
       ...(idleTimeoutSeconds === undefined ? {} : { idleTimeoutSeconds }),
     });
     return {
-      stdout: result.stdout,
+      stdout: signal?.aborted ? null : result.stdout,
       commits: result.commits,
       tokens: totals.tokens() ?? sumUsage(result.iterations),
     };
   } catch {
-    // Sandcastle rejects a failed run even if it committed before stopping.
+    // Sandcastle rejects without returning the commits or usage from a failed run.
     return {
       stdout: null,
       commits: retryCommits(sandbox, request.before),
-      tokens: totals.tokens(),
+      tokens: totals.tokens() ?? sumUsage([streamed]),
     };
   }
 }
@@ -131,7 +140,7 @@ async function captureReport(
     before: branch.commit,
   });
   run.commits.push(...second.commits.map((commit) => commit.sha));
-  const tokens = second.tokens === undefined ? run.tokens : addTokens(run.tokens, second.tokens);
+  const tokens = addTokens(run.tokens, second.tokens);
   if (second.stdout === null) return { report: null, tokens };
 
   const last = parseReviewReport(second.stdout);
