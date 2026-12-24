@@ -57,5 +57,5 @@ Covers stories 1 to 6 and 12 (the rules and the text), in part 4, 9, 11, 13 and 
 - Decision: the checklist counter lives in this pure module and takes the ticket's text, so ticket 02 only reads the file from the branch.
 - Decision: which other fields make a report incomplete (verdict, reason for `look-first`, `triedOn`, `privateDetails`) is not spelled out in the spec beyond the criteria; these are the fields the Markdown cannot do without. `fixed` may be an empty list.
 - Decision: the wording for `privateDetails: "settled"` is "settled with the developer", following the spec's "the report says only that it was settled with the developer".
-- Markdown uses code spans for text that could render as syntax, with delimiters long enough to contain any backticks in the text. The first-line result also carries the shortened reason as plain text for the ticket record.
+- Markdown uses code spans for text that could render as syntax, including GitHub's `GH-12` references. A quoted HTML comment with spaces crosses code spans so it cannot match the Isengard marker in raw Markdown. The first-line result also carries the shortened reason as plain text for the ticket record.
 - When a criterion has multiple valid entries, the last entry wins. Parsed and merged requirements are returned in criterion order.

@@ -233,6 +233,7 @@ describe("buildReviewMarkdown", () => {
 it.each([
   "@someone",
   "#12",
+  "GH-12",
   "owner/repo#12",
   "Fixes #12",
   "Closes owner/repo#12",
@@ -241,7 +242,7 @@ it.each([
   "www.example.test",
   "<https://example.test>",
   "<b>HTML</b>",
-  ISENGARD_MARKER,
+  "<!--other comment-->",
 ])("renders %s as inert text in every field and in commit subjects", (text) => {
   const markdown = buildReviewMarkdown({
     report: {
@@ -256,6 +257,16 @@ it.each([
     laterCommits: [{ shortHash: "5d6e7f8", subject: text }],
   });
   expect(markdown.split(`\` ${text} \``)).toHaveLength(7);
+});
+
+it("keeps quoted HTML comments from matching Isengard's raw marker", () => {
+  const markdown = buildReviewMarkdown({
+    report: { ...report, triedOn: `quoted ${ISENGARD_MARKER}` },
+    commit: "1a2b3c4",
+    laterCommits: [{ shortHash: "5d6e7f8", subject: ISENGARD_MARKER }],
+  });
+  expect(markdown).not.toContain(ISENGARD_MARKER);
+  expect(markdown).toContain("**Tried on:** ` quoted <!-- ` ` isengard --> `\n");
 });
 
 it("uses a code span delimiter longer than any run of backticks in a field", () => {

@@ -154,11 +154,13 @@ function oneLine(text: string): string {
 
 function markdownText(text: string): string {
   const line = oneLine(text);
-  if (!/[@#<>&[\]`\\*_~|:]|www\.|\b[\da-f]{7,40}\b/i.test(line)) return line;
+  if (!/[@#<>&[\]`\\*_~|:]|www\.|\b(?:gh-\d+|[\da-f]{7,40})\b/i.test(line)) return line;
   // A longer delimiter keeps backticks in a field from ending its code span.
   const longest = Math.max(0, ...(line.match(/`+/g) ?? []).map((run) => run.length));
   const delimiter = "`".repeat(longest + 1);
-  return `${delimiter} ${line} ${delimiter}`;
+  // Isengard looks for its marker in raw Markdown, so break the comment across code spans.
+  const contents = line.replaceAll("<!-- ", `<!-- ${delimiter} ${delimiter} `);
+  return `${delimiter} ${contents} ${delimiter}`;
 }
 
 function lookFirst(reason: string | undefined): ReviewFirstLine {
