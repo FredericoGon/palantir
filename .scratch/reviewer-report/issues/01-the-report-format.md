@@ -39,21 +39,23 @@ Covers stories 1 to 6 and 12 (the rules and the text), in part 4, 9, 11, 13 and 
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `parseReviewReport` (or a similar name) reads the last `<review-report>` tag and reports no tag, broken JSON and a non-object as problems
-- [ ] The checklist counter counts ticked and unticked items of a ticket's text in order, and returns 0 for a ticket without a checklist
-- [ ] A report missing a criterion, or with no entry for a ticket without a checklist, is incomplete, and the missing criterion numbers are named
-- [ ] A `look-first` verdict without a reason, and a report without `triedOn` or `privateDetails`, are incomplete
-- [ ] Entries of a second reply fill and replace those of the first by criterion number
-- [ ] The request for a second try names what is missing and asks for the whole report in a `<review-report>` tag with no file changes
-- [ ] Each of the four first-line rules gives the spec's wording, in that order of precedence, and a `ready` verdict with an unchecked criterion never yields "Ready for you"
-- [ ] The Markdown matches the spec's example layout, with the commit line last and an optional later-commits line after it
-- [ ] Texts are put on one line and cut to 300 characters; mentions, issue references, closing keywords, links, bare URLs, HTML and HTML comments come out inert
-- [ ] `engine/test/core-review-report.test.ts`, modelled on `engine/test/core-fix-report.test.ts`, covers parsing, a missing criterion, no checklist, broken JSON, each first-line rule, shortening and each inert case; `npm run check` passes in `engine/`
+- [x] `parseReviewReport` (or a similar name) reads the last `<review-report>` tag and reports no tag, broken JSON and a non-object as problems
+- [x] The checklist counter counts ticked and unticked items of a ticket's text in order, and returns 0 for a ticket without a checklist
+- [x] A report missing a criterion, or with no entry for a ticket without a checklist, is incomplete, and the missing criterion numbers are named
+- [x] A `look-first` verdict without a reason, and a report without `triedOn` or `privateDetails`, are incomplete
+- [x] Entries of a second reply fill and replace those of the first by criterion number
+- [x] The request for a second try names what is missing and asks for the whole report in a `<review-report>` tag with no file changes
+- [x] Each of the four first-line rules gives the spec's wording, in that order of precedence, and a `ready` verdict with an unchecked criterion never yields "Ready for you"
+- [x] The Markdown matches the spec's example layout, with the commit line last and an optional later-commits line after it
+- [x] Texts are put on one line and cut to 300 characters; mentions, issue references, closing keywords, links, bare URLs, HTML and HTML comments come out inert
+- [x] `engine/test/core-review-report.test.ts`, modelled on `engine/test/core-fix-report.test.ts`, covers parsing, a missing criterion, no checklist, broken JSON, each first-line rule, shortening and each inert case; `npm run check` passes in `engine/`
 
 ## Comments
 
 - Decision: the checklist counter lives in this pure module and takes the ticket's text, so ticket 02 only reads the file from the branch.
 - Decision: which other fields make a report incomplete (verdict, reason for `look-first`, `triedOn`, `privateDetails`) is not spelled out in the spec beyond the criteria; these are the fields the Markdown cannot do without. `fixed` may be an empty list.
 - Decision: the wording for `privateDetails: "settled"` is "settled with the developer", following the spec's "the report says only that it was settled with the developer".
+- Markdown uses code spans for text that could render as syntax, including GitHub's `GH-12` references. A quoted HTML comment with spaces crosses code spans so it cannot match the Isengard marker in raw Markdown. The first-line result also carries the shortened reason as plain text for the ticket record.
+- When a criterion has multiple valid entries, the last entry wins. Parsed and merged requirements are returned in criterion order.
