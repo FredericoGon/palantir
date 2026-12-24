@@ -485,6 +485,7 @@ function setupBehindBranch(): Publisher {
     convertToDraft: () => Promise.resolve(),
     readPullRequestBody: () => Promise.resolve(""),
     updatePullRequestBody: () => Promise.resolve(),
+    readVisibility: () => Promise.resolve("public"),
   };
 }
 

@@ -53,6 +53,7 @@ const publisher: Publisher = {
   commentOnPullRequest: () => Promise.resolve(),
   readPullRequestBody: () => Promise.resolve(""),
   updatePullRequestBody: () => Promise.resolve(),
+  readVisibility: () => Promise.resolve("public"),
 };
 
 const quota = (gemini: number): ProviderQuota => ({

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { commitKeyLine } from "./core/commit-key.ts";
 import { glossaryContext, withGlossaryContext } from "./core/glossary.ts";
+import type { Visibility } from "./publisher.ts";
 import { ANSWERED_PLAN_STATUS, ANSWERED_STATUS, type Ticket } from "./tickets.ts";
 
 export interface RunDetails {
@@ -18,6 +19,8 @@ export interface RunDetails {
   ticketKey?: string | undefined;
   /** The shared glossary's path as seen inside the sandbox; when set, the prompt tells the role where to read it. */
   glossary?: string | undefined;
+  /** Whether the project's repository is public; tells a ticket's reviewer which private details to look for. Unknown counts as public. */
+  visibility?: Visibility | undefined;
 }
 
 /** The prompt for a run that picks up after a Question was answered. */
@@ -181,6 +184,16 @@ const keyLines = (key: string | undefined): string[] => (key === undefined ? [] 
 const glossaryLines = (glossary: string | undefined): string[] =>
   glossary === undefined ? [] : [glossaryContext(glossary)];
 
+/** The Context line that tells a ticket's reviewer which private details to look for; other roles get none. */
+const privateDetailLines = (role: string, visibility: Visibility | undefined): string[] => {
+  if (role !== "reviewer") return [];
+  return visibility === "not-public"
+    ? ["This project's repository is not public: when you look for private details, look for passwords and keys only."]
+    : [
+        "This project's repository is public, or its visibility could not be read: when you look for private details, look for passwords and keys, and also for names of people, other projects and work details.",
+      ];
+};
+
 export function buildPrompt(role: string, details: RunDetails, rolesDir: string = ROLES_DIR): string {
   const roles = loadRoles(rolesDir);
   const instructions = roles[role]?.text;
@@ -212,6 +225,7 @@ export function buildPrompt(role: string, details: RunDetails, rolesDir: string 
     "This branch becomes a pull request that a human reviews. Everything you commit here lands in that pull request.",
     ...keyLines(details.ticketKey),
     ...(details.check ? [checkLine(details.check)] : []),
+    ...privateDetailLines(role, details.visibility),
     ...glossaryLines(details.glossary),
     `## The ticket (\`${ticket.path}\`)`,
     ticketText,
