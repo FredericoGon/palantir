@@ -37,6 +37,7 @@ import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "./core/project-l
 import { warnOnUnkeyedCommits } from "./adapters/commit-subjects.ts";
 import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { StatusWriter, type WatchSection } from "./status.ts";
+import { tryHoldCodex, type CodexHoldHandle } from "./adapters/codex-hold.ts";
 import { claimProject, refuseIfHeld } from "./adapters/project-claim.ts";
 import type { ClaimHandle } from "./core/claim.ts";
 import { settingsForTicket } from "./core/model.ts";
@@ -371,11 +372,13 @@ async function runClaimed(
   }
 
   const single = options.ticket !== undefined ? taken.at(0) : undefined;
-  if (single !== undefined && !options.firstRoleQuotaChecked) {
-    const lowReason = quotaSkipReason(options, config, single, providerOf(single).provider);
-    if (lowReason) {
+  let singleHold: CodexHoldHandle | undefined;
+  if (single !== undefined) {
+    try {
+      singleHold = prepareNamedTicket(options, config, single, providerOf(single).provider);
+    } catch (error) {
       interrupts.release();
-      throw new Error(lowReason);
+      throw error;
     }
   }
 
@@ -383,15 +386,16 @@ async function runClaimed(
   const results: RunResult["results"] = [];
   const skippedInLoop: { ticket: Ticket; reason: string }[] = [];
   const setupIssues: RunResult["setupIssues"] = [];
-  const status = new StatusWriter(
-    options.cwd,
-    session,
-    taken,
-    [...skipped, ...blocked, ...skippedForLimit].sort((a, b) => a.ticket.path.localeCompare(b.ticket.path)),
-    options.statusRefreshMs,
-    options.watch,
-  );
+  let status: StatusWriter | undefined;
   try {
+    status = new StatusWriter(
+      options.cwd,
+      session,
+      taken,
+      [...skipped, ...blocked, ...skippedForLimit].sort((a, b) => a.ticket.path.localeCompare(b.ticket.path)),
+      options.statusRefreshMs,
+      options.watch,
+    );
     for (const ticket of taken) {
       if (options.shouldStop?.()) break;
       if (options.cap && capRemaining !== undefined && capRemaining <= 0) {
@@ -403,39 +407,146 @@ async function runClaimed(
         continue;
       }
       const provider = providerOf(ticket).provider;
-      const lowReason =
-        options.ticket === undefined && !options.firstRoleQuotaChecked
-          ? quotaSkipReason(options, config, ticket, provider, session)
-          : undefined;
-      if (lowReason !== undefined) {
-        log(`Skipping ${ticket.path}: ${lowReason}`);
-        skippedInLoop.push({ ticket, reason: lowReason });
-        if (options.watch) options.watch.skipped.push({ ticket: ticket.id, reason: lowReason });
-        status.skipTicket(ticket, lowReason);
+      const acquired = takeTicketHold(options, config, ticket, provider, session, ticket === single ? singleHold : undefined);
+      if (!acquired.ok) {
+        log(`Skipping ${ticket.path}: ${acquired.reason}`);
+        skippedInLoop.push({ ticket, reason: acquired.reason });
+        if (options.watch) options.watch.skipped.push({ ticket: ticket.id, reason: acquired.reason });
+        status.skipTicket(ticket, acquired.reason);
         continue;
       }
-      log(`\n=== ${ticket.path} on ${ticket.branch}`);
       if (capRemaining !== undefined) capRemaining--;
       if (options.watch) options.watch.startedToday++;
-      status.startTicket(ticket, rolesFor(config, ticket));
-      let result: RunResult["results"][number];
-      try {
-        result = { ticket, ...(await runTicket(options, ticket, config, session, status, setupIssues, provider)) };
-      } catch (error) {
-        warn(`Ticket ${ticket.path} failed: ${(error as Error).message}`);
-        removeIfEmpty(options.cwd, ticket.branch, baseRef);
-        result = { ticket, outcome: "failed", error: (error as Error).message };
-      }
+      const result = await executeTicketWithHold({
+        options,
+        ticket,
+        config,
+        session,
+        status,
+        setupIssues,
+        provider,
+        baseRef,
+        log,
+        warn,
+        hold: acquired.hold,
+      });
       results.push(result);
       status.finishTicket(ticket, result.outcome, result.pullRequest ?? null);
     }
   } finally {
+    singleHold?.release();
     interrupts.release();
-    status.end();
+    status?.end();
   }
   const allSkipped = [...skipped, ...skippedForLimit, ...skippedInLoop];
   log(summary(results, allSkipped, setupIssues, config.check !== undefined));
   return { ready, results, skipped: allSkipped, setupIssues };
+}
+
+type TicketHoldAttempt =
+  | { readonly taken: true; readonly handle: CodexHoldHandle | undefined }
+  | { readonly taken: false; readonly refusal: string };
+
+function tryHoldForTicket(
+  cwd: string,
+  ticket: Ticket,
+  provider: ProviderName,
+  now?: () => Date,
+): TicketHoldAttempt {
+  if (provider !== "codex") return { taken: true, handle: undefined };
+  return tryHoldCodex({ kind: "work", project: cwd, ticket: ticket.id }, now ? { now } : undefined);
+}
+
+function prepareNamedTicket(
+  options: RunOptions,
+  config: Config,
+  ticket: Ticket,
+  provider: ProviderName,
+): CodexHoldHandle | undefined {
+  const held = tryHoldForTicket(options.cwd, ticket, provider, options.now);
+  if (!held.taken) throw new Error(held.refusal);
+  try {
+    const lowReason = options.firstRoleQuotaChecked ? undefined : quotaSkipReason(options, config, ticket, provider);
+    if (lowReason !== undefined) throw new Error(lowReason);
+    return held.handle;
+  } catch (error) {
+    held.handle?.release();
+    throw error;
+  }
+}
+
+type AcquireTicketOutcome =
+  | { readonly ok: true; readonly hold: CodexHoldHandle | undefined }
+  | { readonly ok: false; readonly reason: string };
+
+function takeTicketHold(
+  options: RunOptions,
+  config: Config,
+  ticket: Ticket,
+  provider: ProviderName,
+  session: string,
+  preheld: CodexHoldHandle | undefined,
+): AcquireTicketOutcome {
+  let hold = preheld;
+  if (hold === undefined) {
+    const held = tryHoldForTicket(options.cwd, ticket, provider, options.now);
+    if (!held.taken) return { ok: false, reason: held.refusal };
+    hold = held.handle;
+  }
+  if (options.ticket !== undefined || options.firstRoleQuotaChecked) return { ok: true, hold };
+  try {
+    const lowReason = quotaSkipReason(options, config, ticket, provider, session);
+    if (lowReason !== undefined) {
+      hold?.release();
+      return { ok: false, reason: lowReason };
+    }
+  } catch (error) {
+    hold?.release();
+    throw error;
+  }
+  return { ok: true, hold };
+}
+
+interface RunLoopTicketInput {
+  readonly options: RunOptions;
+  readonly ticket: Ticket;
+  readonly config: Config;
+  readonly session: string;
+  readonly status: StatusWriter;
+  readonly setupIssues: RunResult["setupIssues"];
+  readonly provider: ProviderName;
+  readonly baseRef: string;
+  readonly log: (line: string) => void;
+  readonly warn: (line: string) => void;
+  readonly hold: CodexHoldHandle | undefined;
+}
+
+async function executeTicketWithHold(input: RunLoopTicketInput): Promise<RunResult["results"][number]> {
+  try {
+    input.log(`\n=== ${input.ticket.path} on ${input.ticket.branch}`);
+    input.status.startTicket(input.ticket, rolesFor(input.config, input.ticket));
+    try {
+      return {
+        ticket: input.ticket,
+        ...(await runTicket(
+          input.options,
+          input.ticket,
+          input.config,
+          input.session,
+          input.status,
+          input.setupIssues,
+          input.provider,
+        )),
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      input.warn(`Ticket ${input.ticket.path} failed: ${message}`);
+      removeIfEmpty(input.options.cwd, input.ticket.branch, input.baseRef);
+      return { ticket: input.ticket, outcome: "failed", error: message };
+    }
+  } finally {
+    input.hold?.release();
+  }
 }
 
 export function startingRole(config: Config, ticket: Ticket): string | undefined {

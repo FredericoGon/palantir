@@ -1,11 +1,16 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  CODEX_HOLD_SCHEMA_VERSION,
+  codexHoldHolder,
+  codexHoldPath,
+} from "../src/adapters/codex-hold.ts";
 import { answer } from "../src/answer.ts";
 import { run } from "../src/session.ts";
 import { setWatchSection } from "../src/status.ts";
@@ -588,5 +593,281 @@ describe("isengard watch: check-failed", () => {
     const afterRetry = await watch(options(DONE));
     expect(afterRetry.sessions.at(0)?.results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/01", "done"]]);
     expect(requests).toHaveLength(2);
+  });
+});
+
+const CODEX_WATCH_ENTRY = {
+  name: "codex",
+  agents: {
+    implementer: { model: "gpt-6.2-sol" },
+    reviewer: { model: "gpt-6.2-sol" },
+    planner: { model: "gpt-6.2-sol" },
+    merger: { model: "gpt-6.2-sol" },
+  },
+};
+
+function configureWatchProviders(providers: readonly unknown[]): void {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ retro: false, providers }));
+  git(dir, "add", ".isengard/config.json");
+  git(dir, "commit", "-qm", "configure providers");
+  git(dir, "push", "-q", "origin", "main");
+}
+
+function createPeerProject(root: string, name: string): string {
+  const peer = join(root, name);
+  const peerRemote = join(root, `${name}-remote.git`);
+  mkdirSync(peer, { recursive: true });
+  mkdirSync(peerRemote, { recursive: true });
+  git(peerRemote, "init", "--bare", "-b", "main");
+  git(peer, "init", "-b", "main");
+  git(peer, "config", "user.email", "t@example.com");
+  git(peer, "config", "user.name", "Test");
+  git(peer, "remote", "add", "origin", peerRemote);
+  mkdirSync(join(peer, ".scratch/f/issues"), { recursive: true });
+  mkdirSync(join(peer, ".isengard"), { recursive: true });
+  writeFileSync(join(peer, ".scratch/f/spec.md"), "# Spec\n");
+  writeFileSync(join(peer, T1), ticket("Peer ticket", "None"));
+  writeFileSync(
+    join(peer, ".isengard/config.json"),
+    JSON.stringify({ retro: false, providers: [CODEX_WATCH_ENTRY] }),
+  );
+  git(peer, "add", "-A");
+  git(peer, "commit", "-qm", "init");
+  git(peer, "push", "-u", "-q", "origin", "main");
+  return peer;
+}
+
+function waitForMarker(path: string, timeoutMs = 15_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolve, reject) => {
+    const poll = (): void => {
+      if (existsSync(path)) {
+        resolve();
+        return;
+      }
+      if (Date.now() > deadline) {
+        reject(new Error(`Timed out waiting for ${path}`));
+        return;
+      }
+      setTimeout(poll, 20);
+    };
+    poll();
+  });
+}
+
+async function spawnDeadPid(): Promise<number> {
+  const child = spawn(process.execPath, ["-e", "0"], { stdio: "ignore" });
+  await new Promise((resolve) => child.once("exit", resolve));
+  return child.pid ?? 0;
+}
+
+const silent = (): void => undefined;
+
+interface PeerCodexRun {
+  finish(): Promise<unknown>;
+}
+
+async function startPeerCodexHold(root: string, name: string): Promise<PeerCodexRun> {
+  const peer = createPeerProject(root, name);
+  const entered = join(root, `${name}-entered`);
+  const releaseFile = join(root, `${name}-release`);
+  const gate = `touch '${entered}' && while [ ! -f '${releaseFile}' ]; do sleep 0.02; done && ${DONE}`;
+  const peerPub: PullRequestOpener = {
+    openPullRequest(request) {
+      git(request.cwd, "push", "-u", "origin", request.branch);
+      return Promise.resolve("https://example.test/pull/peer");
+    },
+  };
+  const done = run({
+    cwd: peer,
+    dryRun: false,
+    log: silent,
+    warn: silent,
+    agent: (role) => fakeAgent(role === "implementer" ? gate : "true"),
+    sandbox: noSandbox(),
+    publisher: peerPub,
+  });
+  await waitForMarker(entered);
+  return {
+    finish: () => {
+      if (!existsSync(releaseFile)) writeFileSync(releaseFile, "go");
+      return done;
+    },
+  };
+}
+
+function fakeProviderAgent(script: string, providerName: string): AgentProvider {
+  return {
+    ...fakeAgent(script),
+    name: providerName,
+  };
+}
+
+let codexWatchHome: string;
+let codexPeerRoot: string;
+let savedWatchHome: string | undefined;
+
+function setupCodexWatchHome(): void {
+  savedWatchHome = process.env.ISENGARD_HOME;
+  codexPeerRoot = mkdtempSync(join(tmpdir(), "isengard-watch-codex-"));
+  codexWatchHome = join(codexPeerRoot, "home");
+  mkdirSync(codexWatchHome, { recursive: true, mode: 0o700 });
+  process.env.ISENGARD_HOME = codexWatchHome;
+}
+
+function teardownCodexWatchHome(): void {
+  if (savedWatchHome === undefined) delete process.env.ISENGARD_HOME;
+  else process.env.ISENGARD_HOME = savedWatchHome;
+  rmSync(codexPeerRoot, { recursive: true, force: true });
+}
+
+describe("isengard watch: Codex hold retry and daily cap", () => {
+  beforeEach(setupCodexWatchHome);
+  afterEach(teardownCodexWatchHome);
+
+  it("skips a busy Codex ticket without spending the daily cap, keeps primary provider, and starts it on the next check", async () => {
+    configureWatchProviders([CODEX_WATCH_ENTRY, { name: "claude-code" }]);
+    const peer = await startPeerCodexHold(codexPeerRoot, "project-a");
+    const { requests, options } = setup();
+    const seenProviders: string[] = [];
+    const snapshots: { startedToday: number; skipped: { ticket: string; reason: string }[] }[] = [];
+
+    try {
+      const result = await watch(
+        options(DONE, {
+          maxChecks: 2,
+          maxTicketsPerDay: 1,
+          agent: (role, settings) => {
+            seenProviders.push(settings.provider);
+            return fakeProviderAgent(role === "implementer" ? DONE : "true", settings.provider);
+          },
+          sleep: async () => {
+            const w = (
+              readStatus() as {
+                watch: { startedToday: number; skipped: { ticket: string; reason: string }[] };
+              }
+            ).watch;
+            snapshots.push({ startedToday: w.startedToday, skipped: [...w.skipped] });
+            await peer.finish();
+          },
+        }),
+      );
+
+      const refusal = "Codex is in use by project-a (ticket f/01).";
+      expect(result.checks).toBe(2);
+      expect(snapshots).toEqual([{ startedToday: 0, skipped: [{ ticket: "f/01", reason: refusal }] }]);
+      expect(result.sessions.map((s) => s.results.map((r) => [r.ticket.id, r.outcome]))).toEqual([
+        [],
+        [["f/01", "done"]],
+      ]);
+      expect(seenProviders).toEqual(["codex", "codex"]);
+      expect(requests.map((r) => r.branch)).toEqual([B1]);
+      expect(git(dir, "log", "--all", "--format=%B")).not.toContain("project-a");
+      expect(codexHoldHolder()).toBeUndefined();
+    } finally {
+      await peer.finish();
+    }
+  });
+});
+
+describe("isengard watch: Codex hold sibling provider", () => {
+  beforeEach(setupCodexWatchHome);
+  afterEach(teardownCodexWatchHome);
+
+  it("skips only a busy returning Codex ticket and carries on with another provider in the same check", async () => {
+    mergeOnRemote((clone) => {
+      writeFileSync(join(clone, T2), ticket("Second", "None"));
+    });
+    git(dir, "pull", "--quiet", "origin", "main");
+    configureWatchProviders([{ name: "claude-code" }, CODEX_WATCH_ENTRY]);
+    const ask = [
+      `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${T1}`,
+      `printf '\\n## Questions\\n\\n### Question 1\\n\\n- **What**: Pick.\\n' >> ${T1}`,
+      `git add -A && git commit -qm ask`,
+    ].join(" && ");
+    await run({
+      cwd: dir,
+      dryRun: false,
+      only: "f/01",
+      provider: "codex",
+      log: silent,
+      warn: silent,
+      agent: () => fakeProviderAgent(ask, "codex"),
+      sandbox: noSandbox(),
+    });
+    await answer({ cwd: dir, ticket: "f/01", text: "Pick A.", noResume: true, log: silent });
+
+    const peer = await startPeerCodexHold(codexPeerRoot, "project-a");
+    const { requests, options } = setup();
+    try {
+      const result = await watch(
+        options(DONE, {
+          maxChecks: 2,
+          maxTicketsPerDay: 2,
+          agent: (role, settings) =>
+            fakeProviderAgent(
+              role === "implementer"
+                ? `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' .scratch/f/issues/*.md && git add -A && git commit -qm work`
+                : "true",
+              settings.provider,
+            ),
+          sleep: async () => {
+            await peer.finish();
+          },
+        }),
+      );
+
+      expect(result.sessions.map((s) => s.results.map((r) => [r.ticket.id, r.outcome]))).toEqual([
+        [["f/02", "done"]],
+        [["f/01", "done"]],
+      ]);
+      expect(result.sessions.at(0)?.skipped.map((s) => [s.ticket.id, s.reason])).toEqual([
+        ["f/01", "Codex is in use by project-a (ticket f/01)."],
+      ]);
+      expect(requests.map((r) => r.branch)).toEqual([B2, B1]);
+      expect(codexHoldHolder()).toBeUndefined();
+    } finally {
+      await peer.finish();
+    }
+  });
+});
+
+describe("isengard watch: Codex hold stale takeover", () => {
+  beforeEach(setupCodexWatchHome);
+  afterEach(teardownCodexWatchHome);
+
+  it("takes over a stale hold from a crashed process and frees it when the watch ticket finishes", async () => {
+    configureWatchProviders([CODEX_WATCH_ENTRY]);
+    writeFileSync(
+      codexHoldPath(),
+      JSON.stringify({
+        schemaVersion: CODEX_HOLD_SCHEMA_VERSION,
+        pid: await spawnDeadPid(),
+        processStart: "dead",
+        claimedAt: "2026-12-24T09:00:00.000Z",
+        kind: "work",
+        project: "project-a",
+        ticket: "f/03",
+      }),
+    );
+    const { requests, options } = setup();
+    let observedProject: string | undefined;
+
+    const result = await watch(
+      options(DONE, {
+        agent: (role) => {
+          if (role === "implementer") observedProject = codexHoldHolder()?.project;
+          return fakeProviderAgent(role === "implementer" ? DONE : "true", "codex");
+        },
+      }),
+    );
+
+    expect(result.sessions.at(0)?.results.map((r) => [r.ticket.id, r.outcome])).toEqual([
+      ["f/01", "done"],
+    ]);
+    expect(observedProject).toBe(basename(dir));
+    expect(requests.map((r) => r.branch)).toEqual([B1]);
+    expect(codexHoldHolder()).toBeUndefined();
   });
 });
