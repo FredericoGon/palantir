@@ -1,20 +1,33 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const engineDir = join(import.meta.dirname, "..");
 let work: string;
+let packDir: string;
 let tarball: string;
 let project: string;
 
 const sh = (cwd: string, cmd: string, ...args: string[]) =>
   execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
+/**
+ * Copies the engine without its build. Packing rebuilds `dist` from nothing, and the sandbox tests running at the same
+ * time mount the engine's own `dist` (it is on npm's PATH), so building in place breaks them now and then.
+ */
+function copyEngine(to: string): void {
+  const skipped = new Set(["dist", "node_modules"].map((name) => join(engineDir, name)));
+  cpSync(engineDir, to, { recursive: true, filter: (source) => !skipped.has(source) });
+  symlinkSync(join(engineDir, "node_modules"), join(to, "node_modules"), "dir");
+}
+
 beforeAll(() => {
   work = mkdtempSync(join(tmpdir(), "isengard-pkg-"));
-  const name = sh(engineDir, "npm", "pack", "--silent", "--pack-destination", work).split("\n").pop()!;
+  packDir = join(work, "engine");
+  copyEngine(packDir);
+  const name = sh(packDir, "npm", "pack", "--silent", "--pack-destination", work).split("\n").pop()!;
   tarball = join(work, name);
 
   project = join(work, "project");
@@ -50,7 +63,7 @@ describe("installed package", () => {
   });
 
   it("ships only built files, with no project or account details", () => {
-    const listing = sh(engineDir, "npm", "pack", "--dry-run", "--json", "--ignore-scripts");
+    const listing = sh(packDir, "npm", "pack", "--dry-run", "--json", "--ignore-scripts");
     // npm 11 prints a list of packages, npm 12 an object keyed by package name.
     const packs = Object.values(JSON.parse(listing) as Record<string, { files: { path: string }[] }>);
     const files = (packs.at(0)?.files ?? []).map((f) => f.path);
@@ -59,7 +72,7 @@ describe("installed package", () => {
       expect(files).toContain(`roles/${f}.md`);
     }
     for (const f of files.filter((f) => f.endsWith(".js") || f === "package.json")) {
-      let text = readFileSync(join(engineDir, f), "utf8");
+      let text = readFileSync(join(packDir, f), "utf8");
       // The package's name, repository and links point at the maintainer's account and repo by design,
       // and so do dev dependencies on the maintainer's own tools (they are never installed for users).
       // `/home/agent/shared-glossary.md` is Sandcastle's fixed container path for the shared glossary, not a host path.
