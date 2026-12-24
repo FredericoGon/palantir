@@ -2,13 +2,13 @@ import type { AgentProvider, IterationUsage, Sandbox } from "@ai-hero/sandcastle
 import { withRunTotals } from "../agents.ts";
 import type { CheckRecord } from "../core/check.ts";
 import {
-  buildReviewMarkdown,
   countChecklist,
   mergeReviewRequirements,
   missingReviewReport,
   NO_REVIEW_REPORT,
   parseReviewReport,
   readReviewReport,
+  renderReviewReport,
   reviewReportRequest,
   type ReviewReport,
 } from "../core/review-report.ts";
@@ -20,6 +20,7 @@ import {
   sumUsage,
   type RunRecord,
   type RecordedReviewReport,
+  type TicketRecord,
   type Tokens,
 } from "../records.ts";
 import type { Ticket } from "../tickets.ts";
@@ -186,13 +187,21 @@ export function ticketReviewReports(cwd: string, ticket: Ticket, pipeline: reado
     recordFields(role: string, report: RecordedReviewReport | null): Pick<RunRecord, "report"> {
       return isReviewer(role) ? { report } : {};
     },
-    prepend(body: string, status: string, check: CheckRecord | undefined): string {
-      if (!enabled) return body;
+    describe(
+      body: string,
+      status: string,
+      check: CheckRecord | undefined,
+    ): {
+      readonly body: string;
+      readonly review?: TicketRecord["review"];
+    } {
+      if (!enabled) return { body };
       const branch = `refs/heads/${ticket.branch}`;
       const latest = reports.find(({ commit }) =>
         gitOk(cwd, "merge-base", "--is-ancestor", commit, branch),
       );
-      if (latest === undefined) return `${NO_REVIEW_REPORT}\n\n${body}`;
+      if (latest === undefined)
+        return { body: `${NO_REVIEW_REPORT}\n\n${body}`, review: { verdict: "none" } };
       const commit = git(cwd, "rev-parse", "--short", latest.commit);
       const log = git(cwd, "log", "--format=%h%x00%s", `${latest.commit}..${branch}`, "--");
       const laterCommits =
@@ -202,13 +211,13 @@ export function ticketReviewReports(cwd: string, ticket: Ticket, pipeline: reado
               const [shortHash = "", subject = ""] = line.split("\0", 2);
               return { shortHash, subject };
             });
-      const markdown = buildReviewMarkdown({
+      const { markdown, review } = renderReviewReport({
         report: latest,
         commit,
         context: { ticketStatus: status, checkFailed: check?.outcome === "failed" },
         laterCommits,
       });
-      return `${markdown}\n\n${body}`;
+      return { body: `${markdown}\n\n${body}`, review };
     },
   };
 }

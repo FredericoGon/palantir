@@ -42,6 +42,7 @@ function fakePublisher(overrides: Partial<OpenPullRequest> | null = {}, refuse?:
   const merges: { number: number; head: string }[] = [];
   const comments: { number: number; body: string }[] = [];
   const readies: number[] = [];
+  const bodyUpdates: number[] = [];
   const publisher: Publisher = {
     async openPullRequest() {
       throw new Error("not used");
@@ -66,13 +67,16 @@ function fakePublisher(overrides: Partial<OpenPullRequest> | null = {}, refuse?:
     readReviewComments: () => Promise.resolve({ account: "dev", threads: [], reviews: [], comments: [] }),
     convertToDraft: () => Promise.resolve(),
     readPullRequestBody: () => Promise.resolve(""),
-    updatePullRequestBody: () => Promise.resolve(),
+    updatePullRequestBody: ({ number }) => {
+      bodyUpdates.push(number);
+      return Promise.resolve();
+    },
     async mergePullRequest({ number, head }) {
       if (refuse) throw new Error(refuse);
       merges.push({ number, head });
     },
   };
-  return { merges, comments, readies, publisher };
+  return { merges, comments, readies, bodyUpdates, publisher };
 }
 
 const records = () =>
@@ -133,11 +137,12 @@ afterEach(() => {
 describe("isengard merge", () => {
   it("merges an up-to-date branch with the expected head, creating the local branch, and writes a ticket record", async () => {
     pushBranch();
-    const { merges, publisher } = fakePublisher();
+    const { merges, bodyUpdates, publisher } = fakePublisher();
     const head = git(dir, "rev-parse", `origin/${BRANCH}`);
     const result = await go(publisher, { head: head.slice(0, 10) });
     expect(result).toMatchObject({ outcome: "merged", pullRequest: "https://example.test/pull/7" });
     expect(merges).toEqual([{ number: 7, head }]);
+    expect(bodyUpdates).toEqual([]);
     const all = records();
     expect(all).toHaveLength(1);
     expect(all[0]).toMatchObject({
@@ -150,6 +155,7 @@ describe("isengard merge", () => {
       pullRequest: "https://example.test/pull/7",
     });
     expect(RECORD_SCHEMA_VERSION).toBe(11);
+    expect(all.at(0)).not.toHaveProperty("review");
   });
 
   it("brings an old local branch to origin's while the developer's checkout is on another branch with changes", async () => {

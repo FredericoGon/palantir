@@ -166,10 +166,14 @@ function markdownText(text: string): string {
 
 function lookFirst(reason: string | undefined): ReviewFirstLine {
   if (reason === undefined) return { verdict: "look-first", line: "**Look at this first**" };
-  return { verdict: "look-first", line: `**Look at this first:** ${markdownText(reason)}`, reason };
+  return {
+    verdict: "look-first",
+    line: `**Look at this first:** ${markdownText(reason)}`,
+    reason,
+  };
 }
 
-/** The Markdown first line and the corresponding verdict and plain-text reason for records. */
+/** The Markdown first line and its verdict and plain-text reason for records. */
 export function reviewFirstLine(
   report: Pick<ReviewReport, "verdict" | "reason" | "requirements">,
   context: ReviewContext = {},
@@ -190,13 +194,14 @@ interface LaterCommit {
   readonly subject: string;
 }
 
-export function buildReviewMarkdown(params: {
+export function renderReviewReport(params: {
   readonly report: ReviewReport;
   readonly commit: string;
   readonly context?: ReviewContext;
   readonly laterCommits?: readonly LaterCommit[];
-}): string {
+}) {
   const { report, commit, context, laterCommits = [] } = params;
+  const { line, ...review } = reviewFirstLine(report, context);
   const requirements = report.requirements.map(
     (entry) =>
       `- ${entry.checked ? "✅" : "⚠️"} ${markdownText(entry.text)}: *${markdownText(entry.how)}*`,
@@ -205,7 +210,7 @@ export function buildReviewMarkdown(params: {
   const privateDetails =
     report.privateDetails === "settled" ? "settled with the developer" : "none found";
   const lines = [
-    reviewFirstLine(report, context).line,
+    line,
     "",
     "**Requirements**",
     ...requirements,
@@ -222,5 +227,5 @@ export function buildReviewMarkdown(params: {
     );
     lines.push(`Commits after the review: ${later.join(", ")}.`);
   }
-  return lines.join("\n");
+  return { markdown: lines.join("\n"), review };
 }

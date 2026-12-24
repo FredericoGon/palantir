@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
 import {
   NO_REVIEW_REPORT,
-  buildReviewMarkdown,
   countChecklist,
   mergeReviewRequirements,
   missingReviewReport,
   parseReviewReport,
+  renderReviewReport,
   reviewFirstLine,
   reviewReportRequest,
   type ReviewReport,
@@ -171,10 +171,10 @@ describe("reviewFirstLine", () => {
   });
 });
 
-describe("buildReviewMarkdown", () => {
+describe("renderReviewReport", () => {
   it("writes the spec's layout and ends with the reviewed commit", () => {
     expect(
-      buildReviewMarkdown({
+      renderReviewReport({
         report: {
           ...report,
           verdict: "look-first",
@@ -183,7 +183,7 @@ describe("buildReviewMarkdown", () => {
           fixed: ["one missing test"],
         },
         commit: "1a2b3c4",
-      }),
+      }).markdown,
     ).toBe(
       [
         "**Look at this first:** the page was not opened in a browser.",
@@ -202,7 +202,7 @@ describe("buildReviewMarkdown", () => {
   });
 
   it("writes empty fixes, settled private details and later commits", () => {
-    const markdown = buildReviewMarkdown({
+    const { markdown } = renderReviewReport({
       report: { ...report, privateDetails: "settled" },
       commit: "1a2b3c4",
       laterCommits: [
@@ -225,7 +225,7 @@ describe("buildReviewMarkdown", () => {
 
   it("puts report text on one line and cuts it to 300 characters", () => {
     const triedOn = `first\r\n second\u2028${"a".repeat(300)} truncated`;
-    const markdown = buildReviewMarkdown({ report: { ...report, triedOn }, commit: "1a2b3c4" });
+    const { markdown } = renderReviewReport({ report: { ...report, triedOn }, commit: "1a2b3c4" });
     expect(markdown).toContain(`**Tried on:** first second ${"a".repeat(287)}\n`);
   });
 });
@@ -244,7 +244,7 @@ it.each([
   "<b>HTML</b>",
   "<!--other comment-->",
 ])("renders %s as inert text in every field and in commit subjects", (text) => {
-  const markdown = buildReviewMarkdown({
+  const { markdown } = renderReviewReport({
     report: {
       ...report,
       verdict: "look-first",
@@ -260,7 +260,7 @@ it.each([
 });
 
 it("keeps quoted HTML comments from matching Isengard's raw marker", () => {
-  const markdown = buildReviewMarkdown({
+  const { markdown } = renderReviewReport({
     report: { ...report, triedOn: `quoted ${ISENGARD_MARKER}` },
     commit: "1a2b3c4",
     laterCommits: [{ shortHash: "5d6e7f8", subject: ISENGARD_MARKER }],
@@ -270,7 +270,7 @@ it("keeps quoted HTML comments from matching Isengard's raw marker", () => {
 });
 
 it("uses a code span delimiter longer than any run of backticks in a field", () => {
-  const markdown = buildReviewMarkdown({
+  const { markdown } = renderReviewReport({
     report: { ...report, triedOn: "` ``` @someone" },
     commit: "1a2b3c4",
   });

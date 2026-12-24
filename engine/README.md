@@ -292,6 +292,8 @@ A `failure` object holds `kind`, `message` (the error's first lines, up to 500 c
 
 For the reviewer on a ticket, the run line also has `report`. It holds the reviewer's `verdict`, optional `reason`, `requirements`, `triedOn`, `fixed` and `privateDetails`, plus the `commit` that Isengard recorded when it accepted the report. The value is `null` when no report was accepted. Lines of version 10 and older have no `report` and stay valid to read.
 
+When a ticket's pipeline with a reviewer opens a pull request, including a draft, the ticket line has `review`. It holds the `verdict` (`ready`, `look-first` or `none`) and the optional plain-text `reason` shown on the pull request's first line. `none` means the first line says the reviewer gave no report. The field is optional on older records and absent from plans, fixes, merges and tickets that opened no pull request.
+
 Lines of version 8 and older have no `check` or `check-failed` outcome, and stay valid to read. Lines of version 7 and older have no `failure`, and stay valid to read. Lines of version 6 and older have no `merged`, `look-again` or `not-merged` outcomes, no `reason` and no `merge` start. Lines of version 5 have no `roleHash`. Lines of version 4 have no `startedAt`, `ticketBlob` or `startedBy`, and there are no `retry` lines. Lines of version 3 have no `asked` outcome, `start` or `question`. Lines of version 1 and 2 have no `retro`, and stay valid to read.
 
 Lines written by 0.1.0 have no `kind`. Each one describes a run and carries its ticket's outcome. Their token counts are too low, so treat them as unknown.

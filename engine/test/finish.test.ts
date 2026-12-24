@@ -215,7 +215,7 @@ describe("finish: opening the final pull request", () => {
     expect(req?.base).toBe("main");
     expect(req?.skipPush).toBe(true);
     expect(req?.title).toBe("csv-export: Export rows as CSV");
-    expect(req?.body).toContain("`.scratch/csv-export/spec.md`");
+    expect(req?.body.split("\n").at(0)).toBe("Spec: `.scratch/csv-export/spec.md`");
     expect(req?.body).toContain(TICKET_LIST_START);
     expect(req?.body).toContain(TICKET_LIST_END);
     expect(req?.body).toContain("- `csv-export/01`: 01: First ticket");

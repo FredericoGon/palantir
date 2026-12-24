@@ -1067,6 +1067,7 @@ export async function runTicket(
   const roles = rolesFor(config, ticket);
   let outcome: Outcome = "failed";
   let pullRequest: string | undefined;
+  let review: TicketRecord["review"];
   let question: TicketRecord["question"];
   let ticketFailure: RunFailure | undefined;
   let pausedAt: TicketPause | undefined;
@@ -1344,24 +1345,22 @@ export async function runTicket(
       return { outcome, status };
     }
     if (checkRecord?.outcome === "failed") {
+      const description = reviews.describe(checkFailedPullRequestBody(ticket.path, checkRecord), status, checkRecord);
       pullRequest = await (options.publisher ?? ghPublisher).openPullRequest({
         cwd,
         branch: ticket.branch,
         base: config.baseBranch,
         title: pullRequestTitle(ticket, key),
-        body: reviews.prepend(checkFailedPullRequestBody(ticket.path, checkRecord), status, checkRecord),
+        body: description.body,
         draft: true,
       });
+      review = description.review;
       log(`Draft pull request opened (check failed): ${pullRequest}`);
       outcome = "check-failed";
       return { outcome, pullRequest };
     }
-    pullRequest = await (options.publisher ?? ghPublisher).openPullRequest({
-      cwd,
-      branch: ticket.branch,
-      base: config.baseBranch,
-      title: pullRequestTitle(ticket, key),
-      body: reviews.prepend(withCheckResults(
+    const description = reviews.describe(
+      withCheckResults(
         [
           `Implements \`${ticket.path}\`.`,
           "",
@@ -1370,9 +1369,19 @@ export async function runTicket(
             : "The agent marked the ticket done. Review the code and the ticket's ticked acceptance criteria.",
         ].join("\n"),
         checkRecord,
-      ), status, checkRecord),
+      ),
+      status,
+      checkRecord,
+    );
+    pullRequest = await (options.publisher ?? ghPublisher).openPullRequest({
+      cwd,
+      branch: ticket.branch,
+      base: config.baseBranch,
+      title: pullRequestTitle(ticket, key),
+      body: description.body,
       ...(humanCheck ? { draft: true } : {}),
     });
+    review = description.review;
     log(`${humanCheck ? "Draft pull request" : "Pull request"} opened: ${pullRequest}`);
     outcome = humanCheck ? "ready-for-human" : "done";
     return { outcome, pullRequest };
@@ -1448,6 +1457,7 @@ export async function runTicket(
       ...(outcome === "paused" && pausedAt ? { pause: pausedAt } : {}),
       ...(checkRecord ? { check: checkRecord } : {}),
       pullRequest: pullRequest ?? null,
+      ...(review ? { review } : {}),
       ...(question ? { question } : {}),
     });
   }

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
@@ -9,7 +9,7 @@ import { runCheckWithFixUp, type FixUpRun } from "../src/adapters/check-fixup.ts
 import type { CheckSandbox } from "../src/adapters/run-check.ts";
 import { NO_REVIEW_REPORT, type ReviewReport } from "../src/core/review-report.ts";
 import type { PullRequestRequest } from "../src/publisher.ts";
-import type { RecordedLowLimit } from "../src/records.ts";
+import { RECORDS_DIR, RECORDS_FILE, type RecordedLowLimit } from "../src/records.ts";
 import { run } from "../src/session.ts";
 import type { Ticket } from "../src/tickets.ts";
 
@@ -176,8 +176,13 @@ async function runReviewedCheck(review: string, fixUp: string) {
     });
     const pr = requests.at(0);
     if (!pr) throw new Error("expected an opened pull request");
+    const lines = readFileSync(join(cwd, RECORDS_DIR, RECORDS_FILE), "utf8")
+      .trimEnd()
+      .split("\n");
+    const record: unknown = JSON.parse(lines.at(-1) ?? "");
     return {
       pr,
+      record,
       outcome: result.results.at(0)?.outcome,
       commits: git("log", "-2", "--format=%h", ticket.branch).split("\n"),
     };
@@ -211,14 +216,22 @@ describe("the reviewer's report after the check fix-up", () => {
   });
 
   it.each([
-    [reviewReply("read the code"), "**Look at this first:** the project's check failed"],
-    ["true", NO_REVIEW_REPORT],
-  ])("starts a failed-check draft with the appropriate first line", async (review, firstLine) => {
-    const { pr, outcome } = await runReviewedCheck(review, "true");
-    expect(outcome).toBe("check-failed");
-    expect(pr.draft).toBe(true);
-    expect(pr.body.split("\n").at(0)).toBe(firstLine);
-    expect(pr.body).toContain(`\n\nImplements \`${ticket.path}\`.\n\nThe project's check failed`);
-    expect(pr.body).toContain("- `test -f checked.txt`: failed");
-  });
+    [
+      reviewReply("read the code"),
+      "**Look at this first:** the project's check failed",
+      { verdict: "look-first", reason: "the project's check failed" },
+    ],
+    ["true", NO_REVIEW_REPORT, { verdict: "none" }],
+  ])(
+    "starts a failed-check draft with the appropriate first line",
+    async (review, firstLine, recordedReview) => {
+      const { pr, outcome, record } = await runReviewedCheck(review, "true");
+      expect(outcome).toBe("check-failed");
+      expect(pr.draft).toBe(true);
+      expect(pr.body.split("\n").at(0)).toBe(firstLine);
+      expect(pr.body).toContain(`\n\nImplements \`${ticket.path}\`.\n\nThe project's check failed`);
+      expect(pr.body).toContain("- `test -f checked.txt`: failed");
+      expect(record).toMatchObject({ kind: "ticket", outcome, review: recordedReview });
+    },
+  );
 });
