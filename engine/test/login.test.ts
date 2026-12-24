@@ -215,7 +215,6 @@ describe("isengard login codex", () => {
     expect(statSync(codexDir).mode & 0o777).toBe(0o700);
     expect(readFileSync(join(codexDir, "config.toml"), "utf8")).toBe(CODEX_CONFIG_TOML);
     expect(readFileSync(join(dir, "codex-calls"), "utf8").trim().split("\n")).toEqual([
-      "--version",
       "login",
       "login status",
     ]);
@@ -259,6 +258,7 @@ describe("isengard login codex", () => {
     expect(readFileSync(join(codexDir, "auth.json"), "utf8")).toBe('{"keep":"existing-secret"}\n');
     expect(readFileSync(join(codexDir, "config.toml"), "utf8")).toBe(CODEX_CONFIG_TOML);
 
+    rmSync(join(dir, "codex-calls"), { force: true });
     rmSync(join(codexDir, "auth.json"));
     const target = join(dir, "real-auth.json");
     writeFileSync(target, "{}");
@@ -266,6 +266,7 @@ describe("isengard login codex", () => {
     const bad = isengard(["login", "codex"]);
     expect(bad.status).toBe(1);
     expect(bad.stderr).toContain("not an ordinary file");
+    expect(existsSync(join(dir, "codex-calls"))).toBe(false);
     expect(existsSync(join(home, CODEX_HOLD_FILE))).toBe(false);
   });
 });
@@ -362,7 +363,6 @@ describe("isengard login codex contention and signals", () => {
     expect(await firstDone).toBe(130);
     expect(existsSync(join(home, CODEX_HOLD_FILE))).toBe(false);
     expect(readFileSync(join(dir, "codex-calls"), "utf8").trim().split("\n")).toEqual([
-      "--version",
       "login",
     ]);
   });

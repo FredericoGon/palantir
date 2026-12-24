@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { constants as osConstants } from "node:os";
+import { findExecutableOnPath } from "./adapters/chat.ts";
 import { tryHoldCodex } from "./adapters/codex-hold.ts";
 import {
   antigravityEnv,
@@ -117,12 +118,11 @@ function removeCodex(): number {
 }
 
 async function signInCodex(): Promise<number> {
-  const env = codexEnv();
-  const probe = spawnSync("codex", ["--version"], { stdio: "ignore", env });
-  if (errorCode(probe.error) === "ENOENT") {
+  if (findExecutableOnPath("codex") === undefined) {
     console.error(missingCodex);
     return 1;
   }
+  const env = codexEnv();
   try {
     prepareCodexHome();
   } catch (error) {

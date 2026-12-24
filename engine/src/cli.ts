@@ -352,7 +352,11 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else if (args[0] === "login") {
-  process.exitCode = await login(args.slice(1));
+  try {
+    process.exitCode = await login(args.slice(1));
+  } catch (error) {
+    fail((error as Error).message, 1);
+  }
 } else if (args[0] === "watch") {
   const usage = "Usage: isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]";
   const flags: Record<string, number> = {};
