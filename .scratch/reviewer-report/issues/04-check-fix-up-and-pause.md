@@ -12,7 +12,7 @@ If `session.ts` needs a lookup, put it in the adapter from ticket 02 or in `engi
 
 Covers stories 13 and 16, story 9 for the failed check, and story 14 for fix-up commits.
 
-**Blocked by:** 02
+**Blocked by:** 02, 03
 
 **Status:** ready-for-agent
 
