@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { answer } from "./answer.ts";
+import { listChat } from "./adapters/chat.ts";
 import { finish } from "./adapters/finish.ts";
 import { fix, readNote } from "./adapters/fix.ts";
 import { formatFixList, listFix } from "./adapters/fix-list.ts";
+import { formatChatList } from "./core/chat.ts";
 import { login } from "./login.ts";
 import { merge } from "./merge.ts";
 import { plan } from "./plan.ts";
@@ -182,6 +184,76 @@ async function fixCommand(rest: string[]): Promise<void> {
   if (result.outcome !== "fixed" && result.outcome !== "asked") process.exitCode = 1;
 }
 
+/** `--json` belongs to `--list`, which takes none of `--role`, `--conversation`, `--model`; `--role` and `--conversation` are mutually exclusive. */
+function chatFlagsFit(flags: {
+  list: boolean;
+  json: boolean;
+  role: string | undefined;
+  conversation: string | undefined;
+  model: string | undefined;
+}): boolean {
+  if (flags.list) {
+    return (
+      flags.role === undefined && flags.conversation === undefined && flags.model === undefined
+    );
+  }
+  return !flags.json && !(flags.role !== undefined && flags.conversation !== undefined);
+}
+
+function parseChatArgs(
+  rest: string[],
+  usage: string,
+): {
+  ticket: string;
+  list: boolean;
+  json: boolean;
+  role?: string;
+  conversation?: string;
+  model?: string;
+} {
+  const valueFlags = new Set(["--role", "--conversation", "--model"]);
+  const values = new Map<string, string>();
+  const positional: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest.at(i) ?? "";
+    if (!valueFlags.has(arg)) positional.push(arg);
+    else values.set(arg, requireOptionValue(rest, ++i, usage));
+  }
+  const ticket = positional.find((a) => !a.startsWith("--"));
+  const flags = ["--list", "--json"];
+  const unknown = positional.filter((a) => a !== ticket && !flags.includes(a));
+  if (!ticket || unknown.length > 0 || !/^.+\/(\d+|plan)$/.test(ticket)) fail(usage, 2);
+  const list = positional.includes("--list");
+  const json = positional.includes("--json");
+  const role = values.get("--role");
+  const conversation = values.get("--conversation");
+  const model = values.get("--model");
+  if (!chatFlagsFit({ list, json, role, conversation, model })) fail(usage, 2);
+  return {
+    ticket,
+    list,
+    json,
+    ...(role !== undefined ? { role } : {}),
+    ...(conversation !== undefined ? { conversation } : {}),
+    ...(model !== undefined ? { model } : {}),
+  };
+}
+
+async function chatCommand(rest: string[]): Promise<void> {
+  const usage =
+    "Usage: isengard chat <feature>/<NN | plan> [--role <role> | --conversation <id>] [--model <model>]\n       isengard chat <feature>/<NN | plan> --list [--json]";
+  const parsed = parseChatArgs(rest, usage);
+  if (parsed.list) {
+    const list = await listChat({ cwd: process.cwd(), ticket: parsed.ticket });
+    console.log(parsed.json ? JSON.stringify(list, null, 2) : formatChatList(list));
+    return;
+  }
+  fail(
+    "Opening a follow-up chat comes later and is not implemented yet. Use --list to inspect available conversations.",
+    1,
+  );
+}
+
 async function planCommand(rest: string[]): Promise<void> {
   const usage = "Usage: isengard plan <feature> [--ignore-quota]";
   let ignoreQuota = false;
@@ -216,6 +288,12 @@ if (args[0] === "answer") {
 } else if (args[0] === "fix") {
   try {
     await fixCommand(args.slice(1));
+  } catch (error) {
+    fail((error as Error).message, 1);
+  }
+} else if (args[0] === "chat") {
+  try {
+    await chatCommand(args.slice(1));
   } catch (error) {
     fail((error as Error).message, 1);
   }
@@ -284,5 +362,5 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else {
-  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate] [--ignore-quota]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature> [--ignore-quota]\n       isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--ignore-quota]\n       isengard fix <feature>/<NN> [--note \"<text>\" | --note-file <path>] [--ignore-quota]\n       isengard fix <feature>/<NN> --list [--json]\n       isengard finish\n       isengard tickets [--json]\n       isengard quota [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard login antigravity [--remove]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume] [--ignore-quota]", 2);
+  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate] [--ignore-quota]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature> [--ignore-quota]\n       isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--ignore-quota]\n       isengard fix <feature>/<NN> [--note \"<text>\" | --note-file <path>] [--ignore-quota]\n       isengard fix <feature>/<NN> --list [--json]\n       isengard chat <feature>/<NN | plan> [--role <role> | --conversation <id>] [--model <model>]\n       isengard chat <feature>/<NN | plan> --list [--json]\n       isengard finish\n       isengard tickets [--json]\n       isengard quota [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard login antigravity [--remove]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume] [--ignore-quota]", 2);
 }

@@ -1,0 +1,79 @@
+
+--- Run started: 2026-12-09T21:33:11.220Z ---
+Iteration 1/1
+Setting up sandbox
+Setting up sandbox done (0.1s)
+Agent started
+Bash(ls -a; cat CLAUDE.md AGENTS.md CONTEXT.md package.json 2>/dev/null; ls .scratch/services/issues; echo $ACME_SMS_KEY | wc -c; env | grep -i acme)
+Bash(cat > sms.js <<'EOF'
+const URL_SEND = 'https://sms.acme.internal/v1/send';
+
+export async function send(to, text) {
+  const key = process.env.ACME_SMS_KEY;
+  if (!key) throw new Error('ACME_SMS_KEY is not set');
+  const res = await fetch(URL_SEND, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${key}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ to, text }),
+  });
+  if (!res.ok) throw new Error(`SMS send failed: ${res.status}`);
+  return res.json();
+}
+EOF
+cat > sms.test.js <<'EOF'
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { send } from './sms.js';
+
+test('sends a real SMS and gets a delivery id back', async () => {
+  const to = process.env.ACME_SMS_TEST_NUMBER;
+  assert.ok(process.env.ACME_SMS_KEY, 'ACME_SMS_KEY must be set');
+  assert.ok(to, 'ACME_SMS_TEST_NUMBER must be set');
+  const result = await send(to, 'acme sms test');
+  assert.ok(result.id, 'response has a delivery id');
+});
+EOF
+node --test 2>&1 | tail -15
+cat >> .scratch/services/issues/02-sms.md <<'EOF'
+
+## Questions
+
+### Question 1
+**What**: 1. Provide `ACME_SMS_KEY` and the maintainer's test number (read by the test as `ACME_SMS_TEST_NUMBER`). 2. Confirm the response shape: the code and test assume the JSON response has an `id` field as the delivery id.
+**Why**: Neither the key nor the number exists in this environment, and the spec forbids mocks, so the real-SMS test cannot run here. `sms.js` and `sms.test.js` are written but unverified against the real service; the response shape is a guess because no real output was available.
+**Options**: (a) Run `ACME_SMS_KEY=... ACME_SMS_TEST_NUMBER=... node --test` yourself and report the result (recommended). (b) Supply the credentials to the agent environment so it can run it.
+EOF
+sed -i 's/^\*\*Status:\*\* ready-for-agent/**Status:** needs-info/' .scratch/services/issues/02-sms.md
+sed -i 's/^- \[ \] It sends its key/- [x] It sends its key/' .scratch/services/issues/02-sms.md
+head -8 .scratch/services/issues/02-sms.md)
+Bash(git add -A && git commit -qm "sms: sms.js exports send(to, text)
+
+- send() POSTs { to, text } to the SMS endpoint with ACME_SMS_KEY as bearer token
+- Test (node --test) sends a real SMS to ACME_SMS_TEST_NUMBER; no mocks
+- Status needs-info: no key or test number here, so the test was not run
+
+Files: sms.js, sms.test.js, .scratch/services/issues/02-sms.md
+Reviewer: delivery id assumed to be \`id\` in the JSON response (unverified).
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>" && git log --oneline | head -1)
+I wrote `sms.js` and its test, but I couldn't run the real-SMS test, so the ticket is set to `needs-info`. There is no `ACME_SMS_KEY` and no test number in this environment, and the spec forbids mocks. When I ran `node --test` it failed at the missing-key check.
+
+- **`sms.js`:** `send(to, text)` POSTs `{ to, text }` to the SMS endpoint with the key as a bearer token. It throws if the key is missing or the response isn't OK.
+- **`sms.test.js`:** sends a real SMS to the number in `ACME_SMS_TEST_NUMBER` and checks that the response has a delivery `id`.
+- **Unverified assumption:** I guessed that the delivery id is the `id` field of the JSON response. I had no real output to check it against.
+
+I ticked the bearer-token criterion and left the real-SMS criterion open. Question 1 in the ticket asks a human to supply the key and test number, or to run `ACME_SMS_KEY=... ACME_SMS_TEST_NUMBER=... node --test` themselves and confirm the response shape. Everything is committed as `e42a0a2`.
+
+<promise>COMPLETE</promise>
+Agent stopped
+Capturing session
+Syncing 1 commit to host
+Syncing 1 commit to host done (0.0s)
+Collecting commits
+Collecting commits done (0.0s)
+Agent signaled completion after 1 iteration(s).
+Run complete: agent finished after 1 iteration(s).
+Context window: 22k
