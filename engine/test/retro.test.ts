@@ -114,6 +114,14 @@ const retroStep = (session: string, text: string, shell?: string, usage = { in: 
   lines: [init(session), assistant(session, text), result(session, text, usage)],
 });
 
+const reviewStep = (shell = "true"): Step => retroStep("s-rev", `<review-report>\n${JSON.stringify({
+  verdict: "ready",
+  requirements: [{ criterion: 1, text: "Add the thing", checked: true, how: "read the code" }],
+  triedOn: "a throwaway project",
+  fixed: [],
+  privateDetails: "none",
+})}\n</review-report>`, shell);
+
 async function runWith(perRole: Record<string, Step[]>, opts: { resumable?: boolean } = {}) {
   const requests: PullRequestRequest[] = [];
   const publisher: PullRequestOpener = {
@@ -178,7 +186,7 @@ describe("the retro", () => {
   it("follows each run in the same session, before the next role starts", async () => {
     const { calls, order } = await runWith({
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(RETRO_JSON))],
-      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
+      reviewer: [reviewStep(), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
     });
     expect(order).toEqual(["implementer:work", "implementer:retro", "reviewer:work", "reviewer:retro"]);
     expect(calls.implementer[1]).toEqual({ prompt: retroPrompt(), resumeSession: "s-impl" });
@@ -201,7 +209,7 @@ describe("the retro", () => {
   it("records the retro in a version 3 run record, with its tokens kept apart from the run's", async () => {
     await runWith({
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(RETRO_JSON))],
-      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
+      reviewer: [reviewStep(), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
     });
     const impl = runRecord("implementer");
     expect(impl).toMatchObject({
@@ -227,7 +235,7 @@ describe("the retro", () => {
     const lesson = `mkdir -p docs/agents && echo lesson > docs/agents/lessons.md && git add -A && git commit -qm "Add lesson"`;
     await runWith({
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(RETRO_JSON), lesson)],
-      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
+      reviewer: [reviewStep(), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
     });
     const impl = runRecord("implementer");
     expect(impl.commits).toHaveLength(1);
@@ -285,7 +293,7 @@ describe("the retro", () => {
         retroStep("s-impl-2", "no tag here"),
         retroStep("s-impl-3", retroText(RETRO_JSON)),
       ],
-      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
+      reviewer: [reviewStep(), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
     });
     expect(calls.implementer).toHaveLength(3);
     expect(calls.implementer[2].resumeSession).toBe("s-impl-2");
@@ -300,7 +308,7 @@ describe("the retro", () => {
     const bad = retroText({ findings: [{ kind: "wish", summary: "x", detail: "y" }], failedCommands: [] });
     const { calls, results, requests } = await runWith({
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", bad), retroStep("s-impl-3", bad)],
-      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
+      reviewer: [reviewStep(), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
     });
     expect(calls.implementer).toHaveLength(3);
     expect(runRecord("implementer")).toMatchObject({
@@ -315,7 +323,7 @@ describe("the retro", () => {
   it("records a retro whose agent crashes as failed without changing the ticket's outcome", async () => {
     const { results } = await runWith({
       implementer: [workStep("s-impl", setStatus("done")), { lines: [init("s-impl-2")], fail: true }],
-      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
+      reviewer: [reviewStep(), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
     });
     expect(runRecord("implementer").retro.outcome).toBe("failed");
     expect(results.results.map((r) => r.outcome)).toEqual(["done"]);
@@ -323,7 +331,7 @@ describe("the retro", () => {
 
   it("records the retro skipped, with a reason, when the provider cannot resume", async () => {
     const { calls } = await runWith(
-      { implementer: [workStep("s-impl", setStatus("done"))], reviewer: [workStep("s-rev", "true")] },
+      { implementer: [workStep("s-impl", setStatus("done"))], reviewer: [reviewStep()] },
       { resumable: false },
     );
     expect(calls.implementer).toHaveLength(1);
@@ -343,7 +351,7 @@ describe("the retro", () => {
     git(dir, "commit", "-qm", "config");
     const { calls } = await runWith({
       implementer: [workStep("s-impl", setStatus("done"))],
-      reviewer: [workStep("s-rev", "true")],
+      reviewer: [reviewStep()],
     });
     expect(calls.implementer).toHaveLength(1);
     expect(runRecord("implementer").retro).toMatchObject({ outcome: "skipped", reason: expect.stringContaining("retro") });
@@ -372,14 +380,7 @@ describe("where findings go", () => {
   const files = (folder: string) => (existsSync(join(home, folder)) ? readdirSync(join(home, folder)).sort() : []);
 
   it("lists the reviewer's retro lesson after the commit the report covers", async () => {
-    const report = `<review-report>\n${JSON.stringify({
-      verdict: "ready",
-      requirements: [{ criterion: 1, text: "Add the thing", checked: true, how: "read the code" }],
-      triedOn: "a throwaway project",
-      fixed: [],
-      privateDetails: "none",
-    })}\n</review-report>`;
-    const review = retroStep("s-rev", report, "git commit --allow-empty -qm refine");
+    const review = reviewStep("git commit --allow-empty -qm refine");
     const { requests } = await runWith({
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", empty)],
       reviewer: [review, retroStep("s-rev-2", retroText(RETRO_JSON), `git tag ${BRANCH} && ${commitLesson}`)],
@@ -394,7 +395,7 @@ describe("where findings go", () => {
   it("writes role lessons and setup issues as one file each under Isengard's home", async () => {
     await runWith({
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(ROLE_RETRO), commitLesson)],
-      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", empty)],
+      reviewer: [reviewStep(), retroStep("s-rev-2", empty)],
     });
     const started: string = runRecord("implementer").startedAt;
     const date = started.slice(0, 10);
@@ -429,7 +430,7 @@ describe("where findings go", () => {
   it("never writes anything from Isengard's home into the project or the branch", async () => {
     await runWith({
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(ROLE_RETRO), commitLesson)],
-      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", empty)],
+      reviewer: [reviewStep(), retroStep("s-rev-2", empty)],
     });
     expect(git(dir, "ls-tree", "-r", "--name-only", BRANCH)).not.toMatch(/lessons|setup-issues/);
     expect(git(dir, "status", "--porcelain")).not.toMatch(/lessons|setup-issues/);
@@ -438,7 +439,7 @@ describe("where findings go", () => {
   it("keeps a project lesson out of the inbox when the branch stays", async () => {
     await runWith({
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(ROLE_RETRO), commitLesson)],
-      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", empty)],
+      reviewer: [reviewStep(), retroStep("s-rev-2", empty)],
     });
     expect(files("lessons/inbox")).toHaveLength(1);
   });
@@ -446,7 +447,7 @@ describe("where findings go", () => {
   it("sends a project lesson the retro only reported to the inbox, though the branch stays", async () => {
     await runWith({
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(ROLE_RETRO))],
-      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", empty)],
+      reviewer: [reviewStep(), retroStep("s-rev-2", empty)],
     });
     expect(git(dir, "branch", "--list", BRANCH)).not.toBe("");
     const inbox = files("lessons/inbox");
@@ -476,7 +477,7 @@ describe("where findings go", () => {
   it("lists the session's setup issues, with their files, in the summary", async () => {
     const { logs, results } = await runWith({
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(ROLE_RETRO))],
-      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", empty)],
+      reviewer: [reviewStep(), retroStep("s-rev-2", empty)],
     });
     const file = join(home, "setup-issues", files("setup-issues")[0]);
     const summary = logs.find((l) => l.includes("=== Summary"))!;
@@ -487,7 +488,7 @@ describe("where findings go", () => {
   it("says none when the session found no setup issue", async () => {
     const { logs } = await runWith({
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", empty)],
-      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", empty)],
+      reviewer: [reviewStep(), retroStep("s-rev-2", empty)],
     });
     expect(logs.find((l) => l.includes("=== Summary"))).toMatch(/Setup issues:\n  none/);
   });
@@ -518,7 +519,7 @@ describe('"projectLessons": "inbox"', () => {
   it("ends every role's retro prompt with the instruction not to edit project files", async () => {
     const { calls } = await runWith({
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", EMPTY_RETRO)],
-      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", EMPTY_RETRO)],
+      reviewer: [reviewStep(), retroStep("s-rev-2", EMPTY_RETRO)],
     });
     const expected = `${retroPrompt()}\n\n${INBOX_RETRO_EXTRA}`;
     expect(Object.values(calls).map((roleCalls) => roleCalls.at(1)?.prompt)).toEqual([expected, expected]);
@@ -527,7 +528,7 @@ describe('"projectLessons": "inbox"', () => {
   it("sends a reported project lesson to the inbox while the branch stays", async () => {
     const { logs } = await runWith({
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(INBOX_RETRO))],
-      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", EMPTY_RETRO)],
+      reviewer: [reviewStep(), retroStep("s-rev-2", EMPTY_RETRO)],
     });
     expect(git(dir, "branch", "--list", BRANCH)).not.toBe("");
     expect(inboxTexts().join("\n")).toContain("# Tests run with vitest");
@@ -537,7 +538,7 @@ describe('"projectLessons": "inbox"', () => {
   it("sends the lessons of a retro that commits anyway to the inbox, and warns without removing the commit", async () => {
     const { logs, results } = await runWith({
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(INBOX_RETRO), COMMIT_LESSON)],
-      reviewer: [workStep("s-rev", "true"), retroStep("s-rev-2", EMPTY_RETRO)],
+      reviewer: [reviewStep(), retroStep("s-rev-2", EMPTY_RETRO)],
     });
     const retroCommit = git(dir, "log", "-1", "--format=%H", "--grep=Add lesson", BRANCH);
     expect(retroCommit).not.toBe("");

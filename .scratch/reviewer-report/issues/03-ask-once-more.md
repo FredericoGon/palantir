@@ -13,14 +13,16 @@ Covers story 10, and story 11 for the cases where the second try fails.
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A missing or incomplete report leads to exactly one resumed request in the same agent session
-- [ ] A report given on the second try reaches the run record and the pull request description, with entries of both replies combined
-- [ ] The second try's commits and tokens are counted in the reviewer's run record
-- [ ] When the session can't be resumed, or the second try fails or meets a limit, the pull request opens with the "no report" line and the ticket ends as it would have without the report
-- [ ] Tests through `run()` in `engine/test/run.test.ts` cover a report given on the second try, a second try that fails and one that meets a limit, each still ending in a pull request; `npm run check` passes in `engine/`
+- [x] A missing or incomplete report leads to exactly one resumed request in the same agent session
+- [x] A report given on the second try reaches the run record and the pull request description, with entries of both replies combined
+- [x] The second try's commits and tokens are counted in the reviewer's run record
+- [x] When the session can't be resumed, or the second try fails or meets a limit, the pull request opens with the "no report" line and the ticket ends as it would have without the report
+- [x] Tests through `run()` in `engine/test/run.test.ts` cover a report given on the second try, a second try that fails and one that meets a limit, each still ending in a pull request; `npm run check` passes in `engine/`
 
 ## Comments
 
 - Decision: a limit met on the second try does not pause the ticket, since the spec says "the ticket carries on in every one of these cases" and the reviewer's work is already committed.
+- The second reply can supply just the missing entries. Isengard combines valid entries and checks the result against the committed ticket before the retro. If a retry fails after it committed, Git still supplies those commits for the run record.
+- An explicit stop during the report request stops the ticket and keeps the branch, as it does during the reviewer's work.

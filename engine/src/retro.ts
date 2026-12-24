@@ -2,7 +2,7 @@ import { withQuotaRecording } from "./quota.ts";
 import type { AgentProvider, Sandbox } from "@ai-hero/sandcastle";
 import { withRunTotals, withSessionId } from "./agents.ts";
 import { retroPrompt } from "./roles.ts";
-import { sumUsage, UNKNOWN_TOKENS, type FindingKind, type RetroRecord, type Tokens } from "./records.ts";
+import { addTokens, sumUsage, UNKNOWN_TOKENS, type FindingKind, type RetroRecord, type Tokens } from "./records.ts";
 
 const KINDS: readonly FindingKind[] = ["project-lesson", "role-lesson", "setup-issue", "glossary-suggestion"];
 const VERDICTS = ["expected", "project-lesson", "role-lesson", "setup-issue"] as const;
@@ -60,17 +60,6 @@ export function parseRetro(stdout: string): RetroOutput {
   });
   return { findings, failedCommands };
 }
-
-const addTokens = (a: Tokens | undefined, b: Tokens): Tokens => {
-  if (!a) return b;
-  const add = (x: number | null, y: number | null) => (x === null && y === null ? null : (x ?? 0) + (y ?? 0));
-  return {
-    input: add(a.input, b.input),
-    output: add(a.output, b.output),
-    cacheRead: add(a.cacheRead, b.cacheRead),
-    cacheWrite: add(a.cacheWrite, b.cacheWrite),
-  };
-};
 
 const retryPrompt = (problem: string) =>
   `Your reply did not hold a valid <retro> tag: ${problem}. Reply again with only the <retro> tag, as the retro instructions describe. Do not change any files.`;

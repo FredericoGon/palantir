@@ -345,6 +345,10 @@ function fixUpScript(
     seen(`${role}-retro`);
     return { shell: "true", reply: '<retro>{"findings":[],"failedCommands":[]}</retro>' };
   }
+  if (prompt.startsWith("Your report is incomplete")) {
+    seen("reviewer-report");
+    return { shell: "true", reply: "Done." };
+  }
   if (prompt.includes("these commands failed")) {
     seen("check-fixup");
     return {
@@ -357,7 +361,7 @@ function fixUpScript(
 }
 
 describe("isengard run: hold survives roles, retros and check fix-up", () => {
-  it("keeps one hold across roles, retros, the between-role gap and a check fix-up, then releases it", async () => {
+  it("keeps one hold across roles, report requests, retros, the between-role gap and a check fix-up, then releases it", async () => {
     const projectA = createProject("project-a", {
       retro: true,
       check: ["test -f pass.ok"],
@@ -395,9 +399,11 @@ describe("isengard run: hold survives roles, retros and check fix-up", () => {
       "implementer-retro",
       "between-roles-quota",
       "reviewer",
+      "reviewer-report",
       "reviewer-retro",
       "between-roles-quota",
       "check-fixup",
+      "reviewer-report",
       "reviewer-retro",
       "open-pr",
     ]);

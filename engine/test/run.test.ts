@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
+import { claudeCode, codex, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ROLES_DIR, buildPrompt, loadRoles } from "../src/roles.ts";
@@ -660,7 +660,10 @@ const reviewReport: ReviewReport = {
 };
 
 function replyWith(value: ReviewReport) {
-  const text = `<review-report>\n${JSON.stringify(value)}\n</review-report>`;
+  return reviewStream(`<review-report>\n${JSON.stringify(value)}\n</review-report>`);
+}
+
+function reviewStream(text: string) {
   const stream = [
     { type: "system", subtype: "init", cwd: "/work", session_id: "s-review", model: "claude-sonnet-5-5", permissionMode: "default" },
     {
@@ -675,8 +678,11 @@ function replyWith(value: ReviewReport) {
       result: text,
     },
   ];
-  return `printf '%s\\n' ${stream.map((line) => `'${JSON.stringify(line)}'`).join(" ")}`;
+  return printStream(stream);
 }
+
+const printStream = (stream: readonly object[]) =>
+  `printf '%s\\n' ${stream.map((line) => `'${JSON.stringify(line)}'`).join(" ")}`;
 
 const readRecords = (): unknown[] =>
   readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8").trim().split("\n").map((line): unknown => JSON.parse(line));
@@ -756,6 +762,156 @@ describe("a report from a reviewer that stops", () => {
     const { requests, result } = await runWith(setStatus("done"), undefined, undefined, `${replyWith(reviewReport)}; ${stop}`);
     expect(result.results.at(0)?.outcome).toBe(ticketOutcome);
     expect(readRecords().at(1)).toMatchObject({ role: "reviewer", outcome: runOutcome, report: null });
+    expect(requests).toEqual([]);
+  });
+});
+
+interface ReviewRetryOptions {
+  first: string;
+  second: string;
+  resume?: "missing" | "unsupported";
+  retro?: string;
+  provider?: AgentProvider;
+  stop?: AbortController;
+}
+
+async function runWithReviewRetry({ first, second, resume, retro, provider, stop }: ReviewRetryOptions) {
+  const { requests, publisher } = fakePublisher();
+  const calls: { prompt: string; session: string | undefined }[] = [];
+  const lookedUp: string[] = [];
+  const sessionStorage: NonNullable<AgentProvider["sessionStorage"]> = {
+    captureToHost: () => Promise.resolve(),
+    resumeIntoSandbox: () => Promise.resolve(),
+    readHostSession: () => Promise.resolve(undefined),
+    existsOnHost: () => Promise.resolve(true),
+    hostSessionFilePath: () => undefined,
+    findByIdOnHost: (session) => {
+      lookedUp.push(session);
+      return Promise.resolve({ path: resume === "missing" ? undefined : "/fake", searchedRoot: "/fake" });
+    },
+  };
+  const reviewer: AgentProvider = {
+    ...(provider ?? fakeAgent(first, undefined, "claude-code")),
+    captureSessions: false,
+    ...(resume === "unsupported" ? {} : { sessionStorage }),
+    buildPrintCommand: (options) => {
+      calls.push({ prompt: options.prompt, session: options.resumeSession });
+      if (!options.resumeSession) return fakeAgent(first).buildPrintCommand(options);
+      const script = options.prompt.startsWith("Your report is incomplete") ? second : (retro ?? "exit 1");
+      stop?.abort(new Error("The session was stopped at once."));
+      return fakeAgent(script).buildPrintCommand(options);
+    },
+  };
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ retro: retro !== undefined }));
+  const addChecklist = `printf '\\n- [x] Add the thing\\n- [x] Check the result\\n' >> ${TICKET}`;
+  const result = await run({
+    cwd: dir,
+    dryRun: false,
+    log: () => undefined,
+    warn: () => undefined,
+    agent: (role) => (role === "reviewer" ? reviewer : fakeAgent(`${addChecklist} && ${setStatus("done")}`)),
+    sandbox: noSandbox(),
+    publisher,
+    ...(stop ? { signal: stop.signal } : {}),
+  });
+  return { requests, result, calls, lookedUp };
+}
+
+const secondReport: ReviewReport = {
+  ...reviewReport,
+  requirements: [{ criterion: 2, text: "Check the result", checked: true, how: "ran the test" }],
+};
+const completeRetryReport = replyWith({
+  ...reviewReport,
+  requirements: [...reviewReport.requirements, ...secondReport.requirements],
+});
+
+describe("the reviewer's report on a second try", () => {
+  it("resumes once, combines entries and accounts for the second try before the retro", async () => {
+    const retro = reviewStream('<retro>{"findings":[],"failedCommands":[]}</retro>');
+    const { requests, result, calls } = await runWithReviewRetry({
+      first: `git commit --allow-empty -qm refine && ${replyWith(reviewReport)}`,
+      second: `git commit --allow-empty -qm report-work && ${replyWith(secondReport)}`,
+      retro: `git commit --allow-empty -qm lesson && ${retro}`,
+    });
+    const first = git(dir, "log", "-1", "--format=%H", "--grep=^refine$", BRANCH);
+    const second = git(dir, "rev-parse", `${BRANCH}^`);
+    const short = git(dir, "rev-parse", "--short", second);
+    expect(calls.map((call) => call.session)).toEqual([undefined, "s-review", "s-review"]);
+    expect(calls.at(1)?.prompt).toContain("missing criteria 2");
+    expect(calls.at(2)?.prompt).toContain("<retro>");
+    expect(readRecords().at(1)).toMatchObject({
+      role: "reviewer", outcome: "committed", commits: [first, second],
+      tokens: { input: 2, output: 2, cacheRead: 0, cacheWrite: 0 },
+      report: { ...reviewReport, commit: second, requirements: [...reviewReport.requirements, ...secondReport.requirements] },
+      retro: { outcome: "done", commits: [git(dir, "rev-parse", BRANCH)] },
+    });
+    expect(result.results.at(0)?.outcome).toBe("done");
+    expect(requests.at(0)?.body).toContain("- ✅ Add the thing: *read the code*\n- ✅ Check the result: *ran the test*");
+    expect(requests.at(0)?.body).toContain(`*Written by the reviewer at \`${short}\`.*`);
+  });
+
+  it.each([
+    ["fails", `${completeRetryReport}; exit 1`],
+    ["meets a limit", `${completeRetryReport}; echo '5-hour third-party usage limit reached. Resets in 43m33s.' >&2; exit 1`],
+    ["gives an incomplete report", replyWith(secondReport)],
+  ])("opens the pull request when the second try %s", async (_case, second) => {
+    const { requests, result, calls } = await runWithReviewRetry({
+      first: reviewStream("Done"),
+      second: `git commit --allow-empty -qm report-work && ${second}`,
+    });
+    expect(calls.map((call) => call.session)).toEqual([undefined, "s-review"]);
+    expect(calls.at(1)?.prompt).toContain("no <review-report> tag was found");
+    expect(readRecords().at(1)).toMatchObject({
+      role: "reviewer", outcome: "committed", report: null, commits: [git(dir, "rev-parse", BRANCH)],
+      tokens: { input: 2, output: 2, cacheRead: 0, cacheWrite: 0 },
+    });
+    expect(result.results.at(0)?.outcome).toBe("done");
+    expect(requests.at(0)?.body.startsWith(NO_REVIEW_REPORT)).toBe(true);
+  });
+
+  it.each([
+    { reason: "no session was captured", first: "true", lookedUp: [] },
+    { reason: "the provider cannot resume", first: reviewStream("Done"), resume: "unsupported", lookedUp: [] },
+    { reason: "Sandcastle refuses the resume", first: reviewStream("Done"), resume: "missing", lookedUp: ["s-review"] },
+  ] as const)("opens the pull request when $reason", async ({ lookedUp, ...options }) => {
+    const { requests, result, calls, lookedUp: sessions } = await runWithReviewRetry({ ...options, second: "exit 1" });
+    expect(calls.map((call) => call.session)).toEqual([undefined]);
+    expect(sessions).toEqual(lookedUp);
+    expect(readRecords().at(1)).toMatchObject({ role: "reviewer", outcome: "no-commits", report: null });
+    expect(result.results.at(0)?.outcome).toBe("done");
+    expect(requests.at(0)?.body.startsWith(NO_REVIEW_REPORT)).toBe(true);
+  });
+});
+
+describe("a report retry interrupted after it starts", () => {
+  it("keeps usage emitted by the provider before a failed retry", async () => {
+    const stream = (input: number, output: number) => printStream([
+      { type: "thread.started", thread_id: "s-review" },
+      { type: "turn.completed", usage: { input_tokens: input, cached_input_tokens: 1, output_tokens: output } },
+    ]);
+    const { requests } = await runWithReviewRetry({
+      first: stream(3, 5),
+      second: `${stream(7, 11)}; exit 1`,
+      provider: codex("gpt-6.2-sol"),
+    });
+    expect(readRecords().at(1)).toMatchObject({
+      report: null, tokens: { input: 8, output: 16, cacheRead: 2, cacheWrite: 0 },
+    });
+    expect(requests.at(0)?.body.startsWith(NO_REVIEW_REPORT)).toBe(true);
+  });
+
+  it("keeps the branch and ends the ticket when explicitly stopped during the retry", async () => {
+    const { requests, result, calls } = await runWithReviewRetry({
+      first: reviewStream("Done"),
+      second: completeRetryReport,
+      stop: new AbortController(),
+    });
+    expect(calls.map((call) => call.session)).toEqual([undefined, "s-review"]);
+    expect(result.results.at(0)?.outcome).toBe("failed");
+    expect(readRecords().at(1)).toMatchObject({ report: null, failure: { kind: "stopped" } });
+    expect(git(dir, "rev-parse", BRANCH)).not.toBe("");
     expect(requests).toEqual([]);
   });
 });
