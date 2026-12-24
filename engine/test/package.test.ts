@@ -68,7 +68,7 @@ describe("installed package", () => {
     const packs = Object.values(JSON.parse(listing) as Record<string, { files: { path: string }[] }>);
     const files = (packs.at(0)?.files ?? []).map((f) => f.path);
     expect(files.every((f) => f === "package.json" || f.startsWith("dist/") || f.startsWith("roles/") || /^(readme|license)/i.test(f))).toBe(true);
-    for (const f of ["implementer", "merger", "planner", "reviewer", "shared/guidance", "shared/question", "shared/retro", "shared/spec-checklist"]) {
+    for (const f of ["implementer", "merger", "planner", "reviewer", "shared/guidance", "shared/private-details", "shared/question", "shared/retro", "shared/spec-checklist"]) {
       expect(files).toContain(`roles/${f}.md`);
     }
     for (const f of files.filter((f) => f.endsWith(".js") || f === "package.json")) {

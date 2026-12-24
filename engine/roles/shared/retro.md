@@ -20,6 +20,10 @@ When you name a cause that nobody confirmed, such as one you inferred from an er
 
 Word role lessons and setup issues so they make sense without this project: no project names, paths or ticket details.
 
+## Must never
+
+- Never write a **Private detail** in anything you commit or that Isengard publishes: a password or key, a person's name, another project's name or a detail of somebody's work. Describe the work in your own words instead.
+
 ## How to report
 
 End your reply with your findings as JSON inside a `<retro>` tag, and nothing after it:

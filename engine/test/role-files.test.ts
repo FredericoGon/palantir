@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.ts";
-import { ROLES_DIR, buildPrompt, loadRoles } from "../src/roles.ts";
+import { ROLES_DIR, buildPrompt, loadRoles, retroPrompt } from "../src/roles.ts";
 
 let roles: string;
 let project: string;
@@ -104,6 +104,20 @@ describe("role files", () => {
   it.each(broken)("fail on %s when the configuration loads, naming the file", (_n, file, change, message) => {
     edit(file, change);
     expect(() => loadConfig(project, roles)).toThrow(message);
+  });
+});
+
+describe("the private-details rule", () => {
+  const RULE = readFileSync(join(ROLES_DIR, "shared/private-details.md"), "utf8").trim();
+
+  it("is in the fixer's text, and the retro's text holds the same sentence", () => {
+    expect(new Map(Object.entries(loadRoles())).get("fixer")?.text).toContain(RULE);
+    expect(retroPrompt()).toContain(RULE);
+  });
+
+  it("fails the retro's check when its sentence differs from the shared file", () => {
+    edit("shared/retro.md", (t) => t.replace("in anything you commit", "in any commit"));
+    expect(retroPrompt(roles)).not.toContain(RULE);
   });
 });
 
