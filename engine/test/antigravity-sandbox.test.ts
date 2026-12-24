@@ -173,14 +173,14 @@ describe.skipIf(!hasBwrap)("a real bwrap sandbox with a stand-in agy and a dummy
     });
   });
 
-  it("gives a Claude Code sandbox no token mount and keeps its credentials", async () => {
+  it("gives a Claude Code sandbox bash as its shell, no token mount, and keeps its credentials", async () => {
     const { out, report } = await inSandbox(
       "claude-code",
       [],
-      [`test -e '${antigravityTokenFile()}' && echo mounted || echo absent`, `echo "[$CLAUDE_CODE_OAUTH_TOKEN]"`],
+      [`test -e '${antigravityTokenFile()}' && echo mounted || echo absent`, `echo "[$CLAUDE_CODE_OAUTH_TOKEN]"`, `"$CLAUDE_CODE_SHELL" -c 'echo "\${BASH_VERSION:+bash}"'`],
     );
-    const [token, claude] = out;
-    expect({ token, claude }, report).toEqual({ token: "absent", claude: "[from-env-file]" });
+    const [token, claude, shell] = out;
+    expect({ token, claude, shell }, report).toEqual({ token: "absent", claude: "[from-env-file]", shell: "bash" });
   });
 
   it("gives each agent run the host's current sign-in, after the host renewed it and something replaced the link", async () => {

@@ -134,6 +134,10 @@ It makes a sign-in just for Isengard, kept under `~/.isengard/antigravity/` (or 
 
 `isengard login antigravity --remove` deletes that folder. It does not run `agy logout`; revoke access in your Google account's settings.
 
+### The shell in `bwrap`
+
+`bwrap` starts with an empty environment, where Claude Code would pick zsh if the machine has it. Isengard sets `CLAUDE_CODE_SHELL=/bin/bash` in a Claude Code agent's `bwrap` sandbox, so its commands run in bash. This wins over a `CLAUDE_CODE_SHELL` in `.sandcastle/.env`. The other sandboxes are left as they are.
+
 ### The Antigravity sandbox
 
 An Antigravity ticket, plan and merge run in `bwrap` with one extra read-only mount: the token file. When the sandbox is ready, and before the project's `setup` commands, Isengard links it to `~/.gemini/antigravity-cli/antigravity-oauth-token` inside, and links it again before each role and each retro. So every agent starts from the host's current file, even when the host renewed the sign-in into a new file since, or something in the sandbox (`agy` saving a renewed token, a script or test an agent ran) replaced the link with a file of its own. The agent can read the file but not change or delete it, and cannot see the rest of Isengard's home. The sign-in is renewed on the host whenever Isengard reads the quota there (see below), and `agy` renews an expired one inside the sandbox for itself. Isengard only makes the link in a sandbox it builds: a sandbox passed in by a script or test, such as `noSandbox()`, runs on the host, where the link would replace the home's own sign-in. `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` are blanked in that sandbox even when `.sandcastle/.env` sets them, and a sandbox for any other provider never gets the token.
