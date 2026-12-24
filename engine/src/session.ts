@@ -95,6 +95,8 @@ export interface RunOptions {
   watch?: WatchSection;
   /** The claim the caller already holds for this session; without it, and without `watch`, the session takes its own. */
   claim?: ClaimHandle;
+  /** The Codex hold the caller already took for the one ticket it continues (an answer); the session then takes none. */
+  codexHold?: CodexHoldHandle | undefined;
   /** What started the session, as its ticket records say; `run` when absent. */
   startedBy?: StartedBy;
   /** The clock the ticket records' start time is read from; for tests. */
@@ -344,6 +346,7 @@ async function runClaimed(
         startedBy: options.startedBy ?? "run",
         watch: options.watch,
         claim: options.claim,
+        codexHold: options.codexHold,
         signal: options.signal,
         statusRefreshMs: options.statusRefreshMs,
         log,
@@ -447,13 +450,9 @@ type TicketHoldAttempt =
   | { readonly taken: true; readonly handle: CodexHoldHandle | undefined }
   | { readonly taken: false; readonly refusal: string };
 
-function tryHoldForTicket(
-  cwd: string,
-  ticket: Ticket,
-  provider: ProviderName,
-  now?: () => Date,
-): TicketHoldAttempt {
-  if (provider !== "codex") return { taken: true, handle: undefined };
+function tryHoldForTicket(options: RunOptions, ticket: Ticket, provider: ProviderName): TicketHoldAttempt {
+  if (provider !== "codex" || options.codexHold !== undefined) return { taken: true, handle: undefined };
+  const { cwd, now } = options;
   return tryHoldCodex({ kind: "work", project: cwd, ticket: ticket.id }, now ? { now } : undefined);
 }
 
@@ -463,7 +462,7 @@ function prepareNamedTicket(
   ticket: Ticket,
   provider: ProviderName,
 ): CodexHoldHandle | undefined {
-  const held = tryHoldForTicket(options.cwd, ticket, provider, options.now);
+  const held = tryHoldForTicket(options, ticket, provider);
   if (!held.taken) throw new Error(held.refusal);
   try {
     const lowReason = options.firstRoleQuotaChecked ? undefined : quotaSkipReason(options, config, ticket, provider);
@@ -489,7 +488,7 @@ function takeTicketHold(
 ): AcquireTicketOutcome {
   let hold = preheld;
   if (hold === undefined) {
-    const held = tryHoldForTicket(options.cwd, ticket, provider, options.now);
+    const held = tryHoldForTicket(options, ticket, provider);
     if (!held.taken) return { ok: false, reason: held.refusal };
     hold = held.handle;
   }

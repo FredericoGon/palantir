@@ -55,6 +55,7 @@ import {
   worktrees,
 } from "./pull-request-branch.ts";
 import { underClaim } from "./project-claim.ts";
+import { holdCodexForWork, releaseIfThrows, type CodexHoldHandle } from "./codex-hold.ts";
 import type { QuotaReader } from "./run-failure.ts";
 
 export { readNote } from "./fix-refusals.ts";
@@ -78,6 +79,8 @@ export interface FixOptions {
   dockerRunner?: DockerRunner | undefined;
   /** The claim the caller already holds for this fix; without it, and without `watch`, the fix takes its own. */
   claim?: ClaimHandle | undefined;
+  /** The Codex hold the caller already took for this fix (an answer continuing it); the fix then takes none. */
+  codexHold?: CodexHoldHandle | undefined;
   watch?: WatchSection | undefined;
   /** Ends the fix as a stopped one when aborted; a caller that has none gets Ctrl-C. */
   signal?: AbortSignal | undefined;
@@ -151,6 +154,8 @@ interface Ready {
   glossary?: string;
   /** Set when the fix carries on after its own Question. */
   resume?: Resuming;
+  /** The Codex hold this fix took, released when the fix ends; unset when it runs on another provider or the caller holds it. */
+  codexHold?: CodexHoldHandle | undefined;
 }
 
 /** A fixer's answered Question and what it saved: the fix carries on with these. */
@@ -292,31 +297,35 @@ export function providerFor(
   return resumeProvider(config.providers, provider === undefined ? undefined : { provider });
 }
 
-/** Refusal 7: the provider the fix runs on has a fixer model, can run and has quota. Returns what the run needs of it. */
+type RunsOn = Pick<Ready, "provider" | "settings" | "staleReason">;
+
+/** Refusal 7, first part: the provider the fix runs on has a fixer model and can run. Returns what the run needs of it. */
 function refuseProvider(
   options: FixOptions,
   config: Config,
   ticket: Ticket,
   resume: Resuming | undefined,
-): Pick<Ready, "provider" | "settings" | "staleReason"> {
-  const { cwd } = options;
-  const { provider, staleReason } = providerFor(cwd, config, ticket, resume);
+): RunsOn {
+  const { provider, staleReason } = providerFor(options.cwd, config, ticket, resume);
   const settings = fixerSettings(config, provider);
   if (typeof settings === "string") throw new Error(settings);
   checkProvider(options, provider);
-  const quota = options.quotaChecked
-    ? undefined
-    : quotaRefusal({
-        cwd,
-        config,
-        provider,
-        model: settings.model,
-        ignoreQuota: options.ignoreQuota === true,
-        now: options.now ? options.now() : new Date(),
-        readQuota: options.readQuota,
-      });
-  if (quota) throw new Error(quota);
   return { provider, settings, staleReason };
+}
+
+/** Refusal 7, second part: the provider has quota for the fixer's model, unless the caller checked it already. */
+function refuseQuota(options: FixOptions, config: Config, runsOn: RunsOn): void {
+  if (options.quotaChecked) return;
+  const quota = quotaRefusal({
+    cwd: options.cwd,
+    config,
+    provider: runsOn.provider,
+    model: runsOn.settings.model,
+    ignoreQuota: options.ignoreQuota === true,
+    now: options.now ? options.now() : new Date(),
+    readQuota: options.readQuota,
+  });
+  if (quota) throw new Error(quota);
 }
 
 /**
@@ -343,16 +352,28 @@ async function refuseOrPrepare(
   if (early || !pr) throw new Error(early);
   const chosen = await commentsFor(options, ticket, pr, note, resume);
   const runsOn = refuseProvider(options, config, ticket, resume);
-  const glossary = checkGlossary(cwd, config.glossary);
-  await checkDocker(options, config, [runsOn.provider]);
-  await checkDockerGlossary(options, config, glossary);
-  return {
-    pr,
-    ...runsOn,
-    ...chosen,
-    ...(glossary !== undefined ? { glossary } : {}),
-    ...(resume ? { resume } : {}),
-  };
+  // Codex is held from before the quota check until the fixer, its retro and the check's fix-up are done.
+  const codexHold = holdCodexForWork({
+    cwd,
+    ticket: ticket.id,
+    provider: runsOn.provider,
+    held: options.codexHold,
+    now: options.now,
+  });
+  return releaseIfThrows(codexHold, async () => {
+    refuseQuota(options, config, runsOn);
+    const glossary = checkGlossary(cwd, config.glossary);
+    await checkDocker(options, config, [runsOn.provider]);
+    await checkDockerGlossary(options, config, glossary);
+    return {
+      pr,
+      ...runsOn,
+      ...chosen,
+      ...(glossary !== undefined ? { glossary } : {}),
+      ...(resume ? { resume } : {}),
+      codexHold,
+    };
+  });
 }
 
 /** Pushes the branch as it is, never forcing it. Returns why when the push was rejected. */
@@ -734,10 +755,23 @@ function readyRunFields(ready: Ready) {
 }
 
 async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): Promise<FixResult> {
+  const ready = await refuseOrPrepare(options, config, ticket, normalizeNote(options.note));
+  try {
+    return await fixReady(options, config, ticket, ready);
+  } finally {
+    ready.codexHold?.release();
+  }
+}
+
+async function fixReady(
+  options: FixOptions,
+  config: Config,
+  ticket: Ticket,
+  ready: Ready,
+): Promise<FixResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
   const { cwd } = options;
-  const ready = await refuseOrPrepare(options, config, ticket, normalizeNote(options.note));
   const { pr, comments } = ready;
   const note = ready.resume ? ready.resume.saved.note : normalizeNote(options.note);
   const startedAt = new Date().toISOString();

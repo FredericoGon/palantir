@@ -16,6 +16,15 @@ import { tickets } from "../src/overview.ts";
 import { retry } from "../src/retry.ts";
 import { watchSkip } from "../src/session.ts";
 import { holdClaim } from "./hold-claim.ts";
+import {
+  CODEX_ENTRY,
+  holderNow,
+  holdForOtherProject,
+  leaveStaleHold,
+  OTHER_REFUSAL,
+  restoreIsengardHome,
+  useScratchIsengardHome,
+} from "./codex-hold-fixture.ts";
 import { claimHolder } from "../src/adapters/project-claim.ts";
 import { INBOX_RETRO_EXTRA } from "../src/core/project-lessons.ts";
 
@@ -1115,5 +1124,94 @@ describe("the merger with ticketKey", () => {
     const { prompts, warnings } = await mergeWith({}, extra);
     expect(prompts[0]).not.toContain("Start every commit message");
     expect(keyWarning(warnings)).toEqual([]);
+  });
+});
+
+/** Merges f/01 with Codex as the primary provider, noting for each agent command its provider and who held Codex. */
+function mergeOnCodex(publisher: Publisher, work: MergerStep, seen: unknown[][] = []) {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ providers: [CODEX_ENTRY] }));
+  const merger = fakeMerger(work, NO_FINDINGS);
+  const quiet = (): void => undefined;
+  return merge({
+    cwd: dir,
+    ticket: "f/01",
+    publisher,
+    log: quiet,
+    warn: quiet,
+    sandbox: noSandbox(),
+    agent: (role, settings) => {
+      const agent = merger(role);
+      return {
+        ...agent,
+        buildPrintCommand: (options) => {
+          seen.push([settings.provider, holderNow()]);
+          return agent.buildPrintCommand(options);
+        },
+      };
+    },
+  });
+}
+
+describe("isengard merge on Codex: the hold", () => {
+  let savedHome: string | undefined;
+  beforeEach(() => {
+    savedHome = useScratchIsengardHome();
+  });
+  afterEach(() => {
+    restoreIsengardHome(savedHome);
+  });
+  const own = () => ["codex", [dir.split("/").at(-1), "f/01", true]];
+
+  it("runs the merger on Codex when it is primary, holding it through the merger and its retro, then frees it", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const seen: unknown[][] = [];
+    const result = await mergeOnCodex(fakePublisher().publisher, { shell: MERGE }, seen);
+    expect(result.outcome).toBe("merged");
+    expect(seen).toEqual([own(), own()]);
+    expect(holderNow()).toBeUndefined();
+  });
+
+  it("is refused at once while another project holds Codex, starting nothing", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const before = remoteHead();
+    const seen: unknown[][] = [];
+    const other = holdForOtherProject();
+    try {
+      await expect(mergeOnCodex(fakePublisher().publisher, { shell: MERGE }, seen)).rejects.toThrow(OTHER_REFUSAL);
+    } finally {
+      other.release();
+    }
+    expect(seen).toEqual([]);
+    expect(hasRecords()).toBe(false);
+    expect(remoteHead()).toBe(before);
+  });
+
+  it("merges an up-to-date branch, which needs no agent, while another project holds Codex", async () => {
+    pushBranch();
+    const other = holdForOtherProject();
+    try {
+      const { merges, publisher } = fakePublisher();
+      expect((await mergeOnCodex(publisher, { shell: MERGE })).outcome).toBe("merged");
+      expect(merges).toHaveLength(1);
+    } finally {
+      other.release();
+    }
+  });
+
+  it("frees Codex when the merger fails, and takes over a crashed holder's hold", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const failed = await mergeOnCodex(fakePublisher().publisher, { shell: "true", fail: true });
+    expect(failed.outcome).toBe("not-merged");
+    expect(holderNow()).toBeUndefined();
+    await leaveStaleHold();
+    const seen: unknown[][] = [];
+    const merged = await mergeOnCodex(fakePublisher().publisher, { shell: MERGE }, seen);
+    expect(merged.outcome).toBe("merged");
+    expect(seen.at(0)).toEqual(own());
+    expect(holderNow()).toBeUndefined();
   });
 });

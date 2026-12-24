@@ -28,6 +28,13 @@ import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
 import type { ReviewComments } from "../src/core/fix-comments.ts";
 import { appendRecord, RECORD_SCHEMA_VERSION, type RetroRecord } from "../src/records.ts";
 import { holdClaim } from "./hold-claim.ts";
+import {
+  CODEX_ENTRY,
+  holderNow,
+  holdForOtherProject,
+  leaveStaleHold,
+  OTHER_REFUSAL,
+} from "./codex-hold-fixture.ts";
 
 let dir: string;
 let remote: string;
@@ -2251,5 +2258,111 @@ describe("the fixer with ticketKey", () => {
     const { calls, warnings } = await fixWithKey({}, { retro: COMMITTING_LESSON });
     expect(calls.prompts.at(0)).not.toContain("Start every commit message");
     expect(keyWarnings(warnings)).toEqual([]);
+  });
+});
+
+const LOW_QUOTA_CODEX = {
+  readQuota: () => {
+    held.push(holderNow());
+    return { ...LOW_QUOTA.readQuota(), provider: "codex" as const };
+  },
+  now: LOW_QUOTA.now,
+};
+const held: unknown[] = [];
+
+/** Publishes the ticket branch as Codex's implementer would have left it, in a project whose primary is Claude Code. */
+function pushCodexTicket(extra: object = {}): void {
+  pushBranch();
+  writeConfig({ providers: [{ name: "claude-code" }, CODEX_ENTRY], ...extra });
+  const tokens = { input: null, output: null, cacheRead: null, cacheWrite: null };
+  appendRecord(dir, {
+    schemaVersion: RECORD_SCHEMA_VERSION,
+    kind: "run",
+    session: "s",
+    project: "p",
+    ticket: "f/01",
+    ticketPath: TICKET,
+    branch: BRANCH,
+    role: "implementer",
+    roleHash: "h",
+    provider: "codex",
+    model: "gpt-6.2-sol",
+    startedAt: "t",
+    endedAt: "t",
+    outcome: "committed",
+    start: "new",
+    tokens,
+    commits: [],
+    retro: { outcome: "skipped", tokens, commits: [], findings: [] },
+  });
+}
+
+/** A fake fixer that notes, for each step it runs, the step, its provider and who held Codex. */
+function watchedFixer(script: Script, seen: unknown[][]) {
+  const calls: Calls = { kinds: [], prompts: [] };
+  const fixer = fakeFixer(script, calls);
+  return (role: string, settings: { provider: string }): AgentProvider => {
+    const agent = fixer(role);
+    return {
+      ...agent,
+      buildPrintCommand: (options) => {
+        const built = agent.buildPrintCommand(options);
+        seen.push([calls.kinds.at(-1), settings.provider, holderNow()]);
+        return built;
+      },
+    };
+  };
+}
+
+describe("isengard fix on a Codex ticket: the hold", () => {
+  const own = () => [dir.split("/").at(-1), "f/01", true];
+
+  it("fixes on Codex, the ticket's provider, holding it through the fixer, its retro and the check's fix-up", async () => {
+    pushCodexTicket({ check: ["test -f ok.txt"] });
+    const seen: unknown[][] = [];
+    const fixUp = "touch ok.txt; git add ok.txt; git commit -qm 'Make the check pass'";
+    const result = await go(fakePublisher().publisher, { agent: watchedFixer({ fixUp }, seen) });
+    expect(result.outcome).toBe("fixed");
+    expect(seen).toEqual([
+      ["work", "codex", own()],
+      ["retro", "codex", own()],
+      ["fixup", "codex", own()],
+    ]);
+    expect(holderNow()).toBeUndefined();
+  });
+
+  it("is refused at once while another project holds Codex, starting nothing", async () => {
+    pushCodexTicket();
+    const before = remoteHead();
+    const seen: unknown[][] = [];
+    const other = holdForOtherProject();
+    try {
+      await expect(
+        go(fakePublisher().publisher, { agent: watchedFixer({}, seen) }),
+      ).rejects.toThrow(OTHER_REFUSAL);
+    } finally {
+      other.release();
+    }
+    expect(seen).toEqual([]);
+    expect(remoteHead()).toBe(before);
+    expect(records().map((r) => r.kind)).toEqual(["run"]);
+  });
+
+  it("frees Codex when the fixer fails or the quota refuses it, and takes over a crashed holder's hold", async () => {
+    pushCodexTicket();
+    const failed = await go(fakePublisher().publisher, { agent: watchedFixer({ fail: true }, []) });
+    expect(failed.outcome).toBe("not-fixed");
+    expect(holderNow()).toBeUndefined();
+    await expect(
+      go(fakePublisher().publisher, { agent: noAgent, ...LOW_QUOTA_CODEX }),
+    ).rejects.toThrow("5-hour");
+    expect(held.at(-1)).toEqual(own());
+    expect(holderNow()).toBeUndefined();
+    await leaveStaleHold();
+    const seen: unknown[][] = [];
+    const fixed = await go(fakePublisher().publisher, { agent: watchedFixer({}, seen) });
+    expect(fixed.outcome).toBe("fixed");
+    expect(seen.at(0)).toEqual(["work", "codex", own()]);
+    expect(holderNow()).toBeUndefined();
   });
 });

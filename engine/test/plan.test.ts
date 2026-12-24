@@ -13,6 +13,15 @@ import { tickets } from "../src/overview.ts";
 import { loadRoles, hashRoleText } from "../src/roles.ts";
 import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
 import { holdClaim } from "./hold-claim.ts";
+import {
+  CODEX_ENTRY,
+  holderNow,
+  holdForOtherProject,
+  leaveStaleHold,
+  OTHER_REFUSAL,
+  restoreIsengardHome,
+  useScratchIsengardHome,
+} from "./codex-hold-fixture.ts";
 
 let dir: string;
 let remote: string;
@@ -390,5 +399,87 @@ describe("isengard plan", () => {
     expect(retry({ cwd: dir, ticket: "f/plan", log: () => {} })).toEqual({ ticket: "f/plan" });
     expect(records().at(-1)).toMatchObject({ kind: "retry", ticket: "f/plan" });
     expect(() => retry({ cwd: dir, ticket: "g/plan" })).toThrow(/No ticket g\/plan/);
+  });
+});
+
+const PLAN_ASKS = `printf '\\n## Questions\\n\\n### Question 1\\n\\n**What**: x\\n' >> ${SPEC} && perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${SPEC} && git add -A && git commit -qm ask`;
+
+/** Plans `f` with Codex as the primary provider, noting for each agent command its role, provider and who held Codex. */
+function planOnCodex(planner: string, seen: unknown[][] = []) {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ providers: [CODEX_ENTRY] }));
+  const quiet = (): void => undefined;
+  return plan({
+    cwd: dir,
+    feature: "f",
+    log: quiet,
+    warn: quiet,
+    agent: (role, settings) => {
+      const agent = fakeAgent(role === "reviewer" ? "true" : planner);
+      return {
+        ...agent,
+        buildPrintCommand: (options) => {
+          seen.push([role, settings.provider, holderNow()]);
+          return agent.buildPrintCommand(options);
+        },
+      };
+    },
+    sandbox: noSandbox(),
+    publisher: fakePublisher().publisher,
+  });
+}
+
+describe("isengard plan on Codex: the hold", () => {
+  let savedHome: string | undefined;
+  beforeEach(() => {
+    savedHome = useScratchIsengardHome();
+  });
+  afterEach(() => {
+    restoreIsengardHome(savedHome);
+  });
+
+  it("plans on Codex when it is primary, holding it through every agent of the plan, then frees it", async () => {
+    const seen: unknown[][] = [];
+    const result = await planOnCodex(PLANNER, seen);
+    expect(result.outcome).toBe("done");
+    expect(seen.length).toBeGreaterThanOrEqual(2);
+    expect(seen.map((s) => s.slice(0, 2))).toContainEqual(["reviewer", "codex"]);
+    const dirName = dir.split("/").at(-1) ?? "";
+    for (const entry of seen) expect(entry.slice(1)).toEqual(["codex", [dirName, "f/plan", true]]);
+    expect(holderNow()).toBeUndefined();
+  });
+
+  it("is refused at once while another project holds Codex, starting nothing", async () => {
+    const other = holdForOtherProject();
+    const seen: unknown[][] = [];
+    try {
+      await expect(planOnCodex(PLANNER, seen)).rejects.toThrow(OTHER_REFUSAL);
+    } finally {
+      other.release();
+    }
+    expect(seen).toEqual([]);
+    expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+    expect(existsSync(join(dir, ".isengard/runs.jsonl"))).toBe(false);
+  });
+
+  it("frees Codex when the plan fails or asks a Question, and takes over a crashed holder's hold", async () => {
+    expect((await planOnCodex("exit 1")).outcome).toBe("failed");
+    expect(holderNow()).toBeUndefined();
+    await leaveStaleHold();
+    const seen: unknown[][] = [];
+    expect((await planOnCodex(PLAN_ASKS, seen)).outcome).toBe("asked");
+    expect(seen.at(0)?.at(2)).toMatchObject([expect.any(String), "f/plan", true]);
+    expect(holderNow()).toBeUndefined();
+  });
+
+  it("frees Codex when the plan is stopped", async () => {
+    const promise = planOnCodex("sleep 5");
+    for (let i = 0; i < 100 && !existsSync(join(dir, ".isengard/status.json")); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await new Promise((r) => setTimeout(r, 200));
+    process.emit("SIGINT");
+    expect((await promise).outcome).toBe("failed");
+    expect(holderNow()).toBeUndefined();
   });
 });

@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import { dockerProblem, type DockerRunner } from "./adapters/docker-ready.ts";
 import { dockerGlossaryProblem, resolveGlossary } from "./adapters/glossary.ts";
 import { claimHolder, tryClaimProject } from "./adapters/project-claim.ts";
+import { holdCodexForWork, releaseIfThrows, type CodexHoldHandle } from "./adapters/codex-hold.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import type { QuotaReader } from "./adapters/run-failure.ts";
 import { resumeProvider } from "./choice.ts";
@@ -96,15 +97,36 @@ async function environmentResumable(
   return { resume: false, hold: `The answer is recorded but nothing was started: ${glossaryWhy.message}` };
 }
 
+/** Whether the resume can start now; when not, what to tell the developer. A resume on Codex holds it from here on. */
+interface Resumable {
+  resume: boolean;
+  hold?: string;
+  /** The Codex hold taken for the resume, handed to the command that carries on. */
+  codexHold?: CodexHoldHandle;
+}
+
+interface AskedRole {
+  number: number;
+  text: string;
+  role: string;
+  small?: true;
+}
+
+/** What starts the resume later, when it could not start now. */
+function nextStep(onSpec: boolean, role: string, id: string): string {
+  if (!onSpec) return `The next \`isengard run\` or watch check will resume ${id}.`;
+  return role === "merger" ? `Run \`isengard merge ${id}/plan\` after the reset to continue.` : `Run \`isengard plan ${id}\` after the reset to continue.`;
+}
+
 /** Whether the session that resumes the ticket can start now; when not, what to tell the developer. */
 async function checkResumable(
   options: AnswerOptions,
   config: Config,
-  asked: { number: number; text: string; role: string; small?: true },
+  asked: AskedRole,
   questionId: string,
   id: string,
   onSpec: boolean,
-): Promise<{ resume: boolean; hold?: string }> {
+): Promise<Resumable> {
   try {
     // The merger and the fixer work on the ticket's own branch from `origin`: the developer's checkout may be anywhere.
     if (!PULL_REQUEST_ROLES.has(asked.role)) preflight(options.cwd, config.baseBranch);
@@ -117,6 +139,30 @@ async function checkResumable(
   const lastAsked = lastAskedRun(options.cwd, questionId);
   const primary = config.providers.at(0) ?? "claude-code";
   const provider = lastAsked ? resumeProvider(config.providers, lastAsked).provider : primary;
+  const next = nextStep(onSpec, asked.role, id);
+  let codexHold: CodexHoldHandle | undefined;
+  try {
+    // Taken before the quota check, as a ticket's pipeline does; the command that carries on keeps it.
+    codexHold = holdCodexForWork({ cwd: options.cwd, ticket: questionId, provider, now: options.now });
+  } catch (error) {
+    return { resume: false, hold: `The answer is recorded but nothing was started: ${(error as Error).message} ${next}` };
+  }
+  const checked = await releaseIfThrows(codexHold, () => quotaAndEnvironment(options, config, asked, provider, next));
+  if (!checked.resume || codexHold === undefined) {
+    codexHold?.release();
+    return checked;
+  }
+  return { ...checked, codexHold };
+}
+
+/** The quota and environment checks of a resume on `provider`. */
+async function quotaAndEnvironment(
+  options: AnswerOptions,
+  config: Config,
+  asked: AskedRole,
+  provider: ProviderName,
+  next: string,
+): Promise<{ resume: boolean; hold?: string }> {
   const quotaCheck = checkQuotaBeforeRun({
     cwd: options.cwd,
     provider,
@@ -127,11 +173,6 @@ async function checkResumable(
     ...(options.readQuota ? { readQuota: options.readQuota } : {}),
   });
   if (!quotaCheck.ok) {
-    const next = onSpec
-      ? asked.role === "merger"
-        ? `Run \`isengard merge ${id}/plan\` after the reset to continue.`
-        : `Run \`isengard plan ${id}\` after the reset to continue.`
-      : `The next \`isengard run\` or watch check will resume ${id}.`;
     return {
       resume: false,
       hold: `The answer is recorded, but the resume did not start: ${quotaCheck.low.reason}. ${next}`,
@@ -204,6 +245,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
           : "A session is running in this project, so nothing was started. The next `isengard run` will pick the ticket up.";
     }
   }
+  let codexHold: CodexHoldHandle | undefined;
   try {
     let commit: string;
     let number: number;
@@ -232,7 +274,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
       number = open.number;
       if (options.noResume) hold = undefined;
       else if (heldByOther) hold = heldByOther;
-      else ({ resume, hold } = await checkResumable(options, config, { ...asked, ...(ticket.small ? { small: true as const } : {}) }, questionId, id, onSpec));
+      else ({ resume, hold, codexHold } = await checkResumable(options, config, { ...asked, ...(ticket.small ? { small: true as const } : {}) }, questionId, id, onSpec));
       appendRecord(cwd, {
         schemaVersion: RECORD_SCHEMA_VERSION,
         kind: "answer",
@@ -264,6 +306,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
         ticket: questionId,
         startedBy: "answer",
         claim: held,
+        codexHold,
         log,
         warn: options.warn,
         agent: options.agent,
@@ -279,6 +322,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
         resume: true,
         startedBy: "answer",
         claim: held,
+        codexHold,
         log,
         warn: options.warn,
         agent: options.agent,
@@ -294,6 +338,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
         only: id,
         startedBy: "answer",
         claim: held,
+        codexHold,
         log,
         warn: options.warn,
         agent: options.agent,
@@ -305,6 +350,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
     }
     return { ticket: questionId, question: number, branch: ticket.branch, commit, resumed: resume };
   } finally {
+    codexHold?.release();
     held?.release();
   }
 }
