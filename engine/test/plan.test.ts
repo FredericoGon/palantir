@@ -147,7 +147,7 @@ describe("isengard plan", () => {
       agent: (role) => role === "reviewer" ? fakeAgent("true", prompts) : fakeAgent(PLANNER),
     });
     await promise;
-    expect(prompts.at(0)).toContain("A plan has no review report.");
+    expect(prompts.at(0)).toContain("A plan has no review report and no search for private details.");
     expect(requests.at(0)?.body.startsWith("Tickets for `.scratch/f/spec.md`, written by the planner and checked by the reviewer.")).toBe(true);
     expect(records().at(1)).not.toHaveProperty("report");
     expect(records().at(-1)).not.toHaveProperty("review");

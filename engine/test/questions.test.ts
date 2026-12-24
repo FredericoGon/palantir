@@ -6,6 +6,7 @@ import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
+import { answer } from "../src/answer.ts";
 import { ROLES_DIR, loadRoles } from "../src/roles.ts";
 import { run } from "../src/session.ts";
 
@@ -21,11 +22,11 @@ const BRANCH = "sandcastle/f/01-a";
 
 // Lines shaped like the real `claude -p --output-format stream-json --verbose` output (Claude Code 2.1.330).
 const SESSION = "6f1c0d0e-52d1-4a4e-9a57-3c2f4c1d9b10";
-const LINES = [
+const streamLines = (text: string) => [
   JSON.stringify({ type: "system", subtype: "init", cwd: "/work", session_id: SESSION, model: "claude-sonnet-5-5", permissionMode: "default" }),
   JSON.stringify({
     type: "assistant",
-    message: { role: "assistant", type: "message", content: [{ type: "text", text: "I need a decision." }], usage: { input_tokens: 1, output_tokens: 1 } },
+    message: { role: "assistant", type: "message", content: [{ type: "text", text }], usage: { input_tokens: 1, output_tokens: 1 } },
     parent_tool_use_id: null,
     session_id: SESSION,
   }),
@@ -35,7 +36,7 @@ const LINES = [
     is_error: false,
     session_id: SESSION,
     usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 30, cache_creation_input_tokens: 40 },
-    result: "I need a decision.",
+    result: text,
   }),
 ];
 
@@ -55,9 +56,10 @@ const doneShell = `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${T
 
 const seenRuns: { role: string; prompt: string; resumeSession?: string }[] = [];
 
-function fakeAgent(shell: string, role = ""): AgentProvider {
-  const stream = join(scratch, "stream");
-  writeFileSync(stream, LINES.map((l) => `${l}\n`).join(""));
+/** A fake agent that runs `shell` (or the shell it returns for each call) and replies `text`. */
+function fakeAgent(shell: string | (() => string), role = "", text = "I need a decision."): AgentProvider {
+  const stream = join(scratch, `stream-${role}`);
+  writeFileSync(stream, streamLines(text).map((l) => `${l}\n`).join(""));
   return {
     ...claudeCode("sonnet"),
     name: "claude-code",
@@ -73,7 +75,8 @@ function fakeAgent(shell: string, role = ""): AgentProvider {
     },
     buildPrintCommand: (options) => {
       seenRuns.push({ role, prompt: options.prompt, resumeSession: options.resumeSession });
-      return { command: `sh -c '${`${shell}; cat '${stream}'`.replaceAll("'", "'\\''")}'` };
+      const command = typeof shell === "string" ? shell : shell();
+      return { command: `sh -c '${`${command}; cat '${stream}'`.replaceAll("'", "'\\''")}'` };
     },
   };
 }
@@ -338,5 +341,111 @@ describe("an answered ticket", () => {
     expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "asked", question: { number: 2 } });
     const third = await runWith("exit 1");
     expect(third.result.skipped.map((s) => s.reason)).toEqual(["waiting for an answer"]);
+  });
+});
+
+// A plainly made-up value: this repository is public.
+const DETAIL = "FAKE-SECRET-0000";
+const PULL_URL = "https://example.test/pull/1";
+const setDone = `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET}`;
+const plantDetail = `echo 'token = ${DETAIL}' > work.txt && ${setDone} && git add -A && git commit -qm "Add the work with ${DETAIL}"`;
+const PRIVATE_QUESTION = [
+  "**What:** A private detail is in `work.txt` line 1 and in the message of the commit that adds `work.txt`.",
+  "",
+  "**Why:** It would be published when the branch is pushed.",
+  "",
+  "**Options:**",
+  "1. It's fine: the ticket carries on as it is",
+  "2. Remove it: the branch is rebuilt without it (recommended)",
+].join("\n");
+const askPrivate = () =>
+  `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET} && printf '\\n## Questions\\n\\n### Question 1\\n\\n' >> ${TICKET} && cat '${join(scratch, "question.md")}' >> ${TICKET} && git add -A && git commit -qm "Ask about a private detail"`;
+// What the reviewer does on "Remove it": takes the detail out, then one commit from the merge base.
+const rebuild = `perl -pi -e 's/${DETAIL}/a placeholder/' work.txt && ${setDone} && git add -A && git commit -qm "Remove the detail" && git reset -q --soft "$(git merge-base main HEAD)" && git commit -qm "Add the work"`;
+const SETTLED_REPORT = `<review-report>\n${JSON.stringify({
+  verdict: "ready",
+  requirements: [{ criterion: 1, text: "Add the thing", checked: true, how: "read the code" }],
+  triedOn: "a throwaway project",
+  fixed: [],
+  privateDetails: "settled",
+})}\n</review-report>`;
+
+let origin: string;
+
+/** Opens a fake pull request after pushing the branch to the bare `origin`, as the real publisher does. */
+function pushingPublisher(requests: PullRequestRequest[]): PullRequestOpener {
+  return {
+    openPullRequest: (request) => {
+      requests.push(request);
+      git(request.cwd, "push", "-q", "origin", request.branch);
+      return Promise.resolve(PULL_URL);
+    },
+  };
+}
+
+/** Runs the ticket: the implementer plants the detail and the reviewer asks about it. */
+async function runAskingAboutDetail(requests: PullRequestRequest[]) {
+  writeFileSync(join(scratch, "question.md"), `${PRIVATE_QUESTION}\n`);
+  return run({
+    cwd: dir,
+    dryRun: false,
+    log: () => undefined,
+    warn: () => undefined,
+    agent: (role) => fakeAgent(role === "implementer" ? plantDetail : askPrivate(), role),
+    sandbox: noSandbox(),
+    publisher: pushingPublisher(requests),
+  });
+}
+
+describe("the reviewer's Question about a private detail", () => {
+  beforeEach(() => {
+    origin = join(scratch, "origin.git");
+    git(scratch, "init", "-q", "--bare", "-b", "main", origin);
+    git(dir, "remote", "add", "origin", origin);
+    git(dir, "push", "-q", "origin", "main");
+  });
+
+  it("ends the run asked, with nothing pushed and no pull request, and the Question does not repeat the detail", async () => {
+    const requests: PullRequestRequest[] = [];
+    const result = await runAskingAboutDetail(requests);
+
+    expect(result.results.map((r) => r.outcome)).toEqual(["asked"]);
+    expect(requests).toEqual([]);
+    expect(git(origin, "branch", "--list")).not.toContain(BRANCH);
+    expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "asked", pullRequest: null, question: { number: 1, role: "reviewer" } });
+    const ticketFile = git(dir, "show", `${BRANCH}:${TICKET}`);
+    expect(ticketFile).toContain("### Question 1");
+    expect(ticketFile).not.toContain(DETAIL);
+  });
+
+  it("after Remove it, rebuilds the branch so no pushed commit or message holds the detail, and opens the pull request", async () => {
+    await runAskingAboutDetail([]);
+    const oldTip = git(dir, "rev-parse", BRANCH);
+    expect(git(dir, "log", "-p", "--format=%B", `main..${BRANCH}`)).toContain(DETAIL);
+
+    const requests: PullRequestRequest[] = [];
+    const lines: string[] = [];
+    const reviewerShells = [rebuild];
+    const answered = await answer({
+      cwd: dir,
+      ticket: "f/01",
+      text: "Remove it.",
+      log: (line) => lines.push(line),
+      warn: (line) => lines.push(line),
+      agent: (role) => fakeAgent(role === "implementer" ? "exit 1" : () => reviewerShells.shift() ?? "true", role, SETTLED_REPORT),
+      sandbox: noSandbox(),
+      publisher: pushingPublisher(requests),
+    });
+
+    expect(answered.resumed).toBe(true);
+    expect(lines).toContain("The answer is published with the ticket when its pull request opens: keep private details out of it.");
+    expect(requests).toHaveLength(1);
+    expect(requests.at(0)?.body).toContain("**Private details:** settled with the developer");
+    expect(requests.at(0)?.body).not.toContain(DETAIL);
+    expect(git(origin, "rev-list", "--count", `main..${BRANCH}`)).toBe("1");
+    expect(git(origin, "log", "-p", "--format=%B", BRANCH)).not.toContain(DETAIL);
+    expect(() => git(origin, "cat-file", "-e", oldTip)).toThrow();
+    expect(git(origin, "show", `${BRANCH}:${TICKET}`)).toContain("Remove it.");
+    expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "done", pullRequest: PULL_URL });
   });
 });

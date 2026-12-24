@@ -207,6 +207,17 @@ Every role is told the same thing when it cannot go on without a human. If the s
 
 After each run Isengard reads the ticket's status on the branch. `needs-info` with an unanswered Question ends the run `asked`: the retro is skipped (its reason is recorded, and the retro runs when the work really ends), the later roles do not run, nothing is pushed, no pull request opens, and the branch is kept even if the Question is its only commit. The ticket record gets the `asked` outcome and the Question. The session summary lists "Questions asked" with the first line of each. `isengard run` skips a ticket whose branch is `needs-info`, saying "waiting for an answer". A ticket whose branch has an answered Question (status back to `ready-for-agent`) is resumed: its pipeline restarts at the role named in the ticket's last `asked` run record, in a new run that resumes that run's agent session (record `start: resumed`). When the provider cannot resume, no session id was captured or Sandcastle's precheck fails, the same role starts fresh with a prompt pointing at the answer (`start: fresh`, with `startReason`). The retro runs when the resumed run really ends, and the pull request opens when the pipeline finishes.
 
+### Private details
+
+Before it finishes a ticket, the reviewer looks for private details in everything the branch would publish: the diff, the messages of the branch's commits and the ticket file. In a repository that is not public it looks for passwords and keys only; in a public one, or one whose visibility can't be read, it looks for names of people, other projects and work details too. Values that are plainly made up, such as those in a test fixture, don't count. It is not given the names of your other projects, so it judges by reading and can miss a project name that looks like an ordinary word. A plan gets no search.
+
+When it finds any, it first commits its other refinements, then asks one ordinary Question for all of them: the ticket ends `asked`, nothing is pushed and no pull request opens. The Question names the file and line, or the commit, of each finding, but never repeats the detail, so it can be published with the ticket. Its options are "It's fine" and "Remove it". Answer it with `isengard answer`, which resumes the reviewer:
+
+- "It's fine": the reviewer carries on, and its report says the private details were settled.
+- "Remove it": the reviewer takes the detail out, then replaces the branch's commits since it left the base branch (`git merge-base <base> HEAD`) with one commit holding the same work, whose message sums up the ones it replaces without the detail. It reads the new history once more to make sure the detail is gone, and its report says only that the private details were settled, not where they were. That single commit is what reaches the pull request.
+
+The old commits stay in your own repository's Git objects, and earlier run records still name them, until Git cleans them up; neither is ever pushed. The Question and its answer stay in the ticket file, which is published with the pull request, so `isengard answer` reminds you of that: keep private details out of the answer too. A ticket can now stop on such a Question under the watch as well; the watch resumes it at the next check after you answer.
+
 ## Answering a Question
 
     isengard answer <ticket> "<text>"
