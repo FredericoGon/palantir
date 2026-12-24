@@ -162,6 +162,8 @@
   dialog.choice ul { margin: 4px 0 8px; padding-left: 18px; }
   dialog.choice label { display: block; margin: 2px 0; }
   dialog.choice .buttons { margin-top: 10px; display: flex; gap: 8px; justify-content: flex-end; }
+  dialog.choice select { font: inherit; padding: 2px 4px; border: 2px solid var(--ink); background: #fff; }
+  dialog.choice .copyfallback { width: 100%; box-sizing: border-box; font: 12px monospace; margin-top: 4px; }
   .reply.bad { color: #a00; }
   .linkbtn { font: inherit; font-size: 12px; background: none; border: 0; color: #0645ad; text-decoration: underline; cursor: pointer; padding: 0; }
   #hover-label { position: fixed; z-index: 40; pointer-events: none; max-width: min(360px, calc(100vw - 24px));
@@ -198,6 +200,14 @@
   #act-term .act-term-msg { color: var(--muted); font-size: 12px; }
   #act-term .act-term-fallback { margin-top: 6px; }
   #act-term .copyfallback { width: 100%; box-sizing: border-box; font: 12px monospace; margin-top: 3px; }
+  #act-chat { padding: 7px 14px; border-bottom: 2px solid var(--ink); background: #f8f8f0; font-size: 12px; }
+  #act-chat[hidden] { display: none; }
+  #act-chat .act-chat-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #act-chat-btn { font: 9px var(--pixel); background: var(--win); border: 2px solid var(--ink); padding: 4px 8px; cursor: pointer; flex: none; }
+  #act-chat-btn:disabled, #act-chat-btn[aria-disabled="true"] { opacity: .6; cursor: default; }
+  #act-chat .act-chat-why { color: var(--muted); font-size: 12px; }
+  #act-chat .act-chat-err { color: #8c1d1d; font: 12px/1.35 ui-monospace, monospace; overflow-wrap: anywhere; }
+  #act-chat .act-chat-msg { color: var(--muted); font-size: 12px; }
   #act-notice { padding: 6px 14px; background: #fdeeee; border-bottom: 2px solid var(--fail); color: #8c1d1d; font: 12px/1.35 ui-monospace, monospace; }
   #act-notice[hidden] { display: none; }
   #act-body { overflow: auto; flex: 1; padding: 10px 14px; font: 14px/1.45 ui-sans-serif, system-ui, sans-serif; }
@@ -232,7 +242,7 @@
 <main id="app"></main>
 <div id="hover-label" role="tooltip" hidden></div>
 <div id="pane" hidden><header><b id="pane-title"></b><button id="pane-close">close</button></header><div class="md" id="pane-body"></div></div>
-<aside id="activity-panel" role="dialog" aria-modal="false" aria-labelledby="act-title" hidden><header id="act-head"></header><div id="act-term" hidden></div><div id="act-notice" role="status" hidden></div><div id="act-body"></div><footer id="act-foot" hidden><button type="button" id="act-jump" hidden>Jump to latest</button><button type="button" id="act-next" class="linkbtn" hidden></button></footer></aside>
+<aside id="activity-panel" role="dialog" aria-modal="false" aria-labelledby="act-title" hidden><header id="act-head"></header><div id="act-term" hidden></div><div id="act-chat" hidden></div><div id="act-notice" role="status" hidden></div><div id="act-body"></div><footer id="act-foot" hidden><button type="button" id="act-jump" hidden>Jump to latest</button><button type="button" id="act-next" class="linkbtn" hidden></button></footer></aside>
 
 <div id="switcher">
   <button id="prev" title="Previous layout (←)">←</button>
@@ -1223,7 +1233,21 @@ const VARIANTS = {
 
 // ======================= activity panel =======================
 const ACTIVITY_POLL_MS = 2000;
+const CHAT_NEEDS = "0.23.0";
+const chatVersionAtLeast = (v, min) => {
+  const a = String(v ?? "").match(/^(\d+)\.(\d+)\.(\d+)/), b = min.split(".").map(Number);
+  if (!a) return false;
+  for (let i = 0; i < 3; i++) { if (Number(a[i + 1]) !== b[i]) return Number(a[i + 1]) > b[i]; }
+  return true;
+};
+const fmtChatTokens = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 const shellQuote = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
+const projectDirPath = (root, project) => {
+  if (!root || !project) return null;
+  const s = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+  const base = root.endsWith(s) ? root.slice(0, -1) : root;
+  return [base, project].join(s);
+};
 const runLogPath = (root, project, file) => {
   if (!root || !project || !file) return null;
   const s = root.includes("\\") && !root.includes("/") ? "\\" : "/";
@@ -1231,6 +1255,67 @@ const runLogPath = (root, project, file) => {
   return [base, project, ".sandcastle", "logs", file].join(s);
 };
 const tailCommandFor = (path) => `tail -n +1 -F ${shellQuote(path)}`;
+const chatCommandFor = (projectPath, ticket, conversationId, model = null) => {
+  const parts = ["./node_modules/.bin/isengard", "chat", shellQuote(ticket), "--conversation", shellQuote(conversationId)];
+  if (model) parts.push("--model", shellQuote(model));
+  return `cd ${shellQuote(projectPath)} && ${parts.join(" ")}`;
+};
+const chatButtonState = (st, project) => {
+  const none = { visible: false, disabled: true, reason: null, demo: false, conversation: null, list: null };
+  if (!st?.run) return none;
+  if (st.demo) return { visible: true, disabled: false, reason: null, demo: true, conversation: null, list: null };
+  const status = st.lastData?.status ?? st.run.status;
+  if (status === "running") return { visible: true, disabled: true, reason: "The run is still going.", demo: false, conversation: null, list: null };
+  if (st.lastData?.retro?.status === "running") return { visible: true, disabled: true, reason: "The run's retro is still going.", demo: false, conversation: null, list: null };
+  if (st.lastData?.sessionActive) return { visible: true, disabled: true, reason: st.lastData?.retro ? "The run's retro is still going." : "The run is still going.", demo: false, conversation: null, list: null };
+  if (!st.run.record || !st.run.ticket) return { visible: true, disabled: true, reason: "This run has no run record.", demo: false, conversation: null, list: null };
+  if (!project?.isengardInstalled) return { visible: true, disabled: true, reason: "No Isengard installed (node_modules/.bin/isengard).", demo: false, conversation: null, list: null };
+  if (!chatVersionAtLeast(project.isengardVersion, CHAT_NEEDS)) {
+    return { visible: true, disabled: true, reason: `Needs Isengard ${CHAT_NEEDS}; installed ${project.isengardVersion ?? "unknown"}.`, demo: false, conversation: null, list: null };
+  }
+  if (!st.run.conversation) return { visible: true, disabled: true, reason: "The run recorded no conversation id.", demo: false, conversation: null, list: null };
+  if (st.chatListError) return { visible: true, disabled: true, reason: st.chatListError, demo: false, conversation: null, list: null };
+  if (st.chatLoading || !st.chatList) return { visible: true, disabled: true, reason: "Checking conversation…", demo: false, conversation: null, list: null };
+  const conv = (st.chatList.conversations ?? []).find((c) => c.id === st.run.conversation);
+  if (!conv) return { visible: true, disabled: true, reason: "This run's conversation was not found in Isengard's list.", demo: false, conversation: null, list: null };
+  if (!conv.canOpen) return { visible: true, disabled: true, reason: conv.reason || "This conversation cannot be opened.", demo: false, conversation: conv, list: st.chatList };
+  return { visible: true, disabled: false, reason: null, demo: false, conversation: conv, list: st.chatList };
+};
+const activityChatHtml = (st, project) => {
+  const b = chatButtonState(st, project);
+  if (!b.visible) return "";
+  const msg = b.disabled && b.reason
+    ? `<span class="act-chat-why">${esc(b.reason)}</span>`
+    : st.chatMsg
+      ? `<span class="${st.chatMsg.kind === "error" ? "act-chat-err" : "act-chat-msg"}" role="status">${esc(st.chatMsg.text)}</span>`
+      : "";
+  return `<div class="act-chat-row"><button type="button" id="act-chat-btn"${b.disabled ? ` disabled title="${esc(b.reason ?? "")}"` : ""}>Chat about this run</button>${msg}</div>`;
+};
+const chatConfirmHtml = ({ project, ticket, conversation, working, termCfg }) => {
+  const when = conversation.provider === "antigravity" ? "when the chat opens" : "with your first message";
+  const sizeKnown = typeof conversation.size === "number" && Number.isFinite(conversation.size);
+  const sizeLine = sizeKnown
+    ? `Approximate size: about ${fmtChatTokens(conversation.size)} tokens are sent ${when}.`
+    : `Approximate size: size unknown (tokens are sent ${when}).`;
+  const models = Array.isArray(conversation.models) ? conversation.models : [];
+  const selected = conversation.model && models.includes(conversation.model) ? conversation.model : (models[0] ?? "");
+  const modelPicker = models.length
+    ? `<p><label for="chat-model"><b>Model</b> <select id="chat-model">${models.map((m) => `<option value="${esc(m)}"${m === selected ? " selected" : ""}>${esc(m)}</option>`).join("")}</select></label></p>`
+    : "";
+  const goLabel = termCfg?.error ? "Open in terminal" : termCfg?.configured ? "Open in terminal" : "Copy command";
+  return `<form method="dialog"><h3>Chat about ${esc(ticket)} in ${esc(project)}</h3>
+    <p class="muted">${esc(conversation.role ?? "agent")}${conversation.provider ? ` · ${esc(conversation.provider)}` : ""}</p>
+    <p>${esc(sizeLine)}</p>
+    ${conversation.continuesEarlierChat ? `<p>This continues an earlier follow-up chat for this run.</p>` : ""}
+    ${working ? `<p>Isengard is working in this project; this chat shares the same quota.</p>` : ""}
+    ${modelPicker}
+    <p class="muted">Opens a read-only copy of the conversation; nothing said here reaches the ticket.</p>
+    ${termCfg?.error ? `<div class="reply bad">${esc(termCfg.error)}</div>` : ""}
+    <div class="reply bad" data-chat-err hidden></div>
+    <div data-chat-fallback hidden></div>
+    <p class="muted" data-chat-status role="status"></p>
+    <div class="buttons"><button value="cancel">Cancel</button><button type="button" data-chat-go${termCfg?.error ? " disabled" : ""}>${esc(goLabel)}</button></div></form>`;
+};
 const activityTerminalHtml = (st, termCfg) => {
   if (!st) return "";
   if (st.demo) {
@@ -1452,6 +1537,169 @@ async function handleTerminalAction() {
   if (copied) done(true);
   else (navigator.clipboard?.writeText(cmd) ?? Promise.reject()).then(() => done(true), () => done(false));
 }
+function renderActivityChat() {
+  const el = document.getElementById("act-chat");
+  if (!el) return;
+  if (!actState) {
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  const p = current?.projects?.find((x) => x.name === actState.project) ?? null;
+  const html = activityChatHtml(actState, p);
+  if (html !== actState.lastChatHtml) {
+    const keepBtnFocus = document.activeElement?.id === "act-chat-btn";
+    el.innerHTML = html;
+    el.hidden = !html;
+    actState.lastChatHtml = html;
+    if (keepBtnFocus) {
+      const btn = el.querySelector?.("#act-chat-btn") ?? document.getElementById("act-chat-btn");
+      btn?.focus?.();
+    }
+  }
+}
+async function maybeFetchChatList(reqId) {
+  if (!actState || reqId !== actReq || actState.demo) return;
+  const status = actState.lastData?.status ?? actState.run.status;
+  if (status === "running" || actState.lastData?.retro?.status === "running" || actState.lastData?.sessionActive) return;
+  if (!actState.run.record || !actState.run.ticket || !actState.run.conversation) return;
+  const p = current?.projects?.find((x) => x.name === actState.project);
+  if (!p?.isengardInstalled || !chatVersionAtLeast(p.isengardVersion, CHAT_NEEDS)) return;
+  const key = `${actState.project}|${actState.run.ticket}|${actState.run.conversation}`;
+  if (actState.chatFetchedKey === key) return;
+  actState.chatFetchedKey = key;
+  actState.chatLoading = true;
+  actState.chatListError = null;
+  renderActivityChat();
+  try {
+    const r = await fetch(`/chat-list?project=${encodeURIComponent(actState.project)}&ticket=${encodeURIComponent(actState.run.ticket)}`);
+    let data = null;
+    try { data = await r.json(); } catch {}
+    if (reqId !== actReq || !actState || actState.chatFetchedKey !== key) return;
+    actState.chatLoading = false;
+    if (r.ok && data && Array.isArray(data.conversations)) {
+      actState.chatList = data;
+      actState.chatListError = null;
+    } else {
+      actState.chatList = null;
+      actState.chatListError = data?.error ?? `Could not check conversation (HTTP ${r.status})`;
+    }
+  } catch (err) {
+    if (reqId !== actReq || !actState || actState.chatFetchedKey !== key) return;
+    actState.chatLoading = false;
+    actState.chatList = null;
+    actState.chatListError = err?.message ?? String(err);
+  }
+  renderActivityChat();
+}
+function handleChatAction() {
+  if (!actState) return;
+  const reqId = actReq;
+  if (actState.demo) {
+    actState.chatMsg = { kind: "info", text: "Demo runs have no conversation to open." };
+    renderActivityChat();
+    return;
+  }
+  const p = current?.projects?.find((x) => x.name === actState.project) ?? null;
+  const b = chatButtonState(actState, p);
+  if (b.disabled || !b.conversation) return;
+  const termCfg = current?.config?.terminal ?? null;
+  const project = actState.project;
+  const ticket = actState.run.ticket;
+  const conversation = b.conversation;
+  const working = Boolean(b.list?.working);
+  const dlg = document.createElement("dialog");
+  dlg.className = "choice";
+  dlg.innerHTML = chatConfirmHtml({ project, ticket, conversation, working, termCfg });
+  document.body.append(dlg);
+  let busy = false;
+  const showErr = (text) => {
+    const errEl = dlg.querySelector("[data-chat-err]");
+    if (errEl) { errEl.innerHTML = esc(text); errEl.hidden = !text; }
+  };
+  dlg.addEventListener("change", (ev) => {
+    if (ev.target?.id !== "chat-model") return;
+    if (!termCfg?.configured && !termCfg?.error) {
+      const go = dlg.querySelector("[data-chat-go]");
+      if (go) go.textContent = "Copy command";
+      const fb = dlg.querySelector("[data-chat-fallback]");
+      if (fb) { fb.innerHTML = ""; fb.hidden = true; }
+    }
+  });
+  dlg.addEventListener("click", async (ev) => {
+    const go = ev.target?.closest?.("[data-chat-go]");
+    if (!go || busy || termCfg?.error) return;
+    const selectedModel = dlg.querySelector("#chat-model")?.value || null;
+    showErr("");
+    if (termCfg?.configured) {
+      busy = true;
+      go.disabled = true;
+      go.textContent = "Opening…";
+      try {
+        const r = await fetch("/chat", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ project, ticket, conversation: conversation.id, ...(selectedModel ? { model: selectedModel } : {}) }),
+        });
+        let data = null;
+        try { data = await r.json(); } catch {}
+        if (r.ok && data?.ok) {
+          dlg.close();
+          if (reqId === actReq && actState) {
+            actState.chatMsg = { kind: "ok", text: "Opened in terminal." };
+            actState.chatFetchedKey = null;
+            renderActivityChat();
+            maybeFetchChatList(reqId);
+          }
+          return;
+        }
+        busy = false;
+        go.disabled = false;
+        go.textContent = "Open in terminal";
+        showErr(data?.error ?? `Could not open chat (HTTP ${r.status})`);
+      } catch (err) {
+        busy = false;
+        go.disabled = false;
+        go.textContent = "Open in terminal";
+        showErr(err?.message ?? String(err));
+      }
+      return;
+    }
+    const projPath = projectDirPath(current?.root, project);
+    if (!projPath) {
+      showErr("No project path available.");
+      return;
+    }
+    const cmd = chatCommandFor(projPath, ticket, conversation.id, selectedModel);
+    const ta = Object.assign(document.createElement("textarea"), { value: cmd });
+    ta.style.cssText = "position:fixed;opacity:0";
+    (typeof dlg.append === "function" ? dlg : document.body).append(ta);
+    ta.select();
+    let copied = false;
+    try { copied = document.execCommand("copy"); } catch {}
+    ta.remove();
+    const finishCopy = (ok) => {
+      const fb = dlg.querySelector("[data-chat-fallback]");
+      if (ok) {
+        go.textContent = "Copied";
+        if (fb) { fb.innerHTML = ""; fb.hidden = true; }
+      } else {
+        go.textContent = "Copy command";
+        if (fb) {
+          fb.innerHTML = `<div class="muted">Copying was refused here; copy it yourself:</div><input class="copyfallback" id="chat-copy-fallback" readonly value="${esc(cmd)}" onfocus="this.select()">`;
+          fb.hidden = false;
+          const inp = fb.querySelector?.("#chat-copy-fallback") ?? dlg.querySelector("#chat-copy-fallback");
+          inp?.focus?.();
+          inp?.select?.();
+        }
+      }
+    };
+    if (copied) finishCopy(true);
+    else (navigator.clipboard?.writeText(cmd) ?? Promise.reject()).then(() => finishCopy(true), () => finishCopy(false));
+  });
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.showModal();
+}
 function setActivityNotice(msg) {
   const el = document.getElementById("act-notice");
   if (!el) return;
@@ -1510,6 +1758,8 @@ function applyActivityData(data) {
     else bodyEl.scrollTop = prevScrollTop;
   }
   updateActivityFooter();
+  renderActivityChat();
+  maybeFetchChatList(actReq);
 }
 function syncActivityNextRun(projectObj = null) {
   if (!actState) return;
@@ -1525,6 +1775,8 @@ function syncActivityPanel() {
   if (latest) actState.run = latest;
   renderActivityHeader(actState.lastData?.status ?? actState.run.status, actState.lastData?.outcome ?? actState.run.outcome);
   renderActivityTerminal();
+  renderActivityChat();
+  maybeFetchChatList(actReq);
   syncActivityNextRun(p);
 }
 function scheduleActivityPoll(reqId) {
@@ -1596,6 +1848,7 @@ function closeActivityPanel() {
   actState = null;
   actReq++;
   renderActivityTerminal();
+  renderActivityChat();
   setActivityNotice(null);
   updateActivityFooter();
   const back = actReturnFocus;
@@ -1626,10 +1879,16 @@ async function openActivity(project, run, returnFocus = null) {
     lastData: null,
     lastBodyHtml: null,
     lastTermHtml: null,
+    lastChatHtml: null,
     termBusy: false,
     termCopied: false,
     termCopyFallback: null,
     termMsg: null,
+    chatFetchedKey: null,
+    chatLoading: false,
+    chatList: null,
+    chatListError: null,
+    chatMsg: null,
     nextRun: null,
   };
   actReturnFocus = returnFocus;
@@ -1637,6 +1896,7 @@ async function openActivity(project, run, returnFocus = null) {
   setActivityNotice(null);
   headEl.innerHTML = activityHeaderHtml(run, run.status, run.outcome);
   renderActivityTerminal();
+  renderActivityChat();
   bodyEl.innerHTML = `<div class="muted">Loading activity…</div>`;
   syncActivityNextRun();
   panelEl.hidden = false;
@@ -1658,6 +1918,7 @@ addEventListener("scroll", (e) => {
 addEventListener("click", (e) => {
   if (e.target?.closest?.("#act-close")) { e.preventDefault(); closeActivityPanel(); return; }
   if (e.target?.closest?.("#act-term-btn")) { e.preventDefault(); handleTerminalAction(); return; }
+  if (e.target?.closest?.("#act-chat-btn")) { e.preventDefault(); handleChatAction(); return; }
   if (e.target?.closest?.("#act-jump")) {
     e.preventDefault();
     if (!actState) return;
@@ -1710,6 +1971,7 @@ addEventListener("touchend", (e) => {
 }, { passive: false });
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
+  if (document.querySelector?.("dialog[open]")) return;
   const pane = document.getElementById("pane");
   if (pane && !pane.hidden) return;
   if (actState) closeActivityPanel();

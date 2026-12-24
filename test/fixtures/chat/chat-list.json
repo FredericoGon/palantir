@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "ticket": "feat/01",
+  "working": false,
+  "conversations": [
+    {
+      "id": null,
+      "role": "reviewer",
+      "provider": "claude-code",
+      "model": "claude-sonnet-4-6",
+      "startedAt": "2026-12-20T10:06:00.000Z",
+      "endedAt": "2026-12-20T10:08:00.000Z",
+      "outcome": "no-commits",
+      "size": null,
+      "canOpen": false,
+      "reason": "the run recorded no conversation id",
+      "continuesEarlierChat": false,
+      "models": [
+        "claude-sonnet-4-6",
+        "claude-opus-4-6",
+        "opus",
+        "sonnet",
+        "haiku"
+      ]
+    },
+    {
+      "id": "conv-impl-1",
+      "role": "implementer",
+      "provider": "claude-code",
+      "model": "claude-opus-4-6",
+      "startedAt": "2026-12-20T10:00:00.000Z",
+      "endedAt": "2026-12-20T10:05:00.000Z",
+      "outcome": "committed",
+      "size": 144000,
+      "canOpen": true,
+      "reason": null,
+      "continuesEarlierChat": false,
+      "models": [
+        "claude-opus-4-6",
+        "claude-sonnet-4-6",
+        "opus",
+        "sonnet",
+        "haiku"
+      ]
+    }
+  ]
+}
