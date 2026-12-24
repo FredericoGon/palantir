@@ -43,6 +43,7 @@ import { buildPrompt, hashRoleText, loadRoles, type AgentSettings, type Provider
 import { resumeProvider } from "./choice.ts";
 import { checkProvider, modelForRole, ownInterrupts } from "./session.ts";
 import { underClaim } from "./adapters/project-claim.ts";
+import { holdCodexForWork, releaseIfThrows, type CodexHoldHandle } from "./adapters/codex-hold.ts";
 import type { ClaimHandle } from "./core/claim.ts";
 import { StatusWriter, type WatchSection } from "./status.ts";
 import { listTickets, normalizeId, openQuestionOnBranch, planTicket, resumeFor, statusOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
@@ -70,6 +71,8 @@ export interface MergeOptions {
   watch?: WatchSection;
   /** The claim the caller already holds for this merge; without it, and without `watch`, the merge takes its own. */
   claim?: ClaimHandle;
+  /** The Codex hold the caller already took for this merge (an answer continuing it); the merge then takes none. */
+  codexHold?: CodexHoldHandle | undefined;
   /** Ends the merge as a stopped one when aborted; a caller that has none gets Ctrl-C. */
   signal?: AbortSignal;
   log?: (line: string) => void;
@@ -522,6 +525,21 @@ function mergerProvider(config: Config, resuming: Ticket["resume"]): ProviderNam
   return resuming ? resumeProvider(config.providers, resuming).provider : (config.providers.at(0) ?? "claude-code");
 }
 
+/** Throws the low-quota reason when the merger's provider is below the project's minimum. */
+function checkMergerQuota(options: MergeOptions, config: Config, resuming: Ticket["resume"]): void {
+  const provider = mergerProvider(config, resuming);
+  const quotaCheck = checkQuotaBeforeRun({
+    cwd: options.cwd,
+    provider,
+    model: modelForRole(config, provider, "merger", options.rolesDir),
+    minQuotaPercent: config.minQuotaPercent,
+    ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
+    now: options.now ? options.now() : new Date(),
+    ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+  });
+  if (!quotaCheck.ok) throw new Error(quotaCheck.low.reason);
+}
+
 async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticket, feature: Feature | undefined): Promise<MergeResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
@@ -564,22 +582,18 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
   const glossary = checkGlossary(cwd, config.glossary, behind);
   await checkDocker(options, config, behind ? [mergerProvider(config, resuming)] : []);
   await checkDockerGlossary(options, config, glossary);
-  if (behind && !options.quotaChecked) {
-    const provider = mergerProvider(config, resuming);
-    const quotaCheck = checkQuotaBeforeRun({
-      cwd,
-      provider,
-      model: modelForRole(config, provider, "merger", options.rolesDir),
-      minQuotaPercent: config.minQuotaPercent,
-      ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
-      now: options.now ? options.now() : new Date(),
-      ...(options.readQuota ? { readQuota: options.readQuota } : {}),
-    });
-    if (!quotaCheck.ok) throw new Error(quotaCheck.low.reason);
-  }
+  // Only the merger runs an agent: Codex is held from before its quota check until it and its retro are done.
+  const codexHold = behind
+    ? holdCodexForWork({ cwd, ticket: ticket.id, provider: mergerProvider(config, resuming), held: options.codexHold, now: options.now })
+    : undefined;
+  const { interrupts, status } = await releaseIfThrows(codexHold, () => {
+    if (behind && !options.quotaChecked) checkMergerQuota(options, config, resuming);
+    return {
+      interrupts: ownInterrupts({ cwd, dryRun: false, signal: options.signal }, log, true),
+      status: new StatusWriter(cwd, session, [ticket], [], options.statusRefreshMs, options.watch),
+    };
+  });
   const role = behind ? "merger" : "merge";
-  const interrupts = ownInterrupts({ cwd, dryRun: false, signal: options.signal }, log, true);
-  const status = new StatusWriter(cwd, session, [ticket], [], options.statusRefreshMs, options.watch);
   let question: MergeResult["question"];
   let outcome = "not-merged" as MergeResult["outcome"];
   let reason: string | undefined;
@@ -748,6 +762,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
     }
     status.finishTicket(ticket, outcome, pr.url);
   } finally {
+    codexHold?.release();
     interrupts.release();
     status.end();
   }

@@ -16,6 +16,15 @@ import { tickets } from "../src/overview.ts";
 import { retry } from "../src/retry.ts";
 import { watchSkip } from "../src/session.ts";
 import { holdClaim } from "./hold-claim.ts";
+import {
+  CODEX_ENTRY,
+  holderNow,
+  holdForOtherProject,
+  leaveStaleHold,
+  OTHER_REFUSAL,
+  restoreIsengardHome,
+  useScratchIsengardHome,
+} from "./codex-hold-fixture.ts";
 import { claimHolder } from "../src/adapters/project-claim.ts";
 import { INBOX_RETRO_EXTRA } from "../src/core/project-lessons.ts";
 
@@ -393,6 +402,10 @@ interface MergerStep {
   fail?: boolean;
 }
 
+/** A resumed session is the retro, unless it carries on after an answer. */
+const isRetroStep = (prompt: string, resumeSession: string | undefined): boolean =>
+  resumeSession !== undefined && !prompt.startsWith("A human answered");
+
 /** A fake merger: one scripted work step, then one retro step when the session is resumed. */
 function fakeMerger(work: MergerStep, retro: { shell?: string; text: string } | null, prompts: string[] = []): (role: string) => AgentProvider {
   let dirCount = 0;
@@ -413,9 +426,10 @@ function fakeMerger(work: MergerStep, retro: { shell?: string; text: string } | 
     buildPrintCommand: ({ prompt, resumeSession }) => {
       prompts.push(prompt);
       const base = prompt.match(/Merge the commit `([0-9a-f]{40})`/)?.[1] ?? "";
-      const step = resumeSession ? { shell: retro?.shell ?? "true" } : { shell: work.shell.replaceAll("$BASE", base), fail: work.fail };
+      const isRetro = isRetroStep(prompt, resumeSession);
+      const step = isRetro ? { shell: retro?.shell ?? "true" } : { shell: work.shell.replaceAll("$BASE", base), fail: work.fail };
       const file = join(scratch, `stream-${dirCount++}`);
-      const lines = streamLines(resumeSession ? "s-retro" : "s-merge", resumeSession ? (retro?.text ?? "") : "merged");
+      const lines = streamLines(isRetro ? "s-retro" : "s-merge", isRetro ? (retro?.text ?? "") : "merged");
       writeFileSync(file, lines.map((l) => `${l}\n`).join(""));
       const script = `${step.shell}; cat '${file}'${"fail" in step && step.fail ? "; exit 1" : ""}`;
       return { command: `sh -c '${script.replaceAll("'", "'\\''")}'` };
@@ -1115,5 +1129,168 @@ describe("the merger with ticketKey", () => {
     const { prompts, warnings } = await mergeWith({}, extra);
     expect(prompts[0]).not.toContain("Start every commit message");
     expect(keyWarning(warnings)).toEqual([]);
+  });
+});
+
+/** Options for a command on a project whose primary is Codex, noting for each agent command its provider and who held Codex. */
+function onCodex(publisher: Publisher, work: MergerStep, seen: unknown[][] = [], lines: string[] = []) {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ providers: [CODEX_ENTRY] }));
+  const merger = fakeMerger(work, NO_FINDINGS);
+  const note = (line: string): void => {
+    lines.push(line);
+  };
+  return {
+    cwd: dir,
+    publisher,
+    log: note,
+    warn: note,
+    sandbox: noSandbox(),
+    agent: (role: string, settings: { provider: string }): AgentProvider => {
+      const agent = merger(role);
+      return {
+        ...agent,
+        name: settings.provider,
+        buildPrintCommand: (options) => {
+          seen.push([settings.provider, holderNow()]);
+          return agent.buildPrintCommand(options);
+        },
+      };
+    },
+  };
+}
+
+/** Merges f/01 with Codex as the primary provider. */
+const mergeOnCodex = (publisher: Publisher, work: MergerStep, seen: unknown[][] = []) =>
+  merge({ ...onCodex(publisher, work, seen), ticket: "f/01" });
+
+describe("isengard merge on Codex: the hold", () => {
+  let savedHome: string | undefined;
+  beforeEach(() => {
+    savedHome = useScratchIsengardHome();
+  });
+  afterEach(() => {
+    restoreIsengardHome(savedHome);
+  });
+  const own = () => ["codex", [dir.split("/").at(-1), "f/01", true]];
+
+  it("runs the merger on Codex when it is primary, holding it through the merger and its retro, then frees it", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const seen: unknown[][] = [];
+    const result = await mergeOnCodex(fakePublisher().publisher, { shell: MERGE }, seen);
+    expect(result.outcome).toBe("merged");
+    expect(seen).toEqual([own(), own()]);
+    expect(holderNow()).toBeUndefined();
+  });
+
+  it("is refused at once while another project holds Codex, starting nothing", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const before = remoteHead();
+    const seen: unknown[][] = [];
+    const other = holdForOtherProject();
+    try {
+      await expect(mergeOnCodex(fakePublisher().publisher, { shell: MERGE }, seen)).rejects.toThrow(OTHER_REFUSAL);
+    } finally {
+      other.release();
+    }
+    expect(seen).toEqual([]);
+    expect(hasRecords()).toBe(false);
+    expect(remoteHead()).toBe(before);
+  });
+
+  it("merges an up-to-date branch, which needs no agent, while another project holds Codex", async () => {
+    pushBranch();
+    const other = holdForOtherProject();
+    try {
+      const { merges, publisher } = fakePublisher();
+      expect((await mergeOnCodex(publisher, { shell: MERGE })).outcome).toBe("merged");
+      expect(merges).toHaveLength(1);
+    } finally {
+      other.release();
+    }
+  });
+
+  it("frees Codex when the merger fails, and takes over a crashed holder's hold", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const failed = await mergeOnCodex(fakePublisher().publisher, { shell: "true", fail: true });
+    expect(failed.outcome).toBe("not-merged");
+    expect(holderNow()).toBeUndefined();
+    await leaveStaleHold();
+    const seen: unknown[][] = [];
+    const merged = await mergeOnCodex(fakePublisher().publisher, { shell: MERGE }, seen);
+    expect(merged.outcome).toBe("merged");
+    expect(seen.at(0)).toEqual(own());
+    expect(holderNow()).toBeUndefined();
+  });
+});
+
+const MERGER_ASKS = `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET}; printf '\\n## Questions\\n\\n### Question 1\\n\\n**What:** Which side?\\n' >> ${TICKET}; git add -A; git commit -qm 'Ask question 1'`;
+
+describe("resuming a merger's Question on Codex: the hold", () => {
+  let savedHome: string | undefined;
+  beforeEach(async () => {
+    savedHome = useScratchIsengardHome();
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    expect((await mergeOnCodex(fakePublisher().publisher, { shell: MERGER_ASKS })).outcome).toBe("asked");
+  });
+  afterEach(() => {
+    restoreIsengardHome(savedHome);
+  });
+  const own = () => ["codex", [dir.split("/").at(-1), "f/01", true]];
+  const resuming = (seen: unknown[][], lines: string[] = []) =>
+    onCodex(fakePublisher().publisher, { shell: MERGE }, seen, lines);
+  const answered = () => answer({ ...resuming([]), ticket: "f/01", text: "Keep both.", noResume: true });
+
+  it("is handed from the answer to the merge, which doesn't refuse itself", async () => {
+    const seen: unknown[][] = [];
+    const result = await answer({ ...resuming(seen), ticket: "f/01", text: "Keep both." });
+    expect(result.resumed).toBe(true);
+    expect(seen).toEqual([own(), own()]);
+    expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "look-again", startedBy: "answer" });
+    expect(holderNow()).toBeUndefined();
+  });
+
+  it("refuses the named ticket and skips it in a session while another project holds Codex, then resumes it", async () => {
+    await answered();
+    const seen: unknown[][] = [];
+    const lines: string[] = [];
+    const other = holdForOtherProject();
+    try {
+      await expect(run({ ...resuming(seen), dryRun: false, ticket: "f/01" })).rejects.toThrow(OTHER_REFUSAL);
+      const session = await run({ ...resuming(seen, lines), dryRun: false });
+      expect(session.skipped.map((s) => [s.ticket.id, s.reason])).toEqual([["f/01", OTHER_REFUSAL]]);
+    } finally {
+      other.release();
+    }
+    expect(seen).toEqual([]);
+    expect(lines).toContain(`Skipping ${TICKET}: ${OTHER_REFUSAL}`);
+    expect(lines.join("\n")).not.toContain("failed");
+    await run({ ...resuming(seen), dryRun: false });
+    expect(seen).toEqual([own(), own()]);
+    expect(holderNow()).toBeUndefined();
+  });
+
+  it("is skipped by a watch without using up its daily cap, and tried again at the next check", async () => {
+    await answered();
+    moveBase(".scratch/f/issues/02-second.md", ticketText("ready-for-agent").replace("01: First", "02: Second"));
+    const seen: unknown[][] = [];
+    const lines: string[] = [];
+    const other = holdForOtherProject();
+    const firstCheck: string[] = [];
+    const sleep = (): Promise<void> => {
+      firstCheck.push(...lines);
+      other.release();
+      return Promise.resolve();
+    };
+    await watch({ ...resuming(seen, lines), maxChecks: 2, maxTicketsPerDay: 1, sleep });
+    expect(firstCheck).toContain(`Skipping ${TICKET}: ${OTHER_REFUSAL}`);
+    expect(firstCheck).toContain(`Skipping .scratch/f/issues/02-second.md: ${OTHER_REFUSAL}`);
+    expect(firstCheck.join("\n")).not.toContain("daily cap");
+    expect(seen).toEqual([own(), own()]);
+    expect(records().at(-1)).toMatchObject({ kind: "ticket", ticket: "f/01", startedBy: "watch" });
   });
 });

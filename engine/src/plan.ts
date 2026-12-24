@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
+import { holdCodexForWork } from "./adapters/codex-hold.ts";
 import { checkDocker } from "./adapters/docker-ready.ts";
 import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
 import { underClaim } from "./adapters/project-claim.ts";
@@ -174,13 +175,23 @@ async function resolvePlanTicket(options: PlanOptions, config: Config): Promise<
 }
 
 async function planClaimed(options: PlanOptions, config: Config): Promise<PlanResult> {
-  const log = options.log ?? console.log;
-  const warn = options.warn ?? console.warn;
-  const { cwd, feature } = options;
   const ticket = await resolvePlanTicket(options, config);
   const provider = planProvider(config, ticket);
   checkProvider(options, provider);
-  if (options.checkout === undefined) preflight(cwd, config.baseBranch);
+  if (options.checkout === undefined) preflight(options.cwd, config.baseBranch);
+  // Codex is held from before the quota check until the planner, the reviewer and their retros are done.
+  const hold = holdCodexForWork({ cwd: options.cwd, ticket: ticket.id, provider, held: options.codexHold, now: options.now });
+  try {
+    return await planHeld(options, config, ticket, provider);
+  } finally {
+    hold?.release();
+  }
+}
+
+async function planHeld(options: PlanOptions, config: Config, ticket: Ticket, provider: ReturnType<typeof planProvider>): Promise<PlanResult> {
+  const log = options.log ?? console.log;
+  const warn = options.warn ?? console.warn;
+  const { cwd, feature } = options;
   checkPlanQuota(options, config, ticket, provider);
   const glossary = checkGlossary(cwd, config.glossary);
   await checkDocker(options, config, [provider]);

@@ -237,3 +237,39 @@ export function holdCodex(owner: CodexHoldOwner, options?: CodexHoldOptions): Co
   if (!result.taken) throw new Error(result.refusal);
   return result.handle;
 }
+
+/** What an entry point needs to hold Codex for one piece of work on a ticket or a plan. */
+export interface CodexWork {
+  /** The project's root directory; only its folder name is recorded. */
+  readonly cwd: string;
+  /** The ticket id, or `<feature>/plan`. */
+  readonly ticket: string;
+  /** The provider the work runs on: only `codex` is held. */
+  readonly provider: string;
+  /** The hold the caller already took for this work, as when an answer continues it: then nothing is taken again. */
+  readonly held?: CodexHoldHandle | undefined;
+  readonly now?: (() => Date) | undefined;
+}
+
+/**
+ * Takes the Codex hold for work that runs on Codex, or throws the refusal naming who holds it. Returns undefined when
+ * there is nothing to release: the work runs on another provider, or the caller holds Codex for it already.
+ */
+export function holdCodexForWork(work: CodexWork): CodexHoldHandle | undefined {
+  if (work.provider !== "codex" || work.held !== undefined) return undefined;
+  const owner: CodexHoldOwner = { kind: "work", project: work.cwd, ticket: work.ticket };
+  return holdCodex(owner, work.now ? { now: work.now } : undefined);
+}
+
+/** Runs the steps after a hold was taken and before the work's own cleanup starts; releases the hold if they throw. */
+export async function releaseIfThrows<T>(
+  hold: CodexHoldHandle | undefined,
+  steps: () => T | Promise<T>,
+): Promise<T> {
+  try {
+    return await steps();
+  } catch (error) {
+    hold?.release();
+    throw error;
+  }
+}
