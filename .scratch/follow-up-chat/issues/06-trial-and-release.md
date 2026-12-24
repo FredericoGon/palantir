@@ -12,14 +12,19 @@ Covers the release and the checks by hand of stories 1 to 17.
 
 **Status:** ready-for-human
 
-- [ ] Claude Code on Linux: it answers from memory, and all three requests are refused
-- [ ] Antigravity on Linux: the same, and a second chat continues the first
+- [x] Claude Code on Linux: it answers from memory, and all three requests are refused
+- [x] Antigravity on Linux: the same, and a second chat continues the first
 - [ ] The same two chats on macOS
 - [ ] A chat with a run that ran in a Docker sandbox
-- [ ] The button opens a chat, and **Open in terminal** still opens a log
-- [ ] After the release, the button works in a project that has upgraded, and names the needed version in one that hasn't
-- [ ] The release follows `docs/releasing.md`; the tests and `npm run check` in `engine/` pass on the release commit
+- [x] The button opens a chat, and **Open in terminal** still opens a log
+- [x] After the release, the button works in a project that has upgraded, and names the needed version in one that hasn't
+- [x] The release follows `docs/releasing.md`; the tests and `npm run check` in `engine/` pass on the release commit
 
 ## Comments
 
 - A release needs the developer, for npm's two-factor step, so agents never pick this ticket up.
+- 2026-12-24: Isengard 0.23.0 is released.
+- Claude Code on Linux: the first trial found that a plugin's tool still reached the chat. That was fixed before the release, and a new chat showed no such tools.
+- Antigravity on Linux: writing a file and running a command were refused, and a second chat continued the first. Asked to check an email, it refused without trying. No email service was connected there, so this shows that the agent follows the rule, not that the `mcp(*)` block stops a real call.
+- The button on Linux: it opened an Antigravity chat in a new terminal window, after the model choice. The agent refused to edit a file. Before the upgrade, the button named the needed version in projects on 0.22.0. **Open in terminal** still opens a log, and the button works in an upgraded project.
+- Palantír running as a background service may not have the folder of `claude` and `agy` on its PATH. The button then says the program was not found; add the folder to the service's PATH.
