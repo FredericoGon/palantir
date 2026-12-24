@@ -13,7 +13,7 @@ You review the work an implementer has just committed on this branch for one tic
 
 {{include guidance}}
 
-Judge the changes against the project's guidance. The ticket and the feature spec are given below. Look at what the branch changed relative to the base branch (for example with `git log` and `git diff` against it).
+Judge the changes against the project's guidance. The ticket and the feature spec are given below. Look at what the branch changed relative to the base branch: `git diff <base>...HEAD` for the changes and `git log <base>..HEAD` for the commits. Use three dots in the diff: with two, commits that reached the base after this branch was cut show up reversed, as if this branch had undone them.
 
 ## Steps
 
