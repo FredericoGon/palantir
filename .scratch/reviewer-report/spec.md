@@ -1,8 +1,6 @@
 # Spec: The reviewer reports what it checked
 
-**Status:** draft
-
-Set the status to `ready-for-planner` once the developer has agreed the spec. It does not depend on another feature.
+**Status:** ready-for-planner
 
 Idea #233. Decisions behind it: ADR 0025 (the reviewer reports what it checked), ADR 0002 (roles belong to Isengard), ADR 0006 (every role does its own retro), ADR 0007 (Questions), ADR 0016 (the check before the pull request), ADR 0018 (the fixer), and the terms Reviewer's report, Private detail, Question, Check fix-up and Retro in `CONTEXT.md`.
 
