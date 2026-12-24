@@ -15,13 +15,21 @@ Covers stories 13, 14 and 17, and stories 6, 7, 10, 11 and 12 in the page.
 
 **Blocked by:** 01, 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] In the tests, small scripts stand in for the terminal and for the project's Isengard; no test opens a real one
-- [ ] The terminal gets the program and its arguments as separate entries, and starts in the project's folder
-- [ ] A conversation or model that isn't in the list, an unknown project or ticket, and a request from another site are refused, and nothing is started
-- [ ] The button's state and reason are right in each case above, including a run without a record and an older Isengard
-- [ ] The confirmation's text is right for both providers, for an unknown size, for a continued chat and for a project being worked in
-- [ ] The copied command is quoted correctly for a path with a space and a single quote
-- [ ] Text from the list is shown as text, never as HTML
-- [ ] `npm test` at the root passes
+- [x] In the tests, small scripts stand in for the terminal and for the project's Isengard; no test opens a real one
+- [x] The terminal gets the program and its arguments as separate entries, and starts in the project's folder
+- [x] A conversation or model that isn't in the list, an unknown project or ticket, and a request from another site are refused, and nothing is started
+- [x] The button's state and reason are right in each case above, including a run without a record and an older Isengard
+- [x] The confirmation's text is right for both providers, for an unknown size, for a continued chat and for a project being worked in
+- [x] The copied command is quoted correctly for a path with a space and a single quote
+- [x] Text from the list is shown as text, never as HTML
+- [x] `npm test` at the root passes
+
+## Comments
+
+- `CHAT_NEEDS` is set to `0.23.0` (next minor after `0.22.0` in `engine/package.json`).
+- Both `GET /chat-list` and `POST /chat` accept `<feature>/<NN>` and `<feature>/plan`, matching `isengard chat`.
+- For a finished run with no run record, **Chat about this run** is shown disabled with the reason `"This run has no run record."` instead of being hidden silently.
+- When `terminal` in `palantir.config.json` has a config error (such as the old `{log}` form), the confirmation displays the error and disables **Open in terminal** rather than offering **Copy command**.
+- `test/fixtures/chat/chat-list.json` was generated from `node engine/src/cli.ts chat feat/01 --list --json`, and `/state`, `GET /chat-list`, and `POST /chat` were verified end-to-end against `engine/src/cli.ts`.

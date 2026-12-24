@@ -73,7 +73,7 @@ function parseRun(text) {
     startedAt: lines[0].replace(/ ---\s*$/, "").trim() || null,
     agent: null, sandbox: null, branch: null, maxIter: null,
     iteration: 0, phase: "starting", ended: null, error: null,
-    toolCalls: 0, contextWindow: null, actions: [],
+    toolCalls: 0, contextWindow: null, conversation: null, actions: [],
   };
   let agentTalking = false;
   for (const raw of lines.slice(1)) {
@@ -195,6 +195,7 @@ const pauseOf = (r) => {
 // The project check's outcome, never its attempts or command output: records before schema version 9 have none.
 const CHECK_OUTCOMES = new Set(["passed", "fixed", "failed"]);
 const checkOf = (r) => (CHECK_OUTCOMES.has(r?.check?.outcome) ? r.check.outcome : null);
+const conversationOf = (r) => (typeof r?.agentSession === "string" && r.agentSession !== "" ? r.agentSession : null);
 
 // A Question is open from its `asked` ticket record until an `answer` record names the same ticket and number.
 async function openQuestions(projectPath, records) {
@@ -271,6 +272,7 @@ function buildTickets(records) {
       role: r.role ?? "agent", model: r.model ?? null, outcome: r.outcome ?? null, failure: v1 ? null : failureOf(r), session: r.session ?? null,
       start: v1 ? null : r.start ?? null, startReason: r.startReason ?? null, question: r.question ?? null,
       roleHash: v1 ? null : r.roleHash ?? null,
+      conversation: v1 ? null : conversationOf(r),
       schemaVersion: r.schemaVersion ?? 1, startedAt: r.startedAt ?? null, endedAt: r.endedAt ?? null,
       durationMs: Number.isFinite(started) && Number.isFinite(ended) ? ended - started : null,
       tokens: tokenFigures(v1 ? null : r.tokens),
@@ -365,6 +367,7 @@ function applyRecord(run, records) {
   run.durationMs = Date.parse(rec.endedAt) - Date.parse(rec.startedAt);
   run.model = rec.model ?? null;
   run.roleHash = rec.kind === "run" ? rec.roleHash ?? null : null;
+  run.conversation = rec.kind === "run" ? conversationOf(rec) : null;
   run.tokens = tokenFigures(rec.kind === "run" ? rec.tokens : null);
   run.retro = rec.kind === "run" ? retroOf(rec) : null;
   run.failure = rec.kind === "run" ? failureOf(rec) : null;
@@ -1202,6 +1205,73 @@ async function launchInTerminal(cwd, program, programArgs = []) {
   });
 }
 
+// ---------- GET /chat-list and POST /chat: list and open a follow-up chat through the project's own Isengard ----------
+const CHAT_NEEDS = "0.23.0";
+async function fetchChatList(name, ticket) {
+  if (typeof ticket !== "string" || !MERGE_TICKET.test(ticket)) {
+    return { ok: false, status: 400, body: { error: "ticket must be <feature>/<NN> or <feature>/plan" } };
+  }
+  if (!(await knownProject(name))) {
+    return { ok: false, status: 404, body: { error: `unknown project ${name}` } };
+  }
+  const projectPath = join(ROOT, name);
+  const bin = join(projectPath, "node_modules", ".bin", "isengard");
+  try { await stat(bin); } catch {
+    return { ok: false, status: 409, body: { error: `${name} has no Isengard installed (node_modules/.bin/isengard)`, noIsengard: true } };
+  }
+  const version = await installedVersion(name);
+  if (!versionAtLeast(version, CHAT_NEEDS)) {
+    return {
+      ok: false,
+      status: 409,
+      body: { error: `chat needs Isengard ${CHAT_NEEDS} or newer; ${name} has ${version ?? "an unknown version"}`, needs: CHAT_NEEDS, isengardVersion: version },
+    };
+  }
+  const r = await runAttached(bin, ["chat", ticket, "--list", "--json"], projectPath);
+  if (r.code !== 0) {
+    return { ok: false, status: 409, body: { error: (r.err || r.out).trim() || `isengard exited with ${r.code ?? "an error"}` } };
+  }
+  let list;
+  try { list = JSON.parse(r.out); } catch { list = null; }
+  if (!list || typeof list !== "object" || Array.isArray(list) || !Array.isArray(list.conversations)) {
+    return { ok: false, status: 409, body: { error: "isengard chat --list gave an answer Palantír could not read" } };
+  }
+  return { ok: true, projectPath, bin, list };
+}
+
+async function chatList(req, url, res) {
+  const refused = fromLocalHost(req);
+  if (refused) return reply(res, 403, { error: refused });
+  const fetched = await fetchChatList(url.searchParams.get("project"), url.searchParams.get("ticket"));
+  if (!fetched.ok) return reply(res, fetched.status, fetched.body);
+  reply(res, 200, fetched.list);
+}
+
+async function openChat(req, res) {
+  const refused = fromOwnPage(req);
+  if (refused) return reply(res, 403, { error: refused });
+  let input;
+  try { input = JSON.parse(await readBody(req)); } catch { return reply(res, 400, { error: "the request body must be JSON" }); }
+  const { project, ticket, conversation, model } = input ?? {};
+  if (typeof conversation !== "string" || !conversation) return reply(res, 400, { error: "conversation is required" });
+  if (model !== undefined && model !== null && (typeof model !== "string" || !model)) return reply(res, 400, { error: "model must be a model name" });
+  const fetched = await fetchChatList(project, ticket);
+  if (!fetched.ok) return reply(res, fetched.status, fetched.body);
+  const entry = fetched.list.conversations.find((c) => typeof c?.id === "string" && c.id === conversation);
+  if (!entry) return reply(res, 409, { error: `conversation ${conversation} is not in ${ticket}'s list` });
+  if (entry.canOpen !== true) return reply(res, 409, { error: entry.reason || `conversation ${conversation} cannot be opened` });
+  if (model !== undefined && model !== null) {
+    const models = Array.isArray(entry.models) ? entry.models : [];
+    if (!models.includes(model)) return reply(res, 409, { error: `model ${model} is not in the list for this conversation` });
+  }
+  const chatArgs = ["chat", ticket, "--conversation", entry.id];
+  if (model !== undefined && model !== null) chatArgs.push("--model", model);
+  const launched = await launchInTerminal(fetched.projectPath, fetched.bin, chatArgs);
+  if (res.writableEnded) return;
+  if (!launched.ok) return reply(res, launched.status, { error: launched.error });
+  return reply(res, 200, { ok: true });
+}
+
 // ---------- POST /terminal: opens a run's log in the developer's configured terminal, detached, never through a shell ----------
 async function openTerminal(req, res) {
   const refused = fromOwnPage(req);
@@ -1285,7 +1355,9 @@ createServer(async (req, res) => {
   if (req.method === "POST" && req.url === "/answer") { await answerQuestion(req, res); return; }
   if (req.method === "POST" && req.url === "/action") { await runAction(req, res); return; }
   if (req.method === "POST" && req.url === "/terminal") { await openTerminal(req, res); return; }
+  if (req.method === "POST" && req.url === "/chat") { await openChat(req, res); return; }
   if (req.method === "GET" && (req.url === "/activity" || req.url.startsWith("/activity?"))) { await serveActivity(req, new URL(req.url, "http://localhost"), res); return; }
+  if (req.method === "GET" && (req.url === "/chat-list" || req.url.startsWith("/chat-list?"))) { await chatList(req, new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/tickets?")) { await ticketList(new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/quota?")) { await quotaReport(new URL(req.url, "http://localhost"), res); return; }
   if (req.method === "GET" && req.url.startsWith("/pulls?")) { await pullList(new URL(req.url, "http://localhost"), res); return; }
