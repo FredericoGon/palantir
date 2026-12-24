@@ -1,6 +1,6 @@
 # Spec: Merge an accepted pull request without a session
 
-**Status:** ready-for-planner
+**Status:** planned
 
 Idea #230. Decisions behind it: ADR 0026 (Isengard brings an accepted branch up to date itself), ADR 0011 (a click on Merge accepts a pull request), ADR 0016 (the project's check), ADR 0007 (Questions), and the terms Merger, Look again and Check in `CONTEXT.md`.
 
