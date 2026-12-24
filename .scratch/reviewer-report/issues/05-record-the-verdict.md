@@ -25,5 +25,5 @@ Covers story 15, and the data for stories 25 and 26.
 
 - Decision: the spec gives the shape of `review` but not what `none` covers; it is used exactly when the description starts with "The reviewer gave no report", including the skipped reviewer.
 - Decision: a `check-failed` draft counts as "a pull request was opened", so its ticket record has `review` too; Palantír shows the label "until the ticket is merged", and a check-failed draft can still be fixed and merged.
-- The renderer supplies the first line and the record's verdict together. The saved reason includes any Markdown delimiters used to make it inert. Isengard adds `review` after the publisher returns the pull request URL.
+- The renderer supplies the first line and the record's verdict together. The saved reason is the shortened text Palantír can display directly. The renderer makes the reason inert in the pull request's Markdown. Isengard adds `review` after the publisher returns the pull request URL.
 - `npm run check` in `engine/` passed all 11 steps (1,230 tests passed, one skipped). `npm test` at the repository root passed all 230 tests.

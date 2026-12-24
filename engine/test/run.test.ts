@@ -759,12 +759,12 @@ describe("the reviewer's report", () => {
 });
 
 describe("the review on the ticket record", () => {
-  it("keeps the shortened, inert reason shown in the pull request", async () => {
+  it("records the shortened reason as text and makes it inert in the pull request", async () => {
     const text = "x".repeat(285);
     const report: ReviewReport = { ...reviewReport, verdict: "look-first", reason: `Ask @dev\nabout ${text}drop this` };
     const { requests } = await runWith(setStatus("done"), undefined, undefined, replyWith(report));
-    const reason = `\` Ask @dev about ${text} \``;
-    expect(requests.at(0)?.body.split("\n").at(0)).toBe(`**Look at this first:** ${reason}`);
+    const reason = `Ask @dev about ${text}`;
+    expect(requests.at(0)?.body.split("\n").at(0)).toBe(`**Look at this first:** \` ${reason} \``);
     expect(readRecords().at(-1)).toMatchObject({ kind: "ticket", review: { verdict: "look-first", reason } });
   });
 

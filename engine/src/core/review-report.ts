@@ -166,15 +166,14 @@ function markdownText(text: string): string {
 
 function lookFirst(reason: string | undefined): ReviewFirstLine {
   if (reason === undefined) return { verdict: "look-first", line: "**Look at this first**" };
-  const shownReason = markdownText(reason);
   return {
     verdict: "look-first",
-    line: `**Look at this first:** ${shownReason}`,
-    reason: shownReason,
+    line: `**Look at this first:** ${markdownText(reason)}`,
+    reason,
   };
 }
 
-/** The Markdown first line and its verdict and reason for records. */
+/** The Markdown first line and its verdict and plain-text reason for records. */
 export function reviewFirstLine(
   report: Pick<ReviewReport, "verdict" | "reason" | "requirements">,
   context: ReviewContext = {},
