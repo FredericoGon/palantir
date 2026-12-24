@@ -12,7 +12,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants as osConstants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeHostSessionPath } from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -596,6 +596,32 @@ function seedOlderAndGoneImplementerRuns(): void {
   });
 }
 
+function seedTwoOpenableImplementerRuns(): void {
+  writeTicket("feat", "01-a.md");
+  writeClaudeSession("sess-older");
+  writeClaudeSession("sess-latest");
+  appendRun({
+    ticket: "feat/01",
+    role: "implementer",
+    provider: "claude-code",
+    model: "opus",
+    startedAt: "2026-12-09T10:00:00.000Z",
+    endedAt: "2026-12-09T10:01:00.000Z",
+    outcome: "committed",
+    agentSession: "sess-older",
+  });
+  appendRun({
+    ticket: "feat/01",
+    role: "implementer",
+    provider: "claude-code",
+    model: "sonnet",
+    startedAt: "2026-12-09T12:00:00.000Z",
+    endedAt: "2026-12-09T12:01:00.000Z",
+    outcome: "committed",
+    agentSession: "sess-latest",
+  });
+}
+
 function seedTwoTicketRuns(): void {
   writeTicket("feat", "01-a.md");
   writeTicket("feat", "02-b.md");
@@ -719,6 +745,26 @@ describe("openChat: picking from the list, --conversation, and --model", () => {
       "haiku",
     ]);
   });
+
+  it("opens that role's latest conversation for --role when several exist", async () => {
+    seedTwoOpenableImplementerRuns();
+
+    await openChat({
+      cwd: project,
+      ticket: "feat/01",
+      role: "implementer",
+      terminal: fakeTerminal().terminal,
+      pathEnv: bin,
+      env: chatEnv(),
+    });
+    expect(readClaudeInvocation().args.slice(0, 5)).toEqual([
+      "--resume",
+      "sess-latest",
+      "--fork-session",
+      "--model",
+      "sonnet",
+    ]);
+  });
 });
 
 describe("openChat: unopenable conversations and wrong ids", () => {
@@ -831,5 +877,65 @@ describe("openChat: exit code and byte-for-byte preservation under a claim", () 
     for (const [key, bytes] of beforeProject) expect(afterProject.get(key)).toEqual(bytes);
     expect([...afterHome.keys()]).toEqual([...beforeHome.keys()]);
     for (const [key, bytes] of beforeHome) expect(afterHome.get(key)).toEqual(bytes);
+  });
+});
+
+describe("openChat: Ctrl-C handling", () => {
+  it("cancels cleanly on Ctrl-C at the picker without starting claude", async () => {
+    seedSharedAndFailedRuns();
+    const listenersBefore = process.listenerCount("SIGINT");
+    let closed = false;
+    const terminal: Terminal = {
+      print: () => undefined,
+      ask: () =>
+        new Promise<string>((_resolve, reject) => {
+          queueMicrotask(() => {
+            process.emit("SIGINT");
+            reject(new Error("closed"));
+          });
+        }),
+      close: () => {
+        closed = true;
+      },
+    };
+
+    const code = await openChat({
+      cwd: project,
+      ticket: "services/01",
+      terminal,
+      pathEnv: bin,
+      env: chatEnv(),
+    });
+
+    expect(code).toBe(128 + osConstants.signals.SIGINT);
+    expect(closed).toBe(true);
+    expect(existsSync(callRecord)).toBe(false);
+    expect(process.listenerCount("SIGINT")).toBe(listenersBefore);
+  });
+
+  it("ignores parent SIGINT while claude runs and returns claude's exit code", async () => {
+    seedSharedAndFailedRuns();
+    const listenersBefore = process.listenerCount("SIGINT");
+    let listenersDuringChild = -1;
+    const terminal: Terminal = {
+      print: () => {
+        queueMicrotask(() => {
+          listenersDuringChild = process.listenerCount("SIGINT");
+          process.emit("SIGINT");
+        });
+      },
+      ask: () => Promise.reject(new Error("Unexpected prompt")),
+    };
+    const code = await openChat({
+      cwd: project,
+      ticket: "services/01",
+      role: "implementer",
+      terminal,
+      pathEnv: bin,
+      env: chatEnv({ FAKE_CLAUDE_EXIT: "3" }),
+    });
+    expect(listenersDuringChild).toBe(listenersBefore + 1);
+    expect(code).toBe(3);
+    expect(process.listenerCount("SIGINT")).toBe(listenersBefore);
   });
 });

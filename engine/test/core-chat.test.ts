@@ -471,6 +471,7 @@ describe("chat picking, selection, and opening banner", () => {
       "haiku",
     );
     expect(banner).toContain("reviewer");
+    expect(banner).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
     expect(banner).toContain("haiku");
     expect(banner).toContain("about 144,000 tokens");
   });

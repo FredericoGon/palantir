@@ -1,5 +1,5 @@
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
   accessSync,
   constants,
@@ -307,14 +307,7 @@ export interface OpenChatOptions extends ListChatOptions {
   readonly env?: NodeJS.ProcessEnv | undefined;
 }
 
-async function askConversation(terminal: Terminal, list: ChatList): Promise<ChatConversation> {
-  if (list.conversations.length === 0) {
-    throw new Error(`No finished runs for ${list.ticket}.`);
-  }
-  terminal.print(formatChatPicker(list));
-  if (!list.conversations.some((c) => c.canOpen)) {
-    throw new Error(`No conversation for ${list.ticket} can be opened.`);
-  }
+async function readPickLoop(terminal: Terminal, list: ChatList): Promise<ChatConversation> {
   const range = list.conversations.length === 1 ? "1" : `1-${String(list.conversations.length)}`;
   for (;;) {
     const answer = parseChatPick(
@@ -326,16 +319,68 @@ async function askConversation(terminal: Terminal, list: ChatList): Promise<Chat
   }
 }
 
-function exitCodeFromSpawn(program: string, result: SpawnSyncReturns<Buffer>): number {
-  if (result.error) {
-    throw new Error(`Could not start ${program}: ${result.error.message}`, { cause: result.error });
+async function askConversation(
+  terminal: Terminal,
+  list: ChatList,
+): Promise<ChatConversation | undefined> {
+  if (list.conversations.length === 0) {
+    throw new Error(`No finished runs for ${list.ticket}.`);
   }
-  if (result.status !== null) return result.status;
-  if (result.signal !== null) {
-    const signalCode = new Map(Object.entries(osConstants.signals)).get(result.signal);
+  terminal.print(formatChatPicker(list));
+  if (!list.conversations.some((c) => c.canOpen)) {
+    throw new Error(`No conversation for ${list.ticket} can be opened.`);
+  }
+  let onSigint: (() => void) | undefined;
+  const interrupted = new Promise<undefined>((resolve) => {
+    onSigint = () => {
+      terminal.close?.();
+      resolve(undefined);
+    };
+    process.on("SIGINT", onSigint);
+  });
+  const pick = readPickLoop(terminal, list);
+  // Suppress an unhandled rejection if `terminal.close()` aborts `ask()` after SIGINT.
+  pick.catch(() => undefined);
+  try {
+    return await Promise.race([pick, interrupted]);
+  } finally {
+    if (onSigint) process.off("SIGINT", onSigint);
+    terminal.close?.();
+  }
+}
+
+function exitCodeFromChild(status: number | null, signal: NodeJS.Signals | null): number {
+  if (status !== null) return status;
+  if (signal !== null) {
+    const signalCode = new Map(Object.entries(osConstants.signals)).get(signal);
     if (signalCode !== undefined) return 128 + signalCode;
   }
   return 1;
+}
+
+function runInteractive(
+  program: string,
+  args: readonly string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    // Keep the parent alive when the developer presses Ctrl-C inside the provider's program.
+    const ignoreSigint = (): void => undefined;
+    process.on("SIGINT", ignoreSigint);
+    const cleanup = (): void => {
+      process.off("SIGINT", ignoreSigint);
+    };
+    const child = spawn(program, args, { cwd, stdio: "inherit", env });
+    child.once("error", (error) => {
+      cleanup();
+      reject(new Error(`Could not start ${program}: ${error.message}`, { cause: error }));
+    });
+    child.once("exit", (status, signal) => {
+      cleanup();
+      resolve(exitCodeFromChild(status, signal));
+    });
+  });
 }
 
 function listOptionsFromOpen(options: OpenChatOptions, id: string): ListChatOptions {
@@ -375,12 +420,8 @@ export async function openChat(options: OpenChatOptions): Promise<number> {
     options.role !== undefined || options.conversation !== undefined
       ? resolveChatSelection(list, { role: options.role, conversation: options.conversation })
       : await askConversation(options.terminal, list);
+  if (chosen === undefined) return 128 + osConstants.signals.SIGINT;
   const spec = chatLaunchSpec(chosen, options.model);
   options.terminal.print(formatChatOpening(chosen, spec.model));
-  const result = spawnSync(spec.program, spec.args, {
-    cwd: options.cwd,
-    stdio: "inherit",
-    env: childEnvFor(options),
-  });
-  return exitCodeFromSpawn(spec.program, result);
+  return await runInteractive(spec.program, spec.args, options.cwd, childEnvFor(options));
 }
