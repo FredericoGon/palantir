@@ -93,11 +93,15 @@ A glossary that several projects use, kept in a repo of its own. A project names
 _Avoid_: glossary map (that is a project's pointer to it), mounted glossary
 
 **Provider**:
-The coding tool whose agents a run uses, such as Claude Code or Antigravity. A ticket stays on one provider from start to finish.
+The coding tool whose agents a run uses, such as Claude Code, Antigravity or Codex. A ticket stays on one provider from start to finish.
 _Avoid_: engine, backend
 
 **Primary provider**:
 The first provider a project lists. It is used whenever there is nobody to ask, as in a watch.
+
+**Reserve provider**:
+A provider a project keeps for last: Isengard suggests it for a ticket only when none of the project's other providers can take it. A human can still choose it for any ticket. The primary provider can also be a reserve provider; it is then still the one used when there is nobody to ask.
+_Avoid_: fallback provider (Isengard never switches by itself)
 
 **Limit**:
 One cap a provider sets on how much can be used over a period, such as five hours or a week, with a time when it resets. A provider can have separate limits for different groups of models.
