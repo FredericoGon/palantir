@@ -71,7 +71,8 @@ Only Palantír changes (`server.mjs`, `index.html`, its config example and `READ
 
 - `GET /activity?project=<name>&file=<log file name>` returns `{ entries, earlierAttempts, status, retro }`. `entries` and `retro.entries` hold `{ kind, text, tool? }`, with `kind` one of `message`, `tool`, `phase` or `error`. `retro` is null when there is no retro log. A retro log is reached only through its run, never by its own name.
 - `file` must be the plain name of a `.log` file directly in that project's `.sandcastle/logs/`. A path, `..`, a link that leaves that folder or an unknown project is refused.
-- Reading is limited to the last 2 MB of a file. If that cuts the attempt's start off, the first entry says so.
+- Entries come only from the last 2 MB of a file. If that cuts the attempt's start off, the first entry says so. The part before it is only searched for run headers, to count earlier attempts and to know when the latest one started.
+- A run header inside an open command is that command's text, not a new attempt.
 - **Multi-line commands have no end marker in the log**, so their later lines can look like messages. The rule: a tool call starts at a line like `Name(`. It ends at the first line ending in `)` once every here-document opened in it is closed, or just before the next tool call or Sandcastle line. The rule can still misjudge an unusual command. When it does, text may show as the wrong kind, but no line may be lost.
 - The actions already shown on cards keep working as they do now.
 

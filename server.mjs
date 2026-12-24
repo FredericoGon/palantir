@@ -490,7 +490,8 @@ async function scan() {
       const path = join(logDir, file);
       const st = await stat(path).catch(() => null);
       if (!st?.isFile()) continue;
-      const text = await readFile(path, "utf8");
+      const text = await readFile(path, "utf8").catch(() => null);
+      if (text === null) continue; // unreadable, or deleted since it was listed
       const run = parseRun(text);
       const age = Date.now() - st.mtimeMs;
       const isSessionActive = Boolean(currentLog && file === currentLog && sessionRoleWorking(session));
@@ -897,6 +898,7 @@ async function runAction(req, res) {
 }
 
 // ---------- GET /activity: parsed activity of one run's latest attempt (and its retro, if any) ----------
+const RUN_HEADER_RE = /^--- Run started: (.*?)(?: ---)?\s*$/;
 const HEREDOC_DELIM_RE = /^(-)?\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\([A-Za-z_][A-Za-z0-9_.-]*)|([A-Za-z_][A-Za-z0-9_.-]*))/;
 const TOOL_START_RE = /^([A-Z][A-Za-z0-9_]+)\((.*)$/;
 const SANDCASTLE_ERROR_RE = /^(Agent invocation failed|Git sync failed|Run failed|Command failed (?:in sandbox|on host)|File copy failed|Docker operation failed|Podman operation failed|Git worktree operation failed|Failed to resolve prompt|Session (?:capture|resume) failed|Agent idle for \d+ seconds\b|.* timed out after \d+ms)/;
@@ -941,13 +943,46 @@ function scanShellLine(line, quote) {
   }
   return { quote, heredocs };
 }
-function hasHeredocCloser(lines, from, hd) {
-  for (let j = from; j < lines.length; j++) {
-    const l = lines[j].replace(/\r$/, "");
-    const check = hd.stripTabs ? l.replace(/^\t+/, "") : l;
-    if (check === hd.delim || check === `${hd.delim})`) return true;
+const lineAt = (lines, i) => lines[i].replace(/\r$/, "");
+const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Finds the line that closes a here-document. The lines are indexed once, so that a long log isn't searched again from each of its lines.
+function heredocClosers(lines) {
+  const plain = new Map(), untabbed = new Map(), headers = [];
+  const add = (map, key, i) => { const at = map.get(key); at ? at.push(i) : map.set(key, [i]); };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lineAt(lines, i);
+    if (RUN_HEADER_RE.test(line)) headers.push(i);
+    const bare = line.replace(/^\t+/, "");
+    for (const [map, text] of [[plain, line], [untabbed, bare]]) {
+      add(map, text, i);
+      if (text.endsWith(")")) add(map, text.slice(0, -1), i);
+    }
   }
-  return false;
+  const nextOf = (sorted, from) => {
+    let lo = 0, hi = sorted?.length ?? 0;
+    while (lo < hi) { const mid = (lo + hi) >> 1; sorted[mid] < from ? lo = mid + 1 : hi = mid; }
+    return sorted?.[lo] ?? -1;
+  };
+  const closerOf = (hd, from) => nextOf((hd.stripTabs ? untabbed : plain).get(hd.delim), from);
+  const reopened = new Map();
+  // A closing line past a run header belongs to a later attempt when that attempt opens the same here-document again.
+  const closesLaterAttempt = (hd, header, closer) => {
+    const key = `${header}|${closer}|${hd.delim}`;
+    if (!reopened.has(key)) {
+      const opener = new RegExp(`<<-?\\s*['"\\\\]?${escapeRe(hd.delim)}(?![A-Za-z0-9_.-])`);
+      let found = false;
+      for (let i = header + 1; i < closer && !found; i++) found = opener.test(lines[i]);
+      reopened.set(key, found);
+    }
+    return reopened.get(key);
+  };
+  return {
+    closes: (hd, from) => closerOf(hd, from) >= 0,
+    opens: (hd, from) => {
+      const closer = closerOf(hd, from), header = nextOf(headers, from);
+      return closer >= 0 && !(header >= 0 && header < closer && closesLaterAttempt(hd, header, closer));
+    },
+  };
 }
 function hasQuoteCloser(lines, from, quote) {
   for (let j = from; j < lines.length; j++) {
@@ -962,23 +997,15 @@ function hasQuoteCloser(lines, from, quote) {
   return false;
 }
 
-function parseActivity(text, truncated = false) {
-  const sections = text.split(/^--- Run started: /m);
-  let cutStart = false, earlierAttempts = 0, startedAt = null, attemptLines;
-  if (sections.length >= 2) {
-    earlierAttempts = (sections.length - 2) + (truncated && sections[0].trim() ? 1 : 0);
-    const lastLines = sections.at(-1).split("\n");
-    startedAt = lastLines[0].replace(/ ---\s*$/, "").trim() || null;
-    attemptLines = lastLines.slice(1);
-  } else {
-    cutStart = truncated;
-    attemptLines = sections[0].split("\n");
-  }
-
+// `cut` is null for a whole log. For the end of a longer one, it holds the start times of the attempts that begin before that end.
+function parseActivity(text, cut = null) {
+  const lines = text.split("\n");
+  const closers = heredocClosers(lines);
+  const startTimes = [...(cut ?? [])];
   const entries = [];
-  if (cutStart) entries.push({ kind: "phase", text: "Start of this attempt omitted (log exceeds 2 MB)" });
+  if (cut) entries.push({ kind: "phase", text: "Start of this attempt omitted (log exceeds 2 MB)" });
 
-  let agentTalking = cutStart, ended = null, inTool = null, inMsg = null;
+  let agentTalking = Boolean(cut), ended = null, inTool = null, inMsg = null;
   const flushMsg = () => {
     if (!inMsg) return;
     while (inMsg.length && inMsg[0].trim() === "") inMsg.shift();
@@ -991,10 +1018,18 @@ function parseActivity(text, truncated = false) {
     entries.push({ kind: "tool", tool: inTool.tool, text: inTool.lines.join("\n") });
     inTool = null;
   };
-  const nextHeredocs = (raw, from) => raw.filter((hd) => hasHeredocCloser(attemptLines, from, hd));
+  const nextHeredocs = (raw, from) => raw.filter((hd) => closers.opens(hd, from));
 
-  for (let i = 0; i < attemptLines.length; i++) {
-    const line = attemptLines[i].replace(/\r$/, "");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lineAt(lines, i);
+    const header = line.match(RUN_HEADER_RE);
+    // Only the latest attempt is kept. A header inside an open command is that command's text.
+    if (header && !(inTool && (inTool.heredocs.length > 0 || inTool.quote !== null))) {
+      startTimes.push(header[1].trim() || null);
+      entries.length = 0;
+      agentTalking = false; ended = null; inTool = null; inMsg = null;
+      continue;
+    }
     if (inTool !== null) {
       if (inTool.heredocs.length > 0) {
         const top = inTool.heredocs[0];
@@ -1006,7 +1041,7 @@ function parseActivity(text, truncated = false) {
           flushTool();
           continue;
         }
-        if (!hasHeredocCloser(attemptLines, i + 1, top) && (isSandcastleError(line, agentTalking) || isSandcastlePhase(line) || TOOL_START_RE.test(line))) {
+        if (!closers.closes(top, i + 1) && (isSandcastleError(line, agentTalking) || isSandcastlePhase(line) || TOOL_START_RE.test(line))) {
           flushTool();
         } else {
           inTool.lines.push(line);
@@ -1016,7 +1051,7 @@ function parseActivity(text, truncated = false) {
         flushTool();
       } else {
         const scanned = inTool.shell ? scanShellLine(line, inTool.quote) : { quote: null, heredocs: [] };
-        inTool.quote = scanned.quote && hasQuoteCloser(attemptLines, i + 1, scanned.quote) ? scanned.quote : null;
+        inTool.quote = scanned.quote && hasQuoteCloser(lines, i + 1, scanned.quote) ? scanned.quote : null;
         inTool.heredocs.push(...nextHeredocs(scanned.heredocs, i + 1));
         if (inTool.heredocs.length === 0 && (inTool.quote === null || line.endsWith("…)")) && line.endsWith(")")) {
           inTool.lines.push(line.slice(0, -1));
@@ -1055,7 +1090,7 @@ function parseActivity(text, truncated = false) {
       const shell = tool === "Bash" || tool === "Shell";
       const scanned = shell ? scanShellLine(rest, null) : { quote: null, heredocs: [] };
       const heredocs = nextHeredocs(scanned.heredocs, i + 1);
-      const quote = scanned.quote && hasQuoteCloser(attemptLines, i + 1, scanned.quote) ? scanned.quote : null;
+      const quote = scanned.quote && hasQuoteCloser(lines, i + 1, scanned.quote) ? scanned.quote : null;
       if (heredocs.length === 0 && (quote === null || rest.endsWith("…)")) && rest.endsWith(")")) {
         entries.push({ kind: "tool", tool, text: rest.slice(0, -1) });
       } else {
@@ -1071,30 +1106,55 @@ function parseActivity(text, truncated = false) {
   }
   flushTool();
   flushMsg();
-  return { entries, earlierAttempts, startedAt, ended };
+  return { entries, earlierAttempts: Math.max(startTimes.length - 1, 0), startedAt: startTimes.at(-1) ?? null, ended };
 }
 
+async function readRange(fh, start, end) {
+  const buf = Buffer.alloc(end - start);
+  let offset = 0;
+  while (offset < buf.length) {
+    const { bytesRead } = await fh.read(buf, offset, buf.length - offset, start + offset);
+    if (bytesRead === 0) break;
+    offset += bytesRead;
+  }
+  return buf.subarray(0, offset);
+}
+
+// The start times of the attempts whose header begins before `end`, read in pieces: only the headers are looked at.
+async function startTimesBefore(fh, end, size) {
+  const MARK = "\n--- Run started: ", MAX_HEADER = 80, PIECE = 1024 * 1024;
+  const times = [];
+  for (let at = 0; at < end; at += PIECE) {
+    const pieceEnd = Math.min(at + PIECE, end);
+    const buf = await readRange(fh, at, Math.min(pieceEnd + MAX_HEADER, size));
+    for (let i = buf.indexOf(MARK); i >= 0 && at + i + 1 < end && i < PIECE; i = buf.indexOf(MARK, i + 1)) {
+      const time = buf.toString("utf8", i + 1, i + MAX_HEADER).match(/^--- Run started: (\S+) ---\r?\n/)?.[1];
+      // Attempts are appended in order, so an older time is sample text in a command.
+      if (time && Number.isFinite(Date.parse(time)) && !(Date.parse(time) < Date.parse(times.at(-1)))) times.push(time);
+    }
+  }
+  return times;
+}
+
+// The last `maxBytes` of a log, from the start of a line. `cut` is what parseActivity takes.
 async function readTail(filePath, maxBytes = MAX_ACTIVITY_BYTES) {
   const fh = await open(filePath, "r");
   try {
     const st = await fh.stat();
     if (!st.isFile()) return null;
-    const truncated = st.size > maxBytes;
-    const start = truncated ? st.size - maxBytes : 0;
-    const len = st.size - start;
-    const buf = Buffer.alloc(len);
-    let offset = 0;
-    while (offset < len) {
-      const { bytesRead } = await fh.read(buf, offset, len - offset, start + offset);
-      if (bytesRead === 0) break;
-      offset += bytesRead;
+    if (st.size <= maxBytes) return { text: (await readRange(fh, 0, st.size)).toString("utf8"), cut: null, st };
+    let start = st.size - maxBytes;
+    // One byte more shows whether the cut falls between two lines.
+    const buf = await readRange(fh, start - 1, st.size);
+    const lineStart = buf.indexOf(0x0a) + 1;
+    let from = lineStart;
+    if (lineStart === 0 || !buf.toString("utf8", lineStart).trim()) {
+      // One line fills the whole end of the log: show the end of that line, from a whole character.
+      from = 1;
+      while ((buf[from] & 0xc0) === 0x80) from++;
     }
-    let text = buf.subarray(0, offset).toString("utf8");
-    if (truncated) {
-      const nl = text.indexOf("\n");
-      text = nl >= 0 ? text.slice(nl + 1) : "";
-    }
-    return { text, truncated, st };
+    start += from - 1;
+    return { text: buf.toString("utf8", from), cut: await startTimesBefore(fh, start, st.size), st };
   } finally {
     await fh.close();
   }
@@ -1296,9 +1356,12 @@ async function serveActivity(req, url, res) {
   if (!resolved.ok) return reply(res, resolved.status, { error: resolved.error });
   const { projectPath, logDir, realLogDir, realFile } = resolved;
 
-  const tail = await readTail(realFile);
+  let tail;
+  try { tail = await readTail(realFile); } catch (e) {
+    return e.code === "ENOENT" ? reply(res, 404, { error: `no log ${file}` }) : reply(res, 500, { error: `could not read ${file} (${e.code ?? "error"})` });
+  }
   if (!tail) return reply(res, 400, { error: "file is not a regular file" });
-  const parsed = parseActivity(tail.text, tail.truncated);
+  const parsed = parseActivity(tail.text, tail.cut);
   const session = await readSession(projectPath, logDir, { withActions: false });
   const currentLog = session?.state === "running" ? await findSessionLog(logDir, session.current) : null;
   const isSessionActive = Boolean(currentLog && file === currentLog && sessionRoleWorking(session));
@@ -1321,7 +1384,7 @@ async function serveActivity(req, url, res) {
     if (dirname(realRetro) === realLogDir && realRetro.endsWith(".log")) {
       const rt = await readTail(realRetro);
       if (rt) {
-        const rp = parseActivity(rt.text, rt.truncated);
+        const rp = parseActivity(rt.text, rt.cut);
         const mainStart = Date.parse(parsed.startedAt);
         const retroStart = Date.parse(rp.startedAt);
         if (!Number.isFinite(mainStart) || !Number.isFinite(retroStart) || retroStart >= mainStart) {
@@ -1351,7 +1414,7 @@ async function serveActivity(req, url, res) {
 }
 
 const html = new URL("./index.html", import.meta.url);
-createServer(async (req, res) => {
+async function handle(req, res) {
   if (req.method === "POST" && req.url === "/answer") { await answerQuestion(req, res); return; }
   if (req.method === "POST" && req.url === "/action") { await runAction(req, res); return; }
   if (req.method === "POST" && req.url === "/terminal") { await openTerminal(req, res); return; }
@@ -1371,4 +1434,13 @@ createServer(async (req, res) => {
   }
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
   res.end(await readFile(html));
+}
+
+createServer((req, res) => {
+  // One request that fails must not stop the server.
+  handle(req, res).catch((e) => {
+    console.error(`${req.method} ${req.url.split("?")[0]} failed: ${e?.stack ?? e}`);
+    if (res.headersSent) res.destroy();
+    else reply(res, 500, { error: "Palantír could not answer this request" });
+  });
 }).listen(PORT, "127.0.0.1", () => console.log(`Palantír: http://localhost:${PORT}  (scanning ${ROOT})`));
