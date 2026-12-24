@@ -13,7 +13,9 @@ Covers the checks by eye of stories 1 to 17.
 - [ ] Hovering over and clicking a walking agent is easy, on a wide and on a narrow window, in light and in dark
 - [ ] A live run is followed from its start to its retro, and on to the next agent
 - [ ] Long commands are readable, and text shown as the wrong kind is rare enough not to matter
-- [ ] The terminal opens on Linux, and `README.md` has its example
+- [x] The terminal opens on Linux, and `README.md` has its example
 - [ ] The terminal opens on macOS, and `README.md` has its example
 
 ## Comments
+
+- 2026-12-24, Linux terminal: tried with Xfce's terminal, from a Palantír running as a systemd user service. The terminal followed a real run's log and kept running after the service stopped. This was checked from the running programs, not by eye. The other checks are still open.
