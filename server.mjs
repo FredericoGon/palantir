@@ -31,8 +31,23 @@ function parseTerminalConfig(raw) {
     return { status: "invalid", error: "terminal in palantir.config.json must be a list of strings starting with a program name" };
   }
   const [cmd, ...args] = raw;
-  if (!args.some((a) => a.includes("{log}"))) {
-    return { status: "invalid", error: "terminal in palantir.config.json must include {log} in its arguments" };
+  if (raw.some((a) => a.includes("{log}"))) {
+    return {
+      status: "invalid",
+      error: 'terminal in palantir.config.json still uses {log}. Replace the tail part and {log} with "{command}" as its own entry.',
+    };
+  }
+  if (cmd.includes("{command}") || args.some((a) => a.includes("{command}") && a !== "{command}")) {
+    return {
+      status: "invalid",
+      error: 'terminal in palantir.config.json must put "{command}" as its own entry in the arguments, not inside another text or as the program name.',
+    };
+  }
+  if (args.filter((a) => a === "{command}").length !== 1) {
+    return {
+      status: "invalid",
+      error: 'terminal in palantir.config.json must include "{command}" once as its own entry in its arguments.',
+    };
   }
   return { status: "ok", error: null, cmd, args };
 }
@@ -1114,7 +1129,7 @@ function sanitizeTerminalOutput(text, term, expandedCmd) {
   let out = String(text ?? "").trim().slice(0, 4096);
   if (!out) return "";
   const cmdNames = [expandedCmd, term.cmd, basename(expandedCmd), basename(term.cmd)];
-  const argParts = term.args.flatMap((a) => a.split("{log}")).filter((p) => p.length >= 4);
+  const argParts = term.args.filter((a) => a !== "{command}");
   const tokens = [...new Set([...cmdNames, ...argParts])]
     .filter((t) => typeof t === "string" && (t.length >= 4 || t.includes("/") || t.includes("\\")))
     .sort((a, b) => b.length - a.length);
@@ -1124,6 +1139,67 @@ function sanitizeTerminalOutput(text, term, expandedCmd) {
     out = out.replace(new RegExp(`(^|\\n)${escaped}(?=:)`, "g"), "$1[terminal]");
   }
   return out.slice(0, 500);
+}
+
+// Starts a command (program and its arguments) in the developer's configured terminal, detached, never through a shell.
+async function launchInTerminal(cwd, program, programArgs = []) {
+  const term = parseTerminalConfig((await loadConfig()).terminal);
+  if (term.status === "unset") return { ok: false, status: 409, error: "No terminal is configured in palantir.config.json." };
+  if (term.status === "invalid") return { ok: false, status: 409, error: term.error };
+
+  const cmd = expandHome(term.cmd);
+  const args = term.args.flatMap((a) => (a === "{command}" ? [program, ...programArgs] : [a]));
+  let dir, errPath, fd;
+  try {
+    dir = await mkdtemp(join(tmpdir(), "palantir-term-"));
+    errPath = join(dir, "out.log");
+    fd = openSync(errPath, "a+", 0o600);
+  } catch (e) {
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+    return { ok: false, status: 500, error: `Could not prepare terminal launch (${e?.code ?? "error"}).` };
+  }
+  const cleanup = () => rm(dir, { recursive: true, force: true }).catch(() => {});
+  let child;
+  try {
+    child = spawn(cmd, args, { cwd, shell: false, detached: true, stdio: ["ignore", fd, fd] });
+  } catch (e) {
+    closeSync(fd);
+    await cleanup();
+    return { ok: false, status: 500, error: terminalSpawnError(e) };
+  }
+  closeSync(fd);
+
+  return new Promise((finish) => {
+    let done = false;
+    const claim = () => {
+      if (done) return false;
+      done = true;
+      clearTimeout(timer);
+      return true;
+    };
+    const finalize = async (result) => {
+      await cleanup();
+      finish(result);
+    };
+    const timer = setTimeout(() => {
+      if (!claim()) return;
+      child.unref();
+      finalize({ ok: true, status: 200 });
+    }, TERMINAL_WAIT_MS);
+    child.on("error", (e) => {
+      if (!claim()) return;
+      finalize({ ok: false, status: 500, error: terminalSpawnError(e) });
+    });
+    child.on("exit", async (code, signal) => {
+      if (!claim()) return;
+      if (code === 0) return finalize({ ok: true, status: 200 });
+      let out = "";
+      try { out = await readFile(errPath, "utf8"); } catch {}
+      const msg = sanitizeTerminalOutput(out, term, cmd);
+      const fallback = signal ? `The configured terminal exited with signal ${signal}.` : `The configured terminal exited with code ${code}.`;
+      finalize({ ok: false, status: 500, error: msg || fallback });
+    });
+  });
 }
 
 // ---------- POST /terminal: opens a run's log in the developer's configured terminal, detached, never through a shell ----------
@@ -1136,61 +1212,10 @@ async function openTerminal(req, res) {
   const resolved = await resolveRunLog(project, file);
   if (!resolved.ok) return reply(res, resolved.status, { error: resolved.error });
 
-  const term = parseTerminalConfig((await loadConfig()).terminal);
-  if (term.status === "unset") return reply(res, 409, { error: "No terminal is configured in palantir.config.json." });
-  if (term.status === "invalid") return reply(res, 409, { error: term.error });
-
-  const cmd = expandHome(term.cmd);
-  const args = term.args.map((a) => a.split("{log}").join(resolved.realFile));
-  let dir, errPath, fd;
-  try {
-    dir = await mkdtemp(join(tmpdir(), "palantir-term-"));
-    errPath = join(dir, "out.log");
-    fd = openSync(errPath, "a+", 0o600);
-  } catch (e) {
-    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
-    return reply(res, 500, { error: `Could not prepare terminal launch (${e?.code ?? "error"}).` });
-  }
-  const cleanup = () => rm(dir, { recursive: true, force: true }).catch(() => {});
-  let child;
-  try {
-    child = spawn(cmd, args, { cwd: resolved.projectPath, shell: false, detached: true, stdio: ["ignore", fd, fd] });
-  } catch (e) {
-    closeSync(fd);
-    await cleanup();
-    return reply(res, 500, { error: terminalSpawnError(e) });
-  }
-  closeSync(fd);
-
-  let done = false;
-  const claim = () => {
-    if (done) return false;
-    done = true;
-    clearTimeout(timer);
-    return true;
-  };
-  const finalize = async (status, body) => {
-    await cleanup();
-    if (!res.writableEnded) reply(res, status, body);
-  };
-  const timer = setTimeout(() => {
-    if (!claim()) return;
-    child.unref();
-    finalize(200, { ok: true });
-  }, TERMINAL_WAIT_MS);
-  child.on("error", (e) => {
-    if (!claim()) return;
-    finalize(500, { error: terminalSpawnError(e) });
-  });
-  child.on("exit", async (code, signal) => {
-    if (!claim()) return;
-    if (code === 0) return finalize(200, { ok: true });
-    let out = "";
-    try { out = await readFile(errPath, "utf8"); } catch {}
-    const msg = sanitizeTerminalOutput(out, term, cmd);
-    const fallback = signal ? `The configured terminal exited with signal ${signal}.` : `The configured terminal exited with code ${code}.`;
-    finalize(500, { error: msg || fallback });
-  });
+  const launched = await launchInTerminal(resolved.projectPath, "tail", ["-n", "+1", "-F", resolved.realFile]);
+  if (res.writableEnded) return;
+  if (!launched.ok) return reply(res, launched.status, { error: launched.error });
+  return reply(res, 200, { ok: true });
 }
 
 async function serveActivity(req, url, res) {
