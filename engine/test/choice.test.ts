@@ -9,6 +9,7 @@ import { askProviders, nextProvider, parseAnswer, resumeProvider, suggest, ticke
 import type { PullRequestOpener } from "../src/publisher.ts";
 import { latestTicketProvider } from "../src/records.ts";
 import { runCommand } from "../src/run-command.ts";
+import type { AgentSettings } from "../src/roles.ts";
 import { run } from "../src/session.ts";
 import type { Ticket } from "../src/tickets.ts";
 
@@ -312,5 +313,71 @@ describe("isengard run, the command line", () => {
     config("claude-code");
     await runCommand([], dir, undefined, overrides());
     expect(runsOf("f/01")[0].provider).toBe("claude-code");
+  });
+});
+
+/** Writes a configuration with Claude Code first and Codex second, the given settings in Codex's entry. */
+const withCodex = (codexAgents: Record<string, unknown> = {}) => {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ sandbox: "bwrap", providers: [{ name: "claude-code" }, { name: "codex", agents: codexAgents }] }));
+};
+
+/** Agents that finish their ticket, recording `ticket role provider model effort` for each role they are built for. */
+const recordingAgents = (built: string[]) => (role: string, settings: AgentSettings) => {
+  built.push(`${role} ${settings.provider} ${settings.model} ${settings.effort ?? "-"}`);
+  return finishing(role, settings);
+};
+
+const CODEX_ROLES = ["implementer codex gpt-6.2-sol medium", "reviewer codex gpt-6.2-sol medium"];
+
+describe("isengard run: choosing Codex", () => {
+  const quietOverrides = (built: string[]) => ({ log: () => undefined, warn: () => undefined, providerRefusal: () => undefined, agent: recordingAgents(built), sandbox: noSandbox(), publisher });
+
+  it("runs every ticket's roles on Codex with its defaults when --provider codex is passed", async () => {
+    withCodex();
+    const built: string[] = [];
+    const printed: string[] = [];
+    const terminal: Terminal = { print: (l) => printed.push(l), ask: () => Promise.reject(new Error("asked")) };
+    await runCommand(["--provider", "codex"], dir, terminal, quietOverrides(built));
+    expect(printed).toEqual([]);
+    expect(built).toEqual([...CODEX_ROLES, ...CODEX_ROLES]);
+  });
+
+  it("moves a ticket to Codex at the terminal question, and keeps the suggestion's Codex ticket there", async () => {
+    withCodex();
+    const built: string[] = [];
+    const printed: string[] = [];
+    const answers = ["1", ""];
+    const terminal: Terminal = { print: (l) => printed.push(l), ask: () => Promise.resolve(answers.shift() ?? "") };
+    await runCommand([], dir, terminal, quietOverrides(built));
+    expect(printed.join("\n")).toContain("Providers for the tickets (claude-code, codex)");
+    expect(printed.join("\n")).toMatch(/1\. f\/01 {2}claude-code[\s\S]*2\. f\/02 {2}codex[\s\S]*1\. f\/01 {2}codex/);
+    expect(built).toEqual([...CODEX_ROLES, ...CODEX_ROLES]);
+  });
+
+  it("accepts Codex where the terminal suggests it", async () => {
+    withCodex();
+    writeFileSync(join(dir, ".isengard/runs.jsonl"), `${JSON.stringify({ kind: "run", ticket: "f/00", role: "implementer", provider: "claude-code", outcome: "committed" })}\n`);
+    const built: string[] = [];
+    const terminal: Terminal = { print: () => undefined, ask: () => Promise.resolve("") };
+    await runCommand(["--max-tickets", "1"], dir, terminal, quietOverrides(built));
+    expect(built).toEqual(CODEX_ROLES);
+  });
+});
+
+describe("run(): Codex's merged settings reach the ticket's roles", () => {
+  it("gives Codex's per-role changes to its tickets only, and no smaller model to a small ticket", async () => {
+    withCodex({ reviewer: { model: "gpt-x", effort: "high" } });
+    for (const file of [T1, T2]) writeFileSync(join(dir, file), `# T\n\n${ticketText}**Size:** small\n`);
+    git(dir, "commit", "-qam", "small");
+    git(dir, "push", "-q");
+    const built: string[] = [];
+    await run({ ...base(), agent: recordingAgents(built), providerFor: { "f/01": "codex", "f/02": "claude-code" } });
+    expect(built).toEqual([
+      "implementer codex gpt-6.2-sol medium",
+      "reviewer codex gpt-x high",
+      "implementer claude-code haiku -",
+      "reviewer claude-code sonnet -",
+    ]);
   });
 });

@@ -9,6 +9,7 @@ import { buildAgent, hasAttributionPreference } from "../src/agents.ts";
 import { loadConfig, type Config } from "../src/config.ts";
 import type { PullRequestOpener } from "../src/publisher.ts";
 import { loadRoles, type AgentSettings } from "../src/roles.ts";
+import { settingsForTicket } from "../src/core/model.ts";
 import { RECORDS_DIR, RECORDS_FILE } from "../src/records.ts";
 import { run } from "../src/session.ts";
 
@@ -292,9 +293,9 @@ describe("project config: providers", () => {
   });
 
   it("takes a model for another provider from its entry", () => {
-    const config = load({ providers: [{ name: "claude-code" }, { name: "codex", agents: { implementer: { model: "gpt-5" }, reviewer: { model: "gpt-5" } } }] });
-    expect(config.providerAgents["codex"]!.implementer).toEqual({ provider: "codex", model: "gpt-5" });
-    expect(config.providerAgents["codex"]!.planner).toBeUndefined();
+    const config = load({ providers: [{ name: "claude-code" }, { name: "copilot", agents: { implementer: { model: "gpt-5" }, reviewer: { model: "gpt-5" } } }] });
+    expect(config.providerAgents["copilot"]!.implementer).toEqual({ provider: "copilot", model: "gpt-5" });
+    expect(config.providerAgents["copilot"]!.planner).toBeUndefined();
     expect(config.providerAgents["claude-code"]!.planner!.model).toBe("opus");
   });
 
@@ -303,23 +304,23 @@ describe("project config: providers", () => {
       providers: [
         { name: "claude-code", agents: { fixer: { effort: "high" } } },
         { name: "antigravity", agents: { fixer: { model: "gemini-x" } } },
-        { name: "codex", agents: { implementer: { model: "m" }, reviewer: { model: "m" }, fixer: { model: "gpt-5" } } },
+        { name: "copilot", agents: { implementer: { model: "m" }, reviewer: { model: "m" }, fixer: { model: "gpt-5" } } },
       ],
     });
     expect(fixerOf(config, "claude-code")).toEqual({ provider: "claude-code", model: "opus", effort: "high" });
     expect(fixerOf(config, "antigravity")).toEqual({ provider: "antigravity", model: "gemini-x" });
-    expect(fixerOf(config, "codex")).toEqual({ provider: "codex", model: "gpt-5" });
+    expect(fixerOf(config, "copilot")).toEqual({ provider: "copilot", model: "gpt-5" });
     const defaults = load({ providers: [{ name: "claude-code" }, { name: "antigravity" }] });
     expect(fixerOf(defaults, "claude-code")).toEqual({ provider: "claude-code", model: "opus", effort: "medium" });
     expect(fixerOf(defaults, "antigravity")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
   });
 
   it("still loads a provider with no default fixer model, leaving its fixer settings absent", () => {
-    const config = load({ providers: [{ name: "claude-code" }, { name: "codex", agents: { implementer: { model: "m" }, reviewer: { model: "m" } } }] });
-    expect(fixerOf(config, "codex")).toBeUndefined();
+    const config = load({ providers: [{ name: "claude-code" }, { name: "copilot", agents: { implementer: { model: "m" }, reviewer: { model: "m" } } }] });
+    expect(fixerOf(config, "copilot")).toBeUndefined();
     expect(fixerOf(config, "claude-code")).toBeDefined();
     const everyRole = { implementer: { model: "m" }, reviewer: { model: "m" }, planner: { model: "m" }, merger: { model: "m" } };
-    expect(fixerOf(load({ providers: [{ name: "codex", agents: everyRole }] }), "codex")).toBeUndefined();
+    expect(fixerOf(load({ providers: [{ name: "copilot", agents: everyRole }] }), "copilot")).toBeUndefined();
   });
 
   it("keeps no settings from an earlier load", () => {
@@ -328,7 +329,7 @@ describe("project config: providers", () => {
   });
 
   it("needs planner and merger models only from the primary", () => {
-    expect(() => load({ providers: [{ name: "codex", agents: { implementer: { model: "m" }, reviewer: { model: "m" } } }] })).toThrow(/role "planner"/);
+    expect(() => load({ providers: [{ name: "copilot", agents: { implementer: { model: "m" }, reviewer: { model: "m" } } }] })).toThrow(/role "planner"/);
   });
 
   const cases: [string, unknown, RegExp][] = [
@@ -340,7 +341,7 @@ describe("project config: providers", () => {
     ["a role's provider next to providers", { providers: [{ name: "claude-code" }], agents: { reviewer: { provider: "claude-code" } } }, /"agents.reviewer.provider" cannot be set together with "providers"/],
     ["effort for antigravity", { providers: [{ name: "antigravity", agents: { reviewer: { effort: "high" } } }] }, /effort" is not available for antigravity.*model names/],
     ["effort at the top level for an antigravity primary", { providers: [{ name: "antigravity" }], agents: { reviewer: { effort: "high" } } }, /not available for antigravity/],
-    ["a role with no model for codex", { providers: [{ name: "codex", agents: { implementer: { model: "m" } } }] }, /role "reviewer".*providers\[0\].agents.reviewer/],
+    ["a role with no model for copilot", { providers: [{ name: "copilot", agents: { implementer: { model: "m" } } }] }, /role "reviewer".*providers\[0\].agents.reviewer/],
     ["antigravity with another sandbox", { sandbox: "docker", providers: [{ name: "claude-code" }, { name: "antigravity" }] }, /antigravity requires "sandbox": "bwrap".*whole machine/],
     ["codex with another sandbox", { sandbox: "docker", providers: [{ name: "claude-code" }, { name: "codex", agents: CODEX_MODELS }] }, /codex requires "sandbox": "bwrap" \(it is "docker"\).*whole machine/],
     ["codex as the primary with no sandbox", { sandbox: "no-sandbox", providers: [{ name: "codex", agents: CODEX_MODELS }] }, /codex requires "sandbox": "bwrap" \(it is "no-sandbox"\)/],
@@ -475,5 +476,59 @@ describe("project config: projectLessons", () => {
   it.each(["Inbox", "", "keep", true, null, ["inbox"]])("refuses %j, naming the key and both values", (value) => {
     write({ projectLessons: value });
     expect(() => loadConfig(dir)).toThrow(/"projectLessons" must be one of: "commit", "inbox"/);
+  });
+});
+
+const CODEX_DEFAULT = { provider: "codex", model: "gpt-6.2-sol", effort: "medium" };
+const FIVE_ROLES = ["implementer", "reviewer", "planner", "merger", "fixer"];
+
+/** Loads a configuration and returns one provider's settings by role, empty when the provider is not listed. */
+const codexSettingsOf = (config: unknown, provider = "codex"): Map<string, AgentSettings> => {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify(config));
+  return new Map(Object.entries(new Map(Object.entries(loadConfig(dir).providerAgents)).get(provider) ?? {}));
+};
+
+describe("project config: Codex's defaults", () => {
+  it("gives a single Codex entry gpt-6.2-sol with effort medium for each of the five roles", () => {
+    const settings = codexSettingsOf({ providers: [{ name: "codex" }] });
+    for (const role of FIVE_ROLES) expect(settings.get(role)).toEqual(CODEX_DEFAULT);
+    expect(loadConfig(dir).agents.implementer).toEqual(CODEX_DEFAULT);
+  });
+
+  it("has no smaller model for small tickets", () => {
+    const implementer = codexSettingsOf({ providers: [{ name: "codex" }] }).get("implementer");
+    expect(implementer?.smallModel).toBeUndefined();
+    if (!implementer) throw new Error("no implementer settings");
+    expect(settingsForTicket(implementer, true).model).toBe("gpt-6.2-sol");
+  });
+
+  it("gives a second Codex entry the defaults for the ticket's roles and the fixer, not the planner or merger", () => {
+    const settings = codexSettingsOf({ providers: [{ name: "claude-code" }, { name: "codex" }] });
+    expect([...settings.keys()].sort()).toEqual(["fixer", "implementer", "reviewer"]);
+    for (const value of settings.values()) expect(value).toEqual(CODEX_DEFAULT);
+  });
+});
+
+describe("project config: Codex's overrides", () => {
+  const withOverrides = { providers: [{ name: "claude-code" }, { name: "codex", agents: { reviewer: { model: "gpt-x" }, implementer: { effort: "high" } } }] };
+
+  it("applies a per-role model or effort to that role on Codex only", () => {
+    const settings = codexSettingsOf(withOverrides);
+    expect(settings.get("reviewer")).toEqual({ ...CODEX_DEFAULT, model: "gpt-x" });
+    expect(settings.get("implementer")).toEqual({ ...CODEX_DEFAULT, effort: "high" });
+    expect(settings.get("fixer")).toEqual(CODEX_DEFAULT);
+    expect(codexSettingsOf(withOverrides, "claude-code")).toEqual(codexSettingsOf({ providers: [{ name: "claude-code" }] }, "claude-code"));
+  });
+
+  it("applies the top-level agents to a Codex primary", () => {
+    const settings = codexSettingsOf({ agents: { planner: { model: "gpt-y", effort: "low" } }, providers: [{ name: "codex" }] });
+    expect(settings.get("planner")).toEqual({ provider: "codex", model: "gpt-y", effort: "low" });
+    expect(settings.get("merger")).toEqual(CODEX_DEFAULT);
+  });
+
+  it("leaves a configuration without Codex as it was", () => {
+    expect(codexSettingsOf({}, "claude-code").get("implementer")).toEqual({ provider: "claude-code", model: "opus", smallModel: "haiku" });
+    expect(codexSettingsOf({ providers: [{ name: "claude-code" }, { name: "antigravity" }] }).size).toBe(0);
   });
 });
