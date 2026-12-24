@@ -56,6 +56,9 @@
   .ck-passed { color: #1d6b27; border-color: var(--run); background: #eef9ef; }
   .ck-fixed { color: #8a5a00; border-color: var(--stall); background: #fdf6e3; }
   .ck-failed { color: var(--check-fail); border-color: var(--check-fail); background: #faeef6; }
+  .review-label { font: 8px var(--pixel); padding: 2px 4px 1px; border: 2px dashed currentColor; white-space: nowrap; text-transform: uppercase; }
+  .rv-ready { color: #1d6b27; } .rv-look-first { color: #8a5a00; } .rv-none { color: #666; }
+  .review-reason { font-size: 12px; }
   .t-failed { color: var(--fail); } .t-paused { color: var(--pause); }
   .blink { animation: blink 1s steps(1) infinite; } @keyframes blink { 50% { opacity: 0; } }
 
@@ -665,6 +668,17 @@ const openQuestionCount = (s) => s.projects.reduce((n, p) => n + (p.questions?.l
 const CHECK_WORDS = { passed: "check: passed", fixed: "check: fixed", failed: "check: failed" };
 const CHECK_TITLES = { passed: "project check passed", fixed: "project check passed after one fix-up", failed: "project check failed" };
 const checkMarkerHtml = (t) => (!t?.outcome || !Object.hasOwn(CHECK_WORDS, t.check) ? "" : `<span class="check-mark ck-${t.check}" title="${esc(CHECK_TITLES[t.check])}">${CHECK_WORDS[t.check]}</span>`);
+// The reviewer's verdict from the pull request's first line, until the ticket is merged. Records without `review` show none.
+const REVIEW_WORDS = { ready: "ready for you", "look-first": "look first", none: "no report" };
+const REVIEW_TITLES = { ready: "the reviewer says it is ready for you", "look-first": "the reviewer asks you to look at something first", none: "the reviewer gave no report: nothing says what was checked" };
+const reviewShown = (t) => Object.hasOwn(REVIEW_WORDS, t?.review?.verdict ?? "") && (t.standing ?? t.outcome) !== "merged" && !t.reviewHidden;
+// On a card the reason follows the label; in the list (`inList`) it is in the label's tooltip.
+const reviewLabelHtml = (t, inList = false) => {
+  if (!reviewShown(t)) return "";
+  const r = t.review;
+  const title = [REVIEW_TITLES[r.verdict], inList ? r.reason : null, r.beforeFix ? "from before the fix" : null].filter(Boolean).join("; ");
+  return `<span class="review-label rv-${r.verdict}" title="${esc(title)}">${REVIEW_WORDS[r.verdict]}</span>${!inList && r.reason ? `<span class="muted review-reason">${esc(r.reason)}</span>` : ""}`;
+};
 // Where a project's runs would be listed, when it has none yet (Isengard installed, never run).
 const noRunsHtml = (p) => p.runs.length ? "" : `<div class="muted no-runs">No runs yet</div>`;
 // A kept branch's commit count: a number, or null when git could not count them (or an older Isengard sent none).
@@ -679,7 +693,7 @@ const ticketCard = (p, t, listed = false) => {
   // An unsuccessful fix leaves the ticket as it was: `standing` is the outcome from before it.
   const checkFailed = (t.standing ?? t.outcome) === "check-failed";
   const borderCls = t.question ? " asking" : t.outcome === "paused" ? " paused" : checkFailed ? " check-failed" : "";
-  return `<div class="ticket${borderCls}"><div class="row"><b>${esc(t.id)}</b>${t.outcome === "paused" && !listed ? `<span class="chip c-paused">paused</span>` : ""}${checkFailed && !listed ? `<span class="chip c-check-failed">check failed</span>` : ""}${t.question ? `<span class="chip c-stalled">open question</span>` : ""}${t.answered ? answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`)) : ""}${checkMarkerHtml(t)}<span class="muted">${t.outcome ? esc(outcomeWord(t)) : "in progress"}${t.attempts ? ` · ran ${t.attempts === 1 ? "once" : `${t.attempts} times`}` : ""}</span></div>
+  return `<div class="ticket${borderCls}"><div class="row"><b>${esc(t.id)}</b>${t.outcome === "paused" && !listed ? `<span class="chip c-paused">paused</span>` : ""}${checkFailed && !listed ? `<span class="chip c-check-failed">check failed</span>` : ""}${t.question ? `<span class="chip c-stalled">open question</span>` : ""}${t.answered ? answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`)) : ""}${checkMarkerHtml(t)}${reviewLabelHtml(t)}<span class="muted">${t.outcome ? esc(outcomeWord(t)) : "in progress"}${t.attempts ? ` · ran ${t.attempts === 1 ? "once" : `${t.attempts} times`}` : ""}</span></div>
     ${failureHtml(p, t)}<div class="row"><span>${esc(fmtTokens(t.tokens))}${t.retroTokens?.total != null ? ` <span class="muted">+ ${esc(fmtTokens(t.retroTokens))} in retros</span>` : ""}</span>${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">${checkFailed ? "draft pull request" : "pull request"}</a>` : `<span class="muted">no pull request</span>`}</div>
     ${t.question ? questionHtml(p, t.question) : ""}${t.runs.map((r) => `<details class="run"><summary>${esc(r.role)} · ${esc(r.model ?? "?")} · ${esc(runWord(r.outcome))}${startWord(r) ? ` · ${esc(startWord(r))}` : ""} · ${fmtDur(r.durationMs)} · ${esc(fmtTokens(r.tokens))}${r.roleHash ? ` <span class="muted" title="role hash">· ${esc(r.roleHash)}</span>` : ""}</summary>
       <div class="muted">input ${fmtNum(r.tokens.input)} · output ${fmtNum(r.tokens.output)} · cache read ${fmtNum(r.tokens.cacheRead)} · cache write ${fmtNum(r.tokens.cacheWrite)}</div></details>${retroHtml(r.retro)}`).join("")}</div>`;
@@ -722,16 +736,16 @@ function refreshPullLists(projects) {
 }
 // What an awaiting-review ticket or plan says about its pull request: the open one matched on its branch, "look again", none open, or
 // (without a usable gh) the link from the records and "state unknown".
-const pullHtml = (p, branch, rec, id) => {
+const pullHtml = (p, branch, rec, id, label = "") => {
   const l = pullLists.get(p.name);
   const unusable = l?.error || l?.data?.reason;
   if (unusable) {
     const link = safeUrl(rec?.pullRequest);
-    return `<div class="row pull">${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">pull request</a>` : `<span class="muted">no pull request link</span>`}<span class="chip c-stalled">state unknown</span><span class="muted">${esc(unusable)}</span>${mergeBtn(p, id)}${fixBtn(p, id)}</div>`;
+    return `<div class="row pull">${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">pull request</a>` : `<span class="muted">no pull request link</span>`}${label}<span class="chip c-stalled">state unknown</span><span class="muted">${esc(unusable)}</span>${mergeBtn(p, id)}${fixBtn(p, id)}</div>`;
   }
   if (!l?.data) return "";
   const pr = branch ? l.data.pulls.find((x) => x.branch === branch) : null;
-  if (!pr) return `<div class="row pull"><span class="muted">no open pull request for this branch</span></div>`;
+  if (!pr) return `<div class="row pull"><span class="muted">no open pull request for this branch</span>${label}</div>`;
   const url = safeUrl(pr.url), link = url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">#${esc(pr.number)}</a>` : `#${esc(pr.number)}`;
   let chip;
   if ((rec?.standing ?? rec?.outcome) === "look-again") chip = ["asked", "look again"];
@@ -739,7 +753,7 @@ const pullHtml = (p, branch, rec, id) => {
   else if (pr.mergeable === "MERGEABLE") chip = ["done", "merges cleanly"];
   else if (pr.mergeable === "CONFLICTING") chip = ["failed", "conflicts"];
   else chip = ["stalled", "checking"];
-  return `<div class="row pull">${link}<span class="chip c-${chip[0]}">${chip[1]}</span>${mergeBtn(p, id, pr)}${fixBtn(p, id)}</div>`;
+  return `<div class="row pull">${link}${label}<span class="chip c-${chip[0]}">${chip[1]}</span>${mergeBtn(p, id, pr)}${fixBtn(p, id)}</div>`;
 };
 // Merge accepts the pull request: offered next to an open one or to "state unknown", and only while nothing is alive in the project.
 const mergeBtn = (p, id, pr = null) => isAlive(p) ? "" : actionBtn(p, "merge", "Merge", { ticket: id, data: pr ? { head: pr.head ?? "", draft: pr.draft ? "1" : "" } : {} });
@@ -759,14 +773,17 @@ const listedTicketHtml = (p, t) => {
   const head = `<div class="row"><b>${esc(t.title ?? t.id)}</b>${t.state ? `<span class="chip c-${STATE_CHIP[t.state] ?? "stalled"}">${esc(STATE_WORDS[t.state] ?? t.state)}</span>` : ""}${openFileBtn(p, t.path, "open ticket")}</div>${ticketActionsHtml(p, t)}`;
   const checkFailedPr = t.state === "check-failed" ? safeUrl(t.pullRequest ?? t.record?.pullRequest) : null;
   const why = t.state && t.reason && !(checkFailedPr && t.reason.includes(checkFailedPr)) ? `<div class="muted">${esc(t.reason)}</div>` : "";
-  const pull = keptBranchHtml(t) || (t.state === "awaiting-review" ? pullHtml(p, t.branch, t.record, t.id)
+  // A fixed ticket whose pull request was merged by hand has no later record: only the list knows it's past review.
+  const base = t.record?.outcome === "fixed" && t.state && t.state !== "awaiting-review" ? { ...t.record, pastReview: true } : t.record;
+  const label = t.state === "awaiting-review" ? reviewLabelHtml(base, true) : "";
+  const pull = keptBranchHtml(t) || (t.state === "awaiting-review" ? pullHtml(p, t.branch, t.record, t.id, label)
     : checkFailedPr && !safeUrl(t.record?.pullRequest) ? `<div class="row pull"><a href="${esc(checkFailedPr)}" target="_blank" rel="noopener noreferrer">draft pull request</a></div>`
     : "");
   const lastFixWhy = !t.record && t.lastFix?.outcome === "not-fixed" ? `<div class="muted">not fixed${t.lastFix.reason ? `: ${esc(t.lastFix.reason)}` : ""}</div>` : "";
   const fallbackPause = !t.record && t.paused ? `<div class="failure t-paused">${esc(lowLimitLine(t.paused))}</div>` : "";
   const listedChip = t.state === "paused" || t.state === "check-failed";
-  // A fixed ticket whose pull request was merged by hand has no later record: only the list knows it's past review.
-  const rec = t.record?.outcome === "fixed" && t.state && t.state !== "awaiting-review" ? { ...t.record, pastReview: true } : t.record;
+  // The label sits beside a drawn pull request instead of on the card, and goes once the list says the ticket is done (merged).
+  const rec = base && (t.state === "done" || (label && pull)) ? { ...base, reviewHidden: true } : base;
   return rec ? ticketCard(p, rec, listedChip && (rec.standing ?? rec.outcome) === t.state).replace('<div class="row">', head + why + pull + '<div class="row">') : `<div class="ticket${listedChip ? ` ${t.state}` : ""}">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}${fallbackPause}<div class="muted">has not run</div>${lastFixWhy}${pull}</div>`;
 };
 // ---- actions: each a call to the project's own Isengard through POST /action ----
@@ -2167,7 +2184,7 @@ function demoTickets(feat) {
   const tickets = [
     { id: `${feat}/01`, outcome: "done", check: "passed", attempts: 1, pullRequest: "https://github.com/example/demo/pull/1", tokens: sum,
       runs: [run("implementer", "committed", 540e3, tk(900, 4000, 60000, 7000), retro("done", rt, [{ kind: "project-lesson", summary: "Tests run with npm test, not jest" }, { kind: "role-lesson", summary: "The role should say to read CONTEXT.md first" }, { kind: "setup-issue", summary: "pandoc is not installed in the sandbox" }, { kind: "glossary-suggestion", summary: "parcel: clarify meaning where it disagrees with CONTEXT.md" }])), run("reviewer", "no-commits", 180e3, tk(300, 1400, 20000, 2000), retro("done", rt))], retroTokens: tk(200, 1200, 40000, 3000) },
-    { id: `${feat}/02`, outcome: "done", check: "fixed", attempts: 3, pullRequest: "https://github.com/example/demo/pull/2", tokens: tk(2500, 9000, 150000, 16000),
+    { id: `${feat}/02`, outcome: "done", check: "fixed", review: { verdict: "ready", reason: null, beforeFix: false }, attempts: 3, pullRequest: "https://github.com/example/demo/pull/2", tokens: tk(2500, 9000, 150000, 16000),
       runs: [{ ...run("implementer", "failed", 120e3, tk(500, 1000, 9000, 1000), retro("failed", tk(null, null, null, null), [], "invalid retro output")), roleHash: "9a41c07be2d6", failure: { kind: "went-silent", message: "Agent idle for 600 seconds — no output received.", limit: null, resetsAt: null } }, run("implementer", "committed", 600e3, tk(2000, 8000, 141000, 15000), retro("skipped", tk(null, null, null, null), [], "provider cannot resume")), run("reviewer", "no-commits", 90e3, tk(null, null, null, null))], retroTokens: tk(null, null, null, null) },
     { id: `${feat}/03`, outcome: "failed", failure: limitFailure, attempts: 1, pullRequest: null, tokens: tk(500, 1200, 22000, 2000),
       runs: [{ ...run("implementer", "failed", 300e3, tk(500, 1200, 22000, 2000), retro("skipped", tk(null, null, null, null), [], "limit reached")), schemaVersion: 8, failure: limitFailure }], retroTokens: tk(null, null, null, null) },
@@ -2176,13 +2193,13 @@ function demoTickets(feat) {
     { id: `${feat}/06`, outcome: "asked", attempts: 1, pullRequest: null, tokens: tk(700, 1500, 30000, 3000), question: null, answered: { number: 1, answeredAt: new Date(Date.now() - 5 * 60e3).toISOString(), resumed: false }, runs: [asked("new")] },
     { id: `${feat}/07`, outcome: "paused", pause: { role: "reviewer", provider: "antigravity", question: null }, lowLimit, attempts: 1, pullRequest: null, tokens: tk(900, 3800, 58000, 6500),
       runs: [{ ...run("implementer", "committed", 480e3, tk(900, 3800, 58000, 6500), retro("done", rt)), schemaVersion: 8 }], retroTokens: rt },
-    { id: `${feat}/08`, outcome: "check-failed", check: "failed", attempts: 1, pullRequest: "https://github.com/example/demo/pull/8", tokens: tk(1500, 5800, 96000, 10500),
+    { id: `${feat}/08`, outcome: "check-failed", check: "failed", review: { verdict: "look-first", reason: "the project's check failed", beforeFix: false }, attempts: 1, pullRequest: "https://github.com/example/demo/pull/8", tokens: tk(1500, 5800, 96000, 10500),
       runs: [
         { ...run("implementer", "committed", 420e3, tk(900, 3600, 58000, 6500), retro("done", rt)), schemaVersion: 9 },
         { ...run("reviewer", "no-commits", 150e3, tk(300, 1100, 19000, 2000), retro("done", rt)), schemaVersion: 9 },
         { ...run("reviewer", "committed", 120e3, tk(300, 1100, 19000, 2000), retro("done", rt)), start: "resumed", schemaVersion: 9 },
       ], retroTokens: tk(300, 1800, 60000, 4500) },
-    { id: `${feat}/10`, outcome: "fixed", check: "passed", startedBy: "fix", attempts: 2, pullRequest: "https://github.com/example/demo/pull/10", tokens: tk(2300, 8200, 130000, 14000),
+    { id: `${feat}/10`, outcome: "fixed", check: "passed", review: { verdict: "none", reason: null, beforeFix: true }, startedBy: "fix", attempts: 2, pullRequest: "https://github.com/example/demo/pull/10", tokens: tk(2300, 8200, 130000, 14000),
       runs: [
         { ...run("implementer", "committed", 430e3, tk(900, 3600, 58000, 6500), retro("done", rt)), schemaVersion: 10 },
         { ...run("fixer", "committed", 300e3, tk(1400, 4600, 72000, 7500), retro("done", rt)), schemaVersion: 10, startedBy: "fix" },
@@ -2193,7 +2210,7 @@ function demoTickets(feat) {
         { ...run("reviewer", "failed", 180e3, tk(200, 600, 8000, 1000), retro("skipped", tk(null, null, null, null), [], "run failed")), schemaVersion: 9, failure: { kind: "went-silent", message: "Agent idle for 600 seconds — no output received.", limit: null, resetsAt: null } },
       ], retroTokens: rt },
   ];
-  for (const t of tickets) { t.question ??= null; t.answered ??= null; t.failure ??= null; t.lowLimit ??= null; t.pause ??= null; t.check ??= null; t.fix ??= null; }
+  for (const t of tickets) { t.question ??= null; t.answered ??= null; t.failure ??= null; t.lowLimit ??= null; t.pause ??= null; t.check ??= null; t.review ??= null; t.fix ??= null; }
   return tickets;
 }
 // Cycles running, ended and lost sessions across the fake projects.
