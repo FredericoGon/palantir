@@ -2,6 +2,14 @@ import { formatLocalDateTime } from "./quota.ts";
 
 export const CHAT_LIST_SCHEMA_VERSION = 1;
 
+/** Fixed instructions given to the agent at the start of every follow-up chat. */
+export const FOLLOW_UP_CHAT_NOTE = [
+  "This run is over, and a developer is asking you about it in a follow-up chat.",
+  "This is a copy of the run's conversation: nothing said here reaches the ticket or Isengard's later runs.",
+  "You are read-only here: you can read files, but you cannot edit or write files, run commands, or use connected services, whatever you remember being able to do during the run.",
+  "You are now in the project's main folder, not the run's sandbox, so files may have changed since the run. Read them again before describing what is currently in them.",
+].join(" ");
+
 /** The fields of a run record that follow-up chat listing reads. */
 export interface ChatRunRecord {
   readonly ticket: string;
@@ -271,25 +279,167 @@ function formatRunTime(iso: string): string {
   return Number.isFinite(Date.parse(iso)) ? formatLocalDateTime(iso) : iso;
 }
 
+function formatConversationSummary(item: ChatConversation): string {
+  const provider = item.provider ?? "unknown provider";
+  const model = item.model ?? "unknown model";
+  const parts = [
+    item.role,
+    formatRunTime(item.startedAt),
+    item.outcome,
+    `${provider} / ${model}`,
+    formatSize(item.size),
+  ];
+  if (!item.canOpen && item.reason !== null) parts.push(`(cannot open: ${item.reason})`);
+  return parts.join("  ");
+}
+
+function formatListHeader(list: ChatList): string {
+  return list.working ? `${list.ticket} (Isengard is working in this project):` : `${list.ticket}:`;
+}
+
 /** Human-readable rendering of `isengard chat <ticket> --list`. */
 export function formatChatList(list: ChatList): string {
   if (list.conversations.length === 0) return `No finished runs for ${list.ticket}.`;
-  const header = list.working
-    ? `${list.ticket} (Isengard is working in this project):`
-    : `${list.ticket}:`;
-  const lines = [header];
+  const lines = [formatListHeader(list)];
   for (const item of list.conversations) {
-    const provider = item.provider ?? "unknown provider";
-    const model = item.model ?? "unknown model";
-    const parts = [
-      item.role,
-      formatRunTime(item.startedAt),
-      item.outcome,
-      `${provider} / ${model}`,
-      formatSize(item.size),
-    ];
-    if (!item.canOpen && item.reason !== null) parts.push(`(cannot open: ${item.reason})`);
-    lines.push(`  ${parts.join("  ")}`);
+    lines.push(`  ${formatConversationSummary(item)}`);
   }
   return lines.join("\n");
+}
+
+/** Numbered list shown before asking the developer which conversation to open. */
+export function formatChatPicker(list: ChatList): string {
+  if (list.conversations.length === 0) return `No finished runs for ${list.ticket}.`;
+  const lines = [formatListHeader(list)];
+  for (const [index, item] of list.conversations.entries()) {
+    lines.push(`  ${String(index + 1)}. ${formatConversationSummary(item)}`);
+  }
+  return lines.join("\n");
+}
+
+/** Result of parsing one answer to the numbered conversation picker. */
+export type ChatPickAnswer =
+  | { readonly kind: "pick"; readonly conversation: ChatConversation }
+  | { readonly kind: "invalid"; readonly message: string };
+
+/** Parses a conversation number from the picker; refuses numbers that cannot be opened. */
+export function parseChatPick(
+  line: string,
+  conversations: readonly ChatConversation[],
+): ChatPickAnswer {
+  const text = line.trim();
+  if (/^\d+$/.test(text)) {
+    const number = Number(text);
+    const picked = number >= 1 ? conversations.at(number - 1) : undefined;
+    if (picked !== undefined) {
+      if (!picked.canOpen) {
+        const why = picked.reason ?? "it cannot be opened";
+        return {
+          kind: "invalid",
+          message: `Conversation ${String(number)} cannot be opened: ${why}.`,
+        };
+      }
+      return { kind: "pick", conversation: picked };
+    }
+  }
+  const range = conversations.length === 1 ? "1" : `1-${String(conversations.length)}`;
+  return {
+    kind: "invalid",
+    message: `Enter a conversation number (${range}) that can be opened.`,
+  };
+}
+
+/** Resolves `--role` (latest of that role, never falling back) or `--conversation` (exact id of this ticket). */
+export function resolveChatSelection(
+  list: ChatList,
+  selector: { readonly role?: string | undefined; readonly conversation?: string | undefined },
+): ChatConversation {
+  if (selector.role !== undefined) {
+    const latest = list.conversations.find((c) => c.role === selector.role);
+    if (latest === undefined) {
+      throw new Error(`No finished runs for role ${selector.role} on ${list.ticket}.`);
+    }
+    if (!latest.canOpen) {
+      throw new Error(
+        `Cannot open latest ${selector.role} conversation for ${list.ticket}: ${latest.reason ?? "unavailable"}.`,
+      );
+    }
+    return latest;
+  }
+  if (selector.conversation !== undefined) {
+    const match = list.conversations.find((c) => c.id === selector.conversation);
+    if (match === undefined) {
+      throw new Error(`Conversation ${selector.conversation} is not among ${list.ticket}'s runs.`);
+    }
+    if (!match.canOpen) {
+      throw new Error(
+        `Cannot open conversation ${selector.conversation} for ${list.ticket}: ${match.reason ?? "unavailable"}.`,
+      );
+    }
+    return match;
+  }
+  throw new Error("A role or conversation selector is required.");
+}
+
+/** Arguments passed directly to `claude` for a read-only forked follow-up chat. */
+export function claudeCodeChatArgs(params: {
+  readonly id: string;
+  readonly model: string | null;
+  readonly note?: string;
+}): string[] {
+  const note = params.note ?? FOLLOW_UP_CHAT_NOTE;
+  const args = ["--resume", params.id, "--fork-session"];
+  if (params.model !== null && params.model !== "") {
+    args.push("--model", params.model);
+  }
+  args.push(
+    "--tools",
+    "Read,Grep,Glob",
+    "--strict-mcp-config",
+    "--append-system-prompt",
+    note,
+    "--system-prompt-snapshot",
+    "off",
+  );
+  return args;
+}
+
+/** Program, arguments, and effective model for opening one follow-up chat. */
+export interface ChatLaunchSpec {
+  readonly program: string;
+  readonly args: readonly string[];
+  readonly model: string | null;
+}
+
+/** Builds the direct-exec launch specification for a chosen conversation. */
+export function chatLaunchSpec(
+  conversation: ChatConversation,
+  requestedModel?: string,
+): ChatLaunchSpec {
+  if (conversation.id === null) {
+    throw new Error("Cannot open a conversation with no conversation id.");
+  }
+  const model =
+    requestedModel !== undefined && requestedModel !== "" ? requestedModel : conversation.model;
+  if (conversation.provider === "claude-code") {
+    return {
+      program: "claude",
+      args: claudeCodeChatArgs({ id: conversation.id, model }),
+      model,
+    };
+  }
+  throw new Error(
+    `Follow-up chats are not supported for ${conversation.provider ?? "unknown provider"}.`,
+  );
+}
+
+/** Summary line printed immediately before handing the terminal over to the provider program. */
+export function formatChatOpening(conversation: ChatConversation, model: string | null): string {
+  const parts = [
+    conversation.role,
+    formatRunTime(conversation.startedAt),
+    model ?? "default model",
+    formatSize(conversation.size),
+  ];
+  return `Opening follow-up chat: ${parts.join("  ")}`;
 }

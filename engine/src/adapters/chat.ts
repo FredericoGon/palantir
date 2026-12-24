@@ -1,4 +1,5 @@
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import {
   accessSync,
   constants,
@@ -8,16 +9,23 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
+import { constants as osConstants } from "node:os";
 import { delimiter, join } from "node:path";
 import { antigravity } from "../antigravity.ts";
+import type { Terminal } from "../choice.ts";
 import { loadConfig, type Config } from "../config.ts";
 import {
   CHAT_LIST_SCHEMA_VERSION,
   cannotOpenReason,
+  chatLaunchSpec,
+  formatChatOpening,
+  formatChatPicker,
   logFileNames,
   modelChoices,
   nextRoleRunStartMs,
+  parseChatPick,
   providerProgram,
+  resolveChatSelection,
   selectConversations,
   sizeFromLog,
   type ChatConversation,
@@ -284,4 +292,95 @@ export async function listChat(options: ListChatOptions): Promise<ChatList> {
     working: claimHolder(cwd) !== undefined,
     conversations,
   };
+}
+
+export interface OpenChatOptions extends ListChatOptions {
+  /** Open that role's latest conversation. */
+  readonly role?: string | undefined;
+  /** Open an exact conversation belonging to this ticket. */
+  readonly conversation?: string | undefined;
+  /** Override the conversation's model. */
+  readonly model?: string | undefined;
+  /** Terminal for printing details and asking when no selector is given; undefined means no TTY. */
+  readonly terminal: Terminal | undefined;
+  /** Override child process environment (defaults to `process.env`). */
+  readonly env?: NodeJS.ProcessEnv | undefined;
+}
+
+async function askConversation(terminal: Terminal, list: ChatList): Promise<ChatConversation> {
+  if (list.conversations.length === 0) {
+    throw new Error(`No finished runs for ${list.ticket}.`);
+  }
+  terminal.print(formatChatPicker(list));
+  if (!list.conversations.some((c) => c.canOpen)) {
+    throw new Error(`No conversation for ${list.ticket} can be opened.`);
+  }
+  const range = list.conversations.length === 1 ? "1" : `1-${String(list.conversations.length)}`;
+  for (;;) {
+    const answer = parseChatPick(
+      await terminal.ask(`Pick a conversation (${range}): `),
+      list.conversations,
+    );
+    if (answer.kind === "pick") return answer.conversation;
+    terminal.print(answer.message);
+  }
+}
+
+function exitCodeFromSpawn(program: string, result: SpawnSyncReturns<Buffer>): number {
+  if (result.error) {
+    throw new Error(`Could not start ${program}: ${result.error.message}`, { cause: result.error });
+  }
+  if (result.status !== null) return result.status;
+  if (result.signal !== null) {
+    const signalCode = new Map(Object.entries(osConstants.signals)).get(result.signal);
+    if (signalCode !== undefined) return 128 + signalCode;
+  }
+  return 1;
+}
+
+function listOptionsFromOpen(options: OpenChatOptions, id: string): ListChatOptions {
+  const effectivePath = options.pathEnv ?? options.env?.PATH;
+  return {
+    cwd: options.cwd,
+    ticket: id,
+    ...(effectivePath !== undefined ? { pathEnv: effectivePath } : {}),
+    ...(options.sessionStorageFor !== undefined
+      ? { sessionStorageFor: options.sessionStorageFor }
+      : {}),
+    ...(options.rolesDir !== undefined ? { rolesDir: options.rolesDir } : {}),
+  };
+}
+
+function childEnvFor(options: OpenChatOptions): NodeJS.ProcessEnv {
+  const baseEnv = options.env ?? process.env;
+  return options.pathEnv !== undefined ? { ...baseEnv, PATH: options.pathEnv } : baseEnv;
+}
+
+/**
+ * Opens a read-only follow-up chat for one of a ticket's finished runs, handing the terminal over
+ * to the provider's program in the project's main folder, and returns its exit code.
+ */
+export async function openChat(options: OpenChatOptions): Promise<number> {
+  const id = normalizeId(options.ticket);
+  if (options.terminal === undefined) {
+    throw new Error(
+      `Opening a follow-up chat needs a terminal. Run \`isengard chat ${id} --list\` to inspect available conversations.`,
+    );
+  }
+  if (options.role !== undefined && options.conversation !== undefined) {
+    throw new Error("Pass at most one of --role or --conversation.");
+  }
+  const list = await listChat(listOptionsFromOpen(options, id));
+  const chosen =
+    options.role !== undefined || options.conversation !== undefined
+      ? resolveChatSelection(list, { role: options.role, conversation: options.conversation })
+      : await askConversation(options.terminal, list);
+  const spec = chatLaunchSpec(chosen, options.model);
+  options.terminal.print(formatChatOpening(chosen, spec.model));
+  const result = spawnSync(spec.program, spec.args, {
+    cwd: options.cwd,
+    stdio: "inherit",
+    env: childEnvFor(options),
+  });
+  return exitCodeFromSpawn(spec.program, result);
 }
