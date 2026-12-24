@@ -382,12 +382,13 @@ describe("where findings go", () => {
     const review = retroStep("s-rev", report, "git commit --allow-empty -qm refine");
     const { requests } = await runWith({
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", empty)],
-      reviewer: [review, retroStep("s-rev-2", retroText(RETRO_JSON), commitLesson)],
+      reviewer: [review, retroStep("s-rev-2", retroText(RETRO_JSON), `git tag ${BRANCH} && ${commitLesson}`)],
     });
-    const covered = git(dir, "rev-parse", `${BRANCH}^`);
-    const later = git(dir, "rev-parse", "--short", BRANCH);
+    const covered = git(dir, "rev-parse", `refs/heads/${BRANCH}^`);
+    const coveredShort = git(dir, "rev-parse", "--short", covered);
+    const later = git(dir, "rev-parse", "--short", `refs/heads/${BRANCH}`);
     expect(runRecord("reviewer")).toMatchObject({ report: { commit: covered } });
-    expect(requests.at(0)?.body).toContain(`*Written by the reviewer at \`${covered}\`.*\nCommits after the review: \`${later}\` Add lesson.\n\nImplements`);
+    expect(requests.at(0)?.body).toContain(`*Written by the reviewer at \`${coveredShort}\`.*\nCommits after the review: \`${later}\` Add lesson.\n\nImplements`);
   });
 
   it("writes role lessons and setup issues as one file each under Isengard's home", async () => {

@@ -694,12 +694,13 @@ describe("the reviewer's report", () => {
   ])("records the covered commit and publishes the report when the reviewer ends %s", async (outcome, review) => {
     const { requests } = await runWith(setStatus("done"), undefined, undefined, `${review} && ${replyWith(reviewReport)}`);
     const commit = git(dir, "rev-parse", BRANCH);
+    const shortCommit = git(dir, "rev-parse", "--short", commit);
     const [implementer, reviewer] = readRecords();
     expect(implementer).not.toHaveProperty("report");
     expect(reviewer).toMatchObject({ role: "reviewer", outcome, report: { ...reviewReport, commit } });
     expect(requests.at(0)?.body).toMatch(/^\*\*Ready for you\*\*/);
     expect(requests.at(0)?.body).toContain("- ✅ Add the thing: *read the code*");
-    expect(requests.at(0)?.body).toContain(`*Written by the reviewer at \`${commit}\`.*\n\n${implementsLine}\n\nThe agent marked the ticket done.`);
+    expect(requests.at(0)?.body).toContain(`*Written by the reviewer at \`${shortCommit}\`.*\n\n${implementsLine}\n\nThe agent marked the ticket done.`);
     expect(requests.at(0)?.draft).toBeUndefined();
   });
 

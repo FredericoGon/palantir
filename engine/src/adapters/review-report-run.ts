@@ -53,7 +53,14 @@ export function ticketReviewReports(cwd: string, ticket: Ticket, pipeline: reado
     prepend(body: string, status: string, check: CheckRecord | undefined): string {
       if (!enabled) return body;
       if (latest === null) return `${NO_REVIEW_REPORT}\n\n${body}`;
-      const log = git(cwd, "log", "--format=%h%x00%s", `${latest.commit}..${ticket.branch}`, "--");
+      const commit = git(cwd, "rev-parse", "--short", latest.commit);
+      const log = git(
+        cwd,
+        "log",
+        "--format=%h%x00%s",
+        `${latest.commit}..refs/heads/${ticket.branch}`,
+        "--",
+      );
       const laterCommits =
         log === ""
           ? []
@@ -63,7 +70,7 @@ export function ticketReviewReports(cwd: string, ticket: Ticket, pipeline: reado
             });
       const markdown = buildReviewMarkdown({
         report: latest,
-        commit: latest.commit,
+        commit,
         context: { ticketStatus: status, checkFailed: check?.outcome === "failed" },
         laterCommits,
       });
