@@ -281,7 +281,7 @@ describe("buildSandbox glossary mounts", () => {
 describe("buildSandbox shell", () => {
   it("names bash only for Claude Code in bwrap", async () => {
     const { seen, factories } = recordingFactories();
-    await buildSandbox("bwrap", "codex", undefined, factories);
+    await buildSandbox("bwrap", "copilot", undefined, factories);
     expect(seen.get("bwrap")).toBeUndefined();
     await buildSandbox("bwrap", "claude-code", undefined, factories);
     expect(seen.get("bwrap")?.env).toEqual(BASH_ENV);

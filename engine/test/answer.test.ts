@@ -10,7 +10,7 @@ import { run } from "../src/session.ts";
 import { holdClaim } from "./hold-claim.ts";
 import { claimHolder } from "../src/adapters/project-claim.ts";
 import type { ProviderQuota } from "../src/quota.ts";
-import { CODEX_ENTRY, holderNow, holdForOtherProject, OTHER_REFUSAL } from "./codex-hold-fixture.ts";
+import { CODEX_ENTRY, holderNow, holdForOtherProject, OTHER_REFUSAL, restoreCodexPath, signInCodexForTest } from "./codex-hold-fixture.ts";
 
 let dir: string;
 let scratch: string;
@@ -76,6 +76,7 @@ beforeEach(() => {
   scratch = mkdtempSync(join(tmpdir(), "isengard-a-scratch-"));
   home = mkdtempSync(join(tmpdir(), "isengard-a-home-"));
   process.env.ISENGARD_HOME = home;
+  signInCodexForTest();
   git(dir, "init", "-b", "main");
   git(dir, "config", "user.email", "t@example.com");
   git(dir, "config", "user.name", "Test");
@@ -86,6 +87,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  restoreCodexPath();
   for (const d of [dir, scratch, home]) rmSync(d, { recursive: true, force: true });
 });
 

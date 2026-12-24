@@ -11,10 +11,11 @@ import {
 } from "@ai-hero/sandcastle";
 import { accessSync, constants, existsSync, realpathSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { findExecutableOnPath } from "./adapters/chat.ts";
 import { antigravity } from "./antigravity.ts";
 import type { SandboxName } from "./config.ts";
 import { glossaryMount, glossarySandboxPath, type GlossaryMount } from "./core/glossary.ts";
-import { antigravityTokenFile } from "./home.ts";
+import { antigravityTokenFile, codexAuthFile, prepareCodexHome } from "./home.ts";
 import { UNKNOWN_TOKENS, type Tokens } from "./records.ts";
 import type { AgentSettings, ProviderName } from "./roles.ts";
 
@@ -63,7 +64,7 @@ export function buildAgent(_role: string, settings: AgentSettings, projectHasAtt
       };
     }
     case "codex":
-      return codex(model, { effort: effort as never });
+      return codexAgent(model, effort);
     case "copilot":
       return copilot(model, { effort: effort as never });
     case "cursor":
@@ -75,6 +76,22 @@ export function buildAgent(_role: string, settings: AgentSettings, projectHasAtt
     case "antigravity":
       return antigravity(model, { command: findAgy() });
   }
+}
+
+/**
+ * Sandcastle's Codex provider with no session handling until Isengard keeps Codex sessions itself: by default it copies
+ * sessions into, and looks them up in, the developer's own `~/.codex/sessions`, which Isengard must never touch.
+ * Without `sessionStorage`, a role that would resume starts fresh and its retro is skipped.
+ */
+function codexAgent(model: string, effort: string | undefined): AgentProvider {
+  const agent = codex(model, { effort: effort as never, captureSessions: false });
+  return {
+    name: agent.name,
+    env: agent.env,
+    captureSessions: agent.captureSessions,
+    buildPrintCommand: (options) => agent.buildPrintCommand(options),
+    parseStreamLine: (line) => agent.parseStreamLine(line),
+  };
 }
 
 /** The real path of `agy` on the host's `PATH`, or undefined when there is none. */
@@ -104,6 +121,28 @@ export function antigravityRefusal(): string | undefined {
   return undefined;
 }
 
+/**
+ * Why a Codex run cannot start, or undefined when it can: `codex` must be on the host and Isengard's sign-in must exist.
+ * The message names the command that fixes it. Nothing is run and nothing is read: `codex` changes its home even for
+ * `--version`, before the folder has been cleaned.
+ */
+export function codexRefusal(pathVariable: string | undefined = process.env.PATH): string | undefined {
+  if (findExecutableOnPath("codex", pathVariable) === undefined) {
+    return "Codex needs `codex`, which was not found on your PATH. Install the Codex CLI, then run `isengard login codex`.";
+  }
+  if (!existsSync(codexAuthFile())) {
+    return `Codex has no sign-in for Isengard (${codexAuthFile()} is missing). Run \`isengard login codex\`.`;
+  }
+  return undefined;
+}
+
+/** Why a provider that needs a sign-in of Isengard's own cannot run now, or undefined when it can or needs none. */
+export function signInRefusal(provider: ProviderName): string | undefined {
+  if (provider === "antigravity") return antigravityRefusal();
+  if (provider === "codex") return codexRefusal();
+  return undefined;
+}
+
 /** Where `agy` looks for its token, inside the sandbox. */
 const SANDBOX_TOKEN_FILE = "~/.gemini/antigravity-cli/antigravity-oauth-token";
 
@@ -130,11 +169,25 @@ export function readyCommands(provider: ProviderName, setup: readonly string[], 
 }
 
 /**
- * Wraps a sandbox so that each agent run in it, retros included, first links the sign-in again. Anything that ran
- * before in the same sandbox (an earlier role, a script or test an agent ran, `agy` saving a renewed token) may have
- * replaced the link with a file of its own, which cuts every later agent off from the shared sign-in.
+ * Wraps a sandbox so that each agent run in it, retros included, first gets its sign-in ready again. Only a sandbox
+ * Isengard builds is wrapped (see `linksSignIn`).
+ *
+ * - Antigravity: the sign-in is linked again. Anything that ran before in the same sandbox (an earlier role, a script
+ *   or test an agent ran, `agy` saving a renewed token) may have replaced the link with a file of its own, which cuts
+ *   every later agent off from the shared sign-in.
+ * - Codex: the sign-in folder is cleaned on the host (`prepareCodexHome`). An agent can write to it, and a file left
+ *   there, such as settings that name a command, must not reach the next agent or the developer's computer.
  */
-export function withSignInLink(sandbox: Sandbox, provider: ProviderName, builtByIsengard: boolean): Sandbox {
+export function withSignInReady(sandbox: Sandbox, provider: ProviderName, builtByIsengard: boolean): Sandbox {
+  if (provider === "codex" && builtByIsengard) {
+    return {
+      ...sandbox,
+      run: (options) => {
+        prepareCodexHome();
+        return sandbox.run(options);
+      },
+    };
+  }
   if (!linksSignIn(provider, builtByIsengard)) return sandbox;
   return {
     ...sandbox,
@@ -148,9 +201,16 @@ export function withSignInLink(sandbox: Sandbox, provider: ProviderName, builtBy
   };
 }
 
+/** A host path given to a sandbox at the same path; only Codex's sign-in folder is writable. */
+export interface SandboxMount {
+  readonly hostPath: string;
+  readonly sandboxPath: string;
+  readonly readonly: boolean;
+}
+
 export interface SandboxOptions {
   readonly env?: Record<string, string>;
-  readonly mounts?: readonly GlossaryMount[];
+  readonly mounts?: readonly SandboxMount[];
 }
 
 export interface SandboxFactories {
@@ -167,8 +227,25 @@ export interface SandboxFactories {
  */
 const CLAUDE_CODE_BWRAP_ENV = { CLAUDE_CODE_SHELL: "/bin/bash" };
 
+/** The credentials a Codex sandbox never sees: the other providers', and the API keys Codex would bill or log out over. */
+const CODEX_BLANKED_ENV = { CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: "", CODEX_API_KEY: "", OPENAI_API_KEY: "" };
+
+/**
+ * A Codex sandbox gets Isengard's sign-in folder, cleaned first, writable as a whole, so that a renewal saved by
+ * replacing `auth.json` is kept. Sandcastle's `bwrap` mounts a folder only at its own path, which `CODEX_HOME` names.
+ * `codex` and Node need no mount: the sandbox already offers the developer's `PATH`, read-only.
+ */
+function codexBwrapOptions(glossary: readonly GlossaryMount[]): SandboxOptions {
+  const folder = realpathSync(prepareCodexHome());
+  return {
+    env: { ...CODEX_BLANKED_ENV, CODEX_HOME: folder },
+    mounts: [{ hostPath: folder, sandboxPath: folder, readonly: false }, ...glossary],
+  };
+}
+
 function bwrapOptions(provider: ProviderName, glossary: readonly GlossaryMount[]): SandboxOptions | undefined {
   if (provider === "claude-code") return { env: CLAUDE_CODE_BWRAP_ENV, mounts: glossary };
+  if (provider === "codex") return codexBwrapOptions(glossary);
   if (provider !== "antigravity") return glossary.length > 0 ? { mounts: glossary } : undefined;
   return {
     env: { CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: "" },
@@ -201,7 +278,9 @@ async function loadSandboxFactory(
 /**
  * Builds the sandbox provider the project chose from those Sandcastle offers. An Antigravity ticket's `bwrap`
  * sandbox gets the token file and `agy` itself read-only (the host's home is not on the sandbox's `PATH`), and has
- * the other provider's credentials blanked; any other provider's sandbox gets neither. A Claude Code ticket's `bwrap`
+ * the other provider's credentials blanked; any other provider's sandbox gets neither. A Codex ticket's `bwrap`
+ * sandbox gets Isengard's Codex sign-in folder, cleaned and writable, with every other credential blanked; no other
+ * provider's sandbox gets that folder. A Claude Code ticket's `bwrap`
  * sandbox gets bash as its shell. When `glossary` is set, every sandbox except `no-sandbox` mounts that resolved host
  * file read-only: at its host path for `bwrap` and `seatbelt`, and at `/home/agent/shared-glossary.md` for `docker`
  * and `podman`.

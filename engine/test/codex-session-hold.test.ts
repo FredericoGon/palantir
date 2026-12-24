@@ -11,6 +11,7 @@ import {
   codexHoldPath,
   type CodexHold,
 } from "../src/adapters/codex-hold.ts";
+import { restoreIsengardHome, signInCodexForTest } from "./codex-hold-fixture.ts";
 import { answer } from "../src/answer.ts";
 import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
 import type { ProviderQuota } from "../src/quota.ts";
@@ -242,11 +243,11 @@ beforeEach(() => {
   homeDir = join(scratchRoot, "isengard-home");
   mkdirSync(homeDir, { recursive: true, mode: 0o700 });
   process.env.ISENGARD_HOME = homeDir;
+  signInCodexForTest();
 });
 
 afterEach(() => {
-  if (savedHome === undefined) delete process.env.ISENGARD_HOME;
-  else process.env.ISENGARD_HOME = savedHome;
+  restoreIsengardHome(savedHome);
   rmSync(scratchRoot, { recursive: true, force: true });
 });
 

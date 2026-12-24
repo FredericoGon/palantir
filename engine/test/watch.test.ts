@@ -11,6 +11,7 @@ import {
   codexHoldHolder,
   codexHoldPath,
 } from "../src/adapters/codex-hold.ts";
+import { restoreIsengardHome, signInCodexForTest } from "./codex-hold-fixture.ts";
 import { answer } from "../src/answer.ts";
 import { run } from "../src/session.ts";
 import { setWatchSection } from "../src/status.ts";
@@ -714,11 +715,11 @@ function setupCodexWatchHome(): void {
   codexWatchHome = join(codexPeerRoot, "home");
   mkdirSync(codexWatchHome, { recursive: true, mode: 0o700 });
   process.env.ISENGARD_HOME = codexWatchHome;
+  signInCodexForTest();
 }
 
 function teardownCodexWatchHome(): void {
-  if (savedWatchHome === undefined) delete process.env.ISENGARD_HOME;
-  else process.env.ISENGARD_HOME = savedWatchHome;
+  restoreIsengardHome(savedWatchHome);
   rmSync(codexPeerRoot, { recursive: true, force: true });
 }
 
