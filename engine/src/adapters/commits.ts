@@ -26,7 +26,11 @@ export function withOwnCommitList(sandbox: Sandbox, warn: (line: string) => void
   };
 }
 
-function commitsSince(worktreePath: string, before: string, branch: string): { sha: string }[] {
+export function commitsSince(
+  worktreePath: string,
+  before: string,
+  branch: string,
+): { sha: string }[] {
   try {
     const listed = git(worktreePath, "rev-list", "--reverse", `${before}..refs/heads/${branch}`);
     return listed === "" ? [] : listed.split("\n").map((sha) => ({ sha }));

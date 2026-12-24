@@ -226,6 +226,19 @@ export interface FixRecord {
   warnings: string[];
 }
 
+/** Adds usage across turns, keeping a count unknown when neither turn reports it. */
+export function addTokens(a: Tokens | undefined, b: Tokens): Tokens {
+  if (!a) return b;
+  const add = (x: number | null, y: number | null) =>
+    x === null && y === null ? null : (x ?? 0) + (y ?? 0);
+  return {
+    input: add(a.input, b.input),
+    output: add(a.output, b.output),
+    cacheRead: add(a.cacheRead, b.cacheRead),
+    cacheWrite: add(a.cacheWrite, b.cacheWrite),
+  };
+}
+
 /** Sandcastle's per-iteration usage figures, added up; unknown when no iteration reported any. */
 export function sumUsage(
   iterations: readonly {

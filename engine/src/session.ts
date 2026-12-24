@@ -1203,10 +1203,13 @@ export async function runTicket(
           lastSessions.set(role, [sessionId, stream.sessionId()].find(Boolean) ?? "");
           commits = result.commits.map((c) => c.sha);
           runTokens = tokens() ?? sumUsage(result.iterations);
-          runOutcome = commits.length > 0 ? "committed" : "no-commits";
           asked = openQuestionOnBranch(cwd, ticket.branch, ticket);
+          ({ report, tokens: runTokens } = await reviews.capture(
+            { role, stdout: result.stdout, asked: asked !== undefined, commits, tokens: runTokens },
+            { agent: baseAgent, sandbox, sessionId: lastSessions.get(role), signal: options.signal, idleTimeoutSeconds: options.idleTimeoutSeconds, clock },
+          ));
+          runOutcome = commits.length > 0 ? "committed" : "no-commits";
           if (asked) runOutcome = "asked";
-          report = reviews.capture(role, result.stdout, asked !== undefined);
         } catch (error) {
           // The branch may hold commits, so it is treated as if it does: it must not be removed.
           anyCommits ||= error instanceof UnreadableCommitsError;

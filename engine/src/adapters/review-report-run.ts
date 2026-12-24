@@ -1,38 +1,154 @@
+import type { AgentProvider, Sandbox } from "@ai-hero/sandcastle";
+import { withRunTotals } from "../agents.ts";
 import type { CheckRecord } from "../core/check.ts";
 import {
   buildReviewMarkdown,
   countChecklist,
+  mergeReviewRequirements,
   missingReviewReport,
   NO_REVIEW_REPORT,
   parseReviewReport,
+  reviewReportRequest,
   type ReviewReport,
 } from "../core/review-report.ts";
 import { git } from "../git.ts";
-import type { RunRecord, RecordedReviewReport } from "../records.ts";
+import { withQuotaRecording } from "../quota.ts";
+import {
+  addTokens,
+  sumUsage,
+  type RunRecord,
+  type RecordedReviewReport,
+  type Tokens,
+} from "../records.ts";
 import type { Ticket } from "../tickets.ts";
+import { commitsSince } from "./commits.ts";
+
+interface ReviewRun {
+  readonly role: string;
+  readonly stdout: string;
+  readonly asked: boolean;
+  readonly commits: string[];
+  readonly tokens: Tokens;
+}
+
+interface ReviewResume {
+  readonly agent: AgentProvider;
+  readonly sandbox: Sandbox;
+  readonly sessionId: string | undefined;
+  readonly signal: AbortSignal | undefined;
+  readonly idleTimeoutSeconds: number | undefined;
+  readonly clock: () => Date;
+}
+
+interface ReviewCapture {
+  readonly report: RecordedReviewReport | null;
+  readonly tokens: Tokens;
+}
 
 function isComplete(
   report: ReturnType<typeof parseReviewReport>["report"],
-  ticketText: string,
+  checklistCount: number,
 ): report is ReviewReport {
-  const { criteria, fields } = missingReviewReport(report, countChecklist(ticketText));
+  const { criteria, fields } = missingReviewReport(report, checklistCount);
   return criteria.length === 0 && fields.length === 0;
 }
 
-function readBranchReport(
+function readBranch(
   cwd: string,
   ticket: Ticket,
-  stdout: string,
-): RecordedReviewReport | null {
-  const { report, problem } = parseReviewReport(stdout);
-  if (problem !== undefined) return null;
+): { commit: string; checklistCount: number } | null {
   try {
     const commit = git(cwd, "rev-parse", `refs/heads/${ticket.branch}`);
     const ticketText = git(cwd, "show", `${commit}:${ticket.path}`);
-    return isComplete(report, ticketText) ? { ...report, commit } : null;
+    return { commit, checklistCount: countChecklist(ticketText) };
   } catch {
     return null;
   }
+}
+
+async function askAgain(
+  resume: ReviewResume,
+  ticket: Ticket,
+  request: { sessionId: string; prompt: string; before: string },
+) {
+  const { sandbox, signal, idleTimeoutSeconds, clock } = resume;
+  const totals = withRunTotals(withQuotaRecording(resume.agent, clock));
+  try {
+    const result = await sandbox.run({
+      agent: totals.agent,
+      prompt: request.prompt,
+      name: `reviewer-${ticket.feature}-${ticket.number}-report`,
+      resumeSession: request.sessionId,
+      ...(signal ? { signal } : {}),
+      ...(idleTimeoutSeconds === undefined ? {} : { idleTimeoutSeconds }),
+    });
+    return {
+      stdout: result.stdout,
+      commits: result.commits,
+      tokens: totals.tokens() ?? sumUsage(result.iterations),
+    };
+  } catch {
+    // Sandcastle rejects a failed run even if it committed before stopping.
+    return {
+      stdout: null,
+      commits: retryCommits(sandbox, request.before),
+      tokens: totals.tokens(),
+    };
+  }
+}
+
+function retryCommits(sandbox: Sandbox, before: string): { sha: string }[] {
+  try {
+    return commitsSince(sandbox.worktreePath, before, sandbox.branch);
+  } catch {
+    return [];
+  }
+}
+
+async function captureReport(
+  cwd: string,
+  ticket: Ticket,
+  run: ReviewRun,
+  resume: ReviewResume,
+): Promise<ReviewCapture> {
+  const branch = readBranch(cwd, ticket);
+  if (branch === null) return { report: null, tokens: run.tokens };
+  const first = parseReviewReport(run.stdout);
+  if (isComplete(first.report, branch.checklistCount)) {
+    return { report: { ...first.report, commit: branch.commit }, tokens: run.tokens };
+  }
+  if (!resume.sessionId || !resume.agent.sessionStorage || resume.signal?.aborted) {
+    return { report: null, tokens: run.tokens };
+  }
+
+  const prompt = reviewReportRequest(
+    missingReviewReport(first.report, branch.checklistCount),
+    first.problem,
+  );
+  const second = await askAgain(resume, ticket, {
+    sessionId: resume.sessionId,
+    prompt,
+    before: branch.commit,
+  });
+  run.commits.push(...second.commits.map((commit) => commit.sha));
+  const tokens = second.tokens === undefined ? run.tokens : addTokens(run.tokens, second.tokens);
+  if (second.stdout === null) return { report: null, tokens };
+
+  const last = parseReviewReport(second.stdout);
+  const report = {
+    ...first.report,
+    ...last.report,
+    requirements: mergeReviewRequirements(first.report.requirements, last.report.requirements),
+  };
+  const updated = readBranch(cwd, ticket);
+  if (
+    last.problem !== undefined ||
+    updated === null ||
+    !isComplete(report, updated.checklistCount)
+  ) {
+    return { report: null, tokens };
+  }
+  return { report: { ...report, commit: updated.commit }, tokens };
 }
 
 /** Keeps the latest complete report within this pipeline and adds it to the pull request body. */
@@ -41,11 +157,11 @@ export function ticketReviewReports(cwd: string, ticket: Ticket, pipeline: reado
   const isReviewer = (role: string) => enabled && role === "reviewer";
   let latest: RecordedReviewReport | null = null;
   return {
-    capture(role: string, stdout: string, asked: boolean): RecordedReviewReport | null {
-      if (asked || !isReviewer(role)) return null;
-      const report = readBranchReport(cwd, ticket, stdout);
-      if (report !== null) latest = report;
-      return report;
+    async capture(run: ReviewRun, resume: ReviewResume): Promise<ReviewCapture> {
+      if (run.asked || !isReviewer(run.role)) return { report: null, tokens: run.tokens };
+      const captured = await captureReport(cwd, ticket, run, resume);
+      if (captured.report !== null) latest = captured.report;
+      return captured;
     },
     recordFields(role: string, report: RecordedReviewReport | null): Pick<RunRecord, "report"> {
       return isReviewer(role) ? { report } : {};
