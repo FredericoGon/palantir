@@ -19,6 +19,6 @@ Reading is not changing state, so Palantír reads spec and ticket files itself t
 
 ## Consequences
 
-Palantír's ticket list is keyed by ticket id: status and readiness from `isengard tickets --json`, run history from records. Ideas need a GitHub remote and a signed-in `gh`; without them Palantír shows a note instead. Dismissing a Question without answering it, and opening a Claude session from Palantír directly, are left out.
+Palantír's ticket list is keyed by ticket id: status and readiness from `isengard tickets --json`, run history from records. Ideas need a GitHub remote and a signed-in `gh`; without them Palantír shows a note instead. Dismissing a Question without answering it is left out. A finished run's conversation is opened by an Isengard command of its own (ADR 0021).
 
 One action is not an Isengard command: opening a run's log in the developer's own terminal. It changes nothing in the project, so Isengard has no part in it. Palantír starts only the program set in its own local configuration, and only on a log it already lists.

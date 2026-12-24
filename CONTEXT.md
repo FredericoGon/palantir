@@ -183,6 +183,10 @@ _Avoid_: escalation, blocker
 **Answer**:
 A human's reply to a Question, given through Isengard and written under the Question in the ticket. Once there is an answer, Isengard continues the ticket's pipeline from the role that asked, in a new run that resumes the asking run's agent session where it can.
 
+**Follow-up chat**:
+A conversation a human opens with the agent of a finished run, to ask it why it did what it did. It works on a copy, so nothing said in it reaches Isengard's later runs, and the agent can read files but change nothing.
+_Avoid_: Question (that is an agent asking a human), resume (that continues the original), session
+
 ## Interface
 
 **Place**:
