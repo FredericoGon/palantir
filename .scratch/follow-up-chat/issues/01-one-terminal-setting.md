@@ -11,12 +11,12 @@ Covers stories 15 and 16.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A log path with spaces and quotes arrives as one argument, unchanged, after `tail -n +1 -F`
-- [ ] Entries before and after `{command}` keep their place
-- [ ] `{command}` missing, given twice, or inside a longer text is a configuration error, and nothing is started
-- [ ] A setting with `{log}` gives the message that says what to change, in `/state` and in the answer of `POST /terminal`
-- [ ] Without a `terminal`, **Copy command** works as before
-- [ ] `README.md` no longer tells anyone to use `{log}`
-- [ ] The tests in `test/terminal.test.mjs` cover all of this, and `npm test` at the root passes
+- [x] A log path with spaces and quotes arrives as one argument, unchanged, after `tail -n +1 -F`
+- [x] Entries before and after `{command}` keep their place
+- [x] `{command}` missing, given twice, or inside a longer text is a configuration error, and nothing is started
+- [x] A setting with `{log}` gives the message that says what to change, in `/state` and in the answer of `POST /terminal`
+- [x] Without a `terminal`, **Copy command** works as before
+- [x] `README.md` no longer tells anyone to use `{log}`
+- [x] The tests in `test/terminal.test.mjs` cover all of this, and `npm test` at the root passes

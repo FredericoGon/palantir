@@ -107,16 +107,16 @@ Run it from the base branch with no uncommitted changes to tracked files. It exi
 
 Copy `palantir.config.example.json` to `palantir.config.json` (gitignored) to choose the projects folder, give projects their places, choose which come first (`order`; unlisted projects follow by name), map extra roles to characters (`gandalf`, `sam`, `legolas`, `gimli`, `aragorn`, `boromir`, `frodo`, `merry`, `pippin`), and optionally set `terminal`. Changes to `places`, `order`, `roles`, and `terminal` apply without a restart; `projectsDir` needs one.
 
-### Opening a log in your terminal
+### Opening a command in your terminal
 
-Set `terminal` in `palantir.config.json` to a list of strings: the program to run followed by its arguments, with `{log}` standing for the run's log file path. Palantír replaces `{log}` with the full path and starts the program directly (never through a shell), detached so the terminal stays open if Palantír stops.
+Set `terminal` in `palantir.config.json` to a list of strings: the program to run followed by its arguments, with `"{command}"` as its own entry once in the arguments. Palantír replaces `"{command}"` with the program and its arguments as separate entries (for a log, `tail`, `-n`, `+1`, `-F`, and the log's full path) and starts the terminal directly (never through a shell) in the project's folder, detached so the terminal stays open if Palantír stops.
 
-Because `palantir.config.json` is local to each computer, each machine sets the terminal it has. If your terminal needs a launch file or extra setup, point `terminal` at a small script of your own that takes `{log}` as an argument. With `terminal` omitted, the activity panel shows **Copy command** instead, copying `tail -n +1 -F '<path>'` quoted for a shell.
+Because `palantir.config.json` is local to each computer, each machine sets the terminal it has. If your terminal needs one text, a launch file, or extra setup, point `terminal` at a small script of your own (for example `["/path/to/my-terminal", "{command}"]`); it receives the command and its arguments as its own arguments (`"$@"`). With `terminal` omitted, the activity panel shows **Copy command** instead, copying `tail -n +1 -F '<path>'` quoted for a shell.
 
 This one has been tried, with Xfce's terminal on Linux and Palantír running as a systemd user service:
 
 ```json
-"terminal": ["systemd-run", "--user", "--scope", "--quiet", "xfce4-terminal", "-x", "tail", "-n", "+1", "-F", "{log}"]
+"terminal": ["systemd-run", "--user", "--scope", "--quiet", "xfce4-terminal", "-x", "{command}"]
 ```
 
 By default, stopping or restarting a systemd service also stops every program it started. The `systemd-run` part puts the terminal outside Palantír's service, so the window stays open.
