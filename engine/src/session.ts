@@ -415,7 +415,6 @@ async function runClaimed(
         status.skipTicket(ticket, acquired.reason);
         continue;
       }
-      log(`\n=== ${ticket.path} on ${ticket.branch}`);
       if (capRemaining !== undefined) capRemaining--;
       if (options.watch) options.watch.startedToday++;
       const result = await executeTicketWithHold({
@@ -427,6 +426,7 @@ async function runClaimed(
         setupIssues,
         provider,
         baseRef,
+        log,
         warn,
         hold: acquired.hold,
       });
@@ -516,12 +516,14 @@ interface RunLoopTicketInput {
   readonly setupIssues: RunResult["setupIssues"];
   readonly provider: ProviderName;
   readonly baseRef: string;
+  readonly log: (line: string) => void;
   readonly warn: (line: string) => void;
   readonly hold: CodexHoldHandle | undefined;
 }
 
 async function executeTicketWithHold(input: RunLoopTicketInput): Promise<RunResult["results"][number]> {
   try {
+    input.log(`\n=== ${input.ticket.path} on ${input.ticket.branch}`);
     input.status.startTicket(input.ticket, rolesFor(input.config, input.ticket));
     try {
       return {

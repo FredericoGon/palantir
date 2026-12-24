@@ -286,6 +286,7 @@ describe("isengard run: Codex hold contention across projects", () => {
         }),
       ).rejects.toThrow(refusal);
       expect(branchList(projectB.dir)).toEqual(["main"]);
+      expect(readStatus(projectB.dir)).toBeUndefined();
       expect(existsSync(join(projectB.dir, RECORDS_DIR, RECORDS_FILE))).toBe(false);
 
       const sessionB = await run({
@@ -370,10 +371,12 @@ describe("isengard run: hold survives roles, retros and check fix-up", () => {
       seen("open-pr");
     });
 
+    let tick = 0;
+    const clock = (): Date => new Date(NOW.getTime() + tick++ * 1000);
     const result = await run({
       cwd: projectA.dir,
       dryRun: false,
-      now: () => NOW,
+      now: clock,
       readQuota: () => {
         if (observed.length > 0) seen("between-roles-quota");
         return codexQuota(0.8);
@@ -616,6 +619,53 @@ describe("isengard run: answered and paused Codex tickets returning through run(
     });
     expect(finished.results.map((r) => r.outcome)).toEqual(["done"]);
     expect(pauseHolds.at(0)).toMatchObject({ kind: "work", project: "project-a", ticket: "f/01" });
+    expect(codexHoldHolder()).toBeUndefined();
+  });
+});
+
+describe("isengard run: Codex hold release on pre-ticket low quota", () => {
+  it("releases the hold when the first role is refused or skipped for low quota", async () => {
+    const project = createProject("project-a", { retro: false, providers: [CODEX_ENTRY] });
+    const holdsDuringQuota: (CodexHold | undefined)[] = [];
+    const lowQuota = (): ProviderQuota => {
+      holdsDuringQuota.push(codexHoldHolder());
+      return codexQuota(0.03);
+    };
+
+    await expect(
+      run({
+        cwd: project.dir,
+        dryRun: false,
+        ticket: "f/01",
+        now: () => NOW,
+        readQuota: lowQuota,
+        log: noop,
+        warn: noop,
+        agent: () => fakeAgent(markDone(T1)),
+        sandbox: noSandbox(),
+        publisher: fakePublisher().publisher,
+      }),
+    ).rejects.toThrow("5-hour");
+    expect(codexHoldHolder()).toBeUndefined();
+
+    const skipped = await run({
+      cwd: project.dir,
+      dryRun: false,
+      now: () => NOW,
+      readQuota: lowQuota,
+      log: noop,
+      warn: noop,
+      agent: () => fakeAgent(markDone(T1)),
+      sandbox: noSandbox(),
+      publisher: fakePublisher().publisher,
+    });
+    expect(skipped.results).toEqual([]);
+    expect(skipped.skipped).toHaveLength(1);
+    expect(skipped.skipped.at(0)?.reason).toContain("5-hour");
+    expect(holdsDuringQuota).toHaveLength(2);
+    for (const held of holdsDuringQuota) {
+      expect(held).toMatchObject({ kind: "work", project: "project-a", ticket: "f/01" });
+    }
     expect(codexHoldHolder()).toBeUndefined();
   });
 });
