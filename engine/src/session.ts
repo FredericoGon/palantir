@@ -323,18 +323,16 @@ async function runClaimed(
       if (options.watch) options.watch.skipped.push({ ticket: ticket.id, reason });
       continue;
     }
-    const mergerProvider = providerOf(ticket).provider;
-    const lowReason = options.firstRoleQuotaChecked
-      ? undefined
-      : quotaSkipReasonForRole(options, config, mergerProvider, ticket.resume?.role ?? "merger", undefined, ticket.small);
-    if (lowReason !== undefined) {
+    const acquired = takeResumeHold(options, config, ticket, providerOf(ticket).provider);
+    if (!acquired.ok) {
+      const { reason } = acquired;
       if (options.ticket !== undefined) {
         interrupts.release();
-        throw new Error(lowReason);
+        throw new Error(reason);
       }
-      log(`Skipping ${ticket.path}: ${lowReason}`);
-      skippedForLimit.push({ ticket, reason: lowReason });
-      if (options.watch) options.watch.skipped.push({ ticket: ticket.id, reason: lowReason });
+      log(`Skipping ${ticket.path}: ${reason}`);
+      skippedForLimit.push({ ticket, reason });
+      if (options.watch) options.watch.skipped.push({ ticket: ticket.id, reason });
       continue;
     }
     if (capRemaining !== undefined) capRemaining--;
@@ -346,7 +344,7 @@ async function runClaimed(
         startedBy: options.startedBy ?? "run",
         watch: options.watch,
         claim: options.claim,
-        codexHold: options.codexHold,
+        codexHold: options.codexHold ?? acquired.hold,
         signal: options.signal,
         statusRefreshMs: options.statusRefreshMs,
         log,
@@ -367,6 +365,8 @@ async function runClaimed(
       else await merge(resumeOptions);
     } catch (error) {
       warn(`Resuming the ${ticket.resume?.role === "fixer" ? "fix" : "merge"} of ${ticket.path} failed: ${(error as Error).message}`);
+    } finally {
+      acquired.hold?.release();
     }
   }
   if (mergerResumes.length > 0 && (taken.length === 0 || options.shouldStop?.() || options.signal?.aborted)) {
@@ -477,6 +477,28 @@ function prepareNamedTicket(
 type AcquireTicketOutcome =
   | { readonly ok: true; readonly hold: CodexHoldHandle | undefined }
   | { readonly ok: false; readonly reason: string };
+
+/** Holds Codex for a merge or a fix resumed after its Question, then checks the quota: neither counts as a start. */
+function takeResumeHold(
+  options: RunOptions,
+  config: Config,
+  ticket: Ticket,
+  provider: ProviderName,
+): AcquireTicketOutcome {
+  const held = tryHoldForTicket(options, ticket, provider);
+  if (!held.taken) return { ok: false, reason: held.refusal };
+  if (options.firstRoleQuotaChecked) return { ok: true, hold: held.handle };
+  let ready = false;
+  try {
+    const role = ticket.resume?.role ?? "merger";
+    const lowReason = quotaSkipReasonForRole(options, config, provider, role, undefined, ticket.small);
+    if (lowReason !== undefined) return { ok: false, reason: lowReason };
+    ready = true;
+    return { ok: true, hold: held.handle };
+  } finally {
+    if (!ready) held.handle?.release();
+  }
+}
 
 function takeTicketHold(
   options: RunOptions,

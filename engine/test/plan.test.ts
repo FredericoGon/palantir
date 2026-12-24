@@ -472,6 +472,24 @@ describe("isengard plan on Codex: the hold", () => {
     expect(holderNow()).toBeUndefined();
   });
 
+  it("keeps the answer to a planner's Question while Codex is in use, saying to go on once it is free", async () => {
+    expect((await planOnCodex(PLAN_ASKS)).outcome).toBe("asked");
+    const lines: string[] = [];
+    const quiet = (): void => undefined;
+    const other = holdForOtherProject();
+    try {
+      const publisher = fakePublisher().publisher;
+      const agent = () => fakeAgent("exit 1");
+      const refused = await answer({ cwd: dir, ticket: "f", text: "Yes.", log: (l) => lines.push(l), warn: quiet, agent, sandbox: noSandbox(), publisher });
+      expect(refused.resumed).toBe(false);
+    } finally {
+      other.release();
+    }
+    expect(lines).toContain(
+      `The answer is recorded but nothing was started: ${OTHER_REFUSAL} Run \`isengard plan f\` to continue once Codex is free.`,
+    );
+  });
+
   it("frees Codex when the plan is stopped", async () => {
     const promise = planOnCodex("sleep 5");
     for (let i = 0; i < 100 && !existsSync(join(dir, ".isengard/status.json")); i++) {

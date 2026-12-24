@@ -2366,3 +2366,51 @@ describe("isengard fix on a Codex ticket: the hold", () => {
     expect(holderNow()).toBeUndefined();
   });
 });
+
+describe("resuming a fixer's Question on Codex: the hold", () => {
+  const own = () => [dir.split("/").at(-1), "f/01", true];
+  const asks = async (): Promise<void> => {
+    pushCodexTicket();
+    const agent = watchedFixer({ work: ASK, text: "" }, []);
+    expect((await go(withDocs().publisher, { agent })).outcome).toBe("asked");
+  };
+  const resuming = (seen: unknown[][]) => ({
+    ...answerOptions(noAgent, withDocs().publisher),
+    cwd: dir,
+    agent: watchedFixer({ work: MORE, text: BOTH_DONE }, seen),
+  });
+
+  it("is handed from the answer to the fix, which doesn't refuse itself", async () => {
+    await asks();
+    const seen: unknown[][] = [];
+    const result = await answer({ ...resuming(seen), ticket: "f/01", text: ANSWER });
+    expect(result.resumed).toBe(true);
+    expect(seen).toEqual([
+      ["work", "codex", own()],
+      ["retro", "codex", own()],
+    ]);
+    expect(lastTicket()).toMatchObject({ outcome: "fixed", startedBy: "answer" });
+    expect(holderNow()).toBeUndefined();
+  });
+
+  it("refuses the named ticket and skips it in a session while another project holds Codex, then resumes it", async () => {
+    await asks();
+    const seen: unknown[][] = [];
+    await answer({ ...resuming(seen), ticket: "f/01", text: ANSWER, noResume: true });
+    const other = holdForOtherProject();
+    try {
+      await expect(run({ ...resuming(seen), dryRun: false, ticket: "f/01" })).rejects.toThrow(
+        OTHER_REFUSAL,
+      );
+      const session = await run({ ...resuming(seen), dryRun: false });
+      expect(session.skipped.map((s) => s.reason)).toEqual([OTHER_REFUSAL]);
+    } finally {
+      other.release();
+    }
+    expect(seen).toEqual([]);
+    await run({ ...resuming(seen), dryRun: false });
+    expect(seen.at(0)).toEqual(["work", "codex", own()]);
+    expect(lastTicket()).toMatchObject({ outcome: "fixed", startedBy: "run" });
+    expect(holderNow()).toBeUndefined();
+  });
+});

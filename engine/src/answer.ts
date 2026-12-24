@@ -112,10 +112,10 @@ interface AskedRole {
   small?: true;
 }
 
-/** What starts the resume later, when it could not start now. */
-function nextStep(onSpec: boolean, role: string, id: string): string {
+/** What starts the resume later, when it could not start now; `when` says what a spec's command has to wait for. */
+function nextStep(onSpec: boolean, role: string, id: string, when: string): string {
   if (!onSpec) return `The next \`isengard run\` or watch check will resume ${id}.`;
-  return role === "merger" ? `Run \`isengard merge ${id}/plan\` after the reset to continue.` : `Run \`isengard plan ${id}\` after the reset to continue.`;
+  return `Run \`isengard ${role === "merger" ? `merge ${id}/plan` : `plan ${id}`}\` to continue ${when}.`;
 }
 
 /** Whether the session that resumes the ticket can start now; when not, what to tell the developer. */
@@ -139,14 +139,14 @@ async function checkResumable(
   const lastAsked = lastAskedRun(options.cwd, questionId);
   const primary = config.providers.at(0) ?? "claude-code";
   const provider = lastAsked ? resumeProvider(config.providers, lastAsked).provider : primary;
-  const next = nextStep(onSpec, asked.role, id);
   let codexHold: CodexHoldHandle | undefined;
   try {
     // Taken before the quota check, as a ticket's pipeline does; the command that carries on keeps it.
     codexHold = holdCodexForWork({ cwd: options.cwd, ticket: questionId, provider, now: options.now });
   } catch (error) {
-    return { resume: false, hold: `The answer is recorded but nothing was started: ${(error as Error).message} ${next}` };
+    return { resume: false, hold: `The answer is recorded but nothing was started: ${(error as Error).message} ${nextStep(onSpec, asked.role, id, "once Codex is free")}` };
   }
+  const next = nextStep(onSpec, asked.role, id, "after the reset");
   const checked = await releaseIfThrows(codexHold, () => quotaAndEnvironment(options, config, asked, provider, next));
   if (!checked.resume || codexHold === undefined) {
     codexHold?.release();
