@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentProvider, Sandbox } from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { antigravityRefusal, buildSandbox, findAgy, readyCommands, withSignInLink } from "../src/agents.ts";
+import { antigravityRefusal, buildSandbox, findAgy, readyCommands, withSignInReady } from "../src/agents.ts";
 import { createReadySandbox } from "../src/adapters/ready-sandbox.ts";
 import { antigravityTokenFile } from "../src/home.ts";
 
@@ -48,9 +48,9 @@ describe("the Antigravity sandbox's pieces on the host", () => {
         return Promise.resolve({ iterations: [], commits: [], branch: "b" });
       },
     } as unknown as Sandbox;
-    expect(withSignInLink(standIn, "antigravity", false)).toBe(standIn);
-    expect(withSignInLink(standIn, "claude-code", true)).toBe(standIn);
-    await withSignInLink(standIn, "antigravity", true).run({ agent: {} as AgentProvider, prompt: "p" });
+    expect(withSignInReady(standIn, "antigravity", false)).toBe(standIn);
+    expect(withSignInReady(standIn, "claude-code", true)).toBe(standIn);
+    await withSignInReady(standIn, "antigravity", true).run({ agent: {} as AgentProvider, prompt: "p" });
     expect(calls).toEqual([expect.stringContaining("ln -sf"), "run"]);
   });
 
@@ -106,7 +106,7 @@ describe.skipIf(!hasBwrap)("a real bwrap sandbox with a stand-in agy and a dummy
   });
 
   const openSandbox = async (provider: "antigravity" | "claude-code", setup: string[]) =>
-    withSignInLink(
+    withSignInReady(
       await createReadySandbox({
         branch: "sandcastle/t/01",
         baseBranch: "main",

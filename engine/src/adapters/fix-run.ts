@@ -8,7 +8,7 @@ import {
   readyCommands,
   withRunTotals,
   withSessionId,
-  withSignInLink,
+  withSignInReady,
 } from "../agents.ts";
 import type { Config } from "../config.ts";
 import {
@@ -298,7 +298,7 @@ async function openSandbox(params: FixRunParams): Promise<Sandbox> {
   for (const listener of process.listeners("SIGINT")) {
     if (!sigintBefore.has(listener)) process.off("SIGINT", listener);
   }
-  return withSignInLink(withOwnCommitList(created, warn), provider, builtByIsengard);
+  return withSignInReady(withOwnCommitList(created, warn), provider, builtByIsengard);
 }
 
 /** One agent run: fresh, or resuming `resumeSession`. It never throws; a failure is in the result. */

@@ -1,7 +1,7 @@
 import { askProviders, ChoiceError, resumeProvider, suggest, ticketsNeedingChoice, type Terminal } from "./choice.ts";
 import { formatQuotas, readQuotas, withQuotaRecording, type QuotaReport } from "./quota.ts";
 import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
-import { antigravityRefusal, buildAgent, hasAttributionPreference, buildSandbox, readyCommands, withSignInLink, withRunTotals, withSessionId } from "./agents.ts";
+import { signInRefusal, buildAgent, hasAttributionPreference, buildSandbox, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import type { Config } from "./config.ts";
@@ -55,10 +55,27 @@ export type Outcome =
   | "asked"
   | "paused";
 
+interface ProviderRefusalOptions {
+  providerRefusal?: ((provider: ProviderName) => string | undefined) | undefined;
+}
+
+/** Why a provider cannot run now (a missing program or sign-in, with the command that fixes it), or undefined. */
+function providerRefusalOf(options: ProviderRefusalOptions, provider: ProviderName): string | undefined {
+  return (options.providerRefusal ?? signInRefusal)(provider);
+}
+
 /** Throws why a provider cannot run now, before any sandbox starts or run record is written. */
-export function checkProvider(options: { providerRefusal?: ((provider: ProviderName) => string | undefined) | undefined }, provider: ProviderName): void {
-  const why = options.providerRefusal ? options.providerRefusal(provider) : provider === "antigravity" ? antigravityRefusal() : undefined;
+export function checkProvider(options: ProviderRefusalOptions, provider: ProviderName): void {
+  const why = providerRefusalOf(options, provider);
   if (why) throw new Error(why);
+}
+
+/**
+ * Checks, before a session takes any ticket, a provider whose refusal stops the whole session. Codex is checked for each
+ * ticket instead, with its hold, so that a named ticket is refused while a session skips only the tickets on Codex.
+ */
+function checkProviderUpFront(options: ProviderRefusalOptions, provider: ProviderName): void {
+  if (provider !== "codex") checkProvider(options, provider);
 }
 
 export interface RunOptions {
@@ -207,7 +224,7 @@ async function runClaimed(
     if (!entry.ready) throw new Error(`${entry.id} is not ready (${entry.state}): ${entry.reason ?? entry.state}`);
     options = { ...options, only: entry.id };
   }
-  if (!options.dryRun) checkProvider(options, config.providers[0]!);
+  if (!options.dryRun) checkProviderUpFront(options, config.providers[0]!);
   if (!options.dryRun && options.checkout === undefined) preflight(options.cwd, config.baseBranch);
   const remoteBase = `origin/${config.baseBranch}`;
   let fetched = false;
@@ -300,7 +317,7 @@ async function runClaimed(
         ? resumeProvider(config.providers, ticket.resume)
         : { provider: chosen.get(ticket.id) ?? config.providers[0]! };
   const providers = [...new Set(taken.map((t) => providerOf(t).provider))];
-  for (const provider of providers) checkProvider(options, provider);
+  for (const provider of providers) checkProviderUpFront(options, provider);
   const glossary = checkGlossary(options.cwd, config.glossary, providers.length > 0);
   await checkDocker(options, config, providers);
   await checkDockerGlossary(options, config, glossary);
@@ -451,7 +468,10 @@ type TicketHoldAttempt =
   | { readonly taken: false; readonly refusal: string };
 
 function tryHoldForTicket(options: RunOptions, ticket: Ticket, provider: ProviderName): TicketHoldAttempt {
-  if (provider !== "codex" || options.codexHold !== undefined) return { taken: true, handle: undefined };
+  if (provider !== "codex") return { taken: true, handle: undefined };
+  const refusal = providerRefusalOf(options, provider);
+  if (refusal) return { taken: false, refusal };
+  if (options.codexHold !== undefined) return { taken: true, handle: undefined };
   const { cwd, now } = options;
   return tryHoldCodex({ kind: "work", project: cwd, ticket: ticket.id }, now ? { now } : undefined);
 }
@@ -1067,7 +1087,7 @@ export async function runTicket(
       cwd,
       copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
     }, readyCommands(provider, config.setup, builtByIsengard));
-    const sandbox = withSignInLink(withOwnCommitList(created, warn), provider, builtByIsengard);
+    const sandbox = withSignInReady(withOwnCommitList(created, warn), provider, builtByIsengard);
     // A watch owns Ctrl-C (the first stops after the ticket, the second aborts it), but Sandcastle's own handler
     // exits the process at once; the sandbox is closed below as the abort unwinds.
     if (options.signal) {

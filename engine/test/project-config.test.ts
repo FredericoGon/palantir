@@ -19,6 +19,7 @@ const git = (cwd: string, ...args: string[]) =>
 
 const TICKET = ".scratch/f/issues/01-a.md";
 const BRANCH = "sandcastle/f/01-a";
+const CODEX_MODELS = { implementer: { model: "m" }, reviewer: { model: "m" }, planner: { model: "m" }, merger: { model: "m" } };
 
 const fakeAgent = (script: string): AgentProvider => ({
   name: "fake",
@@ -212,7 +213,8 @@ describe("project config: mistakes are caught before anything runs", () => {
     ["a wrong type for MCP servers", { agents: { reviewer: { mcpServers: [] } } }, /"agents.reviewer.mcpServers" must be an object/],
     ["an unknown provider", { agents: { reviewer: { provider: "gpt" } } }, /"agents.reviewer.provider" must be one of/],
     ["antigravity as a role's own provider", { agents: { reviewer: { provider: "antigravity", model: "m" } } }, /"agents.reviewer.provider" cannot be "antigravity".*"providers"/],
-    ["tools on a provider that cannot take them", { agents: { reviewer: { provider: "codex", tools: ["x"] } } }, /only supported with the claude-code provider/],
+    ["codex as a role's own provider", { agents: { reviewer: { provider: "codex", model: "m" } } }, /"agents.reviewer.provider" cannot be "codex".*"providers"/],
+    ["tools on a provider that cannot take them", { agents: { reviewer: { provider: "copilot", tools: ["x"] } } }, /only supported with the claude-code provider/],
     ["setup that is not a list", { setup: "npm i" }, /"setup" must be a list/],
     ["copyToWorktree that is not a list", { copyToWorktree: [1] }, /"copyToWorktree" must be a list/],
     ["a wrong type for the branch pattern", { branchPattern: 1 }, /"branchPattern" must be a non-empty string/],
@@ -340,10 +342,17 @@ describe("project config: providers", () => {
     ["effort at the top level for an antigravity primary", { providers: [{ name: "antigravity" }], agents: { reviewer: { effort: "high" } } }, /not available for antigravity/],
     ["a role with no model for codex", { providers: [{ name: "codex", agents: { implementer: { model: "m" } } }] }, /role "reviewer".*providers\[0\].agents.reviewer/],
     ["antigravity with another sandbox", { sandbox: "docker", providers: [{ name: "claude-code" }, { name: "antigravity" }] }, /antigravity requires "sandbox": "bwrap".*whole machine/],
+    ["codex with another sandbox", { sandbox: "docker", providers: [{ name: "claude-code" }, { name: "codex", agents: CODEX_MODELS }] }, /codex requires "sandbox": "bwrap" \(it is "docker"\).*whole machine/],
+    ["codex as the primary with no sandbox", { sandbox: "no-sandbox", providers: [{ name: "codex", agents: CODEX_MODELS }] }, /codex requires "sandbox": "bwrap" \(it is "no-sandbox"\)/],
   ];
   for (const [name, config, message] of cases) {
     it(`rejects ${name}`, () => expect(() => load(config)).toThrow(message));
   }
+
+  it("accepts codex with bwrap, the default sandbox, and with it set", () => {
+    expect(() => load({ providers: [{ name: "claude-code" }, { name: "codex", agents: CODEX_MODELS }] })).not.toThrow();
+    expect(() => load({ sandbox: "bwrap", providers: [{ name: "codex", agents: CODEX_MODELS }] })).not.toThrow();
+  });
 
   it("accepts antigravity with bwrap, the default sandbox, and with it set", () => {
     expect(() => load({ providers: [{ name: "antigravity" }] })).not.toThrow();
@@ -372,6 +381,12 @@ describe("project config: per-machine local file", () => {
     expect(loadConfig(dir).sandbox).toBe("seatbelt");
     rmSync(join(dir, ".isengard/config.local.json"));
     expect(loadConfig(dir).sandbox).toBe("bwrap");
+  });
+
+  it("checks the merged result: codex still needs bwrap", () => {
+    write("config.json", JSON.stringify({ providers: [{ name: "claude-code" }, { name: "codex", agents: CODEX_MODELS }] }));
+    write("config.local.json", JSON.stringify({ sandbox: "seatbelt" }));
+    expect(() => loadConfig(dir)).toThrow(/codex requires "sandbox": "bwrap"/);
   });
 
   it("checks the merged result: antigravity still needs bwrap", () => {

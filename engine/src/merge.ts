@@ -3,7 +3,7 @@ import type { AgentProvider, Sandbox, SandboxProvider } from "@ai-hero/sandcastl
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
-import { buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withSignInLink, withRunTotals, withSessionId } from "./agents.ts";
+import { buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
 import { commitStatus, isSandcastleWorktree, noPullRequestRefusal, notOnOriginRefusal, originNotAtHeadRefusal, restoreBranch, runAfterAnswer, unpushedCommitsRefusal, updateLocalBranch, worktreeRefusal, worktrees } from "./adapters/pull-request-branch.ts";
 import { withMarker } from "./core/pull-request-marker.ts";
 import { withOwnCommitList } from "./adapters/commits.ts";
@@ -304,7 +304,7 @@ async function runMerger(params: {
       cwd,
       copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
     }, readyCommands(provider, config.setup, builtByIsengard));
-    sandbox = withSignInLink(withOwnCommitList(created, warn), provider, builtByIsengard);
+    sandbox = withSignInReady(withOwnCommitList(created, warn), provider, builtByIsengard);
     // Isengard owns Ctrl-C here; Sandcastle's own handler would exit the process at once.
     for (const listener of process.listeners("SIGINT")) {
       if (!sigintBefore.has(listener)) process.off("SIGINT", listener);

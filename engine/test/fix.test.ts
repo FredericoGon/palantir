@@ -34,6 +34,8 @@ import {
   holdForOtherProject,
   leaveStaleHold,
   OTHER_REFUSAL,
+  restoreCodexPath,
+  signInCodexForTest,
 } from "./codex-hold-fixture.ts";
 
 let dir: string;
@@ -282,6 +284,7 @@ beforeEach(() => {
   remote = mkdtempSync(join(tmpdir(), "isengard-fix-remote-"));
   home = mkdtempSync(join(tmpdir(), "isengard-fix-home-"));
   process.env.ISENGARD_HOME = home;
+  signInCodexForTest();
   git(remote, "init", "-q", "--bare", "-b", "main");
   git(dir, "init", "-q", "-b", "main");
   git(dir, "config", "user.email", "t@example.com");
@@ -296,6 +299,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  restoreCodexPath();
   delete process.env.ISENGARD_HOME;
   for (const path of [dir, remote, home]) rmSync(path, { recursive: true, force: true });
 });
@@ -462,10 +466,10 @@ describe("isengard fix refusals about what there is to fix", () => {
 
   it("refuses, without a providers list, a fixer whose settings name another provider than the project's", async () => {
     pushBranch();
-    const codex = { provider: "codex", model: "m" };
-    writeConfig({ pipeline: ["implementer"], agents: { implementer: codex } });
-    await refuses(/no model for codex.*top-level `agents`/);
-    writeConfig({ pipeline: ["implementer"], agents: { implementer: codex, fixer: codex } });
+    const copilot = { provider: "copilot", model: "m" };
+    writeConfig({ pipeline: ["implementer"], agents: { implementer: copilot } });
+    await refuses(/no model for copilot.*top-level `agents`/);
+    writeConfig({ pipeline: ["implementer"], agents: { implementer: copilot, fixer: copilot } });
     const result = await go(fakePublisher().publisher, {
       agent: fakeFixer({}),
       ignoreQuota: true,

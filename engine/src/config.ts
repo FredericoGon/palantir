@@ -87,6 +87,9 @@ function ticketKeyPattern(value: unknown): string {
   return problem === undefined ? value : fail(`"ticketKey" ${problem}`);
 }
 
+/** Providers that run only in `bwrap`, with a sign-in of Isengard's own. */
+const BWRAP_ONLY: ReadonlySet<string> = new Set(["antigravity", "codex"]);
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -104,8 +107,8 @@ function mergeInto(merged: AgentSettings, where: string, value: unknown, withLis
         if (typeof setting !== "string" || !(PROVIDERS as readonly string[]).includes(setting)) {
           fail(`"${where}.provider" must be one of: ${PROVIDERS.join(", ")}`);
         }
-        if (setting === "antigravity") {
-          fail(`"${where}.provider" cannot be "antigravity": it is chosen with the "providers" list, because a ticket runs on one provider`);
+        if (setting === "antigravity" || setting === "codex") {
+          fail(`"${where}.provider" cannot be "${setting}": it is chosen with the "providers" list, because a ticket runs on one provider`);
         }
         merged.provider = setting as AgentSettings["provider"];
         break;
@@ -321,8 +324,9 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
   }
   const withList = providerValue !== undefined;
   const entries = withList ? parseProviders(providerValue, roles) : [];
-  if (withList && entries.some((e) => e.name === "antigravity") && config.sandbox !== "bwrap") {
-    fail(`antigravity requires "sandbox": "bwrap" (it is "${config.sandbox}"): other sandboxes would give the agent the whole machine or let it out of the project`);
+  const needsBwrap = entries.find((e) => BWRAP_ONLY.has(e.name));
+  if (needsBwrap && config.sandbox !== "bwrap") {
+    fail(`${needsBwrap.name} requires "sandbox": "bwrap" (it is "${config.sandbox}"): other sandboxes would give the agent the whole machine or let it out of the project`);
   }
   const mergeTop = (role: string, value: unknown) => mergeAgent(roles, role, value, withList);
   if (!withList) {

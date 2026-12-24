@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   CODEX_HOLD_SCHEMA_VERSION,
   codexHoldHolder,
@@ -10,6 +10,7 @@ import {
   type CodexHold,
   type CodexHoldHandle,
 } from "../src/adapters/codex-hold.ts";
+import { codexAuthFile, codexHome } from "../src/home.ts";
 
 /** A `providers` entry for Codex with a model for every role. */
 export const CODEX_ENTRY = {
@@ -27,19 +28,47 @@ export const CODEX_ENTRY = {
 export const OTHER_PROJECT = "project-b";
 export const OTHER_REFUSAL = `Codex is in use by ${OTHER_PROJECT} (ticket g/02).`;
 
-/** Points `ISENGARD_HOME` at a fresh folder shared by every project of the test; returns the previous value. */
+let pathBeforeSignIn: string | undefined;
+
+/**
+ * Signs Codex in for Isengard in the current `ISENGARD_HOME`, so that the check of its program and sign-in passes: a
+ * dummy `auth.json`, and a stand-in `codex` put first on `PATH` until `restoreIsengardHome`.
+ */
+export function signInCodexForTest(): void {
+  mkdirSync(codexHome(), { recursive: true, mode: 0o700 });
+  writeFileSync(codexAuthFile(), "dummy-auth");
+  const bin = join(dirname(codexHome()), "test-bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "codex"), "#!/bin/sh\nexit 1\n");
+  chmodSync(join(bin, "codex"), 0o755);
+  pathBeforeSignIn ??= process.env.PATH;
+  process.env.PATH = `${bin}:${pathBeforeSignIn ?? ""}`;
+}
+
+/**
+ * Points `ISENGARD_HOME` at a fresh folder shared by every project of the test, with Codex signed in (see
+ * `signInCodexForTest`); returns the previous value.
+ */
 export function useScratchIsengardHome(): string | undefined {
   const saved = process.env.ISENGARD_HOME;
   const home = join(mkdtempSync(join(tmpdir(), "isengard-codex-hold-")), "home");
   mkdirSync(home, { recursive: true, mode: 0o700 });
   process.env.ISENGARD_HOME = home;
+  signInCodexForTest();
   return saved;
 }
 
-/** Puts back the `ISENGARD_HOME` that `useScratchIsengardHome` replaced. */
+/** Puts back the `ISENGARD_HOME` that `useScratchIsengardHome` replaced, and the `PATH` from before the sign-in. */
 export function restoreIsengardHome(saved: string | undefined): void {
   if (saved === undefined) delete process.env.ISENGARD_HOME;
   else process.env.ISENGARD_HOME = saved;
+  restoreCodexPath();
+}
+
+/** Puts back the `PATH` from before `signInCodexForTest`. */
+export function restoreCodexPath(): void {
+  if (pathBeforeSignIn !== undefined) process.env.PATH = pathBeforeSignIn;
+  pathBeforeSignIn = undefined;
 }
 
 /** Holds Codex, live, as another project's ticket work in the shared Isengard home would. */
