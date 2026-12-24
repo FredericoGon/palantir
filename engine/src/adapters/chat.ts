@@ -90,9 +90,10 @@ function readRunRecords(projectDir: string): ChatRunRecord[] {
 function ticketExistsOnDisk(cwd: string, config: Config, id: string): boolean {
   const base = join(cwd, BASE_WORKTREE);
   const dirs = [cwd, ...(existsSync(base) ? [base] : [])];
-  const planMatch = /^(.+)\/plan$/.exec(id);
+  const planMatch = /^([^/\\]+)\/plan$/.exec(id);
   const planFeature = planMatch?.at(1);
   if (planFeature !== undefined) {
+    if (planFeature === "." || planFeature === "..") return false;
     return dirs.some((dir) => existsSync(join(dir, ".scratch", planFeature, "spec.md")));
   }
   return dirs.some((dir) => listTickets(dir, config).some((ticket) => ticket.id === id));

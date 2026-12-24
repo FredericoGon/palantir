@@ -200,6 +200,9 @@ function chatFlagsFit(flags: {
   return !flags.json && !(flags.role !== undefined && flags.conversation !== undefined);
 }
 
+const isChatTicketId = (value: string): boolean =>
+  /^[^/\\]+\/(\d+|plan)$/.test(value) && !value.startsWith("./") && !value.startsWith("../");
+
 function parseChatArgs(
   rest: string[],
   usage: string,
@@ -219,10 +222,11 @@ function parseChatArgs(
     if (!valueFlags.has(arg)) positional.push(arg);
     else values.set(arg, requireOptionValue(rest, ++i, usage));
   }
-  const ticket = positional.find((a) => !a.startsWith("--"));
+  const tickets = positional.filter((a) => !a.startsWith("--"));
+  const ticket = tickets.length === 1 ? tickets.at(0) : undefined;
   const flags = ["--list", "--json"];
-  const unknown = positional.filter((a) => a !== ticket && !flags.includes(a));
-  if (!ticket || unknown.length > 0 || !/^.+\/(\d+|plan)$/.test(ticket)) fail(usage, 2);
+  const unknown = positional.filter((a) => a.startsWith("--") && !flags.includes(a));
+  if (!ticket || !isChatTicketId(ticket) || unknown.length > 0) fail(usage, 2);
   const list = positional.includes("--list");
   const json = positional.includes("--json");
   const role = values.get("--role");

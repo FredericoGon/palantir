@@ -54,7 +54,7 @@ export interface LogAttempt {
 }
 
 const CLAUDE_CODE_DEFAULT_MODELS = ["sonnet", "haiku"] as const;
-const RUN_STARTED_RE = /^--- Run started: ([^\n]+?) ---[ \t]*$/gm;
+const RUN_STARTED_RE = /^--- Run started: ([^\r\n]+?) ---[ \t]*\r?$/gm;
 const CONTEXT_WINDOW_RE = /^Context window:\s*(\d+(?:\.\d+)?)\s*([kKmM])?(?:\s*\/.*)?\s*$/;
 
 /** The CLI program name for a provider that supports follow-up chats, or undefined for others. */

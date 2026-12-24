@@ -456,6 +456,10 @@ describe("isengard chat: stub without --list, flags, and project models", () => 
       "x",
     ]);
     expect(bothSelectors.status).toBe(2);
+
+    expect(runCli(["chat", "feat/01", "feat/01", "--list"]).status).toBe(2);
+    expect(runCli(["chat", "../feat/plan", "--list"]).status).toBe(2);
+    expect(runCli(["chat", "a/b/01", "--list"]).status).toBe(2);
   });
 
   it("builds models starting with the run's model, then project role models, without duplicates", async () => {
