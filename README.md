@@ -113,6 +113,14 @@ Set `terminal` in `palantir.config.json` to a list of strings: the program to ru
 
 Because `palantir.config.json` is local to each computer, each machine sets the terminal it has. If your terminal needs a launch file or extra setup, point `terminal` at a small script of your own that takes `{log}` as an argument. With `terminal` omitted, the activity panel shows **Copy command** instead, copying `tail -n +1 -F '<path>'` quoted for a shell.
 
+This one has been tried, with Xfce's terminal on Linux and Palantír running as a systemd user service:
+
+```json
+"terminal": ["systemd-run", "--user", "--scope", "--quiet", "xfce4-terminal", "-x", "tail", "-n", "+1", "-F", "{log}"]
+```
+
+By default, stopping or restarting a systemd service also stops every program it started. The `systemd-run` part puts the terminal outside Palantír's service, so the window stays open.
+
 ## Art
 
 All tiles and sprites are original pixel art drawn in code in `index.html` (`PLACES`, `TILES`, `CHARACTERS`). Fonts: Press Start 2P and VT323 from Google Fonts. This is an unofficial fan project; Middle-earth names belong to their owners.
