@@ -12,9 +12,13 @@ Add the trial results to the feature spec. If a renewal is lost or a later run i
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] The spec records the sandbox and commit result, saved renewal, second sandbox, quota reading, independent developer sign-in and cross-sandbox resume
-- [ ] The fixture directory contains the required real stream, session quota and app-server reply. The README identifies the reached-limit fixture or records that one could not be obtained
-- [ ] The spec records the observed attribution and settings behaviour, with no identifiable account details, paths, IDs or credentials in the committed results
-- [ ] The developer carries out the ordered real `bwrap` trial and marks the ticket done only after the required trial passes
+- [x] The spec records the sandbox and commit result, saved renewal, second sandbox, quota reading, independent developer sign-in and cross-sandbox resume
+- [x] The fixture directory contains the required real stream, session quota and app-server reply. The README identifies the reached-limit fixture or records that one could not be obtained
+- [x] The spec records the observed attribution and settings behaviour, with no identifiable account details, paths, IDs or credentials in the committed results
+- [x] The developer carries out the ordered real `bwrap` trial and marks the ticket done only after the required trial passes
+
+## Comments
+
+Done on 2026-12-24 with `codex-cli` 0.180.0 and Sandcastle 0.15.0. The results are in the spec, under "What was checked", and the fixtures in `engine/test/fixtures/codex/`. No limit was reached, so there is no fixture for one. The renewal was asked for through `codex app-server`; changing the file's `last_refresh` date did not make `codex exec` renew by itself.

@@ -5,7 +5,7 @@
 1. Run one small Codex ticket in the throwaway project. It includes a retro and an answered Question that resume their agent sessions. While that ticket is running, try a Codex ticket in a second project sharing the same Isengard home and verify the immediate refusal identifies the first project.
 2. Run one real ticket on Codex. Review the first few Codex implementations more closely, as the spec asks.
 
-After the trial, release the next minor after 0.23.0, following `docs/releasing.md`. Upgrade every computer using a project before committing a `reserve` setting there. Check a configuration with neither Codex nor reserve still works as before. Record trial outcomes using generic project labels.
+After the trial, release the next minor after 0.23.0, following `docs/releasing.md`. Upgrade every computer using a project before committing a `reserve` setting there. Check a configuration with neither Codex nor reserve still works as before. Record trial outcomes using generic project labels. If a run reaches a limit, or Codex renews its sign-in by itself during a run, save what it looked like: ticket 01's trial saw neither.
 
 **Blocked by:** 12, 13
 

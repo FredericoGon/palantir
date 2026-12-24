@@ -11,7 +11,7 @@ Codex renews its sign-in while it works and saves the new one. OpenAI warns that
 
 While a ticket holds Codex, a ticket in another project that needs it is refused or skipped at once, naming the project that has it; nothing waits. The hold lasts until the ticket's work ends, so it isn't lost between two roles. Reading what is left also uses the sign-in, so during a run Isengard shows the last figures it knows, with their time, instead of asking for new ones.
 
-This rests on OpenAI's documentation and has not been tried. The first ticket tests a renewal in a real sandbox before anything else is built; if it fails, this decision is reopened.
+A trial on 2026-12-24 tested this in a real sandbox before anything else was built. A renewal asked for inside the sandbox was saved, and later runs, a quota reading and the developer's own Codex still worked. A renewal that Codex starts by itself during a run has not been seen yet; if one is lost, this decision is reopened.
 
 ## Considered options
 

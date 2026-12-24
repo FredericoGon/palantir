@@ -28,13 +28,19 @@ Checked on 2026-12-24 with `codex-cli` 0.180.0 on Linux, Sandcastle 0.15.0 and a
 - **Automation, from [OpenAI's documentation](https://learn.chatgpt.com/docs/auth/ci-cd-auth).** An API key is recommended. A ChatGPT sign-in is described as an advanced exception: a trusted private machine, the renewed file kept, and one job at a time per copy. ADR 0022 says how we read its advice against public repositories.
 - **Reviews.** Codex has reviewed code in this project by hand and found real bugs. It has not implemented a ticket.
 
-Not checked, and the first ticket's job:
+The first ticket's trial passed on 2026-12-24, in a throwaway project with Sandcastle's real `bwrap` sandbox and a sign-in of its own, on `gpt-6.2-sol`. The output it saved is in `engine/test/fixtures/codex/`.
 
-- Codex running inside `bwrap` at all.
-- A renewal inside the sandbox being saved, and later runs still working.
-- A second sign-in in its own `CODEX_HOME` staying apart from the developer's.
-- What a reached limit looks like in the stream.
-- What line, if any, Codex adds to its commits.
+- **Sandbox and commit.** Codex ran, committed and saved its session. `CODEX_HOME` named the sign-in folder, mounted writable at the same path as on the computer, because Sandcastle's `bwrap` sandbox refuses a mount at any other path. That sandbox already offers the programs on the developer's `PATH`, `codex` and Node included, read-only.
+- **Renewal.** Asking `codex app-server` for `account/read` with `refreshToken: true`, inside the sandbox, replaced `auth.json` and changed both tokens. Later runs in new sandboxes, a quota reading outside and the developer's own Codex all still worked, and the developer's own sign-in file was not touched.
+- **Resume.** A session copied out, removed from the folder and copied back in was resumed in a new sandbox, and Codex remembered the earlier turn. Nothing appeared in the developer's own `~/.codex/sessions`.
+- **Tokens.** A resumed run's `turn.completed` counts the whole session, not just the new turn.
+- **Settings.** Codex accepted the three settings under "Sign-in" with `--strict-config`, and refused a misspelt name and an invalid value. It followed `CLAUDE.md` in a project with no `AGENTS.md`. With `CODEX_API_KEY` in the environment it refused to run and said it was logging out. `OPENAI_API_KEY` was not tried, so both are kept from Codex whenever Isengard starts it.
+- **Attribution.** Codex added no line of its own to the commit message, and the commit had the developer's git identity.
+
+Not seen in the trial:
+
+- A renewal that Codex started by itself during a run. The one tested was asked for; the access token lasts about 10 days.
+- A reached limit, so its form in the stream is unknown.
 
 ## User Stories
 
@@ -81,7 +87,7 @@ Not checked, and the first ticket's job:
 
 ### The trial that comes first
 
-The first ticket is done by a developer, not an agent, because it needs a person to sign in. Nothing else starts until it passes. In a throwaway project, with a sign-in in a folder of its own:
+It passed on 2026-12-24; the results are under "What was checked". The first ticket is done by a developer, not an agent, because it needs a person to sign in, and nothing else starts until it passes. In a throwaway project, with a sign-in in a folder of its own:
 
 1. Run Codex in a real `bwrap` sandbox with that folder writable, and make a commit.
 2. Force a renewal inside the sandbox, confirm the saved file changed, and confirm that a second sandbox, a quota reading and the developer's own Codex all still work.
@@ -89,7 +95,7 @@ The first ticket is done by a developer, not an agent, because it needs a person
 4. Save the output the later tickets need as fixtures: the stream of a run, a session file's `rate_limits`, the reply to `account/rateLimits/read`, and a reached limit if one can be had. Ids, paths and account details are removed first.
 5. Note what Codex adds to a commit message, and whether the settings below do what this spec says.
 
-The results are added to this spec. If the renewal is not saved, or a later run is refused, ADR 0022 is reopened and the other tickets wait.
+If the renewal had not been saved, or a later run had been refused, ADR 0022 would have been reopened.
 
 ### Configuration (`engine/src/config.ts`, new `engine/src/core/codex.ts`)
 
@@ -110,18 +116,27 @@ The results are added to this spec. If the renewal is not saved, or a later run 
 ### Sign-in (`engine/src/login.ts`, `engine/src/home.ts`)
 
 - `isengard login codex` creates `<Isengard's home>/codex/` (mode 0700), writes Isengard's settings there, and runs `codex login` with `CODEX_HOME` set to it, attached to the terminal. It then prints whether `codex login status` succeeds.
-- The settings file, `config.toml`, keeps the sign-in in a file (`cli_auth_credentials_store = "file"`), allows only a ChatGPT sign-in, so that an API key in a project's environment is never billed, and makes Codex read `CLAUDE.md` where a project has no `AGENTS.md` (`project_doc_fallback_filenames`).
+- The settings file, `config.toml`, keeps the sign-in in a file, allows only a ChatGPT sign-in, so that an API key in a project's environment is never billed, and makes Codex read `CLAUDE.md` where a project has no `AGENTS.md`:
+
+  ```toml
+  cli_auth_credentials_store = "file"
+  forced_login_method = "chatgpt"
+  project_doc_fallback_filenames = ["CLAUDE.md"]
+  ```
+
+- `OPENAI_API_KEY` and `CODEX_API_KEY` are left out of the environment of every `codex` command Isengard starts outside a sandbox, because Codex said it was logging out when it found `CODEX_API_KEY`.
 - Isengard never prints `auth.json` or copies it anywhere.
 - `--remove` deletes the folder and says where to end the sign-in in the ChatGPT account. Like `isengard login codex` itself, it is refused while a run holds Codex.
 
 ### The sandbox (`engine/src/agents.ts`)
 
-- `bwrapOptions` gains a Codex branch. The sign-in folder is mounted writable as the sandbox's `~/.codex`. The whole folder is needed, because a program that saves a file by replacing it can't do so when only that file is mounted. The `codex` program and what it needs to run are mounted read-only, found from the developer's `PATH` as `findAgy()` does. `codex` is a Node script, so that includes its package folder and Node.
-- `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` and `CODEX_API_KEY` are blanked. Sandboxes of other providers never get the Codex folder.
+- `bwrapOptions` gains a Codex branch. The sign-in folder is mounted writable at the same path as on the computer, which is the only place Sandcastle's `bwrap` sandbox allows, and `CODEX_HOME` names it. The whole folder is needed, because a program that saves a file by replacing it can't do so when only that file is mounted. The `codex` program needs no mount of its own: the sandbox already offers what is on the developer's `PATH`, read-only.
+- `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `CODEX_API_KEY` and `OPENAI_API_KEY` are blanked. Sandboxes of other providers never get the Codex folder.
 - **The folder is cleaned before every use**, in a sandbox or outside one: Isengard deletes everything in it except `auth.json` and writes `config.toml` again. It refuses to go on if `auth.json` is not an ordinary file. An agent can write to this folder, and Codex settings can name commands to run, so a file left there could otherwise run on the developer's computer at the next quota reading. It also keeps one project's sessions from the next project's agents.
 - Sessions are copied out to `<Isengard's home>/sessions/codex/` after each role and copied back in before a resume, using Sandcastle's `sessionStorage`. The developer's own `~/.codex` is never read or written. A failed copy doesn't fail a finished run; the session is then reported as not resumable, as for Antigravity.
 - `checkProvider` reports a missing program or sign-in, with the command that fixes it.
-- If the trial shows that Codex adds its own line to commits, it is turned off or matched to the existing attribution rule.
+- A resumed run reports the tokens of the whole session, so the run record gets the difference from the total before it.
+- Codex adds no line of its own to commits, so the existing attribution rule needs nothing more.
 
 ### One run at a time (new `engine/src/adapters/codex-hold.ts`, `engine/src/session.ts`)
 
@@ -137,7 +152,7 @@ The results are added to this spec. If the renewal is not saved, or a later run 
 - A live reading takes the hold for as long as it lasts, because it can renew the sign-in too. A ticket that finds only a reading in the way waits for it to end, which is at most those 10 seconds. The process that holds Codex for a ticket can still read live between two roles, when no agent is running, so the check before each role uses current figures.
 - Every live reading, and the last `rate_limits` in the session file after each role, is saved in `<Isengard's home>/quota/codex.json` with its time. While another process holds Codex, those saved figures are shown with that time. A saved figure whose reset has passed is shown as unknown, as for Claude Code.
 - A reply that can't be read gives an unknown quota, which never stops a run.
-- `core/failure.ts` recognises Codex's reached limit, from the output saved in the trial. If the trial could not produce one, the ticket says so, and such a run fails with Codex's own message until real output is available.
+- The trial did not reach a limit, so `core/failure.ts` doesn't recognise one yet: such a run fails with Codex's own message until real output is available.
 
 ### The suggestion (`engine/src/choice.ts`)
 
@@ -165,7 +180,7 @@ The results are added to this spec. If the renewal is not saved, or a later run 
 
 - Each rule is tested through the entry point used today: configuration through `project-config.test.ts`, the suggestion through `choice.test.ts`, runs through `run()` with a fake agent, and the command line through its arguments and a fake terminal.
 - Parsing of the stream, the quota reply, the session file and a reached limit uses the real output saved in the trial. Without real output, a case is not claimed to work.
-- The writable folder, a renewal being kept, the cleaning before each use, the blanked variables, and the absence of the folder from other providers' sandboxes are tested in a real `bwrap` sandbox with a stand-in `codex` script and a dummy `auth.json`. These are skipped where `bwrap` is missing, as today. One test leaves a changed `config.toml` and an extra file behind, and checks that neither survives.
+- The writable folder, a renewal being kept, the cleaning before each use, the blanked variables, and the absence of the folder from other providers' sandboxes are tested in a real `bwrap` sandbox with a stand-in `codex` script and a dummy `auth.json`. These are skipped where `bwrap` is missing, as today. One test leaves a changed `config.toml` and an extra file behind, and checks that neither survives. Tests that copy sessions keep Isengard's home outside `/tmp`: Sandcastle takes a `/tmp` path for the sandbox's own `/tmp`, so the copy fails.
 - The hold is tested with two projects sharing one Isengard home: refused for a named ticket, skipped in a session and in a watch, kept between roles, freed after each way a ticket can end, and taken over when its process is gone.
 - The suggestion's tests cover every row of the rules above, and that a configuration without `reserve` gives the same result as before.
 - Palantír's server is tested with the fake Isengard its tests already use, with and without `suggestion`.
