@@ -18,7 +18,12 @@ import { claudeHostSessionPath } from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { listChat, openChat } from "../src/adapters/chat.ts";
 import type { Terminal } from "../src/choice.ts";
-import { CHAT_LIST_SCHEMA_VERSION, FOLLOW_UP_CHAT_NOTE, type ChatList } from "../src/core/chat.ts";
+import {
+  ANTIGRAVITY_INITIAL_PROMPT,
+  CHAT_LIST_SCHEMA_VERSION,
+  FOLLOW_UP_CHAT_NOTE,
+  type ChatList,
+} from "../src/core/chat.ts";
 import { holdClaim } from "./hold-claim.ts";
 
 const cli = join(import.meta.dirname, "../src/cli.ts");
@@ -27,9 +32,12 @@ const FIXTURES = join(import.meta.dirname, "fixtures", "chat");
 let root: string;
 let project: string;
 let home: string;
+let isengardDir: string;
 let bin: string;
 let callRecord: string;
+let agyCallRecord: string;
 let savedHome: string | undefined;
+let savedIsengardHome: string | undefined;
 
 function writeTicket(feature: string, file: string, title = "A ticket"): void {
   const dir = join(project, ".scratch", feature, "issues");
@@ -71,6 +79,38 @@ function writeRecordingClaude(dir: string, recordFile: string): void {
   chmodSync(file, 0o755);
 }
 
+interface AgyInvocation {
+  readonly cwd: string;
+  readonly args: readonly string[];
+  readonly home: string | undefined;
+  readonly dbus: string | undefined;
+  readonly xdg: string | undefined;
+}
+
+function writeRecordingAgy(dir: string, recordFile: string): void {
+  mkdirSync(dir, { recursive: true });
+  const helper = join(dir, "record-agy.mjs");
+  writeFileSync(
+    helper,
+    [
+      'import { writeFileSync } from "node:fs";',
+      `writeFileSync(${JSON.stringify(recordFile)}, JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2), home: process.env.HOME, dbus: process.env.DBUS_SESSION_BUS_ADDRESS, xdg: process.env.XDG_RUNTIME_DIR }));`,
+      "process.exit(Number(process.env.FAKE_AGY_EXIT ?? 0));",
+      "",
+    ].join("\n"),
+  );
+  const file = join(dir, "agy");
+  writeFileSync(
+    file,
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(helper)} "$@"\n`,
+  );
+  chmodSync(file, 0o755);
+}
+
+function readAgyInvocation(): AgyInvocation {
+  return JSON.parse(readFileSync(agyCallRecord, "utf8")) as AgyInvocation;
+}
+
 function readClaudeInvocation(): ClaudeInvocation {
   return JSON.parse(readFileSync(callRecord, "utf8")) as ClaudeInvocation;
 }
@@ -104,7 +144,7 @@ function chatEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
     ...process.env,
     HOME: home,
     PATH: bin,
-    ISENGARD_HOME: join(home, ".isengard"),
+    ISENGARD_HOME: isengardDir,
     ...extra,
   };
 }
@@ -114,6 +154,21 @@ function writeClaudeSession(sessionId: string): void {
   const file = claudeHostSessionPath(realpathSync(project), sessionId, projectsDir);
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(file, '{"type":"system"}\n');
+}
+
+function agySourcePath(sessionId: string): string {
+  return join(isengardDir, "sessions", "antigravity", `${sessionId}.db`);
+}
+
+function agyDeveloperPath(sessionId: string): string {
+  return join(home, ".gemini", "antigravity-cli", "conversations", `${sessionId}.db`);
+}
+
+function writeAgySession(sessionId: string, content: Buffer | string = "sqlite-db-bytes"): string {
+  const file = agySourcePath(sessionId);
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, content);
+  return file;
 }
 
 function appendRun(record: Record<string, unknown>): void {
@@ -142,7 +197,7 @@ function runCli(
 ): { status: number | null; stdout: string; stderr: string } {
   const res = spawnSync(process.execPath, [cli, ...args], {
     cwd: project,
-    env: { ...process.env, HOME: home, PATH: pathEnv, ISENGARD_HOME: join(home, ".isengard") },
+    env: { ...process.env, HOME: home, PATH: pathEnv, ISENGARD_HOME: isengardDir },
     encoding: "utf8",
   });
   return { status: res.status, stdout: res.stdout, stderr: res.stderr };
@@ -211,6 +266,7 @@ function seedSharedAndFailedRuns(): void {
 function seedReasonRuns(): void {
   writeTicket("feat", "01-a.md");
   writeClaudeSession("sess-present");
+  writeAgySession("sess-agy");
   const runs = [
     {
       role: "implementer",
@@ -285,20 +341,28 @@ function writeMultiProviderConfig(): void {
 
 beforeEach(() => {
   savedHome = process.env.HOME;
+  savedIsengardHome = process.env.ISENGARD_HOME;
   root = mkdtempSync(join(tmpdir(), "isengard-chat-"));
   project = join(root, "project");
   home = join(root, "home");
+  isengardDir = join(root, "isengard-home");
   bin = join(root, "bin");
   callRecord = join(root, "claude-call.json");
+  agyCallRecord = join(root, "agy-call.json");
   mkdirSync(project, { recursive: true });
   mkdirSync(home, { recursive: true });
+  mkdirSync(isengardDir, { recursive: true });
   process.env.HOME = home;
+  process.env.ISENGARD_HOME = isengardDir;
   writeRecordingClaude(bin, callRecord);
+  writeRecordingAgy(bin, agyCallRecord);
 });
 
 afterEach(() => {
   if (savedHome === undefined) delete process.env.HOME;
   else process.env.HOME = savedHome;
+  if (savedIsengardHome === undefined) delete process.env.ISENGARD_HOME;
+  else process.env.ISENGARD_HOME = savedIsengardHome;
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -415,27 +479,38 @@ describe("isengard chat --list: plans and reasons", () => {
     expect(parsed.conversations.at(0)?.canOpen).toBe(true);
   });
 
-  it("reports missing id, gone file, other provider, Antigravity not yet supported, and missing program on PATH", () => {
+  it("reports missing id, gone file, other provider, and missing program on PATH for Claude Code and Antigravity", () => {
     seedReasonRuns();
 
-    const withClaude = runCli(["chat", "feat/01", "--list", "--json"]);
-    expect(withClaude.status).toBe(0);
-    const list1 = JSON.parse(withClaude.stdout) as ChatList;
-    expect(list1.conversations.map((c) => c.canOpen)).toEqual([true, false, false, false, false]);
-    expect(list1.conversations.at(0)?.reason).toBeNull();
-    expect(list1.conversations.at(1)?.reason).toMatch(/antigravity.*not supported yet/i);
-    expect(list1.conversations.at(2)?.reason).toContain("codex");
-    expect(list1.conversations.at(3)?.reason).toMatch(/not found|gone/i);
-    expect(list1.conversations.at(4)?.reason).toContain("conversation id");
+    const withPrograms = runCli(["chat", "feat/01", "--list", "--json"]);
+    expect(withPrograms.status).toBe(0);
+    const list1 = JSON.parse(withPrograms.stdout) as ChatList;
+    expect(list1.conversations.map((c) => c.canOpen)).toEqual([true, true, false, false, false]);
+    const reasons1 = list1.conversations.map((c) => c.reason);
+    expect(reasons1.at(0)).toBeNull();
+    expect(reasons1.at(1)).toBeNull();
+    expect(list1.conversations.map((c) => c.continuesEarlierChat)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(reasons1.at(2)).toContain("codex");
+    expect(reasons1.at(3)).toMatch(/not found|gone/i);
+    expect(reasons1.at(4)).toContain("conversation id");
 
     const emptyBin = join(root, "empty-bin");
     mkdirSync(emptyBin, { recursive: true });
-    const withoutClaude = runCli(["chat", "feat/01", "--list", "--json"], emptyBin);
-    expect(withoutClaude.status).toBe(0);
-    const list2 = JSON.parse(withoutClaude.stdout) as ChatList;
-    expect(list2.conversations.at(0)?.canOpen).toBe(false);
-    expect(list2.conversations.at(0)?.reason).toContain("claude");
-    expect(list2.conversations.at(0)?.reason).toContain("PATH");
+    const withoutPrograms = runCli(["chat", "feat/01", "--list", "--json"], emptyBin);
+    expect(withoutPrograms.status).toBe(0);
+    const list2 = JSON.parse(withoutPrograms.stdout) as ChatList;
+    expect(list2.conversations.slice(0, 2).map((c) => c.canOpen)).toEqual([false, false]);
+    const reasons2 = list2.conversations.map((c) => c.reason);
+    expect(reasons2.at(0)).toContain("claude");
+    expect(reasons2.at(0)).toContain("PATH");
+    expect(reasons2.at(1)).toContain("agy");
+    expect(reasons2.at(1)).toContain("PATH");
   });
 });
 
@@ -937,5 +1012,215 @@ describe("openChat: Ctrl-C handling", () => {
     expect(listenersDuringChild).toBe(listenersBefore + 1);
     expect(code).toBe(3);
     expect(process.listenerCount("SIGINT")).toBe(listenersBefore);
+  });
+});
+
+function seedAntigravityRun(sessionId = "agy-conv-1", content?: Buffer): Buffer {
+  const bytes = content ?? Buffer.from([0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x00, 0x01, 0x02]);
+  writeTicket("services", "01-weather.md");
+  writeMultiProviderConfig();
+  writeAgySession(sessionId, bytes);
+  appendRun({
+    project: "project",
+    ticket: "services/01",
+    ticketPath: ".scratch/services/issues/01-weather.md",
+    branch: "sandcastle/services/01-weather",
+    role: "implementer",
+    provider: "antigravity",
+    model: "claude-sonnet-5-5-medium",
+    startedAt: "2026-12-09T21:33:11.190Z",
+    endedAt: "2026-12-09T21:33:26.585Z",
+    outcome: "committed",
+    agentSession: sessionId,
+  });
+  copyLog("one-attempt.log", "sandcastle-services-01-weather-implementer-services-01.log");
+  return bytes;
+}
+
+describe("openChat: Antigravity copy, arguments, home, and continuation", () => {
+  it("copies to the developer home, passes all read-only deny rules and note, and uses the developer home", async () => {
+    const originalBytes = seedAntigravityRun("agy-first");
+    const devCopy = agyDeveloperPath("agy-first");
+    const { printed, terminal } = fakeTerminal();
+
+    const code = await openChat({
+      cwd: project,
+      ticket: "services/01",
+      role: "implementer",
+      terminal,
+      pathEnv: bin,
+      env: chatEnv({
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
+        XDG_RUNTIME_DIR: "/run/user/1000",
+        FAKE_AGY_EXIT: "4",
+      }),
+    });
+
+    expect(code).toBe(4);
+    expect(readFileSync(devCopy)).toEqual(originalBytes);
+    expect(readFileSync(agySourcePath("agy-first"))).toEqual(originalBytes);
+    expect(readdirSync(join(devCopy, ".."))).toEqual(["agy-first.db"]);
+
+    const call = readAgyInvocation();
+    expect(call.cwd).toBe(realpathSync(project));
+    expect(call.home).toBe(home);
+    expect(call.home).not.toContain(isengardDir);
+    expect(call.dbus).toBe("unix:path=/run/user/1000/bus");
+    expect(call.xdg).toBe("/run/user/1000");
+    expect(call.args).toEqual([
+      "--conversation",
+      "agy-first",
+      "--model",
+      "claude-sonnet-5-5-medium",
+      "--settings",
+      '{"permissions":{"deny":["write_file(*)","command(*)","mcp(*)","execute_url(*)"]}}',
+      "--prompt-interactive",
+      ANTIGRAVITY_INITIAL_PROMPT,
+    ]);
+    expect(call.args).not.toContain("--mode");
+
+    const banner = printed.join("\n");
+    expect(banner).toContain("implementer");
+    expect(banner).toContain("claude-sonnet-5-5-medium");
+    expect(banner).toContain("about 22,000 tokens");
+    expect(banner).toMatch(/sent.*opens/i);
+  });
+});
+
+describe("openChat: Antigravity continuation and byte preservation", () => {
+  it("keeps the existing copy on a second chat, omits the note, reports continuesEarlierChat, and preserves original bytes", async () => {
+    const originalBytes = seedAntigravityRun("agy-second");
+    const devCopy = agyDeveloperPath("agy-second");
+    holdClaim(project, "run");
+    const beforeProject = snapshotTree(project);
+
+    const beforeList = JSON.parse(
+      runCli(["chat", "services/01", "--list", "--json"]).stdout,
+    ) as ChatList;
+    expect(beforeList.conversations.at(0)?.canOpen).toBe(true);
+    expect(beforeList.conversations.at(0)?.continuesEarlierChat).toBe(false);
+
+    await openChat({
+      cwd: project,
+      ticket: "services/01",
+      conversation: "agy-second",
+      terminal: fakeTerminal().terminal,
+      pathEnv: bin,
+      env: chatEnv(),
+    });
+    const evolvedBytes = Buffer.from("developer-follow-up-chat-turn-2");
+    writeFileSync(devCopy, evolvedBytes);
+
+    const afterList = JSON.parse(
+      runCli(["chat", "services/01", "--list", "--json"]).stdout,
+    ) as ChatList;
+    expect(afterList.conversations.at(0)?.continuesEarlierChat).toBe(true);
+
+    const { printed, terminal } = fakeTerminal();
+    let copyCalled = false;
+    await openChat({
+      cwd: project,
+      ticket: "services/01",
+      role: "implementer",
+      model: "claude-opus-5-5-medium",
+      terminal,
+      pathEnv: bin,
+      env: chatEnv(),
+      copyFile: () => {
+        copyCalled = true;
+      },
+    });
+
+    expect(copyCalled).toBe(false);
+    expect(readFileSync(devCopy)).toEqual(evolvedBytes);
+    expect(readFileSync(agySourcePath("agy-second"))).toEqual(originalBytes);
+    expect(printed.join("\n")).toMatch(/continues earlier chat/i);
+    expect(printed.join("\n")).not.toMatch(/sent.*opens/i);
+
+    const call = readAgyInvocation();
+    expect(call.args).toEqual([
+      "--conversation",
+      "agy-second",
+      "--model",
+      "claude-opus-5-5-medium",
+      "--settings",
+      '{"permissions":{"deny":["write_file(*)","command(*)","mcp(*)","execute_url(*)"]}}',
+    ]);
+    expect(call.args).not.toContain("--prompt-interactive");
+
+    const afterProject = snapshotTree(project);
+    expect([...afterProject.keys()]).toEqual([...beforeProject.keys()]);
+    for (const [key, bytes] of beforeProject) expect(afterProject.get(key)).toEqual(bytes);
+  });
+});
+
+describe("openChat: Antigravity copy failure and concurrent creation", () => {
+  it("leaves no file behind and starts nothing when the copy fails halfway", async () => {
+    const originalBytes = seedAntigravityRun("agy-fail");
+    const devCopy = agyDeveloperPath("agy-fail");
+    const convDir = join(devCopy, "..");
+
+    await expect(
+      openChat({
+        cwd: project,
+        ticket: "services/01",
+        role: "implementer",
+        terminal: fakeTerminal().terminal,
+        pathEnv: bin,
+        env: chatEnv(),
+        copyFile: (_from, to) => {
+          writeFileSync(to, "half-written");
+          throw new Error("simulated disk full");
+        },
+      }),
+    ).rejects.toThrow(/simulated disk full/);
+
+    expect(existsSync(devCopy)).toBe(false);
+    expect(existsSync(convDir) ? readdirSync(convDir) : []).toEqual([]);
+    expect(existsSync(agyCallRecord)).toBe(false);
+    expect(readFileSync(agySourcePath("agy-fail"))).toEqual(originalBytes);
+  });
+
+  it("never overwrites a file created concurrently during copy, and continues it without the note", async () => {
+    seedAntigravityRun("agy-race");
+    const devCopy = agyDeveloperPath("agy-race");
+    const concurrentBytes = Buffer.from("created-by-other-process");
+    const { printed, terminal } = fakeTerminal();
+
+    await openChat({
+      cwd: project,
+      ticket: "services/01",
+      role: "implementer",
+      terminal,
+      pathEnv: bin,
+      env: chatEnv(),
+      copyFile: (_from, to) => {
+        writeFileSync(to, "temp-copy");
+        writeFileSync(devCopy, concurrentBytes);
+      },
+    });
+
+    expect(readFileSync(devCopy)).toEqual(concurrentBytes);
+    expect(readdirSync(join(devCopy, ".."))).toEqual(["agy-race.db"]);
+    expect(printed.join("\n")).toMatch(/continues earlier chat/i);
+    expect(readAgyInvocation().args).not.toContain("--prompt-interactive");
+  });
+
+  it("opens Antigravity via the numbered picker", async () => {
+    seedAntigravityRun("agy-pick");
+    const { printed, asked, terminal } = fakeTerminal(["1"]);
+
+    const code = await openChat({
+      cwd: project,
+      ticket: "services/01",
+      terminal,
+      pathEnv: bin,
+      env: chatEnv(),
+    });
+
+    expect(code).toBe(0);
+    expect(asked).toHaveLength(1);
+    expect(printed.join("\n")).toContain("1. implementer");
+    expect(readAgyInvocation().args.slice(0, 2)).toEqual(["--conversation", "agy-pick"]);
   });
 });
