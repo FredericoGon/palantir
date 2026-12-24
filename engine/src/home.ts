@@ -104,6 +104,19 @@ function lstatOrUndefined(path: string): Stats | undefined {
   }
 }
 
+/** Opens a folder and every folder under it to their owner. Links are never followed. */
+function openFolders(path: string): void {
+  if (!lstatOrUndefined(path)?.isDirectory()) return;
+  chmodSync(path, 0o700);
+  for (const entry of readdirSync(path)) openFolders(join(path, entry));
+}
+
+/** Deletes `path` and all it holds, even folders an agent left read-only, which would otherwise stop the deletion. */
+export function removeCompletely(path: string): void {
+  openFolders(path);
+  rmSync(path, { recursive: true, force: true });
+}
+
 /**
  * Prepares Isengard's isolated Codex home before every use: ensures mode 0700, refuses an existing `auth.json` that is
  * not an ordinary file, removes every other entry and rewrites Isengard's controlled `config.toml`. Works on first use
@@ -125,7 +138,7 @@ export function prepareCodexHome(folder: string = codexHome()): string {
   }
   for (const entry of readdirSync(folder)) {
     if (entry === "auth.json") continue;
-    rmSync(join(folder, entry), { recursive: true, force: true });
+    removeCompletely(join(folder, entry));
   }
   writeFileSync(join(folder, "config.toml"), CODEX_CONFIG_TOML, { mode: 0o600 });
   return folder;

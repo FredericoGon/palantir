@@ -311,6 +311,21 @@ describe("isengard login codex failures and removal", () => {
   });
 });
 
+describe("isengard login codex --remove with folders left closed", () => {
+  it("deletes a sign-in folder holding a read-only folder and still explains ChatGPT revocation", () => {
+    const closed = join(home, "codex", "closed");
+    mkdirSync(closed, { recursive: true });
+    writeFileSync(join(closed, "file"), "x");
+    chmodSync(closed, 0o500);
+    chmodSync(join(home, "codex"), 0o500);
+    const result = isengard(["login", "codex", "--remove"]);
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("ChatGPT");
+    expect(existsSync(join(home, "codex"))).toBe(false);
+  });
+});
+
 describe("isengard login codex contention and signals", () => {
   it("refuses login and --remove promptly before changes when a live hold exists, and takes over a stale hold", async () => {
     fakeCodex();

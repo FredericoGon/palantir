@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -90,6 +91,33 @@ describe("prepareCodexHome", () => {
 
     expect(readFileSync(outside, "utf8")).toBe("untouched\n");
     expect(readFileSync(codexConfigFile(), "utf8")).toBe(CODEX_CONFIG_TOML);
+  });
+});
+
+describe("prepareCodexHome with folders left closed", () => {
+  it("removes read-only and unreadable folders without touching what a link in them points to", () => {
+    const folder = codexHome();
+    const outside = join(dir, "outside");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "keep"), "safe");
+    chmodSync(outside, 0o500);
+    const nested = join(folder, "read-only", "nested");
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(join(nested, "file"), "x");
+    symlinkSync(outside, join(nested, "link"));
+    chmodSync(nested, 0o500);
+    chmodSync(join(folder, "read-only"), 0o500);
+    mkdirSync(join(folder, "unreadable"));
+    writeFileSync(join(folder, "unreadable", "file"), "x");
+    chmodSync(join(folder, "unreadable"), 0o000);
+    writeFileSync(codexAuthFile(), "{}");
+
+    prepareCodexHome();
+
+    expect(readdirSync(folder).sort()).toEqual(["auth.json", "config.toml"]);
+    expect(readFileSync(join(outside, "keep"), "utf8")).toBe("safe");
+    expect(statSync(outside).mode & 0o777).toBe(0o500);
+    chmodSync(outside, 0o700);
   });
 });
 

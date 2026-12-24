@@ -10,6 +10,7 @@ import {
   codexEnv,
   codexHome,
   prepareCodexHome,
+  removeCompletely,
 } from "./home.ts";
 
 const usage =
@@ -110,7 +111,7 @@ function runCodex(args: readonly string[], env: NodeJS.ProcessEnv): Promise<Code
 
 function removeCodex(): number {
   const folder = codexHome();
-  rmSync(folder, { recursive: true, force: true });
+  removeCompletely(folder);
   console.log(
     `Removed ${folder}. To end this sign-in in your ChatGPT account, sign out of active sessions in ChatGPT's account security settings.`,
   );
