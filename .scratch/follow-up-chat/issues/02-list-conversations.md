@@ -13,13 +13,22 @@ Covers stories 4, 6 and 11 for the list.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Committed, failed, older and plan runs are listed, newest first, each with role, time, outcome, provider, model and size
-- [ ] Runs that share a conversation appear once
-- [ ] Each reason appears for a conversation that has it, and `canOpen` is false
-- [ ] Size is right for a log with one attempt, with several, and with a retro log, and unknown when there is no size line. The fixtures are real logs, scrubbed as `docs/agents/working-on-palantir.md` says
-- [ ] An unknown ticket, and a ticket without runs, get a clear message
-- [ ] Listing changes no file and works while a claim is held, with `working` true
-- [ ] `models` starts with the run's own model and has no duplicates
-- [ ] Tests cover all of this; the tests and `npm run check` in `engine/` pass
+- [x] Committed, failed, older and plan runs are listed, newest first, each with role, time, outcome, provider, model and size
+- [x] Runs that share a conversation appear once
+- [x] Each reason appears for a conversation that has it, and `canOpen` is false
+- [x] Size is right for a log with one attempt, with several, and with a retro log, and unknown when there is no size line. The fixtures are real logs, scrubbed as `docs/agents/working-on-palantir.md` says
+- [x] An unknown ticket, and a ticket without runs, get a clear message
+- [x] Listing changes no file and works while a claim is held, with `working` true
+- [x] `models` starts with the run's own model and has no duplicates
+- [x] Tests cover all of this; the tests and `npm run check` in `engine/` pass
+
+## Comments
+
+- **Ticket lookup**: `listChat` loads config directly with `loadConfig` (not `loadFeatureConfig`) so listing works regardless of the currently checked-out branch, even in projects with `featureBranch`. A ticket with run records is always accepted; one without run records is accepted if its ticket file or plan `spec.md` exists under `.scratch/` in the project folder or `.sandcastle/base`, and otherwise rejected with a clear error.
+- **Reason precedence**: checked in order — missing conversation id, missing/unsupported provider, Antigravity (temporary "not supported yet" until ticket 04), missing session file via the provider's own `sessionStorage.existsOnHost(realpath(cwd), id)`, and provider CLI missing from `PATH`.
+- **Null conversation ids**: runs without an `agentSession` are not deduplicated against each other; each appears as its own entry with `id: null` and `canOpen: false`.
+- **Models list**: puts the run's own model first, then other configured role models for that provider (primary models before `smallModel`), then `sonnet` and `haiku` for `claude-code`, deduplicated preserving first occurrence.
+- **Real output check**: ran `isengard chat --list` (and `--json`) against real scrubbed project fixtures in `test/fixtures/questions/projects/questions-trial`, `test/fixtures/merger/projects/demo`, and `test/fixtures/retros/projects/palantir`.
+
