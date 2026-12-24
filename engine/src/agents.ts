@@ -161,7 +161,14 @@ export interface SandboxFactories {
   readonly "no-sandbox"?: () => SandboxProvider;
 }
 
+/**
+ * `bwrap` starts with an empty environment. Without a shell named there, Claude Code takes the first zsh it finds,
+ * and zsh fails a command whose unquoted wildcard matches no file.
+ */
+const CLAUDE_CODE_BWRAP_ENV = { CLAUDE_CODE_SHELL: "/bin/bash" };
+
 function bwrapOptions(provider: ProviderName, glossary: readonly GlossaryMount[]): SandboxOptions | undefined {
+  if (provider === "claude-code") return { env: CLAUDE_CODE_BWRAP_ENV, mounts: glossary };
   if (provider !== "antigravity") return glossary.length > 0 ? { mounts: glossary } : undefined;
   return {
     env: { CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: "" },
@@ -194,9 +201,10 @@ async function loadSandboxFactory(
 /**
  * Builds the sandbox provider the project chose from those Sandcastle offers. An Antigravity ticket's `bwrap`
  * sandbox gets the token file and `agy` itself read-only (the host's home is not on the sandbox's `PATH`), and has
- * the other provider's credentials blanked; any other provider's sandbox gets neither. When `glossary` is set, every
- * sandbox except `no-sandbox` mounts that resolved host file read-only: at its host path for `bwrap` and `seatbelt`,
- * and at `/home/agent/shared-glossary.md` for `docker` and `podman`.
+ * the other provider's credentials blanked; any other provider's sandbox gets neither. A Claude Code ticket's `bwrap`
+ * sandbox gets bash as its shell. When `glossary` is set, every sandbox except `no-sandbox` mounts that resolved host
+ * file read-only: at its host path for `bwrap` and `seatbelt`, and at `/home/agent/shared-glossary.md` for `docker`
+ * and `podman`.
  */
 export async function buildSandbox(
   name: SandboxName,

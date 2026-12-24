@@ -215,10 +215,15 @@ function recordingFactories() {
   return { seen, factories };
 }
 
+const BASH_ENV = { CLAUDE_CODE_SHELL: "/bin/bash" };
+
 describe("buildSandbox glossary mounts", () => {
-  it.each(["bwrap", "seatbelt"] as const satisfies readonly SandboxName[])(
-    "adds one read-only mount at the resolved host path for %s, and none without a glossary",
-    async (name) => {
+  it.each([
+    { name: "bwrap", base: { env: BASH_ENV }, bare: { env: BASH_ENV, mounts: [] } },
+    { name: "seatbelt", base: {}, bare: undefined },
+  ] as const)(
+    "adds one read-only mount at the resolved host path for $name, and none without a glossary",
+    async ({ name, base, bare }) => {
       const file = join(refRepo, "glossary.md");
       writeFileSync(file, "# Glossary\n");
       const link = join(root, "link.md");
@@ -228,12 +233,13 @@ describe("buildSandbox glossary mounts", () => {
 
       await buildSandbox(name, "claude-code", link, factories);
       expect(seen.get(name)).toEqual({
+        ...base,
         mounts: [{ hostPath: real, sandboxPath: real, readonly: true }],
       });
 
       seen.clear();
       await buildSandbox(name, "claude-code", undefined, factories);
-      expect(seen.get(name)).toBeUndefined();
+      expect(seen.get(name)).toEqual(bare);
     },
   );
 
@@ -270,6 +276,16 @@ describe("buildSandbox glossary mounts", () => {
       expect(provider.name).toBe(name);
     },
   );
+});
+
+describe("buildSandbox shell", () => {
+  it("names bash only for Claude Code in bwrap", async () => {
+    const { seen, factories } = recordingFactories();
+    await buildSandbox("bwrap", "codex", undefined, factories);
+    expect(seen.get("bwrap")).toBeUndefined();
+    await buildSandbox("bwrap", "claude-code", undefined, factories);
+    expect(seen.get("bwrap")?.env).toEqual(BASH_ENV);
+  });
 });
 
 describe("buildSandbox glossary mounts: Antigravity and no-sandbox", () => {
