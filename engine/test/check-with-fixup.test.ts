@@ -1,7 +1,16 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AgentProvider } from "@ai-hero/sandcastle";
+import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { describe, expect, it } from "vitest";
 import { runCheckWithFixUp, type FixUpRun } from "../src/adapters/check-fixup.ts";
 import type { CheckSandbox } from "../src/adapters/run-check.ts";
+import { NO_REVIEW_REPORT, type ReviewReport } from "../src/core/review-report.ts";
+import type { PullRequestRequest } from "../src/publisher.ts";
 import type { RecordedLowLimit } from "../src/records.ts";
+import { run } from "../src/session.ts";
 import type { Ticket } from "../src/tickets.ts";
 
 const ticket = {
@@ -98,5 +107,118 @@ describe("runCheckWithFixUp", () => {
       params({ fixed: false }, () => Promise.resolve({ stopped: true, commits: [] })),
     );
     expect(result.attempts).toHaveLength(1);
+  });
+});
+
+const reviewReply = (how: string): string => {
+  const report: ReviewReport = {
+    verdict: "ready",
+    requirements: [{ criterion: 1, text: "Add the thing", checked: true, how }],
+    triedOn: "a throwaway project",
+    fixed: [],
+    privateDetails: "none",
+  };
+  return `printf '%s\\n' '<review-report>${JSON.stringify(report)}</review-report>'`;
+};
+
+function agentRunning(script: string): AgentProvider {
+  return {
+    name: "claude-code",
+    env: {},
+    captureSessions: false,
+    buildPrintCommand: () => ({ command: `sh -c '${script.replaceAll("'", "'\\''")}'` }),
+    parseStreamLine: (line) => [{ type: "text", text: line }],
+  };
+}
+
+async function runReviewedCheck(review: string, fixUp: string) {
+  const cwd = mkdtempSync(join(tmpdir(), "isengard-review-fix-up-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  try {
+    git("init", "-b", "main");
+    git("config", "user.email", "t@example.test");
+    git("config", "user.name", "Test");
+    mkdirSync(join(cwd, ".scratch/f/issues"), { recursive: true });
+    writeFileSync(join(cwd, ticket.path), "# Add the thing\n\n**Status:** ready-for-agent\n");
+    git("add", "-A");
+    git("commit", "-qm", "ticket");
+    mkdirSync(join(cwd, ".isengard"));
+    writeFileSync(
+      join(cwd, ".isengard/config.json"),
+      JSON.stringify({
+        check: ["test -f checked.txt"],
+        retro: false,
+      }),
+    );
+
+    const scripts = [review, fixUp];
+    const requests: PullRequestRequest[] = [];
+    const result = await run({
+      cwd,
+      dryRun: false,
+      ignoreQuota: true,
+      log,
+      warn: log,
+      sandbox: noSandbox(),
+      agent: (role) =>
+        agentRunning(
+          role === "reviewer"
+            ? (scripts.shift() ?? "exit 1")
+            : `printf '# Add the thing\\n\\n**Status:** done\\n' > ${ticket.path} && git commit -qam work`,
+        ),
+      publisher: {
+        openPullRequest(request) {
+          requests.push(request);
+          return Promise.resolve("https://example.test/pull/1");
+        },
+      },
+    });
+    const pr = requests.at(0);
+    if (!pr) throw new Error("expected an opened pull request");
+    return {
+      pr,
+      outcome: result.results.at(0)?.outcome,
+      commits: git("log", "-2", "--format=%h", ticket.branch).split("\n"),
+    };
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+describe("the reviewer's report after the check fix-up", () => {
+  const fix = "touch checked.txt && git add checked.txt && git commit -qm 'fix the check'";
+
+  it("publishes the new report at the check fix-up's commit", async () => {
+    const { pr, outcome, commits } = await runReviewedCheck(
+      reviewReply("read the code"),
+      `${fix} && ${reviewReply("ran it after fixing the check")}`,
+    );
+    expect(outcome).toBe("done");
+    expect(pr.body).toContain("*ran it after fixing the check*");
+    expect(pr.body).not.toContain("*read the code*");
+    expect(pr.body).toContain(`*Written by the reviewer at \`${commits.at(0) ?? ""}\`.*`);
+  });
+
+  it("keeps the previous report and lists the check fix-up's commit", async () => {
+    const { pr, outcome, commits } = await runReviewedCheck(reviewReply("read the code"), fix);
+    expect(outcome).toBe("done");
+    expect(pr.body).toContain("*read the code*");
+    expect(pr.body).toContain(`*Written by the reviewer at \`${commits.at(1) ?? ""}\`.*`);
+    expect(pr.body).toContain(
+      `Commits after the review: \`${commits.at(0) ?? ""}\` fix the check.`,
+    );
+  });
+
+  it.each([
+    [reviewReply("read the code"), "**Look at this first:** the project's check failed"],
+    ["true", NO_REVIEW_REPORT],
+  ])("starts a failed-check draft with the appropriate first line", async (review, firstLine) => {
+    const { pr, outcome } = await runReviewedCheck(review, "true");
+    expect(outcome).toBe("check-failed");
+    expect(pr.draft).toBe(true);
+    expect(pr.body.split("\n").at(0)).toBe(firstLine);
+    expect(pr.body).toContain(`\n\nImplements \`${ticket.path}\`.\n\nThe project's check failed`);
+    expect(pr.body).toContain("- `test -f checked.txt`: failed");
   });
 });

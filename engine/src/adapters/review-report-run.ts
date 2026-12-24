@@ -8,13 +8,15 @@ import {
   missingReviewReport,
   NO_REVIEW_REPORT,
   parseReviewReport,
+  readReviewReport,
   reviewReportRequest,
   type ReviewReport,
 } from "../core/review-report.ts";
-import { git } from "../git.ts";
+import { git, gitOk } from "../git.ts";
 import { withQuotaRecording } from "../quota.ts";
 import {
   addTokens,
+  reviewReportsForAttempt,
   sumUsage,
   type RunRecord,
   type RecordedReviewReport,
@@ -160,16 +162,25 @@ async function captureReport(
   return { report: { ...report, commit: updated.commit }, tokens };
 }
 
-/** Keeps the latest complete report within this pipeline and adds it to the pull request body. */
+function storedReports(cwd: string, ticket: Ticket): RecordedReviewReport[] {
+  return reviewReportsForAttempt(cwd, ticket.id).flatMap((record) => {
+    const commit = record.commit;
+    if (typeof commit !== "string" || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(commit)) return [];
+    const report = readReviewReport(record);
+    return isComplete(report, 0) ? [{ ...report, commit }] : [];
+  });
+}
+
+/** Adds the latest report whose commit is still on the ticket branch to the pull request body. */
 export function ticketReviewReports(cwd: string, ticket: Ticket, pipeline: readonly string[]) {
   const enabled = !ticket.plan && pipeline.includes("reviewer");
   const isReviewer = (role: string) => enabled && role === "reviewer";
-  let latest: RecordedReviewReport | null = null;
+  const reports = enabled && ticket.pause !== undefined ? storedReports(cwd, ticket) : [];
   return {
     async capture(run: ReviewRun, resume: ReviewResume): Promise<ReviewCapture> {
       if (run.asked || !isReviewer(run.role)) return { report: null, tokens: run.tokens };
       const captured = await captureReport(cwd, ticket, run, resume);
-      if (captured.report !== null) latest = captured.report;
+      if (captured.report !== null) reports.unshift(captured.report);
       return captured;
     },
     recordFields(role: string, report: RecordedReviewReport | null): Pick<RunRecord, "report"> {
@@ -177,15 +188,13 @@ export function ticketReviewReports(cwd: string, ticket: Ticket, pipeline: reado
     },
     prepend(body: string, status: string, check: CheckRecord | undefined): string {
       if (!enabled) return body;
-      if (latest === null) return `${NO_REVIEW_REPORT}\n\n${body}`;
-      const commit = git(cwd, "rev-parse", "--short", latest.commit);
-      const log = git(
-        cwd,
-        "log",
-        "--format=%h%x00%s",
-        `${latest.commit}..refs/heads/${ticket.branch}`,
-        "--",
+      const branch = `refs/heads/${ticket.branch}`;
+      const latest = reports.find(({ commit }) =>
+        gitOk(cwd, "merge-base", "--is-ancestor", commit, branch),
       );
+      if (latest === undefined) return `${NO_REVIEW_REPORT}\n\n${body}`;
+      const commit = git(cwd, "rev-parse", "--short", latest.commit);
+      const log = git(cwd, "log", "--format=%h%x00%s", `${latest.commit}..${branch}`, "--");
       const laterCommits =
         log === ""
           ? []

@@ -77,10 +77,11 @@ export function parseReviewReport(stdout: string): {
   }
   if (!isObject(value))
     return { report: { requirements: [] }, problem: "the <review-report> JSON must be an object" };
-  return { report: readReport(value) };
+  return { report: readReviewReport(value) };
 }
 
-function readReport(value: Record<string, unknown>): PartialReviewReport {
+/** Reads the fields shared by a reviewer's reply and its stored report. */
+export function readReviewReport(value: Record<string, unknown>): PartialReviewReport {
   const { verdict, requirements, fixed, privateDetails } = value;
   const reason = nonBlank(value.reason);
   const triedOn = nonBlank(value.triedOn);

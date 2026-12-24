@@ -1349,7 +1349,7 @@ export async function runTicket(
         branch: ticket.branch,
         base: config.baseBranch,
         title: pullRequestTitle(ticket, key),
-        body: checkFailedPullRequestBody(ticket.path, checkRecord),
+        body: reviews.prepend(checkFailedPullRequestBody(ticket.path, checkRecord), status, checkRecord),
         draft: true,
       });
       log(`Draft pull request opened (check failed): ${pullRequest}`);
