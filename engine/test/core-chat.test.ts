@@ -406,6 +406,8 @@ describe("FOLLOW_UP_CHAT_NOTE and claudeCodeChatArgs", () => {
       "--tools",
       "Read,Grep,Glob",
       "--strict-mcp-config",
+      "--disallowedTools",
+      "mcp__*",
       "--append-system-prompt",
       FOLLOW_UP_CHAT_NOTE,
       "--system-prompt-snapshot",

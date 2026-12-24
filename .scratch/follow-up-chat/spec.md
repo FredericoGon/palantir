@@ -78,7 +78,7 @@ isengard chat <feature>/<NN | plan> --list [--json]
 
 `claude --resume <id> --fork-session --model <model>`, with:
 
-- `--tools "Read,Grep,Glob"` and `--strict-mcp-config`. **Both are needed.** Without the second, the developer's connected services, such as email, stay available to the agent.
+- `--tools "Read,Grep,Glob"`, `--strict-mcp-config` and `--disallowedTools "mcp__*"`. **All three are needed.** Without the second, the developer's connected services, such as email, stay available to the agent. Without the third, tools that a plugin registers itself stay available; `--safe-mode` doesn't remove them.
 - `--append-system-prompt <note>` and `--system-prompt-snapshot off`. Without the second, Claude Code sends the instructions it recorded during the run and ignores the note.
 
 Each chat gets a new id, so the original is untouched and every chat is separate.
@@ -129,7 +129,7 @@ ADR 0021 records that a follow-up chat is a read-only copy that Isengard opens a
 Test what a developer or the page can observe, through the seams the tests already have. No test calls a real provider.
 
 - **The command**, on a temporary project with stand-in `claude` and `agy` programs on the `PATH` that write down their arguments, folder and home. Cover: the pick list, `--role`, `--conversation`, `--model`, a plan, a failed run, runs that share a conversation, each reason a conversation can't be opened, no terminal, the exit code, and that records, status and the original conversation are unchanged byte for byte.
-- **Read-only:** one test per provider checks the complete arguments, so that dropping either Claude Code option or any deny rule fails.
+- **Read-only:** one test per provider checks the complete arguments, so that dropping any Claude Code option or any deny rule fails.
 - **Antigravity's copy:** first chat, second chat, and a copy that fails halfway.
 - **Size:** real logs, scrubbed as `docs/agents/working-on-palantir.md` says, with one attempt, several attempts, a retro, and no size line.
 - **The server**, as in `test/terminal.test.mjs` and `test/fix-list.test.mjs`: `{command}` for logs and chats, a path with spaces and quotes, the old `{log}` form, `/chat-list` and `/chat` with every refusal, and requests from another site.
