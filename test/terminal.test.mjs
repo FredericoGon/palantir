@@ -148,7 +148,7 @@ process.exit(2);
 `);
   await chmod(quietFailScript, 0o755);
 
-  await setConfig({ terminal: [termScript, "--secret-flag", "{log}"] });
+  await setConfig({ terminal: [termScript, "--secret-flag", "{command}"] });
   ({ port, proc: child } = await startServer());
 });
 
@@ -161,29 +161,31 @@ after(async () => {
   await rm(tmp, { recursive: true, force: true });
 });
 
-test("POST /terminal starts the configured script directly and passes a path with spaces and quotes as one unchanged argument", async () => {
-  await setConfig({ terminal: [termScript, "--secret-flag", "tail", "-n", "+1", "-F", "{log}"] });
+test("POST /terminal starts the configured script directly in the project's folder, keeps entries before and after {command}, and passes a path with spaces and quotes as one unchanged argument", async () => {
+  await setConfig({ terminal: [termScript, "--secret-before", "{command}", "--secret-after"] });
   const beforeCount = (await readCalls()).length;
 
   const trickyName = "my 'tricky' project";
   const trickyFile = `agent "1" 'a' run.log`;
   const expectedPath = await realpath(join(projects, trickyName, ".sandcastle", "logs", trickyFile));
+  const expectedCwd = await realpath(join(projects, trickyName));
 
   const res = await postTerminal({ project: trickyName, file: trickyFile });
   assert.equal(res.status, 200, res.body);
   assert.equal(res.json.ok, true);
-  assert.doesNotMatch(res.body, /fake-terminal-secret-bin|--secret-flag/);
+  assert.doesNotMatch(res.body, /fake-terminal-secret-bin|--secret-before|--secret-after/);
 
   const call = await waitFor(async () => {
     const all = await readCalls();
     return all.length > beforeCount ? all.at(-1) : null;
   });
   assert.ok(call, "stand-in terminal recorded its arguments");
-  assert.deepEqual(call.argv, ["--secret-flag", "tail", "-n", "+1", "-F", expectedPath]);
-  assert.equal(call.argv.at(-1), expectedPath, "path with spaces and quotes arrives as one argument, unchanged");
+  assert.deepEqual(call.argv, ["--secret-before", "tail", "-n", "+1", "-F", expectedPath, "--secret-after"]);
+  assert.equal(call.argv[5], expectedPath, "path with spaces and quotes arrives as one argument, unchanged");
+  assert.equal(await realpath(call.cwd), expectedCwd, "terminal starts in the project's folder");
 
   // A fast-exiting launcher (exit 0) also succeeds immediately
-  await setConfig({ terminal: [fastExitScript, "--file={log}"] });
+  await setConfig({ terminal: [fastExitScript, "{command}"] });
   const fastBefore = (await readCalls()).length;
   const fastRes = await postTerminal({ project: "alpha", file: "run.log" });
   assert.equal(fastRes.status, 200, fastRes.body);
@@ -194,10 +196,11 @@ test("POST /terminal starts the configured script directly and passes a path wit
   });
   assert.ok(fastCall);
   const alphaLog = await realpath(join(projects, "alpha", ".sandcastle", "logs", "run.log"));
-  assert.deepEqual(fastCall.argv, [`--file=${alphaLog}`]);
+  assert.deepEqual(fastCall.argv, ["tail", "-n", "+1", "-F", alphaLog]);
+  assert.equal(await realpath(fastCall.cwd), await realpath(join(projects, "alpha")));
 });
 
-test("no setting, bad settings, missing program, and immediate failure give the answers the spec describes, and never leak the configured command", async () => {
+test("no setting, bad settings, old {log} form, missing program, and immediate failure give the answers the spec describes, and never leak the configured command", async () => {
   // 1. No setting
   await setConfig({});
   let st = await getState();
@@ -209,12 +212,12 @@ test("no setting, bad settings, missing program, and immediate failure give the 
 
   // 2. Setting that isn't a list of texts (string, object, empty list, non-string entry, blank program)
   for (const bad of [
-    "secret-term-string {log}",
+    "secret-term-string {command}",
     123,
-    { cmd: "secret-term-obj {log}" },
+    { cmd: "secret-term-obj {command}" },
     [],
-    ["secret-term-num", 42, "{log}"],
-    ["   ", "{log}"],
+    ["secret-term-num", 42, "{command}"],
+    ["   ", "{command}"],
   ]) {
     await setConfig({ terminal: bad });
     st = await getState();
@@ -227,25 +230,56 @@ test("no setting, bad settings, missing program, and immediate failure give the 
     assert.doesNotMatch(res.body, /secret-term-/, `POST /terminal must never contain configured command (${JSON.stringify(bad)})`);
   }
 
-  // 3. Setting without {log} (and {log} only in program position)
-  for (const noPlaceholder of [
-    ["secret-no-placeholder", "-x", "tail"],
-    ["{log}"],
+  // 3. {command} missing, given twice, inside a longer text, or in program position (nothing is started)
+  const beforeInvalid = (await readCalls()).length;
+  for (const badPlaceholder of [
+    [termScript, "--secret-missing", "-x"],
+    ["{command}"],
+    ["{command}", "--secret-prog"],
+    [`${termScript}-{command}`, "{command}"],
+    [termScript, "--secret-twice", "{command}", "{command}"],
+    [termScript, "--secret-embed={command}"],
+    [termScript, " {command}"],
+    [termScript, "{command} extra"],
+    [termScript, "{command}{command}"],
+    [termScript, "{command}", "--secret-extra={command}"],
   ]) {
-    await setConfig({ terminal: noPlaceholder });
+    await setConfig({ terminal: badPlaceholder });
     st = await getState();
-    assert.equal(st.json.config.terminal.configured, false);
-    assert.match(st.json.config.terminal.error, /\{log\}/);
-    assert.doesNotMatch(st.body, /secret-no-placeholder/);
+    assert.equal(st.json.config.terminal.configured, false, JSON.stringify(badPlaceholder));
+    assert.match(st.json.config.terminal.error, /\{command\}/, JSON.stringify(badPlaceholder));
+    assert.doesNotMatch(st.body, /fake-terminal-secret-bin|--secret-/);
     res = await postTerminal({ project: "alpha", file: "run.log" });
-    assert.equal(res.status, 409, res.body);
-    assert.match(res.json.error, /\{log\}/);
-    assert.doesNotMatch(res.body, /secret-no-placeholder/);
+    assert.equal(res.status, 409, `${JSON.stringify(badPlaceholder)}: ${res.body}`);
+    assert.equal(res.json.error, st.json.config.terminal.error);
+    assert.doesNotMatch(res.body, /fake-terminal-secret-bin|--secret-/);
   }
 
-  // 4. Valid config: /state says only that it is set, never the command
+  // 4. Old {log} form tells the developer what to change, in /state and POST /terminal (nothing is started)
+  for (const oldForm of [
+    [termScript, "-x", "tail", "-n", "+1", "-F", "{log}"],
+    [termScript, "--secret-old={log}"],
+    [termScript, "{command}", "{log}"],
+  ]) {
+    await setConfig({ terminal: oldForm });
+    st = await getState();
+    assert.equal(st.json.config.terminal.configured, false, JSON.stringify(oldForm));
+    assert.match(st.json.config.terminal.error, /tail/i);
+    assert.match(st.json.config.terminal.error, /\{log\}/);
+    assert.match(st.json.config.terminal.error, /"\{command\}"/);
+    assert.doesNotMatch(st.body, /fake-terminal-secret-bin|--secret-old/);
+    res = await postTerminal({ project: "alpha", file: "run.log" });
+    assert.equal(res.status, 409, `${JSON.stringify(oldForm)}: ${res.body}`);
+    assert.equal(res.json.error, st.json.config.terminal.error);
+    assert.doesNotMatch(res.body, /fake-terminal-secret-bin|--secret-old/);
+  }
+
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal((await readCalls()).length, beforeInvalid, "invalid or old {log} configs must never start the terminal");
+
+  // 5. Valid config: /state says only that it is set, never the command
   const missingBin = join(tmp, "missing-secret-terminal-program");
-  await setConfig({ terminal: [missingBin, "--secret-opt", "{log}"] });
+  await setConfig({ terminal: [missingBin, "--secret-opt", "{command}"] });
   st = await getState();
   assert.deepEqual(st.json.config.terminal, { configured: true, error: null });
   assert.doesNotMatch(st.body, /missing-secret-terminal-program|--secret-opt/);
@@ -256,29 +290,29 @@ test("no setting, bad settings, missing program, and immediate failure give the 
   assert.match(res.json.error, /not found|ENOENT/i);
   assert.doesNotMatch(res.body, /missing-secret-terminal-program|--secret-opt/);
 
-  // 5. Program that fails at once with stderr shows why, without leaking configured command
-  await setConfig({ terminal: [failScript, "--secret-fail-arg", "{log}"] });
+  // 6. Program that fails at once with stderr shows why, without leaking configured command
+  await setConfig({ terminal: [failScript, "--secret-fail-arg", "{command}"] });
   res = await postTerminal({ project: "alpha", file: "run.log" });
   assert.equal(res.status, 500, res.body);
   assert.match(res.json.error, /cannot open display :99/);
   assert.doesNotMatch(res.body, /fail-secret-terminal|--secret-fail-arg/);
 
-  // 5b. Program that echoes its full path, basename, and flags (including a {log}-bearing flag) to stderr still never leaks them
+  // 6b. Program that echoes its full path, basename, and flags before/after {command} to stderr still never leaks them
   const echoFailScript = join(tmp, "echo-fail-secret-bin.mjs");
   await writeFile(echoFailScript, `#!/usr/bin/env node
 import { basename } from "node:path";
-process.stderr.write(process.argv[1] + " (" + basename(process.argv[1]) + "): unknown option " + process.argv[2] + " with " + process.argv[3] + "\\n");
+process.stderr.write(process.argv[1] + " (" + basename(process.argv[1]) + "): unknown option " + process.argv[2] + " and " + process.argv.at(-1) + "\\n");
 process.exit(1);
 `);
   await chmod(echoFailScript, 0o755);
-  await setConfig({ terminal: [echoFailScript, "--secret-echo-flag", "--secret-file={log}"] });
+  await setConfig({ terminal: [echoFailScript, "--secret-echo-flag", "{command}", "--secret-after-flag"] });
   res = await postTerminal({ project: "alpha", file: "run.log" });
   assert.equal(res.status, 500, res.body);
   assert.match(res.json.error, /unknown option/);
-  assert.doesNotMatch(res.body, /echo-fail-secret-bin|--secret-echo-flag|--secret-file=/);
+  assert.doesNotMatch(res.body, /echo-fail-secret-bin|--secret-echo-flag|--secret-after-flag/);
 
-  // 6. Program that fails at once with no output still reports its exit code
-  await setConfig({ terminal: [quietFailScript, "--secret-quiet-arg", "{log}"] });
+  // 7. Program that fails at once with no output still reports its exit code
+  await setConfig({ terminal: [quietFailScript, "--secret-quiet-arg", "{command}"] });
   res = await postTerminal({ project: "alpha", file: "run.log" });
   assert.equal(res.status, 500, res.body);
   assert.match(res.json.error, /2/);
@@ -302,7 +336,7 @@ setTimeout(() => { clearInterval(tick); process.exit(0); }, 10_000);
 `);
   await chmod(survivorScript, 0o755);
 
-  await setConfig({ terminal: [survivorScript, "{log}"] });
+  await setConfig({ terminal: [survivorScript, "{command}"] });
   const srv = await startServer({ PALANTIR_TERMINAL_WAIT_MS: "150" });
 
   let survivorPid = null;
@@ -346,7 +380,7 @@ setTimeout(() => { clearInterval(tick); process.exit(0); }, 10_000);
 });
 
 test("every file and project that /activity refuses is refused by POST /terminal too, and so are requests from other sites; nothing is started", async () => {
-  await setConfig({ terminal: [termScript, "{log}"] });
+  await setConfig({ terminal: [termScript, "{command}"] });
   const beforeCount = (await readCalls()).length;
 
   const cases = [
@@ -557,14 +591,14 @@ test("activity panel shows Open in terminal, Copy command with fallback, config 
   assert.equal(c3.fallbackInput.selected, true, "fallback input is selected for manual copy");
   c3.env.closeActivityPanel();
 
-  // 4. Configuration error: shows the error instead of the button
+  // 4. Configuration error (including old {log} form): shows the error instead of the button
   const c4 = await loadPanelEnv({
-    current: { root: "/home/dev/projects", config: { terminal: { configured: false, error: "terminal must include {log} <script>" } }, projects: [{ name: "my app", runs: [run] }] },
+    current: { root: "/home/dev/projects", config: { terminal: { configured: false, error: 'Replace the tail part and {log} with "{command}" <script>' } }, projects: [{ name: "my app", runs: [run] }] },
     fetchImpl: activityOk,
   });
   await c4.env.openActivity("my app", run);
   assert.doesNotMatch(c4.termEl.innerHTML, /id="act-term-btn"/, "no button when terminal config is invalid");
-  assert.match(c4.termEl.innerHTML, /terminal must include \{log\} &lt;script&gt;/);
+  assert.match(c4.termEl.innerHTML, /Replace the tail part and \{log\} with &quot;\{command\}&quot; &lt;script&gt;/);
   assert.doesNotMatch(c4.termEl.innerHTML, /<script>/);
   c4.env.closeActivityPanel();
 
