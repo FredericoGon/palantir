@@ -610,7 +610,7 @@ async function answerQuestion(req, res) {
 // ---------- GET /tickets and GET /file: every ticket from the project's own Isengard, merged with records ----------
 const TICKETS_NEEDS = "0.6.0";
 const PLAN_NEEDS = "0.8.0";
-const PLAN_PROVIDER_NEEDS = "0.25.0";
+const PLAN_PROVIDER_NEEDS = "0.24.0";
 const versionAtLeast = (v, min) => {
   const a = String(v ?? "").match(/^(\d+)\.(\d+)\.(\d+)/), b = min.split(".").map(Number);
   if (!a) return false;

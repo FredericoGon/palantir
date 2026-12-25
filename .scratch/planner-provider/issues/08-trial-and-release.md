@@ -18,3 +18,7 @@ Then release Isengard as a minor release after the one that brings Codex (0.25.0
 - [ ] The terminal question and the Plan dialog were checked by eye
 - [ ] The version constant matches the release, and the release followed `docs/releasing.md`, with the release notes above
 - [ ] The release guide's stricter git test command passed, and the published package installs and plans in a scratch project
+
+## Comments
+
+- Codex, the reviewer's report, the merge flow and both provider choices now ship together, in one release: 0.24.0. The version constant in `server.mjs` and `index.html` says 0.24.0, not the 0.25.0 that ticket 05 set.

@@ -762,34 +762,40 @@ const STATE_WORDS = { ready: "ready", blocked: "blocked", "waiting-for-answer": 
 const STATE_CHIP = { ready: "running", answered: "running", paused: "paused", "check-failed": "check-failed", done: "done", "awaiting-review": "done", "waiting-for-answer": "stalled", skipped: "failed", "branch-kept": "failed", blocked: "stalled", "not-for-agent": "stalled" };
 const PLAN_WORDS = { ready: "ready to plan", "waiting-for-answer": "plan waiting for answer", answered: "plan answered", paused: "plan paused", "awaiting-review": "plan awaiting review", planned: "planned" };
 const PLAN_CHIP = { ready: "running", answered: "running", paused: "paused", "awaiting-review": "done", planned: "done", "waiting-for-answer": "stalled" };
-const planChip = (f) => f.plan ? `<span class="chip c-${PLAN_CHIP[f.plan] ?? "stalled"}">${esc(PLAN_WORDS[f.plan] ?? f.plan)}</span>` : "";
+// What the session at work is doing to a ticket or plan, or null: Isengard's list can't tell, it only sees the branch.
+const runningNow = (p, id) => p.session?.state === "running" && p.session.current?.ticket === id ? p.session.current : null;
+const runningChip = (now, what = "") => `<span class="chip c-running">${what}${now.role ? `running · ${esc(now.role)}` : "running"}</span>`;
+// While something runs, only a pull request that exists is worth a row: a first run has none yet.
+const hasPull = (p, branch, rec) => Boolean(safeUrl(rec?.pullRequest) || (branch && pullLists.get(p.name)?.data?.pulls?.some((x) => x.branch === branch)));
+const planChip = (f, p = {}) => runningNow(p, `${f.slug}/plan`) ? runningChip(runningNow(p, `${f.slug}/plan`), "plan ") : f.plan ? `<span class="chip c-${PLAN_CHIP[f.plan] ?? "stalled"}">${esc(PLAN_WORDS[f.plan] ?? f.plan)}</span>` : "";
 const planButton = (p, f) => (f.plan === "ready" || f.plan === "paused" || f.plan === "answered") && !isAlive(p) ? actionBtn(p, "plan", "Plan", { feature: f.slug }) : "";
 // A feature's plan runs, labelled "plan": the planner and the reviewer, with its Question and pull request.
-const planPullHtml = (p, f) => f.plan === "awaiting-review" ? pullHtml(p, f.planBranch, f.planRun, `${f.slug}/plan`) : "";
+const planPullHtml = (p, f) => f.plan === "awaiting-review" && (!runningNow(p, `${f.slug}/plan`) || hasPull(p, f.planBranch, f.planRun)) ? pullHtml(p, f.planBranch, f.planRun, `${f.slug}/plan`) : "";
 const planRunHtml = (p, f) => planPullHtml(p, f) + (f.planRun ? ticketCard(p, f.planRun, f.plan === "paused").replace(`<b>${esc(f.planRun.id)}</b>`, `<b>plan</b>`) : f.planPaused ? `<div class="ticket paused"><div class="row"><b>plan</b><span class="muted">paused at ${esc(f.planPaused.role)}</span></div><div class="failure t-paused">${esc(lowLimitLine(f.planPaused))}</div></div>` : "");
 // Fix starts the fixer on a ticket's open pull request: beside Merge, and on a check-failed ticket (whose draft has no Merge). Not for a plan.
 const fixBtn = (p, id) => isAlive(p) || id?.endsWith("/plan") ? "" : actionBtn(p, "fix", "Fix", { ticket: id });
 const openFileBtn = (p, path, label) => path ? `<button class="linkbtn" data-open="${esc(path)}" data-project="${esc(p.name)}">${esc(label)}</button>` : "";
 const listedTicketHtml = (p, t) => {
-  const head = `<div class="row"><b>${esc(t.title ?? t.id)}</b>${t.state ? `<span class="chip c-${STATE_CHIP[t.state] ?? "stalled"}">${esc(STATE_WORDS[t.state] ?? t.state)}</span>` : ""}${openFileBtn(p, t.path, "open ticket")}</div>${ticketActionsHtml(p, t)}`;
+  const now = runningNow(p, t.id);
+  const head = `<div class="row"><b>${esc(t.title ?? t.id)}</b>${now ? runningChip(now) : t.state ? `<span class="chip c-${STATE_CHIP[t.state] ?? "stalled"}">${esc(STATE_WORDS[t.state] ?? t.state)}</span>` : ""}${openFileBtn(p, t.path, "open ticket")}</div>${ticketActionsHtml(p, t)}`;
   const checkFailedPr = t.state === "check-failed" ? safeUrl(t.pullRequest ?? t.record?.pullRequest) : null;
-  const why = t.state && t.reason && !(checkFailedPr && t.reason.includes(checkFailedPr)) ? `<div class="muted">${esc(t.reason)}</div>` : "";
+  const why = !now && t.state && t.reason && !(checkFailedPr && t.reason.includes(checkFailedPr)) ? `<div class="muted">${esc(t.reason)}</div>` : "";
   // A fixed ticket whose pull request was merged by hand has no later record: only the list knows it's past review.
   const base = t.record?.outcome === "fixed" && t.state && t.state !== "awaiting-review" ? { ...t.record, pastReview: true } : t.record;
   const label = t.state === "awaiting-review" ? reviewLabelHtml(base, true) : "";
-  const pull = keptBranchHtml(t) || (t.state === "awaiting-review" ? pullHtml(p, t.branch, t.record, t.id, label)
+  const pull = now && !hasPull(p, t.branch, t.record) ? "" : keptBranchHtml(t) || (t.state === "awaiting-review" ? pullHtml(p, t.branch, t.record, t.id, label)
     : checkFailedPr && !safeUrl(t.record?.pullRequest) ? `<div class="row pull"><a href="${esc(checkFailedPr)}" target="_blank" rel="noopener noreferrer">draft pull request</a></div>`
     : "");
   const lastFixWhy = !t.record && t.lastFix?.outcome === "not-fixed" ? `<div class="muted">not fixed${t.lastFix.reason ? `: ${esc(t.lastFix.reason)}` : ""}</div>` : "";
-  const fallbackPause = !t.record && t.paused ? `<div class="failure t-paused">${esc(lowLimitLine(t.paused))}</div>` : "";
-  const listedChip = t.state === "paused" || t.state === "check-failed";
+  const fallbackPause = !now && !t.record && t.paused ? `<div class="failure t-paused">${esc(lowLimitLine(t.paused))}</div>` : "";
+  const listedChip = !now && (t.state === "paused" || t.state === "check-failed");
   // The label sits beside a drawn pull request instead of on the card, and goes once the list says the ticket is done (merged).
   const rec = base && (t.state === "done" || (label && pull)) ? { ...base, reviewHidden: true } : base;
-  return rec ? ticketCard(p, rec, listedChip && (rec.standing ?? rec.outcome) === t.state).replace('<div class="row">', head + why + pull + '<div class="row">') : `<div class="ticket${listedChip ? ` ${t.state}` : ""}">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}${fallbackPause}<div class="muted">has not run</div>${lastFixWhy}${pull}</div>`;
+  return rec ? ticketCard(p, rec, Boolean(now) || (listedChip && (rec.standing ?? rec.outcome) === t.state)).replace('<div class="row">', head + why + pull + '<div class="row">') : `<div class="ticket${listedChip ? ` ${t.state}` : ""}">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}${fallbackPause}${now ? "" : `<div class="muted">has not run</div>`}${lastFixWhy}${pull}</div>`;
 };
 // ---- actions: each a call to the project's own Isengard through POST /action ----
 const ACTION_NEEDS = { run: null, "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: "0.8.0", merge: "0.10.0", fix: "0.17.0" };
-const PLAN_PROVIDER_NEEDS = "0.25.0";
+const PLAN_PROVIDER_NEEDS = "0.24.0";
 const versionAtLeast = (v, min) => {
   const a = String(v ?? "").match(/^(\d+)\.(\d+)\.(\d+)/), b = min.split(".").map(Number);
   if (!a) return false;
@@ -1064,7 +1070,7 @@ const ticketListHtml = (p) => {
     const k = `feat|${p.name}|${f.slug}`;
     const n = f.tickets.length, ready = f.tickets.filter((t) => t.ready).length;
     const waiting = !n && f.plan && f.plan !== "planned";
-    return `<details class="feature" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><b>${esc(f.slug)}</b> <span class="muted">${waiting ? "spec" : `${n} ticket${n === 1 ? "" : "s"}`}${d.source === "isengard" ? ` · ${ready} ready` : ""}</span> ${planChip(f)} ${openFileBtn(p, f.specPath, "open spec")} ${planButton(p, f)}</summary>${planRunHtml(p, f)}${f.tickets.map((t) => listedTicketHtml(p, t)).join("")}</details>`;
+    return `<details class="feature" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><b>${esc(f.slug)}</b> <span class="muted">${waiting ? "spec" : `${n} ticket${n === 1 ? "" : "s"}`}${d.source === "isengard" ? ` · ${ready} ready` : ""}</span> ${planChip(f, p)} ${openFileBtn(p, f.specPath, "open spec")} ${planButton(p, f)}</summary>${planRunHtml(p, f)}${f.tickets.map((t) => listedTicketHtml(p, t)).join("")}</details>`;
   }).join("")}</div>`;
 };
 

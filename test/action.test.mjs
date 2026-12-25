@@ -300,7 +300,7 @@ if (args[0] === "quota") { ${quota ? `process.stdout.write(${JSON.stringify(quot
 
 test("plan with a listed provider, or alternate, passes --provider detached", async () => {
   const features = JSON.parse(await readFile(PLANNER_TICKETS, "utf8")).features;
-  await makeChoiceProject("plan-two", listWith({ providers: ["claude-code", "antigravity"], features }), null, "0.25.0");
+  await makeChoiceProject("plan-two", listWith({ providers: ["claude-code", "antigravity"], features }), null, "0.24.0");
   for (const [provider, args] of [
     ["antigravity", ["plan", "later", "--provider", "antigravity"]],
     ["alternate", ["plan", "later", "--provider", "alternate"]],
@@ -317,8 +317,8 @@ test("plan with a listed provider, or alternate, passes --provider detached", as
 
 test("plan with an unlisted provider, one provider, or bad provider is refused and runs nothing", async () => {
   const features = JSON.parse(await readFile(PLANNER_TICKETS, "utf8")).features;
-  await makeChoiceProject("plan-two-b", listWith({ providers: ["claude-code", "antigravity"], features }), null, "0.25.0");
-  await makeChoiceProject("plan-one", listWith({ providers: ["claude-code"], features }), null, "0.25.0");
+  await makeChoiceProject("plan-two-b", listWith({ providers: ["claude-code", "antigravity"], features }), null, "0.24.0");
+  await makeChoiceProject("plan-one", listWith({ providers: ["claude-code"], features }), null, "0.24.0");
 
   const unlisted = await post({ project: "plan-two-b", action: "plan", feature: "later", provider: "gpt" });
   assert.equal(unlisted.status, 400);
@@ -337,15 +337,15 @@ test("plan with an unlisted provider, one provider, or bad provider is refused a
   assert.equal((await plans("plan-one")).length, 0);
 });
 
-test("plan with a provider needs Isengard 0.25.0, while plan without one still works on older versions", async () => {
+test("plan with a provider needs Isengard 0.24.0, while plan without one still works on older versions", async () => {
   const features = JSON.parse(await readFile(PLANNER_TICKETS, "utf8")).features;
-  await makeChoiceProject("plan-old-prov", listWith({ providers: ["claude-code", "antigravity"], features }), null, "0.24.0");
+  await makeChoiceProject("plan-old-prov", listWith({ providers: ["claude-code", "antigravity"], features }), null, "0.23.1");
 
   const refused = await post({ project: "plan-old-prov", action: "plan", feature: "later", provider: "antigravity" });
   assert.equal(refused.status, 409);
-  assert.equal(refused.body.needs, "0.25.0");
-  assert.equal(refused.body.isengardVersion, "0.24.0");
-  assert.match(refused.body.error, /needs Isengard 0\.25\.0 or newer; plan-old-prov has 0\.24\.0/);
+  assert.equal(refused.body.needs, "0.24.0");
+  assert.equal(refused.body.isengardVersion, "0.23.1");
+  assert.match(refused.body.error, /needs Isengard 0\.24\.0 or newer; plan-old-prov has 0\.23\.1/);
   assert.equal((await calls("plan-old-prov")).length, 0);
 
   const plain = await post({ project: "plan-old-prov", action: "plan", feature: "later" });
@@ -360,7 +360,7 @@ test("PLAN_PROVIDER_NEEDS matches in server.mjs and index.html", async () => {
   const htmlMatch = html.match(/const ACTION_NEEDS = \{[^\n]+\};\nconst PLAN_PROVIDER_NEEDS = "([^"]+)";/);
   assert.ok(serverMatch, "PLAN_PROVIDER_NEEDS sits beside PLAN_NEEDS in server.mjs");
   assert.ok(htmlMatch, "PLAN_PROVIDER_NEEDS sits beside ACTION_NEEDS in index.html");
-  assert.equal(serverMatch[1], "0.25.0");
+  assert.equal(serverMatch[1], "0.24.0");
   assert.equal(htmlMatch[1], serverMatch[1]);
 });
 
@@ -839,7 +839,7 @@ test("Plan confirms with no provider for paused and answered plans, one provider
     [{ plan: "paused" }, /^Continue planning feat in demo from reviewer\?/],
     [{ plan: "answered" }, /^Plan feat in demo\?/],
     [{ providers: ["claude-code"] }, /^Plan feat in demo\?/],
-    [{ version: "0.24.0" }, /^Plan feat in demo\?/],
+    [{ version: "0.23.1" }, /^Plan feat in demo\?/],
   ]) {
     const dialog = await clickPlan(options);
     assert.equal(dialog.dlg.innerHTML, "");
