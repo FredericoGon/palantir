@@ -32,7 +32,8 @@ function rotatedProviders(providers: readonly ProviderName[], lastUsed: string |
   return [...providers.slice(start), ...providers.slice(0, start)];
 }
 
-function describeProviderUnavailable(provider: ProviderName, detail: string | undefined): string {
+/** `<provider>: <reason>`, or the reason alone when it already names the provider; without a trailing full stop. */
+export function describeProviderUnavailable(provider: ProviderName, detail: string | undefined): string {
   const text = (detail ?? "unavailable").trim().replace(/\.+$/, "");
   if (text === "") return `${provider}: unavailable`;
   const escaped = provider.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

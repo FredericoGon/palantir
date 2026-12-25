@@ -16,6 +16,7 @@ import {
   ticketsNeedingChoice,
   type Terminal,
 } from "../src/choice.ts";
+import { mergerOrder } from "../src/adapters/merger-provider.ts";
 import { resolveProviderSuggestion } from "../src/adapters/provider-suggestion.ts";
 import { loadConfig } from "../src/config.ts";
 import type { ProviderQuota } from "../src/quota.ts";
@@ -845,5 +846,20 @@ describe("plans and tickets taking turns in provider suggestions", () => {
     expect(
       resolveProviderSuggestion({ cwd: dir, config: loadConfig(dir), quotas: [], now: RESERVE_NOW }).providers,
     ).toEqual(["antigravity", "codex", "claude-code"]);
+  });
+});
+
+describe("a merger run on another provider and the turn", () => {
+  it("leaves the next suggestion and the merger's order as they were", () => {
+    writeProviders([{ name: "claude-code" }, { name: "antigravity" }, { name: "codex" }]);
+    writeRunLines([{ kind: "run", ticket: "f/01", role: "implementer", provider: "claude-code" }]);
+    const before = resolveProviderSuggestion({ cwd: dir, config: loadConfig(dir), quotas: [], now: RESERVE_NOW }).providers;
+    expect(before).toEqual(["antigravity", "codex", "claude-code"]);
+    writeRunLines([
+      { kind: "run", ticket: "f/01", role: "implementer", provider: "claude-code" },
+      { kind: "run", ticket: "f/01", role: "merger", provider: "antigravity" },
+    ]);
+    expect(resolveProviderSuggestion({ cwd: dir, config: loadConfig(dir), quotas: [], now: RESERVE_NOW }).providers).toEqual(before);
+    expect(mergerOrder(loadConfig(dir), latestTicketProvider(dir))).toEqual(before);
   });
 });
