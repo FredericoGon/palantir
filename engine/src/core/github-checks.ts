@@ -36,18 +36,13 @@ export function decideGitHubChecks(
   if (failed)
     return { kind: "stop", reason: `The GitHub check ${failed.name} failed on the pushed commit.` };
 
-  const reported = new Map<string, number>();
+  const reported = new Set(current.checks.map(checkKey));
   const outstanding = [];
   for (const check of current.checks) {
-    const key = checkKey(check);
-    reported.set(key, (reported.get(key) ?? 0) + 1);
     if (check.state === "pending") outstanding.push(check.name);
   }
   for (const check of expected.checks) {
-    const key = checkKey(check);
-    const count = reported.get(key) ?? 0;
-    if (count === 0) outstanding.push(check.name);
-    else reported.set(key, count - 1);
+    if (!reported.has(checkKey(check))) outstanding.push(check.name);
   }
   return outstanding.length > 0 ? { kind: "wait", outstanding } : { kind: "passed" };
 }

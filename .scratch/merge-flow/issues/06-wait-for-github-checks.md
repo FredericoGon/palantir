@@ -32,5 +32,5 @@ Covers stories 1 and 6.
 
 - Decision: blocked by 02 rather than 01 only, because both rework the push-and-merge end of `merge.ts`; doing them one after the other avoids a conflict between the two pull requests.
 - The first lookup runs 15 seconds after entering the wait. Each lookup can be interrupted and has a timeout of at most 15 seconds. The wait stops if the branch lookup returns a different pull request number.
-- Check matching includes the workflow name when GitHub reports it, so jobs with the same name in different workflows are tracked separately.
+- Check matching includes the workflow name when GitHub reports it, so jobs with the same name in different workflows are tracked separately. Repeated entries before the push need only one matching entry on the pushed commit. Every entry on the pushed commit must pass.
 - The GitHub CLI required sign-in in this checkout, so no live `statusCheckRollup` response was available. The publisher tests exercised the command through a fake `gh`. During the release trial, use a throwaway pull request with GitHub checks to confirm that their rollup returns for the pushed commit and Isengard merges it after they pass.

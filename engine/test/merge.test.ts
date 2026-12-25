@@ -252,6 +252,18 @@ it("waits for the original workflow when another workflow reports a job with the
   expect(merges).toHaveLength(1);
 });
 
+it("merges when a previously repeated workflow job passes once after the push", async () => {
+  pushBranch("ready-for-human");
+  const build = { ...passedBuild, workflow: "Tests" };
+  const { merges, publisher, clock, elapsed } = githubChecks(
+    () => ({ checks: [build] }),
+    { checks: [build, build, build] },
+  );
+  expect((await go(publisher, { ...clock, checked: true })).outcome).toBe("merged");
+  expect(elapsed()).toBe(15_000);
+  expect(merges).toHaveLength(1);
+});
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "isengard-merge-"));
   remote = mkdtempSync(join(tmpdir(), "isengard-merge-remote-"));
