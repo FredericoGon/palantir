@@ -12,12 +12,12 @@ Covers the configuration decisions of the spec (`engine/src/config.ts`).
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** small
 
-- [ ] With two or more listed providers, `providerAgents[<provider>].merger` exists for every listed provider that has a default or a setting, with that provider's defaults when nothing is set
-- [ ] An entry's `agents.merger` (`model`, `effort`) overrides the defaults for that provider only, and the top-level `agents.merger` reaches only the primary
-- [ ] A non-primary `copilot` entry with no merger setting still loads, with no `merger` entry; a `copilot` primary without a merger model is still refused naming the role `merger`
-- [ ] Without a `providers` list, nothing changes
-- [ ] Tests in `engine/test/project-config.test.ts`: merger defaults and overrides for a provider that isn't the primary (Antigravity and Codex) and the `copilot` cases above. Change the existing expectations that only the primary has merger settings (`agy.merger` undefined near line 275, "needs planner and merger models only from the primary", "gives a second Codex entry the defaults … not the merger", `get("merger")` undefined near line 564, "builds planner defaults for every listed provider and keeps the merger on the primary only", and the `copilot` merger expectations near lines 645 and 655)
+- [x] With two or more listed providers, `providerAgents[<provider>].merger` exists for every listed provider that has a default or a setting, with that provider's defaults when nothing is set
+- [x] An entry's `agents.merger` (`model`, `effort`) overrides the defaults for that provider only, and the top-level `agents.merger` reaches only the primary
+- [x] A non-primary `copilot` entry with no merger setting still loads, with no `merger` entry; a `copilot` primary without a merger model is still refused naming the role `merger`
+- [x] Without a `providers` list, nothing changes
+- [x] Tests in `engine/test/project-config.test.ts`: merger defaults and overrides for a provider that isn't the primary (Antigravity and Codex) and the `copilot` cases above. Change the existing expectations that only the primary has merger settings (`agy.merger` undefined near line 275, "needs planner and merger models only from the primary", "gives a second Codex entry the defaults … not the merger", `get("merger")` undefined near line 564, "builds planner defaults for every listed provider and keeps the merger on the primary only", and the `copilot` merger expectations near lines 645 and 655)
