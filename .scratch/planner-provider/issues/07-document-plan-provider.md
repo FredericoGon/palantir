@@ -13,11 +13,15 @@ Covers the documentation the spec asks for.
 
 **Blocked by:** 01, 04, 06
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** small
 
-- [ ] "Planning" gives the new usage, the choice, `--provider`, what happens without a terminal and the refusals
-- [ ] The provider sections say that the merger and the watch, and not the planner, always use the primary, and that the planner's model can be set for each provider
-- [ ] No sentence in `engine/README.md` still says the planner always runs on the primary
-- [ ] `npx prettier --check .` and `npm run check` pass in `engine/`
+- [x] "Planning" gives the new usage, the choice, `--provider`, what happens without a terminal and the refusals
+- [x] The provider sections say that the merger and the watch, and not the planner, always use the primary, and that the planner's model can be set for each provider
+- [x] No sentence in `engine/README.md` still says the planner always runs on the primary
+- [x] `npx prettier --check .` and `npm run check` pass in `engine/`
+
+## Comments
+
+- `engine/README.md` had no separate section describing Palantír's Run dialog; it mentioned Palantír under "Reserve providers" ("Manual choice"), where it now mentions Palantír's Run and Plan dialogs.
