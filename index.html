@@ -1261,6 +1261,7 @@ const VARIANTS = {
 // ======================= activity panel =======================
 const ACTIVITY_POLL_MS = 2000;
 const CHAT_NEEDS = "0.23.0";
+const CODEX_CHAT_REASON = "Follow-up chat isn't available for Codex runs yet";
 const chatVersionAtLeast = (v, min) => {
   const a = String(v ?? "").match(/^(\d+)\.(\d+)\.(\d+)/), b = min.split(".").map(Number);
   if (!a) return false;
@@ -1296,6 +1297,7 @@ const chatButtonState = (st, project) => {
   if (st.lastData?.retro?.status === "running") return { visible: true, disabled: true, reason: "The run's retro is still going.", demo: false, conversation: null, list: null };
   if (st.lastData?.sessionActive) return { visible: true, disabled: true, reason: st.lastData?.retro ? "The run's retro is still going." : "The run is still going.", demo: false, conversation: null, list: null };
   if (!st.run.record || !st.run.ticket) return { visible: true, disabled: true, reason: "This run has no run record.", demo: false, conversation: null, list: null };
+  if (st.run.provider === "codex") return { visible: true, disabled: true, reason: CODEX_CHAT_REASON, demo: false, conversation: null, list: null };
   if (!project?.isengardInstalled) return { visible: true, disabled: true, reason: "No Isengard installed (node_modules/.bin/isengard).", demo: false, conversation: null, list: null };
   if (!chatVersionAtLeast(project.isengardVersion, CHAT_NEEDS)) {
     return { visible: true, disabled: true, reason: `Needs Isengard ${CHAT_NEEDS}; installed ${project.isengardVersion ?? "unknown"}.`, demo: false, conversation: null, list: null };
@@ -1305,6 +1307,7 @@ const chatButtonState = (st, project) => {
   if (st.chatLoading || !st.chatList) return { visible: true, disabled: true, reason: "Checking conversation…", demo: false, conversation: null, list: null };
   const conv = (st.chatList.conversations ?? []).find((c) => c.id === st.run.conversation);
   if (!conv) return { visible: true, disabled: true, reason: "This run's conversation was not found in Isengard's list.", demo: false, conversation: null, list: null };
+  if (conv.provider === "codex") return { visible: true, disabled: true, reason: CODEX_CHAT_REASON, demo: false, conversation: conv, list: st.chatList };
   if (!conv.canOpen) return { visible: true, disabled: true, reason: conv.reason || "This conversation cannot be opened.", demo: false, conversation: conv, list: st.chatList };
   return { visible: true, disabled: false, reason: null, demo: false, conversation: conv, list: st.chatList };
 };
@@ -1588,7 +1591,7 @@ async function maybeFetchChatList(reqId) {
   if (!actState || reqId !== actReq || actState.demo) return;
   const status = actState.lastData?.status ?? actState.run.status;
   if (status === "running" || actState.lastData?.retro?.status === "running" || actState.lastData?.sessionActive) return;
-  if (!actState.run.record || !actState.run.ticket || !actState.run.conversation) return;
+  if (!actState.run.record || !actState.run.ticket || actState.run.provider === "codex" || !actState.run.conversation) return;
   const p = current?.projects?.find((x) => x.name === actState.project);
   if (!p?.isengardInstalled || !chatVersionAtLeast(p.isengardVersion, CHAT_NEEDS)) return;
   const key = `${actState.project}|${actState.run.ticket}|${actState.run.conversation}`;

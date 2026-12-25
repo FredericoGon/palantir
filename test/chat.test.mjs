@@ -174,6 +174,16 @@ before(async () => {
       branch: "sandcastle/feat/01-demo", commits: [],
       retro: { outcome: "done", tokens: { input: 50, output: 100, cacheRead: 5000, cacheWrite: 200 }, commits: [], findings: [] },
     },
+    {
+      schemaVersion: 10, kind: "run", session: "s2", project: "v23", ticket: "feat/03",
+      ticketPath: ".scratch/feat/issues/03-codex.md", role: "implementer", roleHash: "5812b4d53758",
+      provider: "codex", model: "gpt-6.2-sol",
+      startedAt: "2026-12-20T10:10:00.000Z", endedAt: "2026-12-20T10:15:00.000Z",
+      outcome: "committed", start: "new", agentSession: "sess-codex-1",
+      tokens: { input: 1000, output: 2000, cacheRead: 10000, cacheWrite: 0 },
+      branch: "sandcastle/feat/03-codex", commits: ["def5678"],
+      retro: { outcome: "done", tokens: { input: 100, output: 200, cacheRead: 1000, cacheWrite: 0 }, commits: [], findings: [] },
+    },
   ];
   await writeFile(join(v23, ".isengard", "runs.jsonl"), recs.map((r) => JSON.stringify(r)).join("\n") + "\n");
   await writeFile(
@@ -183,6 +193,10 @@ before(async () => {
   await writeFile(
     join(v23, ".sandcastle", "logs", "sandcastle-feat-01-demo-reviewer-feat-01.log"),
     "--- Run started: 2026-12-20T10:06:05.000Z ---\nAgent started\nRun complete\n",
+  );
+  await writeFile(
+    join(v23, ".sandcastle", "logs", "sandcastle-feat-03-codex-implementer-feat-03.log"),
+    "--- Run started: 2026-12-20T10:10:05.000Z ---\nAgent started\nRun complete\n",
   );
   await writeFile(
     join(v23, ".sandcastle", "logs", "manual-run.log"),
@@ -233,7 +247,7 @@ after(async () => {
   await rm(tmp, { recursive: true, force: true });
 });
 
-test("/state gives each run a conversation field: its id or null", async () => {
+test("/state gives each run a conversation and provider field from its record, or null", async () => {
   const res = await rawReq("GET", "/state");
   assert.equal(res.status, 200);
   const p = res.json.projects.find((x) => x.name === "v23");
@@ -241,15 +255,26 @@ test("/state gives each run a conversation field: its id or null", async () => {
 
   const impl = p.runs.find((r) => r.file === "sandcastle-feat-01-demo-implementer-feat-01.log");
   const rev = p.runs.find((r) => r.file === "sandcastle-feat-01-demo-reviewer-feat-01.log");
+  const codex = p.runs.find((r) => r.file === "sandcastle-feat-03-codex-implementer-feat-03.log");
   const manual = p.runs.find((r) => r.file === "manual-run.log");
   assert.equal(impl.conversation, "conv-impl-1");
+  assert.equal(impl.provider, "claude-code");
   assert.equal(rev.conversation, null);
+  assert.equal(rev.provider, "claude-code");
+  assert.equal(codex.conversation, "sess-codex-1");
+  assert.equal(codex.provider, "codex");
   assert.equal(manual.conversation, null);
+  assert.equal(manual.provider, null);
 
   const ticket = p.tickets.find((t) => t.id === "feat/01");
   assert.deepEqual(
-    ticket.runs.map((r) => [r.role, r.conversation]),
-    [["implementer", "conv-impl-1"], ["reviewer", null]],
+    ticket.runs.map((r) => [r.role, r.provider, r.conversation]),
+    [["implementer", "claude-code", "conv-impl-1"], ["reviewer", "claude-code", null]],
+  );
+  const codexTicket = p.tickets.find((t) => t.id === "feat/03");
+  assert.deepEqual(
+    codexTicket.runs.map((r) => [r.role, r.provider, r.conversation]),
+    [["implementer", "codex", "sess-codex-1"]],
   );
 });
 
@@ -637,6 +662,60 @@ test("chatButtonState returns the right state and reason for every case", async 
   const demoSt = env.chatButtonState({ demo: true, run: baseRun }, { name: "demo", demoPlace: "shire" });
   assert.equal(demoSt.disabled, false);
   assert.equal(demoSt.demo, true);
+
+  // 11. Codex run (with or without a conversation id, and even if only chatList carries provider: "codex")
+  const codexReason = "Follow-up chat isn't available for Codex runs yet";
+  const codexWithConv = env.chatButtonState({
+    run: { ...baseRun, provider: "codex", conversation: "sess-codex-1" },
+    lastData: { status: "done", retro: null },
+  }, pOk);
+  assert.equal(codexWithConv.visible, true);
+  assert.equal(codexWithConv.disabled, true);
+  assert.equal(codexWithConv.reason, codexReason);
+  assert.equal(codexWithConv.conversation, null);
+
+  const codexNoConv = env.chatButtonState({
+    run: { ...baseRun, provider: "codex", conversation: null },
+    lastData: { status: "done", retro: null },
+  }, pOk);
+  assert.equal(codexNoConv.disabled, true);
+  assert.equal(codexNoConv.reason, codexReason);
+
+  const codexFromList = env.chatButtonState({
+    run: { ...baseRun, provider: null, conversation: "sess-codex-1" },
+    lastData: { status: "done", retro: null },
+    chatList: { ...listOk, conversations: [{ ...convOk, id: "sess-codex-1", provider: "codex", canOpen: false, reason: "follow-up chats are not supported for codex" }] },
+  }, pOk);
+  assert.equal(codexFromList.disabled, true);
+  assert.equal(codexFromList.reason, codexReason);
+
+  // 12. Claude Code and Antigravity retain their existing chat states
+  const claudeOpen = env.chatButtonState({
+    run: { ...baseRun, provider: "claude-code" },
+    lastData: { status: "done", retro: null },
+    chatList: listOk,
+  }, pOk);
+  assert.equal(claudeOpen.disabled, false);
+  assert.equal(claudeOpen.reason, null);
+  assert.equal(claudeOpen.conversation.id, "conv-impl-1");
+
+  const agyConv = { ...convOk, id: "conv-agy-1", provider: "antigravity", model: "claude-sonnet-5-5-medium", canOpen: true, reason: null };
+  const agyOpen = env.chatButtonState({
+    run: { ...baseRun, provider: "antigravity", conversation: "conv-agy-1" },
+    lastData: { status: "done", retro: null },
+    chatList: { ...listOk, conversations: [agyConv] },
+  }, pOk);
+  assert.equal(agyOpen.disabled, false);
+  assert.equal(agyOpen.reason, null);
+  assert.equal(agyOpen.conversation.id, "conv-agy-1");
+
+  const agyGone = env.chatButtonState({
+    run: { ...baseRun, provider: "antigravity", conversation: "conv-agy-1" },
+    lastData: { status: "done", retro: null },
+    chatList: { ...listOk, conversations: [{ ...agyConv, canOpen: false, reason: "the conversation file was not found on this computer" }] },
+  }, pOk);
+  assert.equal(agyGone.disabled, true);
+  assert.equal(agyGone.reason, "the conversation file was not found on this computer");
 });
 
 test("confirmation text is right for both providers, unknown size, continued chat, and project being worked in", async () => {
@@ -881,4 +960,61 @@ test("activity panel fetches /chat-list on finished run, opens confirmation, pos
   assert.equal(listFetches, 1, "fetches /chat-list once the run finishes");
   assert.doesNotMatch(c6.chatEl.innerHTML, /id="act-chat-btn"[^>]*disabled/, "button enables once /chat-list returns openable conversation");
   c6.env.closeActivityPanel();
+
+  // 7. Codex run: button stays disabled with the Codex explanation, fetches no /chat-list, and cannot open a chat
+  const codexRun = {
+    file: "codex.log", record: true, ticket: "feat/03", role: "implementer",
+    provider: "codex", status: "done", outcome: "committed", conversation: "sess-codex-1",
+  };
+  let codexChatListFetches = 0;
+  let codexChatPosts = 0;
+  const c7 = await loadChatPanelEnv({
+    current: { root: "/home/dev/projects", config: { terminal: { configured: true, error: null } }, projects: [{ name: "v23", isengardInstalled: true, isengardVersion: "0.23.0", runs: [codexRun] }] },
+    fetchImpl: async (url) => {
+      if (url.startsWith("/chat-list")) { codexChatListFetches++; return { ok: true, json: async () => saved }; }
+      if (url === "/chat") { codexChatPosts++; return { ok: true, status: 200, json: async () => ({ ok: true }) }; }
+      return { ok: true, json: async () => ({ status: "done", earlierAttempts: 0, entries: [], retro: null }) };
+    },
+  });
+  await c7.env.openActivity("v23", codexRun);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(c7.chatEl.innerHTML, /id="act-chat-btn"[^>]*disabled/);
+  assert.ok(
+    c7.chatEl.innerHTML.includes("Follow-up chat isn't available for Codex runs yet"),
+    `expected Codex chat explanation in: ${c7.chatEl.innerHTML}`,
+  );
+  assert.equal(codexChatListFetches, 0, "does not fetch /chat-list for a Codex run");
+  await c7.clickChatBtn();
+  assert.equal(c7.dialogs.length, 0, "clicking disabled Codex button opens no confirmation dialog");
+  assert.equal(codexChatPosts, 0, "clicking disabled Codex button posts nothing to /chat");
+  c7.env.closeActivityPanel();
+
+  // 8. Antigravity run retains its existing openable chat flow
+  const agyRun = {
+    file: "agy.log", record: true, ticket: "feat/plan", role: "planner",
+    provider: "antigravity", status: "done", outcome: "committed", conversation: "conv-plan-1",
+  };
+  const agyList = {
+    schemaVersion: 1, ticket: "feat/plan", working: false,
+    conversations: [{
+      id: "conv-plan-1", role: "planner", provider: "antigravity", model: "claude-sonnet-5-5-medium",
+      startedAt: "2026-12-20T09:00:00.000Z", endedAt: "2026-12-20T09:05:00.000Z",
+      outcome: "committed", size: 82000, canOpen: true, reason: null, continuesEarlierChat: true,
+      models: ["claude-sonnet-5-5-medium", "claude-opus-5-5"],
+    }],
+  };
+  const c8 = await loadChatPanelEnv({
+    current: { root: "/home/dev/projects", config: { terminal: { configured: true, error: null } }, projects: [{ name: "v23", isengardInstalled: true, isengardVersion: "0.23.0", runs: [agyRun] }] },
+    fetchImpl: async (url) => {
+      if (url.startsWith("/chat-list")) return { ok: true, json: async () => agyList };
+      return { ok: true, json: async () => ({ status: "done", earlierAttempts: 0, entries: [], retro: null }) };
+    },
+  });
+  await c8.env.openActivity("v23", agyRun);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.doesNotMatch(c8.chatEl.innerHTML, /id="act-chat-btn"[^>]*disabled/);
+  await c8.clickChatBtn();
+  assert.equal(c8.dialogs.length, 1);
+  assert.match(c8.dialogs[0].innerHTML, /when the chat opens/i);
+  c8.env.closeActivityPanel();
 });
