@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { codexHoldHolder } from "../src/adapters/codex-hold.ts";
 import type { QuotaReader } from "../src/adapters/run-failure.ts";
 import { answer } from "../src/answer.ts";
 import { antigravity } from "../src/antigravity.ts";
@@ -13,9 +14,11 @@ import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts"
 import type { ProviderQuota } from "../src/quota.ts";
 import { RECORDS_DIR, RECORDS_FILE } from "../src/records.ts";
 import { RunCommandError, runCommand } from "../src/run-command.ts";
-import { run } from "../src/session.ts";
+import { run, type RunOptions } from "../src/session.ts";
 import { readStatus } from "../src/status.ts";
 import { watch } from "../src/watch.ts";
+import { restoreCodexPath, signInCodexForTest } from "./codex-hold-fixture.ts";
+import { fakeCodexAppServer, trialReadAt, trialReply } from "./codex-quota-fixture.ts";
 
 let dir: string;
 let remote: string;
@@ -150,6 +153,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  restoreCodexPath();
+  vi.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
   rmSync(remote, { recursive: true, force: true });
   rmSync(scratch, { recursive: true, force: true });
@@ -313,6 +318,141 @@ describe("isengard run: re-reading quota, single ticket, and multiple low limits
     expect(r2.skipped[0]?.reason).toBe(
       "claude-code's 7-day is at 8% (minimum 10%), reset time unknown",
     );
+  });
+});
+
+describe("isengard run: Codex quota", () => {
+  it("skips before starting, pauses before the reviewer, and continues on Codex after reset", async () => {
+    configureCodex(90);
+    const trace = fakeCodexAppServer(trialReply);
+    const { requests, publisher } = fakePublisher();
+    const roles: string[] = [];
+    const options: RunOptions = {
+      ...codexRunOptions(publisher),
+      provider: "codex",
+      agent: (role, settings) => {
+        roles.push(`${settings.provider}/${role}`);
+        if (role === "implementer") fakeCodexAppServer(trialReply);
+        return fakeAgent(role === "implementer" ? markDone(T1) : "true", settings.provider);
+      },
+    };
+
+    const skipped = await run(options);
+    expect(skipped.results).toEqual([]);
+    expect(skipped.skipped.at(0)?.reason).toContain("codex's 5-hour is at 83% (minimum 90%)");
+    expect(roles).toEqual([]);
+    expect(branchList()).not.toContain(B1);
+    expect(codexHoldHolder()).toBeUndefined();
+
+    fakeCodexAppServer(trialReply, "unusable");
+    const paused = await run(options);
+    const result = paused.results.at(0);
+    const reset = "2026-12-24T18:50:32.000Z";
+    expect(result).toMatchObject({
+      outcome: "paused",
+      pause: { role: "reviewer", provider: "codex" },
+      lowLimit: { limit: "5-hour", resetsAt: reset },
+    });
+    expect(roles).toEqual(["codex/implementer"]);
+    expect(requests).toEqual([]);
+    expect(codexHoldHolder()).toBeUndefined();
+    const pausedHead = git(dir, "rev-parse", B1);
+
+    const stillLow = await run(options);
+    expect(stillLow.skipped.at(0)?.reason).toContain("codex's 5-hour is at 83%");
+    expect(git(dir, "rev-parse", B1)).toBe(pausedHead);
+
+    const continued = await run({
+      ...options,
+      provider: "claude-code",
+      now: () => new Date(reset),
+    });
+    expect(continued.results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(roles).toEqual(["codex/implementer", "codex/reviewer"]);
+    expect(requests.map((r) => r.branch)).toEqual([B1]);
+    expect(git(dir, "rev-parse", B1)).toBe(pausedHead);
+    expect(readFileSync(trace, "utf8").match(/account\/rateLimits\/read/g)).toHaveLength(5);
+    expect(codexHoldHolder()).toBeUndefined();
+  });
+
+  it.each(["--ignore-quota", "minQuotaPercent: 0"])(
+    "does not read Codex quota with %s",
+    async (override) => {
+      const disabled = override === "minQuotaPercent: 0";
+      configureCodex(disabled ? 0 : 90);
+      const trace = fakeCodexAppServer(trialReply);
+      const { requests, publisher } = fakePublisher();
+      const args = disabled ? [] : ["--ignore-quota"];
+
+      await runCommand(["f/01", "--provider", "codex", ...args], dir, undefined, {
+        ...codexRunOptions(publisher),
+        agent: (role, settings) =>
+          fakeAgent(role === "implementer" ? markDone(T1) : "true", settings.provider),
+      });
+
+      expect(requests.map((r) => r.branch)).toEqual([B1]);
+      expect(existsSync(trace)).toBe(false);
+    },
+  );
+});
+
+function configureCodex(minQuotaPercent: number): void {
+  vi.stubEnv("ISENGARD_HOME", scratch);
+  signInCodexForTest();
+  writeConfig({
+    sandbox: "bwrap",
+    retro: false,
+    providers: [{ name: "claude-code" }, { name: "codex" }],
+    minQuotaPercent,
+  });
+}
+
+function codexRunOptions(publisher: PullRequestOpener) {
+  return {
+    cwd: dir,
+    dryRun: false,
+    now: () => trialReadAt,
+    log: noop,
+    warn: noop,
+    sandbox: noSandbox(),
+    publisher,
+  };
+}
+
+describe("isengard run: Codex failures", () => {
+  it("keeps the provider's error when it contains another provider's limit wording", async () => {
+    configureCodex(10);
+    const { requests, publisher } = fakePublisher();
+    const trace = fakeCodexAppServer(trialReply);
+    // Antigravity wording exercises the classifier boundary without assuming a Codex error format.
+    const message = "5-hour third-party usage limit reached. Resets in 43m33s.";
+    const result = await run({
+      ...codexRunOptions(publisher),
+      provider: "codex",
+      agent: (role) =>
+        role === "implementer"
+          ? fakeAgent(markDone(T1), "codex")
+          : {
+              ...fakeAgent("printf 'failure\\n'", "codex"),
+              parseStreamLine: () => [{ type: "error", message }],
+            },
+    });
+
+    const error = `codex reported an error:\n${message}`;
+    expect(result.results.at(0)).toMatchObject({ outcome: "failed", error });
+    const failure = { kind: "other", message: error };
+    const records = readFileSync(join(dir, RECORDS_DIR, RECORDS_FILE), "utf8")
+      .trim()
+      .split("\n")
+      .map((line): unknown => JSON.parse(line));
+    expect(records).toMatchObject([
+      { kind: "run", role: "implementer", outcome: "committed" },
+      { kind: "run", role: "reviewer", outcome: "failed", failure },
+      { kind: "ticket", outcome: "failed", failure },
+    ]);
+    expect(requests).toEqual([]);
+    expect(readFileSync(trace, "utf8").match(/account\/rateLimits\/read/g)).toHaveLength(2);
+    expect(codexHoldHolder()).toBeUndefined();
   });
 });
 
