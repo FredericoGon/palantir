@@ -50,8 +50,8 @@ const QUESTION_TEXT = [
   "2. Disk: survives restarts",
 ].join("\n");
 
-const askShell = (number = 1) =>
-  `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET} && printf '\\n## Questions\\n\\n### Question ${number}\\n\\n%s\\n' '${QUESTION_TEXT}' >> ${TICKET} && git add -A && git commit -qm "Ask question ${number}"`;
+const askShell = (number = 1, text = QUESTION_TEXT) =>
+  `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET} && printf '\\n## Questions\\n\\n### Question ${number}\\n\\n%s\\n' '${text}' >> ${TICKET} && git add -A && git commit -qm "Ask question ${number}"`;
 const doneShell = `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm work`;
 
 const seenRuns: { role: string; prompt: string; resumeSession?: string }[] = [];
@@ -178,6 +178,11 @@ describe("a Question", () => {
     const summary = logs.join("\n");
     expect(summary).toContain("Questions asked:\n  " + `${TICKET}: **What:** Which storage should the cache use?`);
     expect(summary).toContain("Draft pull requests opened (a human check remains):\n  none");
+  });
+
+  it("shows the question in the summary when its label stands on a line of its own", async () => {
+    const { logs } = await runWith(askShell(1, QUESTION_TEXT.replace("**What:** ", "**What**\n\n")));
+    expect(logs.join("\n")).toContain(`Questions asked:\n  ${TICKET}: Which storage should the cache use?`);
   });
 
   it("keeps the branch when the Question is its only commit, and the next run skips the ticket", async () => {

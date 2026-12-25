@@ -35,6 +35,7 @@ import {
   withCheckResults,
   type CheckRecord,
 } from "./core/check.ts";
+import { questionLine } from "./core/question-line.ts";
 import { formatLocalDateTime, type LowLimit } from "./core/quota.ts";
 import { decideWatchSkip } from "./core/watch.ts";
 import { dropBranch, removeBranchWorktrees } from "./adapters/branches.ts";
@@ -944,10 +945,6 @@ function ticketBlob(checkout: string, ref: string, ticket: Ticket): string | nul
   }
 }
 
-function firstLine(text: string): string {
-  return text.split("\n").find((line) => line.trim() !== "")?.trim() ?? "";
-}
-
 function summary(
   results: RunResult["results"],
   skipped: RunResult["skipped"],
@@ -969,7 +966,7 @@ function summary(
   }
   section(
     "Questions asked",
-    results.flatMap((r) => (r.question ? [`${r.ticket.path}: ${firstLine(r.question.text)}`] : [])),
+    results.flatMap((r) => (r.question ? [`${r.ticket.path}: ${questionLine(r.question.text)}`] : [])),
   );
   section(
     "Paused",
