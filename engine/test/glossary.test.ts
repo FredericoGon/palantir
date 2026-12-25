@@ -15,7 +15,12 @@ import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { checkGlossary, GlossaryNotReadyError, glossaryProblem } from "../src/adapters/glossary.ts";
-import { buildSandbox, type SandboxFactories, type SandboxOptions } from "../src/agents.ts";
+import {
+  buildSandbox,
+  buildSandboxWithoutAgent,
+  type SandboxFactories,
+  type SandboxOptions,
+} from "../src/agents.ts";
 import { loadConfig, type SandboxName } from "../src/config.ts";
 import {
   CONTAINER_GLOSSARY_PATH,
@@ -217,6 +222,17 @@ function recordingFactories() {
 }
 
 const BASH_ENV = { CLAUDE_CODE_SHELL: "/bin/bash" };
+
+describe("buildSandboxWithoutAgent", () => {
+  it.each(["bwrap", "docker", "podman", "seatbelt", "no-sandbox"] as const)(
+    "gives %s no sign-in, no environment and no glossary",
+    async (name) => {
+      const { seen, factories } = recordingFactories();
+      await buildSandboxWithoutAgent(name, factories);
+      expect([...seen]).toEqual([[name, undefined]]);
+    },
+  );
+});
 
 describe("buildSandbox glossary mounts", () => {
   it.each([

@@ -2,9 +2,10 @@ import { commitPrefix } from "./commit-key.ts";
 
 /**
  * How a merge goes once the refusals let it through: `up-to-date` merges as it is, `git` updates the branch with Git
- * alone, and `merger` starts the merger.
+ * alone, `check` updates it with Git and runs the project's check on the result with no agent, and `merger` starts
+ * the merger.
  */
-export type MergeRoute = "up-to-date" | "git" | "merger";
+export type MergeRoute = "up-to-date" | "git" | "check" | "merger";
 
 /** What the route depends on, all known before anything starts. */
 export interface MergeSituation {
@@ -30,13 +31,14 @@ export interface MergeDecision {
 export const SUGGEST_CHECK_LINE =
   "Setting `check` in `.isengard/config.json` lets Isengard merge a branch that is behind without an agent.";
 
-/** Decides the route of a merge; a behind ticket keeps the merger for now, with or without `check`. */
+/** Decides the route of a merge; a behind ticket with no conflict is checked when the project sets `check`. */
 export function mergeRoute(situation: MergeSituation): MergeDecision {
   if (situation.resuming) return { route: "merger", suggestCheck: false };
   if (!situation.behind) return { route: "up-to-date", suggestCheck: false };
   if (situation.conflict) return { route: "merger", suggestCheck: false };
   if (situation.plan) return { route: "git", suggestCheck: false };
-  return { route: "merger", suggestCheck: !situation.hasCheck };
+  if (situation.hasCheck) return { route: "check", suggestCheck: false };
+  return { route: "merger", suggestCheck: true };
 }
 
 /** The message of the merge commit Isengard makes with Git: `Merge <base> into <branch>`, after the key's prefix when there is one. */

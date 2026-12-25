@@ -353,3 +353,43 @@ describe("no Docker command runs when no agent is about to start", () => {
     expect(calls.map((c) => c[0])).toEqual(["info", "image"]);
   });
 });
+
+/** A docker project with `check` set, and a ticket whose branch is behind and merges cleanly. */
+function setUpCheckedMerge(): OpenPullRequest {
+  setUpProject("docker");
+  const pr = pushTicketBranch(true);
+  writeFileSync(
+    join(dir, ".isengard/config.json"),
+    JSON.stringify({ sandbox: "docker", providers: [{ name: "claude-code" }], check: ["true"] }),
+  );
+  return pr;
+}
+
+describe("a merge's check with no agent on Docker", () => {
+  it.each([
+    {
+      name: "the engine doesn't answer",
+      docker: () => fakeDocker(FAILED),
+      message: /Start Docker/,
+    },
+    { name: "the image is missing", docker: () => fakeDocker(OK, FAILED), message: /docker build/ },
+  ])("is refused, starting nothing, when $name", async ({ docker, message }) => {
+    const { publisher, calls: published } = fakePublisher(setUpCheckedMerge());
+    const options = { ...common([], docker().runner, publisher), ticket: "f/01" };
+    await expect(merge(options)).rejects.toThrow(message);
+    expect(published).toEqual([]);
+    expect(hasRecords()).toBe(false);
+  });
+
+  it("needs no sign-in token, and runs no agent", async () => {
+    const pr = setUpCheckedMerge();
+    const { calls, runner } = fakeDocker();
+    const started: string[] = [];
+    const { publisher, calls: published } = fakePublisher(pr);
+    const result = await merge({ ...common(started, runner, publisher), ticket: "f/01" });
+    expect(result.outcome).toBe("merged");
+    expect(published).toEqual(["merge"]);
+    expect(started).toEqual([]);
+    expect(calls.map((c) => c[0])).toEqual(["info", "image"]);
+  });
+});

@@ -304,6 +304,15 @@ export async function buildSandbox(
   return create(opts);
 }
 
+/**
+ * Builds the sandbox for commands that run with no agent, such as a merge's check: it gets no provider's sign-in, no
+ * credentials, no shell setting and no glossary.
+ */
+export async function buildSandboxWithoutAgent(name: SandboxName, factories?: SandboxFactories): Promise<SandboxProvider> {
+  if (name === "no-sandbox") return buildSandbox(name, undefined, undefined, factories);
+  return (await loadSandboxFactory(name, factories))();
+}
+
 const CLAUDE_CODE = "claude-code";
 
 /**
