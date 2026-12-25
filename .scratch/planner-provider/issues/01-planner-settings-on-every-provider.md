@@ -10,15 +10,15 @@ Covers story 15.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** small
 
-- [ ] With `providers` listing two or more entries, `providerAgents[<provider>].planner` exists for every listed provider with a default or a setting, with that provider's defaults when nothing is set
-- [ ] An entry's `agents.planner` (`model`, `effort`) overrides the defaults for that provider only, and the top-level `agents.planner` reaches only the primary
-- [ ] `providerAgents[<provider>].merger` still exists only for the primary
-- [ ] A non-primary `copilot` entry with no planner setting still loads, with no `planner` entry; a `copilot` primary without a planner model is still refused naming the role `planner`
-- [ ] Tests in `engine/test/project-config.test.ts`: planner defaults and overrides for a provider that is not the primary (Antigravity and Codex), the merger still only on the primary, and the `copilot` cases above. Change the existing expectations that the second provider has no planner (`agy.planner` undefined in "puts the primary first…", `get("planner")` undefined for a second provider near line 563, and "gives a second Codex entry the defaults … not the planner or merger"); keep those for the merger
+- [x] With `providers` listing two or more entries, `providerAgents[<provider>].planner` exists for every listed provider with a default or a setting, with that provider's defaults when nothing is set
+- [x] An entry's `agents.planner` (`model`, `effort`) overrides the defaults for that provider only, and the top-level `agents.planner` reaches only the primary
+- [x] `providerAgents[<provider>].merger` still exists only for the primary
+- [x] A non-primary `copilot` entry with no planner setting still loads, with no `planner` entry; a `copilot` primary without a planner model is still refused naming the role `planner`
+- [x] Tests in `engine/test/project-config.test.ts`: planner defaults and overrides for a provider that is not the primary (Antigravity and Codex), the merger still only on the primary, and the `copilot` cases above. Change the existing expectations that the second provider has no planner (`agy.planner` undefined in "puts the primary first…", `get("planner")` undefined for a second provider near line 563, and "gives a second Codex entry the defaults … not the planner or merger"); keep those for the merger
 
 ## Comments
 
