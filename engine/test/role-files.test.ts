@@ -182,3 +182,46 @@ describe("role prompts and the repository's visibility", () => {
     }
   });
 });
+
+describe("the merger role", () => {
+  const mergerText = (): string => new Map(Object.entries(loadRoles())).get("merger")?.text ?? "";
+
+  it("describes both starts, keeps the merge steps in order and says Isengard runs the check afterwards", () => {
+    const text = mergerText();
+    expect(text).toContain("### Merging the base");
+    expect(text).toContain("### Fixing a failed check");
+    expect(text).toContain("merge is already committed");
+    expect(text).toContain("lists the failed commands");
+    expect(text).toContain("Isengard runs the project's check afterwards");
+    expect(text).toContain("run it yourself");
+
+    const orderedSteps = [
+      "Merge the given base commit into the ticket branch with `git merge`. Never rebase.",
+      'During this merge "ours" is the ticket branch and "theirs" is the base.',
+      "For each conflict, read what each side meant to do before you resolve it",
+      "Compare the ticket's changes before and after the merge",
+    ];
+    let previous = -1;
+    for (const step of orderedSteps) {
+      const index = text.indexOf(step);
+      expect(index).toBeGreaterThan(previous);
+      previous = index;
+    }
+  });
+
+  it("forbids loosening standards or repairing a broken base, and covers Questions and completion for both starts", () => {
+    const text = mergerText();
+    const mustNever = text.slice(text.indexOf("## Must never"), text.indexOf("## Done when"));
+    expect(mustNever).toContain("Loosen the project's standards");
+    expect(mustNever).toContain("grow a baseline");
+    expect(mustNever).toContain("Repair what was already broken on the base");
+
+    const doneWhen = text.slice(text.indexOf("## Done when"), text.indexOf("## When to ask a Question"));
+    expect(doneWhen).toContain("Merging the base");
+    expect(doneWhen).toContain("Fixing a failed check");
+
+    const question = text.slice(text.indexOf("## When to ask a Question"));
+    expect(question).toContain("git merge --abort");
+    expect(question).toContain("no merge to abort");
+  });
+});

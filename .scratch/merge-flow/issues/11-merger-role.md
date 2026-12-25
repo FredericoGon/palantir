@@ -12,12 +12,12 @@ Covers stories 9, 10 and 11 (the role's part).
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** small
 
-- [ ] The role names both starts and what to do in each
-- [ ] It says Isengard runs the check afterwards and that the merger should run it too
-- [ ] It forbids loosening the standards and repairing a broken base
-- [ ] Asking a Question is described for both starts
-- [ ] `engine/test/role-files.test.ts` and the merge tests still pass (update any that quote the old wording), and `npm run check` passes in `engine/`
+- [x] The role names both starts and what to do in each
+- [x] It says Isengard runs the check afterwards and that the merger should run it too
+- [x] It forbids loosening the standards and repairing a broken base
+- [x] Asking a Question is described for both starts
+- [x] `engine/test/role-files.test.ts` and the merge tests still pass (update any that quote the old wording), and `npm run check` passes in `engine/`
