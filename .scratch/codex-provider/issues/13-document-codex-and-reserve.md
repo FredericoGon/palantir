@@ -4,9 +4,9 @@
 
 **Blocked by:** 11
 
-**Status:** ready-for-agent
+**Status:** done
 **Size:** small
 
-- [ ] The README includes a valid Codex provider example, sign-in and removal, sandbox and hold rules, and the ADR 0022 risk and revocation guidance
-- [ ] The README includes a valid reserve example and explains suggestions, primary provider behaviour and upgrade order
-- [ ] Check the examples against the configuration and CLI tests, format `engine/README.md` with Prettier in write mode and run `npm run check` in `engine/`
+- [x] The README includes a valid Codex provider example, sign-in and removal, sandbox and hold rules, and the ADR 0022 risk and revocation guidance
+- [x] The README includes a valid reserve example and explains suggestions, primary provider behaviour and upgrade order
+- [x] Check the examples against the configuration and CLI tests, format `engine/README.md` with Prettier in write mode and run `npm run check` in `engine/`
