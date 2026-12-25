@@ -28,7 +28,7 @@ export interface Config {
   providers: ProviderName[];
   /** The listed providers marked as reserve, in configured order. */
   reserveProviders: ProviderName[];
-  /** Every listed provider's merged agent settings by role, for the pipeline's roles, the planner, the fixer, and (for the primary) the merger. A provider with no model for the fixer, or a non-primary provider with no model for the planner, has no entry for that role. */
+  /** Every listed provider's merged agent settings by role, for the pipeline's roles, the planner, the merger, and the fixer. A provider with no model for the fixer, or a non-primary provider with no model for the planner or the merger, has no entry for that role. */
   providerAgents: Record<string, Record<string, AgentSettings>>;
   sandbox: SandboxName;
   /** Commands run inside the sandbox once it is ready, before any role runs. */
@@ -371,13 +371,12 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
     return config;
   }
   for (const role of Object.keys(agentChanges)) mergeTop(role, agentChanges[role]);
-  // The merger runs on the primary only, so only the primary needs settings for it.
-  const primaryOnly = ["merger"].filter((r) => r in roles && !config.pipeline.includes(r));
-  const extraRoles = ["planner", "fixer"].filter((r) => r in roles && !config.pipeline.includes(r));
+  // Roles outside the pipeline are built for every listed provider; only the primary requires planner and merger models.
+  const extraRoles = ["planner", "merger", "fixer"].filter((r) => r in roles && !config.pipeline.includes(r));
   config.providers = entries.map((e) => e.name);
   config.reserveProviders = entries.filter((e) => e.reserve).map((e) => e.name);
   entries.forEach((entry, index) => {
-    const names = new Set([...config.pipeline, ...extraRoles, ...(index === 0 ? primaryOnly : [])]);
+    const names = new Set([...config.pipeline, ...extraRoles]);
     if (index === 0) for (const role of Object.keys(agentChanges)) names.add(role);
     const optional = new Set(extraRoles.filter((r) => r === "fixer" || index > 0));
     config.providerAgents[entry.name] = entrySettings(roles, entry, index, names, agentChanges, optional);
