@@ -16,18 +16,20 @@ Covers stories 1 and 6.
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Checks that pass after the push: merged, with no second click
-- [ ] A check that fails: `not-merged`, naming it, the push kept
-- [ ] Checks never reported within 20 minutes: `not-merged`, saying so
-- [ ] Checks reported late (an empty, then partial list, then all passed): merged
-- [ ] A pull request closed, or whose head changed, during the wait: `not-merged`, saying so
-- [ ] One failed request to GitHub during the wait: the wait goes on and merges
-- [ ] A stop during the wait: `not-merged`
-- [ ] The push that marks a `ready-for-human` ticket `done` waits too
-- [ ] Tests go through `merge()` in `engine/test/merge.test.ts` with the fake publisher and an injected clock, the existing "does not merge right after a push" tests are changed to the new behaviour, and `npm run check` passes in `engine/`
+- [x] Checks that pass after the push: merged, with no second click
+- [x] A check that fails: `not-merged`, naming it, the push kept
+- [x] Checks never reported within 20 minutes: `not-merged`, saying so
+- [x] Checks reported late (an empty, then partial list, then all passed): merged
+- [x] A pull request closed, or whose head changed, during the wait: `not-merged`, saying so
+- [x] One failed request to GitHub during the wait: the wait goes on and merges
+- [x] A stop during the wait: `not-merged`
+- [x] The push that marks a `ready-for-human` ticket `done` waits too
+- [x] Tests go through `merge()` in `engine/test/merge.test.ts` with the fake publisher and an injected clock, the existing "does not merge right after a push" tests are changed to the new behaviour, and `npm run check` passes in `engine/`
 
 ## Comments
 
 - Decision: blocked by 02 rather than 01 only, because both rework the push-and-merge end of `merge.ts`; doing them one after the other avoids a conflict between the two pull requests.
+- The first lookup runs 15 seconds after entering the wait. Each lookup can be interrupted and has a timeout of at most 15 seconds. The wait stops if the branch lookup returns a different pull request number.
+- The GitHub CLI required sign-in in this checkout, so no live `statusCheckRollup` response was available. The publisher tests exercised the command through a fake `gh`. During the release trial, use a throwaway pull request with GitHub checks to confirm that their rollup returns for the pushed commit and Isengard merges it after they pass.

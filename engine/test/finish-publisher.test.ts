@@ -84,6 +84,18 @@ describe("ghPublisher.findOpenPullRequest with base filter", () => {
   });
 });
 
+it("cancels the gh process when a pull request lookup is interrupted", async () => {
+  const { bin } = installFakeGh("[]");
+  const controller = new AbortController();
+  const lookup = ghPublisher.findOpenPullRequest({
+    cwd: bin,
+    branch: "feature/csv",
+    signal: controller.signal,
+  });
+  controller.abort();
+  await expect(lookup).rejects.toThrow(/aborted/i);
+});
+
 describe("ghPublisher.openPullRequest with skipPush", () => {
   it("skips git push and calls gh pr create with the expected arguments", async () => {
     const repo = tempDir("isengard-skip-push-repo-");

@@ -1,5 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { git } from "./git.ts";
+import type { PullRequestCheck } from "./core/github-checks.ts";
 import type { ReviewComments } from "./core/fix-comments.ts";
 import { readReviewComments } from "./adapters/review-reader.ts";
 
@@ -16,11 +18,7 @@ export interface PullRequestRequest {
   skipPush?: boolean;
 }
 
-/** What a pull request's check says: `passed`, `failed`, or `pending` while it is still running. */
-export interface PullRequestCheck {
-  name: string;
-  state: "passed" | "failed" | "pending";
-}
+export type { PullRequestCheck } from "./core/github-checks.ts";
 
 export interface OpenPullRequest {
   number: number;
@@ -41,7 +39,7 @@ export interface PullRequestOpener {
 
 export interface Publisher extends PullRequestOpener {
   /** The open pull request whose head is the branch (and base matches when given), or null when there is none. */
-  findOpenPullRequest(request: { cwd: string; branch: string; base?: string }): Promise<OpenPullRequest | null>;
+  findOpenPullRequest(request: { cwd: string; branch: string; base?: string; signal?: AbortSignal | undefined; timeoutMs?: number }): Promise<OpenPullRequest | null>;
   /**
    * Merges the pull request with a merge commit, only when its head is still `head`. Rejects with GitHub's reason
    * when it refuses (a required review, a branch rule, a moved head).
@@ -92,6 +90,8 @@ interface RollupItem {
   state?: string;
 }
 
+const execFileAsync = promisify(execFile);
+
 function checkOf(item: RollupItem): PullRequestCheck {
   const name = item.name ?? item.context ?? "unnamed check";
   if (item.context !== undefined) {
@@ -117,13 +117,13 @@ export const ghPublisher: Publisher = {
     return execFileSync("gh", args, { cwd, encoding: "utf8" }).trim();
   },
 
-  async findOpenPullRequest({ cwd, branch, base }) {
+  async findOpenPullRequest({ cwd, branch, base, signal, timeoutMs }) {
     const args = ["pr", "list", "--state", "open", "--head", branch];
     if (base !== undefined) args.push("--base", base);
     args.push("--json", "number,url,headRefOid,baseRefName,isDraft,statusCheckRollup");
     let out: string;
     try {
-      out = execFileSync("gh", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      ({ stdout: out } = await execFileAsync("gh", args, { cwd, encoding: "utf8", signal, timeout: timeoutMs }));
     } catch (error) {
       throw new Error(reasonOf(error), { cause: error });
     }

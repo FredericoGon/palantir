@@ -12,6 +12,7 @@ import { createReadySandbox } from "./adapters/ready-sandbox.ts";
 import { checkDocker, checkDockerWithoutAgent, type DockerRunner } from "./adapters/docker-ready.ts";
 import { checkAndPushGitUpdate, checkAndPushMergerUpdate, pushUncheckedMergerUpdate, type CheckedUpdate, type CheckFix, type MergerAttempt } from "./adapters/merge-check.ts";
 import { createBaseChecker } from "./adapters/base-check.ts";
+import { waitForGitHubChecks } from "./adapters/github-checks.ts";
 import { mergerCannotStartReason } from "./core/base-check.ts";
 import { MERGE_CHECK_STOPPED } from "./core/merge-check.ts";
 import { failingCommands, type CheckAttempt } from "./core/check.ts";
@@ -93,6 +94,8 @@ export interface MergeOptions {
   rolesDir?: string;
   /** The clock used for run records and reset durations; for tests. */
   now?: () => Date;
+  /** Waits between GitHub check lookups; for tests. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** Reads a provider's quota when a limit failure has no reset time; for tests. */
   readQuota?: QuotaReader;
   /** Seconds without output before Sandcastle ends an agent; for tests. */
@@ -797,9 +800,9 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
         }
       }
       if (pushed && pr.checks.length > 0) {
-        outcome = "not-merged";
-        reason = "The pull request has checks, and they are running on the update just pushed. Merge again once they pass.";
-        return;
+        log("Waiting for GitHub checks on the pushed commit.");
+        reason = await waitForGitHubChecks({ publisher, cwd, branch: ticket.branch, previous: pr, head, signal, now: options.now, sleep: options.sleep });
+        if (reason) return;
       }
       if (interrupts.options.signal?.aborted) {
         outcome = "not-merged";
