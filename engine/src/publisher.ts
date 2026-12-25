@@ -1,8 +1,9 @@
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { git } from "./git.ts";
-import type { PullRequestCheck } from "./core/github-checks.ts";
+import type { CheckName, PullRequestCheck } from "./core/github-checks.ts";
 import type { ReviewComments } from "./core/fix-comments.ts";
+import { readEarlierChecks } from "./adapters/earlier-checks.ts";
 import { readReviewComments } from "./adapters/review-reader.ts";
 
 export interface PullRequestRequest {
@@ -40,6 +41,11 @@ export interface PullRequestOpener {
 export interface Publisher extends PullRequestOpener {
   /** The open pull request whose head is the branch (and base matches when given), or null when there is none. */
   findOpenPullRequest(request: { cwd: string; branch: string; base?: string; signal?: AbortSignal | undefined; timeoutMs?: number }): Promise<OpenPullRequest | null>;
+  /**
+   * The checks GitHub ran on the pull request's latest commit before `head` that has any; an empty list when none has.
+   * Right after a push GitHub lists no checks on the new commit yet, and this tells which to expect. Rejects with `gh`'s reason.
+   */
+  readEarlierChecks(request: { cwd: string; number: number; head: string }): Promise<CheckName[]>;
   /**
    * Merges the pull request with a merge commit, only when its head is still `head`. Rejects with GitHub's reason
    * when it refuses (a required review, a branch rule, a moved head).
@@ -139,6 +145,14 @@ export const ghPublisher: Publisher = {
       draft: found.isDraft,
       checks: (found.statusCheckRollup ?? []).map(checkOf),
     };
+  },
+
+  readEarlierChecks({ cwd, number, head }) {
+    try {
+      return Promise.resolve(readEarlierChecks(cwd, number, head));
+    } catch (error) {
+      return Promise.reject(new Error(reasonOf(error), { cause: error }));
+    }
   },
 
   async commentOnPullRequest({ cwd, number, body }) {

@@ -52,7 +52,7 @@ interface RawThread {
 type Variables = Record<string, string | number | null>;
 
 /** Runs one query through `gh api graphql`; `gh` fills `{owner}` and `{repo}` in from the repository. */
-function graphql(cwd: string, query: string, variables: Variables): unknown {
+export function graphql(cwd: string, query: string, variables: Variables): unknown {
   const args = ["api", "graphql", "-f", `query=${query}`];
   for (const [key, value] of Object.entries(variables)) {
     if (value === null) continue;

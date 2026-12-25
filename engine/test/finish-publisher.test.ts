@@ -291,3 +291,47 @@ describe("ghPublisher.readVisibility", () => {
     });
   }
 });
+
+describe("ghPublisher.readEarlierChecks", () => {
+  // The shape `gh api graphql` returned for a real pull request, plus a status and a check run outside Actions.
+  const TEST_RUN = {
+    __typename: "CheckRun",
+    name: "test",
+    checkSuite: { workflowRun: { workflow: { name: "CI" } } },
+  };
+  const APP_RUN = { __typename: "CheckRun", name: "scan", checkSuite: { workflowRun: null } };
+  const STATUS = { __typename: "StatusContext", context: "deploy" };
+  const commit = (oid: string, contexts: object[] | null) => ({
+    commit: { oid, statusCheckRollup: contexts && { contexts: { nodes: contexts } } },
+  });
+  const answer = (nodes: object[]): string =>
+    JSON.stringify({ data: { repository: { pullRequest: { commits: { nodes } } } } });
+  const read = (bin: string) =>
+    ghPublisher.readEarlierChecks({ cwd: bin, number: 7, head: "head" });
+
+  it("names the checks of the latest earlier commit that has any", async () => {
+    const { bin } = installFakeGh(
+      answer([
+        commit("first", [STATUS]),
+        commit("second", [TEST_RUN, APP_RUN, STATUS]),
+        commit("third", null),
+        commit("head", [APP_RUN]),
+      ]),
+    );
+    await expect(read(bin)).resolves.toEqual([
+      { name: "test", workflow: "CI" },
+      { name: "scan", workflow: "" },
+      { name: "deploy" },
+    ]);
+  });
+
+  it("names none when no earlier commit has checks", async () => {
+    const { bin } = installFakeGh(answer([commit("first", null), commit("head", [TEST_RUN])]));
+    await expect(read(bin)).resolves.toEqual([]);
+  });
+
+  it("rejects with the reason gh gives", async () => {
+    const { bin } = installFakeGh("", { stderr: "HTTP 502\n", exitCode: 1 });
+    await expect(read(bin)).rejects.toThrow("HTTP 502");
+  });
+});

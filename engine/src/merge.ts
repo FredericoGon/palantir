@@ -14,6 +14,7 @@ import { checkDocker, checkDockerWithoutAgent, type DockerRunner } from "./adapt
 import { checkAndPushGitUpdate, checkAndPushMergerUpdate, pushUncheckedMergerUpdate, type CheckedUpdate, type CheckFix, type MergerAttempt } from "./adapters/merge-check.ts";
 import { createBaseChecker, type MergeLive } from "./adapters/base-check.ts";
 import { waitForGitHubChecks } from "./adapters/github-checks.ts";
+import type { CheckName } from "./core/github-checks.ts";
 import { mergerCannotStartReason } from "./core/base-check.ts";
 import { baseMovedAgainReason, combineMergeRecords, formatLookAgainComment, MERGE_CHECK_STOPPED } from "./core/merge-check.ts";
 import { failingCommands, type CheckAttempt, type CheckRecord } from "./core/check.ts";
@@ -962,6 +963,47 @@ function checkBaseAfterWait(flow: MergeFlow, baseCommit: string): "unchanged" | 
   }
 }
 
+/** The checks to wait for before merging: the ones the pull request had, or, when GitHub lists none yet, an earlier commit's. */
+async function checksToWaitFor(flow: MergeFlow, pushed: boolean): Promise<readonly CheckName[]> {
+  const { options, pr, publisher } = flow;
+  if (pr.checks.length > 0) return pushed ? pr.checks : [];
+  return publisher.readEarlierChecks({ cwd: options.cwd, number: pr.number, head: pr.head });
+}
+
+/** Waits for the GitHub checks on the commit about to be merged. On `stop`, `flow` says why. */
+async function waitForChecksOn(flow: MergeFlow, head: string, pushed: boolean): Promise<"waited" | "nothing-to-wait-for" | "stop"> {
+  const { options, ticket, pr, publisher, signal, log } = flow;
+  const stop = (reason: string): "stop" => {
+    flow.outcome = "not-merged";
+    flow.reason = reason;
+    return "stop";
+  };
+  let checks: readonly CheckName[];
+  try {
+    checks = await checksToWaitFor(flow, pushed);
+  } catch (error) {
+    return stop(`Could not read the pull request's GitHub checks; merge again to retry: ${(error as Error).message}`);
+  }
+  if (checks.length === 0) return "nothing-to-wait-for";
+  log(pushed ? "Waiting for GitHub checks on the pushed commit." : "GitHub lists no checks on the latest commit yet. Waiting for them.");
+  flow.live.setMergeStep("waiting-for-github");
+  try {
+    const reason = await waitForGitHubChecks({
+      publisher,
+      cwd: options.cwd,
+      branch: ticket.branch,
+      expected: { number: pr.number, head, checks },
+      pushed,
+      signal,
+      now: options.now,
+      sleep: options.sleep,
+    });
+    return reason === undefined ? "waited" : stop(reason);
+  } finally {
+    flow.live.setMergeStep(null);
+  }
+}
+
 async function finishMerge(
   flow: MergeFlow,
   tip: string,
@@ -971,31 +1013,11 @@ async function finishMerge(
   const prepared = await prepareToMerge(flow, tip, alreadyPushed);
   if (!prepared) return "done";
   const { head, pushed } = prepared;
-  const { options, ticket, pr, publisher, signal, log } = flow;
+  const { options, pr, publisher, signal } = flow;
   const { cwd } = options;
-  if (pushed && pr.checks.length > 0) {
-    log("Waiting for GitHub checks on the pushed commit.");
-    flow.live.setMergeStep("waiting-for-github");
-    let waitReason: string | undefined;
-    try {
-      waitReason = await waitForGitHubChecks({
-        publisher,
-        cwd,
-        branch: ticket.branch,
-        previous: pr,
-        head,
-        signal,
-        now: options.now,
-        sleep: options.sleep,
-      });
-    } finally {
-      flow.live.setMergeStep(null);
-    }
-    if (waitReason !== undefined) {
-      flow.outcome = "not-merged";
-      flow.reason = waitReason;
-      return "done";
-    }
+  const wait = await waitForChecksOn(flow, head, pushed);
+  if (wait === "stop") return "done";
+  if (wait === "waited") {
     const afterWait = checkBaseAfterWait(flow, baseCommit);
     if (afterWait !== "unchanged") return afterWait;
   }

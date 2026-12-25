@@ -1,9 +1,13 @@
-/** What a pull request's check says while GitHub runs it. */
-export interface PullRequestCheck {
+/** What tells a pull request's checks apart. */
+export interface CheckName {
   readonly name: string;
-  readonly state: "passed" | "failed" | "pending";
   /** GitHub reports an empty workflow name for check runs outside Actions. */
   readonly workflow?: string;
+}
+
+/** What a pull request's check says while GitHub runs it. */
+export interface PullRequestCheck extends CheckName {
+  readonly state: "passed" | "failed" | "pending";
 }
 
 interface CheckedPullRequest {
@@ -12,15 +16,22 @@ interface CheckedPullRequest {
   readonly checks: readonly PullRequestCheck[];
 }
 
-type CheckDecision =
+/** The pull request at the commit to merge, with the checks that must report on that commit. */
+export interface ExpectedPullRequest {
+  readonly number: number;
+  readonly head: string;
+  readonly checks: readonly CheckName[];
+}
+
+export type CheckDecision =
   { kind: "wait"; outstanding: string[] } | { kind: "passed" } | { kind: "stop"; reason: string };
 
-function checkKey({ name, workflow }: PullRequestCheck): string {
+function checkKey({ name, workflow }: CheckName): string {
   return JSON.stringify([workflow, name]);
 }
 
 export function decideGitHubChecks(
-  expected: CheckedPullRequest,
+  expected: ExpectedPullRequest,
   current: CheckedPullRequest | null,
 ): CheckDecision {
   if (current?.number !== expected.number) {
