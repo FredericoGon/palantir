@@ -42,6 +42,8 @@ Follow the project's guidance. The ticket and the feature spec are given below. 
 - Leave commented-out code or TODO comments behind.
 - Undo a mistake with `git checkout <file>` or `git restore <file>` while the file holds other uncommitted edits: they are discarded too. Fix the mistake with a targeted edit, or commit first.
 - Push, open a pull request or switch branches. Isengard does that after you finish.
+{{include private-details}}
+- Ask a Question about a **Private detail** that is already in the ticket or on the branch, or leave a finished ticket unfinished because of one. Finish the ticket, don't repeat the detail anywhere, and say in your final reply, not in a commit, which file or commit holds it. When a reviewer runs after you, it searches everything the branch would publish and asks the developer once, before anything is pushed.
 
 ## Done when
 

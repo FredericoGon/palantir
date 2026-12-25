@@ -110,9 +110,16 @@ describe("role files", () => {
 describe("the private-details rule", () => {
   const RULE = readFileSync(join(ROLES_DIR, "shared/private-details.md"), "utf8").trim();
 
-  it("is in the fixer's text, and the retro's text holds the same sentence", () => {
-    expect(new Map(Object.entries(loadRoles())).get("fixer")?.text).toContain(RULE);
+  it("is in the implementer's and the fixer's text, and the retro's text holds the same sentence", () => {
+    const loaded = new Map(Object.entries(loadRoles()));
+    expect(loaded.get("implementer")?.text).toContain(RULE);
+    expect(loaded.get("fixer")?.text).toContain(RULE);
     expect(retroPrompt()).toContain(RULE);
+  });
+
+  it("leaves the Question about a detail already on the branch to the reviewer", () => {
+    const text = new Map(Object.entries(loadRoles())).get("implementer")?.text;
+    expect(text).toContain("Ask a Question about a **Private detail** that is already in the ticket or on the branch");
   });
 
   it("fails the retro's check when its sentence differs from the shared file", () => {
