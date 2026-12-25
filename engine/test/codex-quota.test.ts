@@ -2,6 +2,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { codexHoldHolder, holdCodex } from "../src/adapters/codex-hold.ts";
+import { checkQuotaBeforeRun } from "../src/adapters/quota-check.ts";
 import { codexAuthFile, codexHome } from "../src/home.ts";
 import { readQuotas } from "../src/quota.ts";
 import { restoreIsengardHome, useScratchIsengardHome } from "./codex-hold-fixture.ts";
@@ -59,10 +60,24 @@ it("reads between roles using the existing work hold", async () => {
   }
 });
 
-it("releases the hold when the caller stops an active quota reading", async () => {
+it("stops the app-server when its reply stream closes", async () => {
+  fakeCodexAppServer(trialReply, "closed-output");
+  const report = await readQuotas(["codex"], trialReadAt);
+  expect(report.quotas.at(0)?.unknown).toBe("Codex app-server did not return usable limits");
+  expect(codexHoldHolder()).toBeUndefined();
+}, 12_000);
+
+it("releases the hold when the caller stops a pre-role quota check", async () => {
   const trace = fakeCodexAppServer(trialReply, "hang");
   const abort = new AbortController();
-  const reading = readQuotas(["codex"], trialReadAt, abort.signal);
+  const reading = checkQuotaBeforeRun({
+    cwd: codexHome(),
+    provider: "codex",
+    model: null,
+    minQuotaPercent: 10,
+    now: trialReadAt,
+    signal: abort.signal,
+  });
   try {
     await vi.waitFor(() => {
       expect(existsSync(trace)).toBe(true);

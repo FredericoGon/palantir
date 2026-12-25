@@ -153,6 +153,7 @@ async function checkPlanQuota(options: PlanOptions, config: Config, ticket: Tick
     provider,
     model: modelForRole(config, provider, firstRole, options.rolesDir),
     minQuotaPercent: config.minQuotaPercent,
+    signal: options.signal,
     ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
     now: options.now ? options.now() : new Date(),
     ...(options.readQuota ? { readQuota: options.readQuota } : {}),

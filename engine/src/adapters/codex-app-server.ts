@@ -62,6 +62,7 @@ export function requestCodexRateLimits(
     child.once("error", stop);
     child.stdin.on("error", stop);
     lines.on("error", stop);
+    lines.once("close", stop);
     child.once("close", () => {
       clearTimeout(timer);
       process.off("exit", stop);

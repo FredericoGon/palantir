@@ -641,6 +641,7 @@ async function laterRoleLowLimit(params: {
     ...(params.options.ignoreQuota ? { ignoreQuota: true } : {}),
     now: params.now,
     currentSession: params.session,
+    signal: params.options.signal,
     ...(params.options.readQuota ? { readQuota: params.options.readQuota } : {}),
   });
   return quotaCheck.ok ? undefined : toRecordedLowLimit(quotaCheck.low);
@@ -734,6 +735,7 @@ async function quotaSkipReasonForRole(
     ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
     now: options.now ? options.now() : new Date(),
     ...(currentSession !== undefined ? { currentSession } : {}),
+    signal: options.signal,
     ...(options.readQuota ? { readQuota: options.readQuota } : {}),
   });
   return result.ok ? undefined : result.low.reason;

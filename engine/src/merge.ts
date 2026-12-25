@@ -592,6 +592,7 @@ async function checkMergerQuota(options: MergeOptions, config: Config, resuming:
     provider,
     model: modelForRole(config, provider, "merger", options.rolesDir),
     minQuotaPercent: config.minQuotaPercent,
+    signal: options.signal,
     ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
     now: options.now ? options.now() : new Date(),
     ...(options.readQuota ? { readQuota: options.readQuota } : {}),

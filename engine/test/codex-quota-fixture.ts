@@ -41,6 +41,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     respond({ method: "account/rateLimits/updated", params: {} });
   } else if (phase === 2 && request.method === "account/rateLimits/read") {
     if (mode === "exit") process.exit(1);
+    if (mode === "closed-output") fs.closeSync(1);
     if (mode === "unusable") respond({ id: request.id, result: {} });
     if (mode === "reply") {
       respond({ result: {}, id: request.id + 100 });

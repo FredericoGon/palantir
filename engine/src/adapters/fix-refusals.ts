@@ -144,11 +144,13 @@ export async function quotaRefusal(params: {
   ignoreQuota: boolean;
   now: Date;
   readQuota?: QuotaReader | undefined;
+  signal?: AbortSignal | undefined;
 }): Promise<string | undefined> {
   const result = await checkQuotaBeforeRun({
     cwd: params.cwd,
     provider: params.provider,
     model: params.model,
+    signal: params.signal,
     minQuotaPercent: params.config.minQuotaPercent,
     ...(params.ignoreQuota ? { ignoreQuota: true } : {}),
     now: params.now,

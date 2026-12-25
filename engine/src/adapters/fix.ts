@@ -324,6 +324,7 @@ async function refuseQuota(options: FixOptions, config: Config, runsOn: RunsOn):
     ignoreQuota: options.ignoreQuota === true,
     now: options.now ? options.now() : new Date(),
     readQuota: options.readQuota,
+    signal: options.signal,
   });
   if (quota) throw new Error(quota);
 }

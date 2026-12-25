@@ -14,6 +14,7 @@ export interface QuotaCheckParams {
   readonly now: Date;
   readonly currentSession?: string;
   readonly readQuota?: QuotaReader;
+  readonly signal?: AbortSignal | undefined;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -74,7 +75,11 @@ export function readLimitHits(projectDir: string): HitLimit[] {
  */
 export async function checkQuotaBeforeRun(params: QuotaCheckParams): Promise<QuotaCheckResult> {
   if (params.ignoreQuota === true || params.minQuotaPercent <= 0) return { ok: true };
-  const quota = await (params.readQuota ?? readProviderQuota)(params.provider, params.now);
+  const quota = await (params.readQuota ?? readProviderQuota)(
+    params.provider,
+    params.now,
+    params.signal,
+  );
   const hitLimits = readLimitHits(params.cwd);
   return checkQuota({
     provider: params.provider,
