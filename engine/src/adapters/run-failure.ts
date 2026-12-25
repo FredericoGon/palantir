@@ -6,7 +6,7 @@ import {
   type RateLimitEventInfo,
   type RunFailure,
 } from "../core/failure.ts";
-import { readQuotas, type ProviderQuota } from "../quota.ts";
+import { readProviderQuota, type ProviderQuota } from "../quota.ts";
 
 export interface FailureSignals {
   readonly streamError: string | undefined;
@@ -15,8 +15,6 @@ export interface FailureSignals {
 }
 
 export type QuotaReader = (provider: string, now: Date) => ProviderQuota | undefined;
-
-const defaultReadQuota: QuotaReader = (provider, now) => readQuotas([provider], now).quotas[0];
 
 /**
  * Wraps an agent's stream parser to capture failure signals during a run: structured provider errors,
@@ -89,7 +87,7 @@ function buildFailureInput(params: {
  * Classifies a caught run error and, only when it is `limit-reached` without a reset time, reads
  * the provider's quota to fill in the reset time when known.
  */
-export function resolveRunFailure(params: {
+export async function resolveRunFailure(params: {
   readonly error: unknown;
   readonly provider: string | null;
   readonly model?: string | null;
@@ -98,12 +96,12 @@ export function resolveRunFailure(params: {
   readonly endedAt: Date;
   readonly signals?: FailureSignals;
   readonly readQuota?: QuotaReader;
-}): RunFailure {
+}): Promise<RunFailure> {
   const initial = classifyFailure(buildFailureInput(params));
   if (initial.kind !== "limit-reached" || initial.resetsAt !== undefined || !params.provider) {
     return initial;
   }
-  const quota = (params.readQuota ?? defaultReadQuota)(params.provider, params.endedAt);
+  const quota = await (params.readQuota ?? readProviderQuota)(params.provider, params.endedAt);
   if (!quota || quota.limits.length === 0) return initial;
   return applyQuotaReset(initial, {
     provider: params.provider,

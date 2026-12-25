@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   acquireClaim,
   liveHolder,
@@ -12,6 +13,7 @@ import { atomicFileStore, realProcesses } from "./claim-files.ts";
 
 export const CODEX_HOLD_SCHEMA_VERSION = 1;
 export const CODEX_HOLD_FILE = "codex-hold.json";
+export const CODEX_QUOTA_TIMEOUT_MS = 10_000;
 const CODEX_HOLD_LOCK = "codex-hold.lock";
 
 export type CodexHoldKind = "work" | "quota" | "login" | "remove";
@@ -188,7 +190,6 @@ function attachExitGuards(rawRelease: () => void): () => void {
   const onSignal = (signal: NodeJS.Signals, code: number) => (): void => {
     // Only exit when no other listener (such as an interactive child runner or project claim) owns this signal.
     if (process.listenerCount(signal) === 1) {
-      releaseOnce();
       process.exit(code);
     }
   };
@@ -238,6 +239,41 @@ export function holdCodex(owner: CodexHoldOwner, options?: CodexHoldOptions): Co
   return result.handle;
 }
 
+/** Ticket work can wait for a quota reading. Other users of the sign-in still cause immediate refusal. */
+export async function tryHoldCodexForWork(
+  owner: Extract<CodexHoldOwner, { kind: "work" }>,
+  options?: CodexHoldOptions,
+): Promise<CodexHoldResult> {
+  const deadline = performance.now() + CODEX_QUOTA_TIMEOUT_MS;
+  let result = tryHoldCodex(owner, options);
+  while (!result.taken && result.holder.kind === "quota") {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) break;
+    await delay(Math.min(50, remaining));
+    result = tryHoldCodex(owner, options);
+  }
+  return result;
+}
+
+let signInUse: Promise<unknown> | undefined;
+
+/** Whether this process already has an agent or an app-server using the sign-in under its hold. */
+export function codexSignInBusy(): boolean {
+  return signInUse !== undefined;
+}
+
+/** Keeps all sign-in preparation and use exclusive within the process that owns the hold. */
+export async function withCodexSignIn<T>(use: () => Promise<T>): Promise<T> {
+  while (signInUse !== undefined) await signInUse.catch(() => undefined);
+  const active = Promise.resolve().then(use);
+  signInUse = active;
+  try {
+    return await active;
+  } finally {
+    signInUse = undefined;
+  }
+}
+
 /** What an entry point needs to hold Codex for one piece of work on a ticket or a plan. */
 export interface CodexWork {
   /** The project's root directory; only its folder name is recorded. */
@@ -255,10 +291,14 @@ export interface CodexWork {
  * Takes the Codex hold for work that runs on Codex, or throws the refusal naming who holds it. Returns undefined when
  * there is nothing to release: the work runs on another provider, or the caller holds Codex for it already.
  */
-export function holdCodexForWork(work: CodexWork): CodexHoldHandle | undefined {
+export async function holdCodexForWork(work: CodexWork): Promise<CodexHoldHandle | undefined> {
   if (work.provider !== "codex" || work.held !== undefined) return undefined;
-  const owner: CodexHoldOwner = { kind: "work", project: work.cwd, ticket: work.ticket };
-  return holdCodex(owner, work.now ? { now: work.now } : undefined);
+  const result = await tryHoldCodexForWork(
+    { kind: "work", project: work.cwd, ticket: work.ticket },
+    work.now ? { now: work.now } : undefined,
+  );
+  if (!result.taken) throw new Error(result.refusal);
+  return result.handle;
 }
 
 /** Runs the steps after a hold was taken and before the work's own cleanup starts; releases the hold if they throw. */

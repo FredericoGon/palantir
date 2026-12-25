@@ -312,6 +312,8 @@ function buildLimitFailure(message: string, match: LimitMatch): RunFailure {
 }
 
 function classifyLimit(input: FailureInput, message: string): RunFailure | undefined {
+  // The Codex trial captured quota readings only. Its limit errors still need a real example.
+  if (input.provider === "codex") return undefined;
   const providerText = providerErrorText(input.errorMessage, input.streamError, input.agentOutputs);
   // 1. Provider's own structured signal decides first.
   const agyError = parseAgyErrorLines(providerText);

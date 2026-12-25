@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const PLANNER_TICKETS = fileURLToPath(new URL("./fixtures/planner/projects/plan-trial/tickets.json", import.meta.url));
 const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
+const INDEX = fileURLToPath(new URL("../index.html", import.meta.url));
 let tmp, projects, port, child;
 
 const spare = () => new Promise((resolve, reject) => {
@@ -346,11 +347,214 @@ test("/quota returns isengard quota --json, or a reason", async () => {
   const ok = await get("quota-ok");
   assert.equal(ok.reason, null);
   assert.equal(ok.quota.quotas[0].provider, "claude-code");
+  assert.equal(ok.quota.suggestion, undefined);
   const old = await get("quota-old");
   assert.equal(old.quota, null);
   assert.match(old.reason, /too old/);
   assert.match((await get("bare")).reason, /no Isengard/);
   assert.equal((await fetch(`http://127.0.0.1:${port}/quota?project=nope`)).status, 404);
+});
+
+test("/quota forwards suggestion and saved Codex figures, and /action starts Codex when listed", async () => {
+  const withSuggestion = JSON.stringify({
+    schemaVersion: 1,
+    quotas: [
+      { provider: "claude-code", limits: [{ label: "5-hour", remaining: 0.72, resetsAt: "2026-12-25T14:00:00.000Z", readAt: "2026-12-25T09:00:00.000Z" }] },
+      { provider: "antigravity", limits: [], unknown: "not signed in: run `isengard login antigravity`" },
+      {
+        provider: "codex",
+        limits: [
+          { label: "5-hour", remaining: 0.83, resetsAt: "2026-12-25T14:17:12.000Z", readAt: "2026-12-25T09:10:00.000Z" },
+          { label: "7-day", remaining: 0.97, resetsAt: "2027-01-01T09:17:12.000Z", readAt: "2026-12-25T09:10:00.000Z" },
+        ],
+      },
+    ],
+    suggestion: {
+      providers: ["claude-code"],
+      reason: "Suggesting reserve: antigravity: not signed in; Codex is in use by project-a (ticket f/01).",
+    },
+  });
+  await makeChoiceProject("codex-choice", listWith({ providers: ["claude-code", "antigravity", "codex"] }), withSuggestion);
+  const res = await (await fetch(`http://127.0.0.1:${port}/quota?project=codex-choice`)).json();
+  assert.equal(res.reason, null);
+  assert.deepEqual(res.quota.suggestion, {
+    providers: ["claude-code"],
+    reason: "Suggesting reserve: antigravity: not signed in; Codex is in use by project-a (ticket f/01).",
+  });
+  assert.equal(res.quota.quotas[2].provider, "codex");
+  assert.equal(res.quota.quotas[2].limits[0].readAt, "2026-12-25T09:10:00.000Z");
+
+  for (const [body, args] of [
+    [{ action: "run", provider: "codex" }, ["run", "--provider", "codex"]],
+    [{ action: "run-ticket", ticket: "feat/02", provider: "codex" }, ["run", "feat/02", "--provider", "codex"]],
+    [{ action: "run", provider: "alternate" }, ["run", "--provider", "alternate"]],
+  ]) {
+    const r = await post({ project: "codex-choice", ...body });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual((await calls("codex-choice")).at(-1).args, args);
+  }
+});
+
+// The Run dialog's own code, with the page around it stubbed.
+async function openRunDialog({ action, ticket = null, list, quotaBody, providers = list.providers }) {
+  const html = await readFile(INDEX, "utf8");
+  const src = html.match(/const providersOfList = [\s\S]*?\nasync function askProvider\([\s\S]*?\n}\n/)[0];
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const on = {};
+  let checkedValue = null;
+  let forSpans = [];
+  const parseDialog = (markup) => {
+    const checked = markup.match(/<input type="radio" name="provider" value="([^"]+)" checked>/);
+    checkedValue = checked ? checked[1] : null;
+    forSpans = [...markup.matchAll(/<span data-for="([^"]+)" data-suggested="([^"]+)">([^<]*)<\/span>/g)].map((m) => ({
+      ticket: m[1],
+      dataset: { suggested: m[2] },
+      textContent: m[3],
+    }));
+  };
+  let markup = "";
+  const dlg = {
+    className: "",
+    returnValue: "",
+    get innerHTML() { return markup; },
+    set innerHTML(v) { markup = v; parseDialog(v); },
+    addEventListener: (k, f) => { on[k] = f; },
+    querySelector: (q) => (q === "input[name=provider]:checked" && checkedValue !== null ? { value: checkedValue } : null),
+    querySelectorAll: (q) => (q === "[data-for]" ? forSpans : []),
+    showModal() {},
+    remove() {},
+  };
+  const document = { createElement: () => dlg, body: { append() {} } };
+  const urls = [];
+  const fetchStub = async (url) => { urls.push(url); return { json: async () => quotaBody }; };
+  const askProvider = new Function("document", "fetch", "esc", `${src}\nreturn askProvider;`)(document, fetchStub, esc);
+  const promise = askProvider({ name: "demo" }, action, ticket, list, providers);
+  await new Promise((r) => setTimeout(r, 10));
+  return {
+    dlg,
+    urls,
+    get spans() { return forSpans; },
+    choose(val) { checkedValue = val; on.change?.(); },
+    finish(returnValue) { dlg.returnValue = returnValue; on.close(); return promise; },
+  };
+}
+
+test("Run dialog uses shared suggestion order and reason, shows display names and saved Codex read times, and passes provider IDs", async () => {
+  const providers = ["claude-code", "antigravity", "codex"];
+  const list = {
+    listVersion: 8,
+    providers,
+    features: [{
+      slug: "feat",
+      tickets: [
+        { id: "feat/01", ready: true, state: "ready", provider: "antigravity" },
+        { id: "feat/02", ready: true, state: "ready", provider: "codex" },
+        { id: "feat/03", ready: true, state: "ready", provider: "antigravity" },
+        { id: "feat/04", ready: true, state: "answered", provider: "claude-code" },
+        { id: "feat/05", ready: true, state: "paused", provider: "codex" },
+      ],
+    }],
+  };
+  const quotaBody = {
+    project: "demo",
+    reason: null,
+    quota: {
+      schemaVersion: 1,
+      quotas: [
+        { provider: "claude-code", limits: [{ label: "5-hour", remaining: 0.65, resetsAt: "2026-12-25T15:00:00.000Z", readAt: "2026-12-25T09:00:00.000Z" }] },
+        { provider: "antigravity", limits: [], unknown: "not signed in" },
+        {
+          provider: "codex",
+          limits: [
+            { label: "5-hour", remaining: null, resetsAt: "2026-12-25T08:00:00.000Z", readAt: "2026-12-25T07:30:00.000Z", note: "reset since this figure was seen" },
+            { label: "7-day", remaining: 0.97, resetsAt: "2027-01-01T08:00:00.000Z", readAt: "2026-12-25T07:30:00.000Z" },
+          ],
+        },
+      ],
+      suggestion: {
+        providers: ["claude-code"],
+        reason: "Suggesting reserve: antigravity: not signed in; Codex is in use by <project-a>.",
+      },
+    },
+  };
+
+  // Single named ticket uses suggestion.providers[0], displays reason above choices, and offers all listed providers.
+  const single = await openRunDialog({ action: "run-ticket", ticket: "feat/02", list, quotaBody });
+  assert.deepEqual(single.urls, ["/quota?project=demo"]);
+  assert.match(single.dlg.innerHTML, /<b>Claude Code<\/b>/);
+  assert.match(single.dlg.innerHTML, /<b>Antigravity<\/b>/);
+  assert.match(single.dlg.innerHTML, /<b>Codex \(ChatGPT\)<\/b>/);
+  assert.match(single.dlg.innerHTML, /5-hour: unknown \(reset since this figure was seen\), resets 2026-12-25T08:00:00\.000Z, read 2026-12-25T07:30:00\.000Z/);
+  assert.match(single.dlg.innerHTML, /7-day: 97% left, resets 2027-01-01T08:00:00\.000Z, read 2026-12-25T07:30:00\.000Z/);
+  const reasonIdx = single.dlg.innerHTML.indexOf("data-suggestion-reason");
+  const firstChoiceIdx = single.dlg.innerHTML.indexOf('<input type="radio" name="provider"');
+  assert.ok(reasonIdx > 0 && reasonIdx < firstChoiceIdx, "reason appears above the choices");
+  assert.match(single.dlg.innerHTML, /Suggesting reserve: antigravity: not signed in; Codex is in use by &lt;project-a&gt;\./);
+  assert.match(single.dlg.innerHTML, /value="claude-code" checked> Claude Code \(suggested\)/);
+  assert.match(single.dlg.innerHTML, /value="antigravity"> Antigravity<\/label>/);
+  assert.match(single.dlg.innerHTML, /value="codex"> Codex \(ChatGPT\)<\/label>/);
+  assert.deepEqual(single.spans.map((s) => [s.ticket, s.textContent]), [["feat/02", "Claude Code"]]);
+  single.choose("codex");
+  assert.deepEqual(single.spans.map((s) => [s.ticket, s.textContent]), [["feat/02", "Codex (ChatGPT)"]]);
+  assert.equal(await single.finish("run"), "codex");
+
+  // Batch run uses suggestion cycle for ready tickets and keeps answered/paused tickets on their recorded providers.
+  const batchQuota = {
+    ...quotaBody,
+    quota: {
+      ...quotaBody.quota,
+      suggestion: { providers: ["codex", "antigravity"] },
+    },
+  };
+  const batch = await openRunDialog({ action: "run", list, quotaBody: batchQuota });
+  assert.doesNotMatch(batch.dlg.innerHTML, /data-suggestion-reason/);
+  assert.deepEqual(batch.spans.map((s) => [s.ticket, s.textContent]), [
+    ["feat/01", "Codex (ChatGPT)"],
+    ["feat/02", "Antigravity"],
+    ["feat/03", "Codex (ChatGPT)"],
+  ]);
+  assert.match(batch.dlg.innerHTML, /Resuming after a Question[\s\S]*feat\/04 · Claude Code/);
+  assert.match(batch.dlg.innerHTML, /Continuing paused tickets[\s\S]*feat\/05 · Codex \(ChatGPT\)/);
+  assert.match(batch.dlg.innerHTML, /value="alternate" checked> alternate \(the suggested split\)/);
+  assert.match(batch.dlg.innerHTML, /value="claude-code"> every ticket on Claude Code/);
+  assert.match(batch.dlg.innerHTML, /value="antigravity"> every ticket on Antigravity/);
+  assert.match(batch.dlg.innerHTML, /value="codex"> every ticket on Codex \(ChatGPT\)/);
+  batch.choose("codex");
+  assert.deepEqual(batch.spans.map((s) => s.textContent), ["Codex (ChatGPT)", "Codex (ChatGPT)", "Codex (ChatGPT)"]);
+  batch.choose("alternate");
+  assert.deepEqual(batch.spans.map((s) => s.textContent), ["Codex (ChatGPT)", "Antigravity", "Codex (ChatGPT)"]);
+  assert.equal(await batch.finish("run"), "alternate");
+});
+
+test("Run dialog preserves older ticket-list behaviour when /quota omits suggestion", async () => {
+  const providers = ["claude-code", "antigravity"];
+  const list = {
+    listVersion: 7,
+    providers,
+    features: [{
+      slug: "feat",
+      tickets: [
+        { id: "feat/01", ready: true, state: "ready", provider: "antigravity" },
+        { id: "feat/02", ready: true, state: "ready", provider: "claude-code" },
+      ],
+    }],
+  };
+  const oldQuota = { project: "demo", reason: null, quota: { schemaVersion: 1, quotas: [{ provider: "claude-code", limits: [], unknown: "none yet" }] } };
+
+  const single = await openRunDialog({ action: "run-ticket", ticket: "feat/02", list, quotaBody: oldQuota });
+  assert.doesNotMatch(single.dlg.innerHTML, /data-suggestion-reason/);
+  assert.match(single.dlg.innerHTML, /value="antigravity" checked> Antigravity \(suggested\)/);
+  assert.deepEqual(single.spans.map((s) => [s.ticket, s.textContent]), [["feat/02", "Antigravity"]]);
+  assert.equal(await single.finish("cancel"), null);
+
+  const batch = await openRunDialog({ action: "run", list, quotaBody: { project: "demo", quota: null, reason: "too old" } });
+  assert.doesNotMatch(batch.dlg.innerHTML, /data-suggestion-reason/);
+  assert.match(batch.dlg.innerHTML, /Quotas unknown: too old/);
+  assert.deepEqual(batch.spans.map((s) => [s.ticket, s.textContent]), [
+    ["feat/01", "Antigravity"],
+    ["feat/02", "Claude Code"],
+  ]);
+  assert.equal(await batch.finish("run"), "alternate");
 });
 
 const notes = async (name) => (await readFile(join(projects, name, "notes.jsonl"), "utf8").catch(() => "")).split("\n").filter(Boolean).map((l) => JSON.parse(l));

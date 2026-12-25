@@ -1,5 +1,16 @@
-import { askProviders, ChoiceError, resumeProvider, suggest, ticketsNeedingChoice, type Terminal } from "./choice.ts";
-import { formatQuotas, readQuotas, withQuotaRecording, type QuotaReport } from "./quota.ts";
+import {
+  askProviders,
+  assignFromCycle,
+  ChoiceError,
+  resumeProvider,
+  suggestProviders,
+  ticketsNeedingChoice,
+  type ProviderSuggestion,
+  type Terminal,
+} from "./choice.ts";
+import { readChoiceQuotas, runStoppableChoice } from "./adapters/provider-choice.ts";
+import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
+import { formatQuotas, withQuotaRecording, type QuotaReport } from "./quota.ts";
 import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { signInRefusal, buildAgent, hasAttributionPreference, buildSandbox, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
 import { randomUUID } from "node:crypto";
@@ -38,7 +49,7 @@ import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "./core/project-l
 import { warnOnUnkeyedCommits } from "./adapters/commit-subjects.ts";
 import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { StatusWriter, type WatchSection } from "./status.ts";
-import { tryHoldCodex, type CodexHoldHandle } from "./adapters/codex-hold.ts";
+import { tryHoldCodexForWork, type CodexHoldHandle } from "./adapters/codex-hold.ts";
 import { claimProject, refuseIfHeld } from "./adapters/project-claim.ts";
 import type { ClaimHandle } from "./core/claim.ts";
 import { settingsForTicket } from "./core/model.ts";
@@ -227,7 +238,6 @@ async function runClaimed(
     if (!entry.ready) throw new Error(`${entry.id} is not ready (${entry.state}): ${entry.reason ?? entry.state}`);
     options = { ...options, only: entry.id };
   }
-  if (!options.dryRun) checkProviderUpFront(options, config.providers[0]!);
   if (!options.dryRun && options.checkout === undefined) preflight(options.cwd, config.baseBranch);
   const remoteBase = `origin/${config.baseBranch}`;
   let fetched = false;
@@ -301,14 +311,14 @@ async function runClaimed(
     options.watch.skipped = [...skipped, ...skippedForLimit].map((s) => ({ ticket: s.ticket.id, reason: s.reason }));
   }
   const needing = ticketsNeedingChoice(taken);
-  const suggestion = suggest(config.providers, latestTicketProvider(options.cwd), needing.length);
-  if (options.dryRun && config.providers.length > 1 && needing.length > 0) {
-    log(`Suggested providers:\n${needing.map((t, i) => `  ${t.path} -> ${suggestion[i]}`).join("\n")}`);
-  }
-  if (options.dryRun || (options.watch && taken.length === 0)) {
+  if (options.dryRun) {
+    await logDryRunSuggestion(options, config, needing, log);
     return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
   }
-  const chosen = await chooseWhileStoppable(options, config.providers, needing, suggestion);
+  if (options.watch && taken.length === 0) {
+    return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
+  }
+  const chosen = await chooseWhileStoppable(options, config, needing, log);
   if (chosen === undefined) {
     log("Stopped before any ticket started.");
     return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
@@ -343,7 +353,7 @@ async function runClaimed(
       if (options.watch) options.watch.skipped.push({ ticket: ticket.id, reason });
       continue;
     }
-    const acquired = takeResumeHold(options, config, ticket, providerOf(ticket).provider);
+    const acquired = await takeResumeHold(options, config, ticket, providerOf(ticket).provider);
     if (!acquired.ok) {
       const { reason } = acquired;
       if (options.ticket !== undefined) {
@@ -399,7 +409,7 @@ async function runClaimed(
   let singleHold: CodexHoldHandle | undefined;
   if (single !== undefined) {
     try {
-      singleHold = prepareNamedTicket(options, config, single, providerOf(single).provider);
+      singleHold = await prepareNamedTicket(options, config, single, providerOf(single).provider);
     } catch (error) {
       interrupts.release();
       throw error;
@@ -431,7 +441,7 @@ async function runClaimed(
         continue;
       }
       const provider = providerOf(ticket).provider;
-      const acquired = takeTicketHold(options, config, ticket, provider, session, ticket === single ? singleHold : undefined);
+      const acquired = await takeTicketHold(options, config, ticket, provider, session, ticket === single ? singleHold : undefined);
       if (!acquired.ok) {
         log(`Skipping ${ticket.path}: ${acquired.reason}`);
         skippedInLoop.push({ ticket, reason: acquired.reason });
@@ -471,25 +481,25 @@ type TicketHoldAttempt =
   | { readonly taken: true; readonly handle: CodexHoldHandle | undefined }
   | { readonly taken: false; readonly refusal: string };
 
-function tryHoldForTicket(options: RunOptions, ticket: Ticket, provider: ProviderName): TicketHoldAttempt {
+async function tryHoldForTicket(options: RunOptions, ticket: Ticket, provider: ProviderName): Promise<TicketHoldAttempt> {
   if (provider !== "codex") return { taken: true, handle: undefined };
   const refusal = providerRefusalOf(options, provider);
   if (refusal) return { taken: false, refusal };
   if (options.codexHold !== undefined) return { taken: true, handle: undefined };
   const { cwd, now } = options;
-  return tryHoldCodex({ kind: "work", project: cwd, ticket: ticket.id }, now ? { now } : undefined);
+  return tryHoldCodexForWork({ kind: "work", project: cwd, ticket: ticket.id }, now ? { now } : undefined);
 }
 
-function prepareNamedTicket(
+async function prepareNamedTicket(
   options: RunOptions,
   config: Config,
   ticket: Ticket,
   provider: ProviderName,
-): CodexHoldHandle | undefined {
-  const held = tryHoldForTicket(options, ticket, provider);
+): Promise<CodexHoldHandle | undefined> {
+  const held = await tryHoldForTicket(options, ticket, provider);
   if (!held.taken) throw new Error(held.refusal);
   try {
-    const lowReason = options.firstRoleQuotaChecked ? undefined : quotaSkipReason(options, config, ticket, provider);
+    const lowReason = options.firstRoleQuotaChecked ? undefined : await quotaSkipReason(options, config, ticket, provider);
     if (lowReason !== undefined) throw new Error(lowReason);
     return held.handle;
   } catch (error) {
@@ -503,19 +513,19 @@ type AcquireTicketOutcome =
   | { readonly ok: false; readonly reason: string };
 
 /** Holds Codex for a merge or a fix resumed after its Question, then checks the quota: neither counts as a start. */
-function takeResumeHold(
+async function takeResumeHold(
   options: RunOptions,
   config: Config,
   ticket: Ticket,
   provider: ProviderName,
-): AcquireTicketOutcome {
-  const held = tryHoldForTicket(options, ticket, provider);
+): Promise<AcquireTicketOutcome> {
+  const held = await tryHoldForTicket(options, ticket, provider);
   if (!held.taken) return { ok: false, reason: held.refusal };
   if (options.firstRoleQuotaChecked) return { ok: true, hold: held.handle };
   let ready = false;
   try {
     const role = ticket.resume?.role ?? "merger";
-    const lowReason = quotaSkipReasonForRole(options, config, provider, role, undefined, ticket.small);
+    const lowReason = await quotaSkipReasonForRole(options, config, provider, role, undefined, ticket.small);
     if (lowReason !== undefined) return { ok: false, reason: lowReason };
     ready = true;
     return { ok: true, hold: held.handle };
@@ -524,23 +534,23 @@ function takeResumeHold(
   }
 }
 
-function takeTicketHold(
+async function takeTicketHold(
   options: RunOptions,
   config: Config,
   ticket: Ticket,
   provider: ProviderName,
   session: string,
   preheld: CodexHoldHandle | undefined,
-): AcquireTicketOutcome {
+): Promise<AcquireTicketOutcome> {
   let hold = preheld;
   if (hold === undefined) {
-    const held = tryHoldForTicket(options, ticket, provider);
+    const held = await tryHoldForTicket(options, ticket, provider);
     if (!held.taken) return { ok: false, reason: held.refusal };
     hold = held.handle;
   }
   if (options.ticket !== undefined || options.firstRoleQuotaChecked) return { ok: true, hold };
   try {
-    const lowReason = quotaSkipReason(options, config, ticket, provider, session);
+    const lowReason = await quotaSkipReason(options, config, ticket, provider, session);
     if (lowReason !== undefined) {
       hold?.release();
       return { ok: false, reason: lowReason };
@@ -623,7 +633,7 @@ function formatPausedDetail(lowLimit: RecordedLowLimit | undefined, failure: Run
   return `limit reached${limitPart}, ${resetPart}`;
 }
 
-function laterRoleLowLimit(params: {
+async function laterRoleLowLimit(params: {
   options: RunOptions;
   config: Config;
   provider: ProviderName;
@@ -631,9 +641,9 @@ function laterRoleLowLimit(params: {
   runCount: number;
   session: string;
   now: Date;
-}): RecordedLowLimit | undefined {
+}): Promise<RecordedLowLimit | undefined> {
   if (params.runCount === 0) return undefined;
-  const quotaCheck = checkQuotaBeforeRun({
+  const quotaCheck = await checkQuotaBeforeRun({
     cwd: params.options.cwd,
     provider: params.provider,
     model: params.model,
@@ -641,6 +651,7 @@ function laterRoleLowLimit(params: {
     ...(params.options.ignoreQuota ? { ignoreQuota: true } : {}),
     now: params.now,
     currentSession: params.session,
+    signal: params.options.signal,
     ...(params.options.readQuota ? { readQuota: params.options.readQuota } : {}),
   });
   return quotaCheck.ok ? undefined : toRecordedLowLimit(quotaCheck.low);
@@ -718,15 +729,15 @@ export function modelForRole(
   return settings ? settingsForTicket(settings, small).model : null;
 }
 
-function quotaSkipReasonForRole(
+async function quotaSkipReasonForRole(
   options: RunOptions,
   config: Config,
   provider: ProviderName,
   role: string,
   currentSession?: string,
   small?: boolean,
-): string | undefined {
-  const result = checkQuotaBeforeRun({
+): Promise<string | undefined> {
+  const result = await checkQuotaBeforeRun({
     cwd: options.cwd,
     provider,
     model: modelForRole(config, provider, role, options.rolesDir, small),
@@ -734,86 +745,133 @@ function quotaSkipReasonForRole(
     ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
     now: options.now ? options.now() : new Date(),
     ...(currentSession !== undefined ? { currentSession } : {}),
+    signal: options.signal,
     ...(options.readQuota ? { readQuota: options.readQuota } : {}),
   });
   return result.ok ? undefined : result.low.reason;
 }
 
-function quotaSkipReason(
+async function quotaSkipReason(
   options: RunOptions,
   config: Config,
   ticket: Ticket,
   provider: ProviderName,
   currentSession?: string,
-): string | undefined {
+): Promise<string | undefined> {
   const firstRole = startingRole(config, ticket);
   if (!firstRole) return undefined;
   return quotaSkipReasonForRole(options, config, provider, firstRole, currentSession, ticket.small);
 }
 
-/** `chooseProviders`, ended by Ctrl-C or `isengard stop` while it asks: undefined then, and nothing has started. */
-async function chooseWhileStoppable(
+async function suggestForSession(
   options: RunOptions,
-  providers: readonly ProviderName[],
-  needing: Ticket[],
-  suggestion: ProviderName[],
-): Promise<Map<string, ProviderName> | undefined> {
-  if (!options.terminal || options.signal !== undefined || options.shouldStop !== undefined) {
-    return chooseProviders(options, providers, needing, suggestion);
+  config: Config,
+  existingReport?: QuotaReport,
+): Promise<ProviderSuggestion> {
+  const lastUsed = latestTicketProvider(options.cwd);
+  if (config.reserveProviders.length === 0) {
+    return suggestProviders({ providers: config.providers, reserveProviders: [], lastUsed });
   }
-  let onSigint: (() => void) | undefined;
-  const stopped = new Promise<undefined>((resolve) => {
-    onSigint = () => {
-      resolve(undefined);
-    };
-    process.on("SIGINT", onSigint);
+  const now = options.now?.() ?? new Date();
+  const needsQuota = !options.ignoreQuota && config.minQuotaPercent > 0;
+  const report = existingReport ?? (needsQuota ? await choiceQuotas(options, config.providers, now) : undefined);
+  return resolveProviderSuggestion({
+    cwd: options.cwd,
+    config,
+    quotas: report?.quotas ?? [],
+    now,
+    lastUsed,
+    rolesDir: options.rolesDir,
+    ignoreQuota: options.ignoreQuota,
+    providerRefusal: options.providerRefusal,
   });
-  try {
-    return await Promise.race([chooseProviders(options, providers, needing, suggestion), stopped]);
-  } finally {
-    if (onSigint) process.off("SIGINT", onSigint);
-    options.terminal.close?.();
-  }
+}
+
+async function logDryRunSuggestion(
+  options: RunOptions,
+  config: Config,
+  needing: readonly Ticket[],
+  log: (line: string) => void,
+): Promise<void> {
+  if (config.providers.length < 2 || needing.length === 0) return;
+  const suggested = await suggestForSession(options, config);
+  const assigned = assignFromCycle(suggested.providers, needing.length);
+  log(`Suggested providers:\n${needing.map((t, i) => `  ${t.path} -> ${assigned.at(i) ?? ""}`).join("\n")}`);
+  if (suggested.reason !== undefined) log(suggested.reason);
+}
+
+/** `chooseProviders`, ended by Ctrl-C or `isengard stop` while it asks: undefined then, and nothing has started. */
+function chooseWhileStoppable(
+  options: RunOptions,
+  config: Config,
+  needing: Ticket[],
+  log: (line: string) => void,
+): Promise<Map<string, ProviderName> | undefined> {
+  return runStoppableChoice(options, (signal) =>
+    chooseProviders(signal === undefined ? options : { ...options, signal }, config, needing, log),
+  );
+}
+
+async function chooseAlternate(
+  options: RunOptions,
+  config: Config,
+  needing: readonly Ticket[],
+  log: (line: string) => void,
+): Promise<ProviderName[] | undefined> {
+  if (needing.length === 0) return [];
+  const suggested = await suggestForSession(options, config);
+  if (options.signal?.aborted) return undefined;
+  const assigned = assignFromCycle(suggested.providers, needing.length);
+  log(`Providers:\n${needing.map((t, i) => `  ${t.path} -> ${assigned.at(i) ?? ""}`).join("\n")}`);
+  if (suggested.reason !== undefined) log(suggested.reason);
+  return assigned;
+}
+
+async function chooseInteractively(
+  options: RunOptions,
+  config: Config,
+  needing: readonly Ticket[],
+  terminal: Terminal,
+): Promise<ProviderName[] | undefined> {
+  const now = options.now?.() ?? new Date();
+  const report = await choiceQuotas(options, config.providers, now);
+  if (options.signal?.aborted) return undefined;
+  const suggested = await suggestForSession(options, config, report);
+  const assigned = assignFromCycle(suggested.providers, needing.length);
+  return askProviders(terminal, config.providers, needing, assigned, formatQuotas(report), suggested.reason);
 }
 
 /** Which provider each ticket needing a choice runs on: from `--provider`, the caller's choice, or the question. */
 async function chooseProviders(
   options: RunOptions,
-  providers: readonly ProviderName[],
+  config: Config,
   needing: Ticket[],
-  suggestion: ProviderName[],
-): Promise<Map<string, ProviderName>> {
+  log: (line: string) => void,
+): Promise<Map<string, ProviderName> | undefined> {
+  const { providers } = config;
   const primary = providers[0]!;
-  const pick = (names: ProviderName[]) => new Map(needing.map((t, i) => [t.id, names[i]!] as const));
+  const pick = (names: readonly ProviderName[] | undefined) =>
+    names === undefined ? undefined : new Map(needing.map((t, i) => [t.id, names[i]!] as const));
   if (providers.length < 2) return pick(needing.map(() => primary));
   if (options.providerFor) {
     const unlisted = Object.values(options.providerFor).find((p) => !providers.includes(p));
     if (unlisted) throw new ChoiceError(`Unknown provider "${unlisted}". Use one of: ${providers.join(", ")}.`);
     return pick(needing.map((t) => options.providerFor![t.id] ?? primary));
   }
-  if (options.provider === "alternate") return pick(suggestion);
+  if (options.provider === "alternate") return pick(await chooseAlternate(options, config, needing, log));
   if (options.provider) return pick(needing.map(() => options.provider as ProviderName));
   if (needing.length === 0) return new Map();
-  if (options.terminal) {
-    const now = options.now?.() ?? new Date();
-    const reader = options.readQuota;
-    const report: QuotaReport = reader
-      ? {
-          schemaVersion: 1,
-          quotas: providers.map(
-            (p) => reader(p, now) ?? { provider: p, limits: [], unknown: "no quota reading" },
-          ),
-        }
-      : readQuotas(providers, now);
-    const quotas = formatQuotas(report);
-    return pick(await askProviders(options.terminal, providers, needing, suggestion, quotas));
-  }
+  if (options.terminal) return pick(await chooseInteractively(options, config, needing, options.terminal));
   if (options.requireChoice) {
     throw new ChoiceError(
       `The project lists ${providers.join(" and ")}, and there is no terminal to ask which each ticket runs on. Pass --provider <name> or --provider alternate.`,
     );
   }
   return pick(needing.map(() => primary));
+}
+
+function choiceQuotas(options: RunOptions, providers: readonly ProviderName[], now: Date): Promise<QuotaReport> {
+  return readChoiceQuotas(providers, now, options.readQuota, options.signal);
 }
 
 /**
@@ -1139,7 +1197,7 @@ export async function runTicket(
         }
         const role = step.role;
         if (runCount > 0 && lastCommits === 0 && step.fixUp === undefined) continue;
-        const lowLimit = laterRoleLowLimit({
+        const lowLimit = await laterRoleLowLimit({
           options,
           config,
           provider,
@@ -1229,7 +1287,7 @@ export async function runTicket(
           // The branch may hold commits, so it is treated as if it does: it must not be removed.
           anyCommits ||= commits.length > 0 || error instanceof UnreadableCommitsError;
           runEndedAt = clock();
-          runFailure = resolveRunFailure({
+          runFailure = await resolveRunFailure({
             error,
             provider: agent.name,
             model: settingsFor(role).model,
@@ -1402,7 +1460,7 @@ export async function runTicket(
     if (!ticketFailure) {
       failureEndedAt = clock();
       const firstRole = roles.at(0) ?? pipeline.at(0) ?? "";
-      ticketFailure = resolveRunFailure({
+      ticketFailure = await resolveRunFailure({
         error,
         provider: runCount === 0 ? provider : null,
         model: runCount === 0 ? settingsFor(firstRole).model : null,

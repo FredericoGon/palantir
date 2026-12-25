@@ -6,9 +6,15 @@ Forward the quota report through `server.mjs` and use it in the Run dialog in `i
 
 **Blocked by:** 10
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `isengard quota --json` returns the shared ordered suggestion and optional reason. Listing tickets leaves reserves out of new-ticket turns without reading quota
-- [ ] The Run dialog uses the shared order and reason, and shows all listed providers as choices with the specified labels. Single and batch runs pass provider IDs or `alternate` through the existing action
-- [ ] Paused and answered tickets retain their provider. Saved Codex figures show their time, and reports without `suggestion` preserve the older behaviour
-- [ ] Use the existing fake Isengard in `test/action.test.mjs` for `/quota` both with and without `suggestion` and for starting Codex. Cover rendered choices and the fallback with the existing dialog test pattern, and cover the JSON and ticket list through `engine/test/quota-commands.test.ts` and `engine/test/tickets.test.ts`
+- [x] `isengard quota --json` returns the shared ordered suggestion and optional reason. Listing tickets leaves reserves out of new-ticket turns without reading quota
+- [x] The Run dialog uses the shared order and reason, and shows all listed providers as choices with the specified labels. Single and batch runs pass provider IDs or `alternate` through the existing action
+- [x] Paused and answered tickets retain their provider. Saved Codex figures show their time, and reports without `suggestion` preserve the older behaviour
+- [x] Use the existing fake Isengard in `test/action.test.mjs` for `/quota` both with and without `suggestion` and for starting Codex. Cover rendered choices and the fallback with the existing dialog test pattern, and cover the JSON and ticket list through `engine/test/quota-commands.test.ts` and `engine/test/tickets.test.ts`
+
+## Comments
+
+- `projectQuotas()` in `engine/src/quota.ts` computes `suggestion` via `resolveProviderSuggestion()`, so both `projectQuotas()` and `isengard quota --json` (through `engine/src/cli.ts`) return the exact shared ordered cycle and optional reason from ticket 10.
+- `server.mjs`'s `GET /quota` already forwards the parsed `isengard quota --json` payload (preserving `suggestion` when present and omitting it for older Isengard versions), and `POST /action` already validates `provider` against `tickets --json`'s `providers`, so no `server.mjs` edits were needed; both paths are covered in `test/action.test.mjs`.
+- Replacing the legacy `unresumed[i]!` lookup in `engine/src/overview.ts` removed 2 now-stale lint baseline entries, pruned with `npx numenor baseline --shrink`.

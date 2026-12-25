@@ -872,3 +872,22 @@ describe("isengard watch: Codex hold stale takeover", () => {
     expect(codexHoldHolder()).toBeUndefined();
   });
 });
+
+describe("isengard watch: primary provider in reserve", () => {
+  it("uses the primary provider for new tickets even when the primary is marked reserve", async () => {
+    configureWatchProviders([{ name: "claude-code", reserve: true }, { name: "antigravity" }]);
+    const { options } = setup();
+    const seen: string[] = [];
+    const result = await watch(
+      options(DONE, {
+        providerRefusal: () => undefined,
+        agent: (role, settings) => {
+          seen.push(`${role}:${settings.provider}`);
+          return fakeProviderAgent(role === "implementer" ? DONE : "true", settings.provider);
+        },
+      }),
+    );
+    expect(result.sessions.map((s) => s.results.map((r) => [r.ticket.id, r.outcome]))).toEqual([[["f/01", "done"]]]);
+    expect(seen).toEqual(["implementer:claude-code", "reviewer:claude-code"]);
+  });
+});

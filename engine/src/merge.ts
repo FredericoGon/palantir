@@ -388,7 +388,7 @@ async function runMerger(params: {
       if (asked) runOutcome = "asked";
     } catch (error) {
       endedAt = clock();
-      runFailure = resolveRunFailure({
+      runFailure = await resolveRunFailure({
         error,
         provider: agent.name,
         model: settings.model,
@@ -420,7 +420,7 @@ async function runMerger(params: {
     warnOnRetroCommit(config.projectLessons, ticket.branch, retro.record.commits, warn);
   } catch (error) {
     endedAt ??= clock();
-    runFailure ??= resolveRunFailure({
+    runFailure ??= await resolveRunFailure({
       error,
       provider: agent.name,
       model: settings.model,
@@ -436,7 +436,7 @@ async function runMerger(params: {
     } catch (error) {
       if (!failure) {
         endedAt ??= clock();
-        runFailure ??= resolveRunFailure({
+        runFailure ??= await resolveRunFailure({
           error,
           provider: agent.name,
           model: settings.model,
@@ -585,13 +585,14 @@ function mergerProvider(config: Config, resuming: Ticket["resume"]): ProviderNam
 }
 
 /** Throws the low-quota reason when the merger's provider is below the project's minimum. */
-function checkMergerQuota(options: MergeOptions, config: Config, resuming: Ticket["resume"]): void {
+async function checkMergerQuota(options: MergeOptions, config: Config, resuming: Ticket["resume"]): Promise<void> {
   const provider = mergerProvider(config, resuming);
-  const quotaCheck = checkQuotaBeforeRun({
+  const quotaCheck = await checkQuotaBeforeRun({
     cwd: options.cwd,
     provider,
     model: modelForRole(config, provider, "merger", options.rolesDir),
     minQuotaPercent: config.minQuotaPercent,
+    signal: options.signal,
     ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
     now: options.now ? options.now() : new Date(),
     ...(options.readQuota ? { readQuota: options.readQuota } : {}),
@@ -669,9 +670,9 @@ async function readyLateMerger(options: MergeOptions, config: Config, ticket: Ti
   const glossary = checkGlossary(options.cwd, config.glossary);
   await checkDocker(options, config, [provider]);
   await checkDockerGlossary(options, config, glossary);
-  const codexHold = holdCodexForWork({ cwd: options.cwd, ticket: ticket.id, provider, held: options.codexHold, now: options.now });
-  return releaseIfThrows(codexHold, () => {
-    checkMergerQuota(options, config, undefined);
+  const codexHold = await holdCodexForWork({ cwd: options.cwd, ticket: ticket.id, provider, held: options.codexHold, now: options.now });
+  return releaseIfThrows(codexHold, async () => {
+    await checkMergerQuota(options, config, undefined);
     return { glossary, codexHold };
   });
 }
@@ -1170,10 +1171,10 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
   await checkDockerGlossary(options, config, glossary);
   // Only the merger runs an agent: Codex is held from before its quota check until it and its retro are done.
   const codexHold = needsAgent
-    ? holdCodexForWork({ cwd, ticket: ticket.id, provider: mergerProvider(config, resuming), held: options.codexHold, now: options.now })
+    ? await holdCodexForWork({ cwd, ticket: ticket.id, provider: mergerProvider(config, resuming), held: options.codexHold, now: options.now })
     : undefined;
-  const { interrupts, status } = await releaseIfThrows(codexHold, () => {
-    if (needsAgent && !options.quotaChecked) checkMergerQuota(options, config, resuming);
+  const { interrupts, status } = await releaseIfThrows(codexHold, async () => {
+    if (needsAgent && !options.quotaChecked) await checkMergerQuota(options, config, resuming);
     return {
       interrupts: ownInterrupts({ cwd, dryRun: false, signal: options.signal }, log, true),
       status: new StatusWriter(cwd, session, [ticket], [], options.statusRefreshMs, options.watch),

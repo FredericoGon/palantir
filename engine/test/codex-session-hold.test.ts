@@ -1,7 +1,8 @@
-import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -12,9 +13,11 @@ import {
   type CodexHold,
 } from "../src/adapters/codex-hold.ts";
 import { restoreIsengardHome, signInCodexForTest } from "./codex-hold-fixture.ts";
+import { fakeCodexAppServer, trialReadAt, trialReply } from "./codex-quota-fixture.ts";
 import { answer } from "../src/answer.ts";
 import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
-import type { ProviderQuota } from "../src/quota.ts";
+import { projectQuotas, type ProviderQuota } from "../src/quota.ts";
+import { codexHome } from "../src/home.ts";
 import { RECORDS_DIR, RECORDS_FILE } from "../src/records.ts";
 import { run } from "../src/session.ts";
 import { readStatus } from "../src/status.ts";
@@ -249,6 +252,89 @@ beforeEach(() => {
 afterEach(() => {
   restoreIsengardHome(savedHome);
   rmSync(scratchRoot, { recursive: true, force: true });
+});
+
+const cli = join(import.meta.dirname, "../src/cli.ts");
+const startQuotaCommand = (cwd: string) =>
+  promisify(execFile)(process.execPath, [cli, "quota", "--json"], { cwd, timeout: 15_000 });
+
+describe("Codex quota and ticket work across projects", () => {
+  it("lets a ticket take the hold when a live app-server answers in another process", async () => {
+    const projectA = createProject("project-a", { retro: false, providers: [CODEX_ENTRY] });
+    const projectB = createProject("project-b", { retro: false, providers: [CODEX_ENTRY] });
+    const trace = fakeCodexAppServer(trialReply, "delayed");
+    const reading = startQuotaCommand(projectA.dir);
+    try {
+      await waitForFile(trace);
+      expect(codexHoldHolder()).toMatchObject({ kind: "quota" });
+      const result = await run({
+        cwd: projectB.dir,
+        dryRun: false,
+        ticket: "f/01",
+        ignoreQuota: true,
+        log: noop,
+        warn: noop,
+        agent: (role) => fakeAgent(role === "implementer" ? markDone(T1) : "true"),
+        sandbox: noSandbox(),
+        publisher: fakePublisher().publisher,
+      });
+      expect(result.results.at(0)?.outcome).toBe("done");
+    } finally {
+      await reading;
+    }
+    expect(codexHoldHolder()).toBeUndefined();
+  });
+
+  it("uses the cache without touching the sign-in during a run in another project", async () => {
+    const projectA = createProject("project-a", {
+      retro: false,
+      minQuotaPercent: 0,
+      providers: [CODEX_ENTRY],
+    });
+    const projectB = createProject("project-b", { retro: false, providers: [CODEX_ENTRY] });
+    const trace = fakeCodexAppServer(trialReply);
+    const live = await projectQuotas(projectB.dir, trialReadAt);
+    expect(live.quotas.at(0)?.limits).toHaveLength(2);
+    const gated = await startGatedCodexRun(projectA.dir, "quota-busy");
+    try {
+      const debris = join(codexHome(), "discard-me");
+      writeFileSync(debris, "belongs to the current role");
+      expect(await projectQuotas(projectB.dir, trialReadAt)).toEqual(live);
+      const afterReset = await projectQuotas(projectB.dir, new Date("2026-12-25T00:00:00Z"));
+      expect(afterReset.quotas.at(0)?.limits.map((limit) => limit.remaining)).toEqual([null, 0.97]);
+      writeFileSync(join(homeDir, "quota", "codex.json"), "{unreadable");
+      const corrupt = await projectQuotas(projectB.dir, trialReadAt);
+      expect(corrupt.quotas.at(0)?.unknown).toBeDefined();
+      expect(existsSync(debris)).toBe(true);
+      expect(readFileSync(trace, "utf8")).toBe(
+        "initialize\ninitialized\naccount/rateLimits/read\n",
+      );
+    } finally {
+      await gated.finish();
+    }
+  });
+
+  it("stops a silent app-server after ten seconds and serves saved figures to another project meanwhile", async () => {
+    const projectA = createProject("project-a", { providers: [CODEX_ENTRY] });
+    const projectB = createProject("project-b", { providers: [CODEX_ENTRY] });
+    const trace = fakeCodexAppServer(trialReply);
+    const live = await projectQuotas(projectB.dir, trialReadAt);
+    rmSync(trace);
+    fakeCodexAppServer(trialReply, "hang");
+    const started = performance.now();
+    const reading = startQuotaCommand(projectA.dir);
+    try {
+      await waitForFile(trace);
+      expect(codexHoldHolder()).toMatchObject({ kind: "quota" });
+      expect(await projectQuotas(projectB.dir, trialReadAt)).toEqual(live);
+    } finally {
+      const timedOut = await reading;
+      expect(timedOut.stdout).toContain("timed out after 10 seconds");
+    }
+    expect(performance.now() - started).toBeGreaterThanOrEqual(10_000);
+    expect(codexHoldHolder()).toBeUndefined();
+    expect(readFileSync(trace, "utf8")).toBe("initialize\ninitialized\naccount/rateLimits/read\n");
+  }, 16_000);
 });
 
 describe("isengard run: Codex hold contention across projects", () => {

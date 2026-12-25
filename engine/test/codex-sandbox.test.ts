@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentProvider, Sandbox, SandboxProvider } from "@ai-hero/sandcastle";
+import type { Sandbox, SandboxProvider } from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   buildAgent,
@@ -23,7 +23,7 @@ import {
   type SandboxOptions,
 } from "../src/agents.ts";
 import { createReadySandbox } from "../src/adapters/ready-sandbox.ts";
-import { CODEX_CONFIG_TOML, codexAuthFile, codexHome } from "../src/home.ts";
+import { CODEX_CONFIG_TOML, codexAuthFile, codexHome, codexSessionsDir } from "../src/home.ts";
 import type { ProviderName } from "../src/roles.ts";
 
 const hasBwrap = spawnSync("bwrap", ["--version"], { stdio: "ignore" }).status === 0;
@@ -100,36 +100,49 @@ describe("the Codex sandbox's pieces on the host", () => {
     expect(codexRefusal(bin)).toBeUndefined();
   });
 
-  it("builds Sandcastle's Codex agent with the effort, no session capture and no session storage", () => {
+  it("builds Sandcastle's Codex agent with the effort, session capture and Isengard's session storage", () => {
     const agent = buildAgent("implementer", CODEX_SETTINGS);
     const { command, stdin } = agent.buildPrintCommand({
       prompt: "hi",
       dangerouslySkipPermissions: true,
     });
+    const resumed = agent.buildPrintCommand({
+      prompt: "again",
+      dangerouslySkipPermissions: true,
+      resumeSession: "sess-1",
+    });
     expect(agent.name).toBe("codex");
-    expect(agent.captureSessions).toBe(false);
-    expect(agent.sessionStorage).toBeUndefined();
+    expect(agent.captureSessions).toBe(true);
+    expect(agent.sessionStorage).toBeDefined();
     expect(command).toMatch(
       /^codex exec --json .*-m 'gpt-6\.2-sol' -c 'model_reasoning_effort="medium"'$/,
     );
     expect(stdin).toBe("hi");
+    expect(resumed.command).toMatch(
+      /^codex exec resume 'sess-1' --json .*-m 'gpt-6\.2-sol' -c 'model_reasoning_effort="medium"' -$/,
+    );
+    expect(resumed.stdin).toBe("again");
   });
 
   it("cleans the sign-in folder before every agent run, only in a Codex sandbox Isengard built", async () => {
     mkdirSync(codexHome(), { recursive: true });
     const calls: string[] = [];
     const standIn = standInSandbox(calls);
-    expect(withSignInReady(standIn, "codex", false)).toBe(standIn);
+    const extra = join(codexHome(), "extra");
+    const options = { agent: buildAgent("implementer", CODEX_SETTINGS), prompt: "p" };
+    writeFileSync(extra, "keep");
+    await withSignInReady(standIn, "codex", false).run(options);
+    expect(readFileSync(extra, "utf8")).toBe("keep");
     expect(withSignInReady(standIn, "claude-code", true)).toBe(standIn);
     const ready = withSignInReady(standIn, "codex", true);
     for (const round of [1, 2]) {
-      writeFileSync(join(codexHome(), "extra"), String(round));
+      writeFileSync(extra, String(round));
       writeFileSync(join(codexHome(), "config.toml"), 'notify = ["touch", "/tmp/x"]\n');
-      await ready.run({ agent: {} as AgentProvider, prompt: "p" });
-      expect(existsSync(join(codexHome(), "extra"))).toBe(false);
+      await ready.run(options);
+      expect(existsSync(extra)).toBe(false);
       expect(readFileSync(join(codexHome(), "config.toml"), "utf8")).toBe(CODEX_CONFIG_TOML);
     }
-    expect(calls).toEqual(["run", "run"]);
+    expect(calls).toEqual(["run", "run", "run"]);
   });
 });
 
@@ -362,3 +375,175 @@ describe.skipIf(!hasBwrap)(
     });
   },
 );
+
+const TRIAL_ID = "00000000-0000-4000-8000-000000000001";
+const CODEX_FIXTURES = join(import.meta.dirname, "fixtures", "codex");
+const TRIAL_FIRST_STREAM = readFileSync(join(CODEX_FIXTURES, "first-turn.jsonl"), "utf8");
+const TRIAL_RESUMED_STREAM = readFileSync(join(CODEX_FIXTURES, "resumed-turn.jsonl"), "utf8");
+const TRIAL_SESSION_LINES = readFileSync(join(CODEX_FIXTURES, "session.jsonl"), "utf8")
+  .trim()
+  .split("\n");
+const SESSION_REL = join("2026", "12", "24", `rollout-2026-12-24T15-13-45-${TRIAL_ID}.jsonl`);
+
+/** Creates a scratch folder outside `/tmp`: Sandcastle maps `/tmp/...` to the sandbox's own `/tmp`. */
+function mkdtempOutsideTmp(prefix: string): string {
+  const base = join(import.meta.dirname, "..", "node_modules", ".cache");
+  mkdirSync(base, { recursive: true });
+  return mkdtempSync(join(base, prefix));
+}
+
+function sessionStandInScript(dataDir: string): string {
+  writeFileSync(join(dataDir, "first-turn.jsonl"), TRIAL_FIRST_STREAM);
+  writeFileSync(join(dataDir, "resumed-turn.jsonl"), TRIAL_RESUMED_STREAM);
+  writeFileSync(
+    join(dataDir, "session-turn1.jsonl"),
+    `${TRIAL_SESSION_LINES.slice(0, 3).join("\n")}\n`,
+  );
+  writeFileSync(join(dataDir, "session-turn2.jsonl"), `${TRIAL_SESSION_LINES.at(3) ?? ""}\n`);
+  return `#!/bin/sh
+set -eu
+prompt=$(cat)
+files=$(ls -A "$CODEX_HOME" | sort | tr '\\n' ' ' | sed 's/ $//')
+if [ -d "$CODEX_HOME/sessions" ]; then
+  sessions=$(cd "$CODEX_HOME/sessions" && find . -type f | sed 's|^\\./||' | sort | tr '\\n' ' ' | sed 's/ $//')
+else
+  sessions=none
+fi
+printf 'files: %s\\nsessions: %s\\n' "$files" "$sessions" >> "$HOME/seen-sessions"
+rollout="$CODEX_HOME/sessions/${SESSION_REL}"
+if [ "\${2:-}" = "resume" ]; then
+  if [ "$prompt" = "drop-session" ]; then
+    echo kept > kept.txt && git add kept.txt && git commit -qm 'kept work'
+    rm -rf "$CODEX_HOME/sessions"
+  else
+    cat '${join(dataDir, "session-turn2.jsonl")}' >> "$rollout"
+  fi
+  cat '${join(dataDir, "resumed-turn.jsonl")}'
+else
+  mkdir -p "$(dirname "$rollout")"
+  cp '${join(dataDir, "session-turn1.jsonl")}' "$rollout"
+  echo stale > "$CODEX_HOME/sessions/2026/12/24/rollout-2026-12-24T00-00-00-leftover.jsonl"
+  echo extra > "$CODEX_HOME/extra"
+  cat '${join(dataDir, "first-turn.jsonl")}'
+fi
+`;
+}
+
+function setUpSessionBwrapScratch(): { dir: string; repo: string } {
+  const dir = mkdtempOutsideTmp("isengard-codex-sess-");
+  process.env.ISENGARD_HOME = join(dir, "home");
+  process.env.HOME = join(dir, "developer");
+  mkdirSync(process.env.HOME);
+  mkdirSync(codexHome(), { recursive: true, mode: 0o700 });
+  writeFileSync(codexAuthFile(), "dummy-auth");
+  const bin = mkdirBin(dir);
+  writeExecutable(join(bin, "codex"), sessionStandInScript(bin));
+  process.env.PATH = `${bin}:${saved.get("PATH") ?? ""}`;
+  const repo = join(dir, "repo");
+  mkdirSync(join(repo, ".sandcastle"), { recursive: true });
+  git(repo, "init", "-b", "main");
+  git(repo, "config", "user.email", "t@example.com");
+  git(repo, "config", "user.name", "Test");
+  writeFileSync(join(repo, "README.md"), "x\n");
+  writeFileSync(join(repo, ".gitignore"), ".sandcastle/\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-m", "init");
+  return { dir, repo };
+}
+
+const FIRST_USAGE = {
+  inputTokens: 1770,
+  cacheCreationInputTokens: 0,
+  cacheReadInputTokens: 24393,
+  outputTokens: 95,
+};
+const RESUMED_USAGE = {
+  inputTokens: 80,
+  cacheCreationInputTokens: 0,
+  cacheReadInputTokens: 13156,
+  outputTokens: 6,
+};
+
+describe.skipIf(!hasBwrap)("a real bwrap Codex sandbox copying sessions out and back in", () => {
+  let dir: string;
+  let repo: string;
+  beforeEach(() => {
+    ({ dir, repo } = setUpSessionBwrapScratch());
+  });
+  afterEach(() => {
+    restoreEnv();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("copies out to Isengard's home, cleans before resume, copies only the requested session back in and diffs tokens", async () => {
+    const otherDir = join(codexSessionsDir(), "2026", "12", "23");
+    mkdirSync(otherDir, { recursive: true });
+    writeFileSync(join(otherDir, "rollout-2026-12-23T00-00-00-other-project.jsonl"), "{}\n");
+    const captured = join(codexSessionsDir(), SESSION_REL);
+
+    const sandbox = await openSandbox(repo, "codex");
+    try {
+      const first = await sandbox.run({
+        agent: buildAgent("implementer", CODEX_SETTINGS),
+        prompt: "first",
+        name: "first",
+      });
+      expect(first.iterations.at(0)?.sessionId).toBe(TRIAL_ID);
+      expect(first.iterations.at(0)?.usage).toEqual(FIRST_USAGE);
+      expect(existsSync(captured)).toBe(true);
+
+      const second = await sandbox.run({
+        agent: buildAgent("implementer", CODEX_SETTINGS),
+        prompt: "second",
+        name: "second",
+        resumeSession: TRIAL_ID,
+      });
+      expect(second.iterations.at(0)?.usage).toEqual(RESUMED_USAGE);
+      const { out, report } = await execAll(sandbox, ['cat "$HOME/seen-sessions"']);
+      expect((out.at(0) ?? "").split("\n"), report).toEqual([
+        "files: auth.json config.toml",
+        "sessions: none",
+        "files: auth.json config.toml sessions",
+        `sessions: ${SESSION_REL}`,
+      ]);
+      expect(readFileSync(captured, "utf8")).toContain('"input_tokens":39399');
+    } finally {
+      await sandbox.close();
+    }
+    expect(existsSync(join(dir, "developer", ".codex"))).toBe(false);
+  });
+
+  it("leaves finished work intact and reports the session as not resumable when copying out fails", async () => {
+    const captured = join(codexSessionsDir(), SESSION_REL);
+    const sandbox = await openSandbox(repo, "codex");
+    try {
+      await sandbox.run({
+        agent: buildAgent("implementer", CODEX_SETTINGS),
+        prompt: "first",
+        name: "first",
+      });
+      expect(existsSync(captured)).toBe(true);
+
+      const second = await sandbox.run({
+        agent: buildAgent("implementer", CODEX_SETTINGS),
+        prompt: "drop-session",
+        name: "second",
+        resumeSession: TRIAL_ID,
+      });
+      expect(second.commits).toHaveLength(1);
+      expect(second.iterations.at(0)?.usage).toEqual(RESUMED_USAGE);
+      expect(existsSync(captured)).toBe(false);
+
+      await expect(
+        sandbox.run({
+          agent: buildAgent("implementer", CODEX_SETTINGS),
+          prompt: "third",
+          name: "third",
+          resumeSession: TRIAL_ID,
+        }),
+      ).rejects.toThrow(/resumeSession/);
+    } finally {
+      await sandbox.close();
+    }
+  });
+});

@@ -4,9 +4,13 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** done
 **Size:** small
 
-- [ ] The Codex run's button is disabled with the specified explanation and cannot open a chat
-- [ ] Claude Code and Antigravity retain their existing chat states
-- [ ] `test/chat.test.mjs` verifies the disabled button and message using the existing activity-panel test
+- [x] The Codex run's button is disabled with the specified explanation and cannot open a chat
+- [x] Claude Code and Antigravity retain their existing chat states
+- [x] `test/chat.test.mjs` verifies the disabled button and message using the existing activity-panel test
+
+## Comments
+
+- Exposed each run's recorded `provider` (or `null`) on `/state` runs and ticket runs in `server.mjs`, matching `conversation`, so `index.html` can read the run's recorded provider directly without an unnecessary `/chat-list` round-trip. Kept a fallback check on `conv.provider === "codex"` in `chatButtonState` as well, and left `engine/src/core/chat.ts` unchanged.

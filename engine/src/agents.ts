@@ -1,6 +1,5 @@
 import {
   claudeCode,
-  codex,
   copilot,
   cursor,
   opencode,
@@ -11,11 +10,13 @@ import {
 } from "@ai-hero/sandcastle";
 import { accessSync, constants, existsSync, realpathSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import { findExecutableOnPath } from "./adapters/chat.ts";
+import { buildCodexAgent } from "./adapters/codex-agent.ts";
+import { withCodexSignIn } from "./adapters/codex-hold.ts";
+import { codexProgram } from "./adapters/executable.ts";
 import { antigravity } from "./antigravity.ts";
 import type { SandboxName } from "./config.ts";
 import { glossaryMount, glossarySandboxPath, type GlossaryMount } from "./core/glossary.ts";
-import { antigravityTokenFile, codexAuthFile, prepareCodexHome } from "./home.ts";
+import { antigravityTokenFile, prepareCodexHome } from "./home.ts";
 import { UNKNOWN_TOKENS, type Tokens } from "./records.ts";
 import type { AgentSettings, ProviderName } from "./roles.ts";
 
@@ -64,7 +65,7 @@ export function buildAgent(_role: string, settings: AgentSettings, projectHasAtt
       };
     }
     case "codex":
-      return codexAgent(model, effort);
+      return buildCodexAgent(model, effort);
     case "copilot":
       return copilot(model, { effort: effort as never });
     case "cursor":
@@ -76,22 +77,6 @@ export function buildAgent(_role: string, settings: AgentSettings, projectHasAtt
     case "antigravity":
       return antigravity(model, { command: findAgy() });
   }
-}
-
-/**
- * Sandcastle's Codex provider with no session handling until Isengard keeps Codex sessions itself: by default it copies
- * sessions into, and looks them up in, the developer's own `~/.codex/sessions`, which Isengard must never touch.
- * Without `sessionStorage`, a role that would resume starts fresh and its retro is skipped.
- */
-function codexAgent(model: string, effort: string | undefined): AgentProvider {
-  const agent = codex(model, { effort: effort as never, captureSessions: false });
-  return {
-    name: agent.name,
-    env: agent.env,
-    captureSessions: agent.captureSessions,
-    buildPrintCommand: (options) => agent.buildPrintCommand(options),
-    parseStreamLine: (line) => agent.parseStreamLine(line),
-  };
 }
 
 /** The real path of `agy` on the host's `PATH`, or undefined when there is none. */
@@ -127,13 +112,8 @@ export function antigravityRefusal(): string | undefined {
  * `--version`, before the folder has been cleaned.
  */
 export function codexRefusal(pathVariable: string | undefined = process.env.PATH): string | undefined {
-  if (findExecutableOnPath("codex", pathVariable) === undefined) {
-    return "Codex needs `codex`, which was not found on your PATH. Install the Codex CLI, then run `isengard login codex`.";
-  }
-  if (!existsSync(codexAuthFile())) {
-    return `Codex has no sign-in for Isengard (${codexAuthFile()} is missing). Run \`isengard login codex\`.`;
-  }
-  return undefined;
+  const result = codexProgram(pathVariable);
+  return "refusal" in result ? result.refusal : undefined;
 }
 
 /** Why a provider that needs a sign-in of Isengard's own cannot run now, or undefined when it can or needs none. */
@@ -169,8 +149,8 @@ export function readyCommands(provider: ProviderName, setup: readonly string[], 
 }
 
 /**
- * Wraps a sandbox so that each agent run in it, retros included, first gets its sign-in ready again. Only a sandbox
- * Isengard builds is wrapped (see `linksSignIn`).
+ * Wraps a sandbox so that each agent run in it, retros included, first gets its sign-in ready again.
+ * The sign-in is prepared only for sandboxes Isengard builds.
  *
  * - Antigravity: the sign-in is linked again. Anything that ran before in the same sandbox (an earlier role, a script
  *   or test an agent ran, `agy` saving a renewed token) may have replaced the link with a file of its own, which cuts
@@ -179,13 +159,13 @@ export function readyCommands(provider: ProviderName, setup: readonly string[], 
  *   there, such as settings that name a command, must not reach the next agent or the developer's computer.
  */
 export function withSignInReady(sandbox: Sandbox, provider: ProviderName, builtByIsengard: boolean): Sandbox {
-  if (provider === "codex" && builtByIsengard) {
+  if (provider === "codex") {
     return {
       ...sandbox,
-      run: (options) => {
-        prepareCodexHome();
+      run: (options) => withCodexSignIn(() => {
+        if (builtByIsengard) prepareCodexHome();
         return sandbox.run(options);
-      },
+      }),
     };
   }
   if (!linksSignIn(provider, builtByIsengard)) return sandbox;

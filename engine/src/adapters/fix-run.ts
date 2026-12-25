@@ -395,7 +395,7 @@ async function send(
 }
 
 /** The result of a run that threw: why it failed, in the words a record and a reason use. */
-function failedRun(
+async function failedRun(
   params: FixRunParams,
   failed: {
     error: unknown;
@@ -406,10 +406,10 @@ function failedRun(
     tokens: Tokens | undefined;
     begun: { start: RunStart; reason?: string };
   },
-): AgentRun {
+): Promise<AgentRun> {
   const { options, settings, signal } = params;
   const endedAt = options.now?.() ?? new Date();
-  const runFailure = resolveRunFailure({
+  const runFailure = await resolveRunFailure({
     error: failed.error,
     provider: failed.agent.name,
     model: settings.model,

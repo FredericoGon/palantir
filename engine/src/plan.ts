@@ -6,11 +6,15 @@ import { holdCodexForWork } from "./adapters/codex-hold.ts";
 import { checkDocker } from "./adapters/docker-ready.ts";
 import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
 import { underClaim } from "./adapters/project-claim.ts";
-import { resumeProvider } from "./choice.ts";
+import { readChoiceQuotas, runStoppableChoice } from "./adapters/provider-choice.ts";
+import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
+import { askProviders, ChoiceError, resumeProvider, type ProviderSuggestion, type Terminal } from "./choice.ts";
 import type { Config } from "./config.ts";
 import { loadFeatureConfig } from "./adapters/feature-config.ts";
 import { gitOk } from "./git.ts";
+import { formatQuotas, type QuotaReport } from "./quota.ts";
 import { pausedTicketRecords, type RecordedLowLimit, type RunFailure, type TicketPause, type TicketRecord } from "./records.ts";
+import type { ProviderName } from "./roles.ts";
 import {
   checkProvider,
   modelForRole,
@@ -48,7 +52,7 @@ export interface PlanOptions extends Omit<RunOptions, "dryRun" | "maxTickets" | 
 
 export interface PlanResult {
   feature: string;
-  outcome: Outcome;
+  outcome: Outcome | "stopped";
   pullRequest?: string;
   question?: TicketRecord["question"];
   pause?: TicketPause;
@@ -136,23 +140,117 @@ export async function plan(options: PlanOptions): Promise<PlanResult> {
     throw new Error(`"${feature}" is not a feature name. Usage: isengard plan <feature>`);
   }
   const { config } = loadFeatureConfig(cwd, { rolesDir: options.rolesDir, pipeline: PLAN_PIPELINE, named: feature, checkOrigin: true });
+  if (
+    options.provider !== undefined &&
+    options.provider !== "alternate" &&
+    !config.providers.some((p) => p === options.provider)
+  ) {
+    throw new ChoiceError(
+      `Unknown provider "${options.provider}". Use one of: ${config.providers.join(", ")}, or alternate.`,
+    );
+  }
   return underClaim(cwd, "plan", log, options.claim !== undefined, () => planClaimed(options, config));
 }
 
-function planProvider(config: Config, ticket: Ticket) {
-  if (ticket.pause) return resumeProvider(config.providers, ticket.pause).provider;
-  if (ticket.resume) return resumeProvider(config.providers, ticket.resume).provider;
-  return config.providers.at(0) ?? "claude-code";
+interface PlanProviderChoice {
+  readonly provider: ProviderName;
+  readonly reason?: string;
 }
 
-function checkPlanQuota(options: PlanOptions, config: Config, ticket: Ticket, provider: ReturnType<typeof planProvider>): void {
+async function suggestForPlan(
+  options: PlanOptions,
+  config: Config,
+  existingReport?: QuotaReport,
+  now: Date = options.now?.() ?? new Date(),
+  signal?: AbortSignal,
+): Promise<ProviderSuggestion> {
+  const needsQuota =
+    config.reserveProviders.length > 0 && !options.ignoreQuota && config.minQuotaPercent > 0;
+  const report =
+    existingReport ??
+    (needsQuota
+      ? await readChoiceQuotas(config.providers, now, options.readQuota, signal ?? options.signal)
+      : undefined);
+  return resolveProviderSuggestion({
+    cwd: options.cwd,
+    config,
+    quotas: report?.quotas ?? [],
+    now,
+    rolesDir: options.rolesDir,
+    ignoreQuota: options.ignoreQuota,
+    providerRefusal: options.providerRefusal,
+  });
+}
+
+async function suggestedPlanProvider(options: PlanOptions, config: Config): Promise<PlanProviderChoice> {
+  const suggested = await suggestForPlan(options, config);
+  if (suggested.noneAvailable) {
+    throw new Error(suggested.reason ?? "No provider is available.");
+  }
+  const provider = suggested.providers.at(0) ?? config.providers.at(0) ?? "claude-code";
+  return suggested.reason !== undefined ? { provider, reason: suggested.reason } : { provider };
+}
+
+async function askPlanProvider(
+  options: PlanOptions,
+  config: Config,
+  ticket: Ticket,
+  terminal: Terminal,
+): Promise<PlanProviderChoice | undefined> {
+  return runStoppableChoice(options, async (signal) => {
+    const now = options.now?.() ?? new Date();
+    const report = await readChoiceQuotas(config.providers, now, options.readQuota, signal);
+    if (signal?.aborted) return undefined;
+    const suggested = await suggestForPlan(options, config, report, now, signal);
+    const primary = config.providers.at(0) ?? "claude-code";
+    const initial = suggested.providers.at(0) ?? primary;
+    const chosen = await askProviders(
+      terminal,
+      config.providers,
+      [ticket],
+      [initial],
+      formatQuotas(report),
+      { reason: suggested.reason, subject: "plan" },
+    );
+    return { provider: chosen.at(0) ?? initial };
+  });
+}
+
+async function planProvider(
+  options: PlanOptions,
+  config: Config,
+  ticket: Ticket,
+  log: (line: string) => void,
+): Promise<PlanProviderChoice | undefined> {
+  const resumeSource = ticket.pause ?? ticket.resume;
+  if (resumeSource) {
+    const { provider } = resumeProvider(config.providers, resumeSource);
+    if (options.provider !== undefined) {
+      log(`Ignoring --provider ${options.provider}: continuing the plan on ${provider}.`);
+    }
+    return { provider };
+  }
+  const primary = config.providers.at(0) ?? "claude-code";
+  if (config.providers.length < 2) return { provider: primary };
+  if (options.provider !== undefined && options.provider !== "alternate") {
+    const listed = config.providers.find((p) => p === options.provider);
+    if (listed !== undefined) return { provider: listed };
+  }
+  if (options.provider === "alternate" || !options.terminal) {
+    return suggestedPlanProvider(options, config);
+  }
+  return askPlanProvider(options, config, ticket, options.terminal);
+}
+
+async function checkPlanQuota(options: PlanOptions, config: Config, ticket: Ticket, provider: ProviderName): Promise<void> {
   const firstRole = startingRole(config, ticket);
   if (options.firstRoleQuotaChecked || !firstRole) return;
-  const quotaCheck = checkQuotaBeforeRun({
+  const quotaCheck = await checkQuotaBeforeRun({
     cwd: options.cwd,
     provider,
     model: modelForRole(config, provider, firstRole, options.rolesDir),
     minQuotaPercent: config.minQuotaPercent,
+    signal: options.signal,
     ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
     now: options.now ? options.now() : new Date(),
     ...(options.readQuota ? { readQuota: options.readQuota } : {}),
@@ -175,26 +273,37 @@ async function resolvePlanTicket(options: PlanOptions, config: Config): Promise<
 }
 
 async function planClaimed(options: PlanOptions, config: Config): Promise<PlanResult> {
+  const log = options.log ?? console.log;
   const ticket = await resolvePlanTicket(options, config);
-  const provider = planProvider(config, ticket);
-  checkProvider(options, provider);
   if (options.checkout === undefined) preflight(options.cwd, config.baseBranch);
+  const choice = await planProvider(options, config, ticket, log);
+  if (choice === undefined) {
+    log("Stopped before the plan started.");
+    return { feature: options.feature, outcome: "stopped" };
+  }
+  checkProvider(options, choice.provider);
   // Codex is held from before the quota check until the planner, the reviewer and their retros are done.
-  const hold = holdCodexForWork({ cwd: options.cwd, ticket: ticket.id, provider, held: options.codexHold, now: options.now });
+  const hold = await holdCodexForWork({
+    cwd: options.cwd,
+    ticket: ticket.id,
+    provider: choice.provider,
+    held: options.codexHold,
+    now: options.now,
+  });
   try {
-    return await planHeld(options, config, ticket, provider);
+    return await planHeld(options, config, ticket, choice);
   } finally {
     hold?.release();
   }
 }
 
-async function planHeld(options: PlanOptions, config: Config, ticket: Ticket, provider: ReturnType<typeof planProvider>): Promise<PlanResult> {
+async function planHeld(options: PlanOptions, config: Config, ticket: Ticket, choice: PlanProviderChoice): Promise<PlanResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
   const { cwd, feature } = options;
-  checkPlanQuota(options, config, ticket, provider);
+  await checkPlanQuota(options, config, ticket, choice.provider);
   const glossary = checkGlossary(cwd, config.glossary);
-  await checkDocker(options, config, [provider]);
+  await checkDocker(options, config, [choice.provider]);
   await checkDockerGlossary(options, config, glossary);
 
   const interrupts = ownInterrupts({ ...options, dryRun: false }, log, true);
@@ -202,12 +311,19 @@ async function planHeld(options: PlanOptions, config: Config, ticket: Ticket, pr
   const session = randomUUID();
   const status = new StatusWriter(cwd, session, [ticket], [], options.statusRefreshMs);
   const setupIssues: RunResult["setupIssues"] = [];
-  let result: PlanResult;
+  let result: PlanResult & { outcome: Outcome };
   try {
+    if (config.providers.length >= 2) {
+      log(
+        choice.reason !== undefined
+          ? `Planning on ${choice.provider}. ${choice.reason}`
+          : `Planning on ${choice.provider}.`,
+      );
+    }
     log(`\n=== Planning ${feature} on ${ticket.branch}`);
     status.startTicket(ticket, rolesFor(config, ticket));
     try {
-      result = { feature, ...(await runTicket(runOptions, ticket, config, session, status, setupIssues, provider)) };
+      result = { feature, ...(await runTicket(runOptions, ticket, config, session, status, setupIssues, choice.provider)) };
     } catch (error) {
       warn(`Planning ${feature} failed: ${(error as Error).message}`);
       removeIfEmpty(cwd, ticket.branch, config.baseBranch);

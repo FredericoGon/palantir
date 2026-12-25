@@ -3095,3 +3095,25 @@ describe("isengard merge updates pipeline and mergeStep when the merger runs", (
     expectEndedCleanly("resolution-failed");
   });
 });
+
+describe("isengard merge: primary provider in reserve", () => {
+  it("uses the primary provider for a new merge even when the primary is marked reserve", async () => {
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+    writeConfig({
+      sandbox: "bwrap",
+      providers: [{ name: "claude-code", reserve: true }, { name: "antigravity" }],
+    });
+    const providers: string[] = [];
+    const result = await go(fakePublisher().publisher, {
+      sandbox: noSandbox(),
+      providerRefusal: () => undefined,
+      agent: (role, settings) => {
+        providers.push(`${role}:${settings.provider}`);
+        return fakeMerger({ shell: RESOLVE_CONFLICT }, NO_FINDINGS)(role);
+      },
+    });
+    expect(result.outcome).toBe("look-again");
+    expect(providers).toEqual(["merger:claude-code"]);
+  });
+});
