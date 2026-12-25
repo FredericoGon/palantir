@@ -15,7 +15,7 @@ Covers story 18 (Palantír's part) and story 16's "kept on my machine".
 
 **Blocked by:** 09
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] Each of the five steps shows in words while a merge runs, and a status without `mergeStep` shows as today
 - [x] A `not-merged` ticket shows its reason with the failed commands, and no `GET` response from `server.mjs` holds the check output
