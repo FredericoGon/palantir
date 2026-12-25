@@ -25,7 +25,7 @@ export interface MergeDecision {
   route: MergeRoute;
   /** Whether to tell the developer that setting `check` would let Isengard merge without an agent. */
   suggestCheck: boolean;
-  /** Whether to check the merger's committed resolution of a ticket's conflict. */
+  /** Whether to check the merger's committed update after a conflict or an answer. */
   checkResolution?: boolean;
 }
 
@@ -35,7 +35,13 @@ export const SUGGEST_CHECK_LINE =
 
 /** Decides the route of a merge; a behind ticket with no conflict is checked when the project sets `check`. */
 export function mergeRoute(situation: MergeSituation): MergeDecision {
-  if (situation.resuming) return { route: "merger", suggestCheck: false };
+  if (situation.resuming) {
+    return {
+      route: "merger",
+      suggestCheck: false,
+      checkResolution: situation.hasCheck && !situation.plan,
+    };
+  }
   if (!situation.behind) return { route: "up-to-date", suggestCheck: false };
   if (situation.conflict) {
     return {

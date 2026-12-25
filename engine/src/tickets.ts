@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { branchFor, type Config } from "./config.ts";
+import type { MergeQuestionStart } from "./core/merge-check.ts";
 import { git, gitOk } from "./git.ts";
 import {
   lastAnswerRecord,
@@ -40,7 +41,7 @@ export interface Ticket {
   /** Set on the stand-in ticket of a planning session: its path is the spec's and its id is `<feature>/plan`. */
   plan?: true;
   /** Set on a ready ticket whose Question was answered: where its pipeline picks up again. */
-  resume?: { role: string; question: number; agentSession?: string; answer: string; provider?: string };
+  resume?: { role: string; question: number; agentSession?: string | undefined; answer: string; provider?: string; mergeQuestion?: MergeQuestionStart };
   /** Set on a paused ticket whose branch still exists: where its pipeline continues from. */
   pause?: TicketPauseInfo;
 }
@@ -283,7 +284,13 @@ export function resumeFor(projectDir: string, checkout: string, ticket: Ticket):
   const answered = parseAnsweredQuestion(text, ticket.plan ? "ready-for-planner" : "ready-for-agent");
   const asked = lastAskedRun(projectDir, ticket.id);
   if (!answered || !asked) return undefined;
-  return { role: asked.role, question: answered.number, agentSession: asked.agentSession, answer: answered.answer, provider: asked.provider };
+  const mergeQuestion = asked.question === answered.number ? asked.mergeQuestion : undefined;
+  if (asked.mergeQuestion && !mergeQuestion) return undefined;
+  return {
+    role: asked.role, question: answered.number, agentSession: asked.agentSession, answer: answered.answer,
+    ...(asked.provider === undefined ? {} : { provider: asked.provider }),
+    ...(mergeQuestion ? { mergeQuestion } : {}),
+  };
 }
 
 export interface ReadinessSource {

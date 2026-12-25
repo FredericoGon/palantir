@@ -7,7 +7,7 @@ import type {
   CheckRecord,
 } from "./core/check.ts";
 import type { FailureKind, RunFailure } from "./core/failure.ts";
-import type { MergeRecord } from "./core/merge-check.ts";
+import type { MergeQuestionStart, MergeRecord } from "./core/merge-check.ts";
 import type { ReviewReport, ReviewVerdict } from "./core/review-report.ts";
 
 export type {
@@ -130,6 +130,8 @@ export interface RunRecord {
   failure?: RunFailure;
   /** The number of the Question the run asked, when its outcome is `asked`. */
   question?: number;
+  /** The branch and start kept locally when the merger asks a Question. */
+  mergeQuestion?: MergeQuestionStart;
   start: RunStart;
   /** Why the run started `fresh` instead of resuming. */
   startReason?: string;
@@ -294,6 +296,8 @@ export interface AnswerRecord {
   question: number;
   text: string;
   answeredAt: string;
+  /** The answer commit, kept for a merger's resume. */
+  commit?: string;
   /** Whether answering started a resume. */
   resumed: boolean;
 }
@@ -484,28 +488,50 @@ export function reviewReportsForAttempt(projectDir: string, ticketId: string): R
   return reports;
 }
 
+interface AskedRun {
+  role: string;
+  question?: number;
+  agentSession?: string;
+  provider?: string;
+  mergeQuestion?: MergeQuestionStart;
+}
+
+function parseMergeQuestion(run: unknown): MergeQuestionStart | undefined {
+  if (!isJsonObject(run) || !isJsonObject(run.mergeQuestion)) return undefined;
+  const { head, originHead, failedCommands } = run.mergeQuestion;
+  if (typeof head !== "string" || typeof originHead !== "string") return undefined;
+  return {
+    head,
+    originHead,
+    ...(Array.isArray(failedCommands) && failedCommands.every((command): command is string => typeof command === "string")
+      ? { failedCommands } : {}),
+  };
+}
+
 /** The role, provider and agent session of a ticket's latest run record that asked a Question. */
 export function lastAskedRun(
   projectDir: string,
   ticketId: string,
-): { role: string; question?: number; agentSession?: string; provider?: string } | undefined {
+): AskedRun | undefined {
   let text: string;
   try {
     text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
   } catch {
     return undefined;
   }
-  let found: { role: string; question?: number; agentSession?: string; provider?: string } | undefined;
+  let found: AskedRun | undefined;
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
       const r = JSON.parse(line);
       if (r?.kind === "run" && r.ticket === ticketId && r.outcome === "asked" && typeof r.role === "string") {
+        const mergeQuestion = parseMergeQuestion(r);
         found = {
           role: r.role,
           question: r.question,
           agentSession: r.agentSession,
           ...(typeof r.provider === "string" ? { provider: r.provider } : {}),
+          ...(mergeQuestion ? { mergeQuestion } : {}),
         };
       }
     } catch {
@@ -709,15 +735,15 @@ export function pausedTicketRecords(projectDir: string): Map<string, PausedTicke
   return paused;
 }
 
-/** The latest `answer` record text for a ticket and Question number, or undefined when none is recorded. */
-export function lastAnswerRecord(projectDir: string, ticketId: string, question: number): { text: string } | undefined {
+/** The latest answer for a ticket and Question number, or undefined when none is recorded. */
+export function lastAnswerRecord(projectDir: string, ticketId: string, question: number): Pick<AnswerRecord, "text" | "commit"> | undefined {
   let text: string;
   try {
     text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
   } catch {
     return undefined;
   }
-  let found: { text: string } | undefined;
+  let found: Pick<AnswerRecord, "text" | "commit"> | undefined;
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
@@ -729,7 +755,7 @@ export function lastAnswerRecord(projectDir: string, ticketId: string, question:
         parsed.question === question &&
         typeof parsed.text === "string"
       ) {
-        found = { text: parsed.text };
+        found = { text: parsed.text, ...(typeof parsed.commit === "string" ? { commit: parsed.commit } : {}) };
       }
     } catch {
       // A torn or foreign line says nothing about an answer.
