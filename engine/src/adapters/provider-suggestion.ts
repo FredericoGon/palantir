@@ -46,16 +46,28 @@ function modelForFirstRole(
   return settings?.model ?? null;
 }
 
+/**
+ * Why a provider can't run for a reason other than its quota: it is not signed in, or Codex is held by
+ * another project (a quota reading's hold doesn't count).
+ */
+export function signInOrHoldReason(
+  provider: ProviderName,
+  providerRefusal: (provider: ProviderName) => string | undefined,
+  codexHold: () => CodexHold | undefined,
+): string | undefined {
+  const refusal = providerRefusal(provider);
+  if (refusal !== undefined) return refusal;
+  if (provider !== "codex") return undefined;
+  const holder = codexHold();
+  return holder !== undefined && holder.kind !== "quota" ? describeCodexHold(holder) : undefined;
+}
+
 function unavailableReason(
   provider: ProviderName,
   context: AvailabilityContext,
 ): string | undefined {
-  const refusal = context.providerRefusal(provider);
-  if (refusal !== undefined) return refusal;
-  if (provider === "codex") {
-    const holder = context.codexHold();
-    if (holder !== undefined && holder.kind !== "quota") return describeCodexHold(holder);
-  }
+  const blocked = signInOrHoldReason(provider, context.providerRefusal, context.codexHold);
+  if (blocked !== undefined) return blocked;
   if (context.ignoreQuota || context.config.minQuotaPercent <= 0) return undefined;
   const checked = checkQuota({
     provider,

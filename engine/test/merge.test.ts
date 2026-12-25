@@ -13,7 +13,7 @@ import { answer } from "../src/answer.ts";
 import { merge } from "../src/merge.ts";
 import { run } from "../src/session.ts";
 import { watch } from "../src/watch.ts";
-import { appendRecord, RECORD_SCHEMA_VERSION } from "../src/records.ts";
+import { appendRecord, latestTicketProvider, RECORD_SCHEMA_VERSION, UNKNOWN_TOKENS } from "../src/records.ts";
 import { readStatus, STATUS_SCHEMA_VERSION, type LiveStatus } from "../src/status.ts";
 import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
 import { tickets } from "../src/overview.ts";
@@ -32,6 +32,8 @@ import {
 import { claimHolder } from "../src/adapters/project-claim.ts";
 import { INBOX_RETRO_EXTRA } from "../src/core/project-lessons.ts";
 import type { ProviderQuota } from "../src/quota.ts";
+import { formatLocalDateTime } from "../src/core/quota.ts";
+import type { AgentSettings } from "../src/roles.ts";
 
 let dir: string;
 let remote: string;
@@ -3096,24 +3098,273 @@ describe("isengard merge updates pipeline and mergeStep when the merger runs", (
   });
 });
 
-describe("isengard merge: primary provider in reserve", () => {
-  it("uses the primary provider for a new merge even when the primary is marked reserve", async () => {
-    pushBranch();
-    moveBase("work.txt", "base version\n");
-    writeConfig({
-      sandbox: "bwrap",
-      providers: [{ name: "claude-code", reserve: true }, { name: "antigravity" }],
+interface ProviderRun {
+  kind?: string;
+  role?: string;
+  provider?: string;
+}
+const mergerRunProviders = (): (string | undefined)[] =>
+  readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l) as ProviderRun)
+    .filter((r) => r.kind === "run" && r.role === "merger")
+    .map((r) => r.provider);
+
+/** A fake merger per run, named after the provider it was given, that runs the next shell in `shells`. */
+function onGivenProvider(seen: string[], shells: string[] = [RESOLVE_CONFLICT]) {
+  return (role: string, settings: AgentSettings): AgentProvider => {
+    seen.push(settings.provider);
+    return { ...fakeMerger({ shell: shells.shift() ?? MERGE }, NO_FINDINGS)(role), name: settings.provider };
+  };
+}
+
+const RESERVE_PRIMARY = [{ name: "claude-code", reserve: true }, { name: "antigravity" }];
+const CODEX_FIRST = [CODEX_ENTRY, { name: "claude-code" }];
+const COPILOT_ENTRY = { name: "copilot", agents: { implementer: { model: "m" }, reviewer: { model: "m" } } };
+const UNKNOWN_QUOTA = (): undefined => undefined;
+const CODEX_LOW = (provider: string): ProviderQuota | undefined => (provider === "codex" ? LOW_QUOTA(provider) : undefined);
+const choiceLines = (lines: string[]) => lines.filter((l) => l.startsWith("The merger runs on"));
+
+/** A conflicting ticket in a project with these providers; returns the providers given to the merger and the log. */
+function conflictOn(providers: object[]): { seen: string[]; lines: string[]; extra: Partial<Parameters<typeof merge>[0]> } {
+  pushBranch();
+  moveBase("work.txt", "base version\n");
+  writeConfig({ sandbox: "bwrap", providers });
+  const seen: string[] = [];
+  const lines: string[] = [];
+  const extra = {
+    sandbox: noSandbox(),
+    providerRefusal: (): undefined => undefined,
+    agent: onGivenProvider(seen),
+    log: (line: string) => {
+      lines.push(line);
+    },
+    warn: quiet,
+    now: QUOTA_NOW,
+    readQuota: UNKNOWN_QUOTA,
+  };
+  return { seen, lines, extra };
+}
+
+describe("isengard merge chooses the merger's provider: reserve", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("leaves a reserve primary alone when another provider can run, and says why", async () => {
+    const { seen, lines, extra } = conflictOn(RESERVE_PRIMARY);
+    const result = await go(fakePublisher().publisher, extra);
+    expect(result.outcome).toBe("look-again");
+    expect(seen).toEqual(["antigravity"]);
+    expect(mergerRunProviders()).toEqual(["antigravity"]);
+    expect(choiceLines(lines)).toEqual(["The merger runs on antigravity: next in turn."]);
+  });
+
+  it("takes the reserve provider last, naming each provider passed over", async () => {
+    const { seen, lines, extra } = conflictOn([{ name: "claude-code", reserve: true }, CODEX_ENTRY]);
+    const result = await go(fakePublisher().publisher, { ...extra, readQuota: CODEX_LOW });
+    expect(result.outcome).toBe("look-again");
+    expect(seen).toEqual(["claude-code"]);
+    expect(choiceLines(lines)).toHaveLength(1);
+    expect(choiceLines(lines).at(0)).toMatch(/^The merger runs on claude-code \(reserve\): codex's 5-hour is at 1% \(minimum 10%\), resets .+\.$/);
+  });
+
+  it("rotates after the latest ticket's provider, and the merger's run does not move the turn", async () => {
+    const { seen, lines, extra } = conflictOn([{ name: "claude-code" }, { name: "antigravity" }]);
+    appendRecord(dir, {
+      schemaVersion: RECORD_SCHEMA_VERSION,
+      kind: "run",
+      session: "s-other",
+      project: "p",
+      ticket: "f/02",
+      ticketPath: ".scratch/f/issues/02-second.md",
+      branch: "sandcastle/f/02-second",
+      role: "implementer",
+      roleHash: "h",
+      provider: "claude-code",
+      model: "opus",
+      startedAt: QUOTA_NOW().toISOString(),
+      endedAt: QUOTA_NOW().toISOString(),
+      outcome: "committed",
+      start: "new",
+      tokens: UNKNOWN_TOKENS,
+      commits: ["abc"],
+      retro: { outcome: "skipped", reason: "test", tokens: UNKNOWN_TOKENS, commits: [], findings: [] },
     });
-    const providers: string[] = [];
-    const result = await go(fakePublisher().publisher, {
+    await go(fakePublisher().publisher, extra);
+    expect(seen).toEqual(["antigravity"]);
+    expect(choiceLines(lines)).toEqual(["The merger runs on antigravity: next in turn."]);
+    expect(latestTicketProvider(dir)).toBe("claude-code");
+  });
+});
+
+describe("isengard merge chooses the merger's provider: passing over", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("passes over a provider that is low for the merger's model, with no reserve; an unknown quota is enough", async () => {
+    const { seen, lines, extra } = conflictOn(CODEX_FIRST);
+    const result = await go(fakePublisher().publisher, { ...extra, readQuota: CODEX_LOW });
+    expect(result.outcome).toBe("look-again");
+    expect(seen).toEqual(["claude-code"]);
+    expect(mergerRunProviders()).toEqual(["claude-code"]);
+    expect(choiceLines(lines).at(0)).toMatch(/^The merger runs on claude-code: codex's 5-hour is at 1% \(minimum 10%\), resets /);
+  });
+
+  it("passes over a provider that is not signed in", async () => {
+    const { seen, lines, extra } = conflictOn(CODEX_FIRST);
+    const providerRefusal = (provider: string) => (provider === "codex" ? "Codex is not signed in" : undefined);
+    await go(fakePublisher().publisher, { ...extra, providerRefusal });
+    expect(seen).toEqual(["claude-code"]);
+    expect(choiceLines(lines)).toEqual(["The merger runs on claude-code: Codex is not signed in."]);
+  });
+
+  it("passes over Codex held by another project", async () => {
+    const { seen, lines, extra } = conflictOn(CODEX_FIRST);
+    const other = holdForOtherProject();
+    try {
+      await go(fakePublisher().publisher, extra);
+    } finally {
+      other.release();
+    }
+    expect(seen).toEqual(["claude-code"]);
+    expect(choiceLines(lines)).toEqual([`The merger runs on claude-code: ${OTHER_REFUSAL}`]);
+  });
+
+  it("passes over a provider with no model for the merger", async () => {
+    const { seen, lines, extra } = conflictOn([{ name: "claude-code", reserve: true }, COPILOT_ENTRY]);
+    await go(fakePublisher().publisher, extra);
+    expect(seen).toEqual(["claude-code"]);
+    expect(choiceLines(lines)).toEqual(["The merger runs on claude-code (reserve): copilot has no model for the merger."]);
+  });
+});
+
+describe("isengard merge chooses the merger's provider: none can run", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("refuses before anything starts, with each provider's reason and the first reset", async () => {
+    const { seen, extra } = conflictOn(CODEX_FIRST);
+    const refused = go(fakePublisher().publisher, { ...extra, readQuota: LOW_QUOTA });
+    const reset = formatLocalDateTime("2026-12-24T18:00:00.000Z");
+    await expect(refused).rejects.toThrow(
+      `No provider can run the merger: codex's 5-hour is at 1% (minimum 10%), resets ${reset}; claude-code's 5-hour is at 1% (minimum 10%), resets ${reset}. The first reset is ${reset}.`,
+    );
+    expect(seen).toEqual([]);
+    expect(hasRecords()).toBe(false);
+    expect(claimHolder(dir)).toBeUndefined();
+  });
+
+  it("leaves the reset out when none is known", async () => {
+    const { extra } = conflictOn(CODEX_FIRST);
+    const refused = go(fakePublisher().publisher, { ...extra, providerRefusal: (provider: string) => `${provider} is not signed in` });
+    await expect(refused).rejects.toThrow(/^No provider can run the merger: codex is not signed in; claude-code is not signed in\.$/);
+  });
+
+  it("starts with --ignore-quota on the first provider whose only obstacle is a low quota", async () => {
+    const { seen, lines, extra } = conflictOn(CODEX_FIRST);
+    const providerRefusal = (provider: string) => (provider === "codex" ? "Codex is not signed in" : undefined);
+    const result = await go(fakePublisher().publisher, { ...extra, providerRefusal, readQuota: LOW_QUOTA, ignoreQuota: true });
+    expect(result.outcome).toBe("look-again");
+    expect(seen).toEqual(["claude-code"]);
+    expect(choiceLines(lines)).toEqual(["The merger runs on claude-code: Codex is not signed in."]);
+  });
+});
+
+describe("isengard merge chooses the merger's provider once", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("runs the check fix-up after a resolved conflict on the provider the merger was given", async () => {
+    const { seen, lines, extra } = conflictOn(RESERVE_PRIMARY);
+    writeConfig({ sandbox: "bwrap", providers: RESERVE_PRIMARY, check: [FAILS_ON_RESOLUTION] });
+    const agent = onGivenProvider(seen, [RESOLVE_CONFLICT, FIX_CHECK]);
+    const result = await go(fakePublisher().publisher, { ...extra, agent });
+    expect(result.outcome).toBe("look-again");
+    expect(seen).toEqual(["antigravity", "antigravity"]);
+    expect(mergerRunProviders()).toEqual(["antigravity", "antigravity"]);
+    expect(choiceLines(lines)).toHaveLength(1);
+  });
+
+  it("continues a resumed Question on its provider, checking only that one and logging no choice", async () => {
+    const { seen, extra } = conflictOn(RESERVE_PRIMARY);
+    expect((await go(fakePublisher().publisher, { ...extra, agent: onGivenProvider(seen, [MERGER_ASKS]) })).outcome).toBe("asked");
+    const lines: string[] = [];
+    const result = await answer({
       sandbox: noSandbox(),
-      providerRefusal: () => undefined,
-      agent: (role, settings) => {
-        providers.push(`${role}:${settings.provider}`);
-        return fakeMerger({ shell: RESOLVE_CONFLICT }, NO_FINDINGS)(role);
+      now: QUOTA_NOW,
+      readQuota: UNKNOWN_QUOTA,
+      warn: quiet,
+      cwd: dir,
+      ticket: "f/01",
+      text: "Keep both.",
+      publisher: fakePublisher().publisher,
+      agent: onGivenProvider(seen, [RESOLVE_CONFLICT]),
+      providerRefusal: (provider: string) => (provider === "claude-code" ? "claude-code can't run here" : undefined),
+      log: (line: string) => {
+        lines.push(line);
       },
     });
+    expect(result.resumed).toBe(true);
+    expect(seen).toEqual(["antigravity", "antigravity"]);
+    expect(mergerRunProviders()).toEqual(["antigravity", "antigravity"]);
+    expect(choiceLines(lines)).toEqual([]);
+  });
+});
+
+describe("isengard merge with one provider or no agent", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("runs the merger on the only provider with no line about the choice", async () => {
+    const { seen, lines, extra } = conflictOn([{ name: "claude-code" }]);
+    const result = await go(fakePublisher().publisher, extra);
     expect(result.outcome).toBe("look-again");
-    expect(providers).toEqual(["merger:claude-code"]);
+    expect(seen).toEqual(["claude-code"]);
+    expect(choiceLines(lines)).toEqual([]);
+  });
+
+  it("refuses a low quota with one provider as before", async () => {
+    const { extra } = conflictOn([{ name: "claude-code" }]);
+    await expect(go(fakePublisher().publisher, { ...extra, readQuota: LOW_QUOTA })).rejects.toThrow(/^claude-code's 5-hour is at 1% \(minimum 10%\)/);
+  });
+
+  it.each([
+    ["an up-to-date branch", () => undefined],
+    ["a behind branch Git updates", () => moveBase("base.txt", "base moved\n")],
+  ])("reads no quota and looks at no provider for %s", async (_, setUp) => {
+    pushBranch();
+    setUp();
+    writeConfig({ sandbox: "bwrap", providers: RESERVE_PRIMARY, check: ["true"] });
+    const readQuota = (): ProviderQuota => {
+      throw new Error("no quota read expected");
+    };
+    const result = await go(fakePublisher().publisher, { agent: NO_AGENT, providerRefusal: REFUSING, readQuota, now: QUOTA_NOW, sandbox: noSandbox() });
+    expect(result.outcome).toBe("merged");
   });
 });

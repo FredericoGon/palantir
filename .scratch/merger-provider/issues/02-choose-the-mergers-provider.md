@@ -27,20 +27,26 @@ Covers stories 1, 2, 3, 5, 6, 7 (without `--provider`) and 8.
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] With a reserve primary and another provider that can run, a conflict's merger runs on the other one, and the line says why
-- [ ] With no reserve provider, a provider that is low for the merger's model, not signed in or held is passed over for the next in the order, and the line names it with its reason; an unknown quota counts as enough
-- [ ] The reserve provider is taken only when no other can run, and the line says so
-- [ ] The order rotates after the latest ticket or plan's provider, and a merger run does not move it
-- [ ] When none can run, the merge is refused before anything starts with each provider's reason and the first known reset time; `--ignore-quota` starts it on the first provider whose only obstacle is a low quota
-- [ ] A resumed merger Question continues on its provider, and the check fix-up after a resolved conflict runs on the provider the merger was given
-- [ ] With one provider, merges behave and print as before
-- [ ] A merge that needs no agent reads no quota (a `readQuota` that fails the test when called)
-- [ ] Tests through `merge()` in `engine/test/merge.test.ts`, with a fake agent and a fake quota reader (`readQuota`, a fixed `now`; see `docs/agents/lessons.md` on low-quota refusals, on `signInCodexForTest` and on making the base move on a file the branch changed): a reserve primary left alone, a low provider passed over, the reserve one taken last, none that can run, `--ignore-quota`, the fix-up and a resumed Question on the same provider (check the providers through the agent factory's `settings.provider` and the run records). In `engine/test/choice.test.ts`, a merger run on another provider doesn't change the next suggestion. Start new `describe` blocks (`max-lines-per-function` is 80)
+- [x] With a reserve primary and another provider that can run, a conflict's merger runs on the other one, and the line says why
+- [x] With no reserve provider, a provider that is low for the merger's model, not signed in or held is passed over for the next in the order, and the line names it with its reason; an unknown quota counts as enough
+- [x] The reserve provider is taken only when no other can run, and the line says so
+- [x] The order rotates after the latest ticket or plan's provider, and a merger run does not move it
+- [x] When none can run, the merge is refused before anything starts with each provider's reason and the first known reset time; `--ignore-quota` starts it on the first provider whose only obstacle is a low quota
+- [x] A resumed merger Question continues on its provider, and the check fix-up after a resolved conflict runs on the provider the merger was given
+- [x] With one provider, merges behave and print as before
+- [x] A merge that needs no agent reads no quota (a `readQuota` that fails the test when called)
+- [x] Tests through `merge()` in `engine/test/merge.test.ts`, with a fake agent and a fake quota reader (`readQuota`, a fixed `now`; see `docs/agents/lessons.md` on low-quota refusals, on `signInCodexForTest` and on making the base move on a file the branch changed): a reserve primary left alone, a low provider passed over, the reserve one taken last, none that can run, `--ignore-quota`, the fix-up and a resumed Question on the same provider (check the providers through the agent factory's `settings.provider` and the run records). In `engine/test/choice.test.ts`, a merger run on another provider doesn't change the next suggestion. Start new `describe` blocks (`max-lines-per-function` is 80)
 
 ## Comments
 
 - The spec gives no wording for the line (story 5) or for the "none can run" message (story 6). The texts above are my proposal; the reviewer may prefer others. With one provider I print no line, reading story 8 ("nothing to change") strictly.
 - The spec says "in the order of the shared suggestion". `suggestProviders` leaves unavailable providers out and doesn't check them at all without reserves, so the merger can't just take `resolveProviderSuggestion(...).providers[0]`. I ask for the same rotation and the same availability rules, applied always and with the merger's model, so there is still one set of rules.
 - A merge that needs the merger only after a failed check (Git merged cleanly, then `check` failed) still runs it on the primary after this ticket; ticket 03 makes that case choose too.
+- Implementation: the choice lives in `engine/src/adapters/merger-provider.ts` (`chooseMergerProvider`, `mergerOrder`, `mergerSettings`). It reuses the suggestion's rules through `signInOrHoldReason` (split out of `unavailableReason` in `provider-suggestion.ts`) and `describeProviderUnavailable` (now exported from `choice.ts`), so `resolveProviderSuggestion`'s result is unchanged.
+- A reason that already names its provider is used as it is, as the suggestion does: the line reads `The merger runs on claude-code: codex's 5-hour is at 1% ...`, not `codex: codex's ...`. A provider with no merger model reads `copilot has no model for the merger`.
+- The merger's model for the quota is the one in `config.providerAgents[provider]["merger"]`; `runMerger` takes its settings from there alone and refuses (`<provider> has no model for the merger.`) when there are none, which up front can only happen for a resumed Question whose provider lost its merger model.
+- The chosen provider's quota is read twice (once in the choice, once in `checkMergerQuota`, which stays as it was). I kept that rather than skip the later check, to keep "the checks of the chosen provider stay as today".
+- With one listed provider, no quota is read in the choice: `checkMergerQuota` alone refuses, with the same message as before.
+
