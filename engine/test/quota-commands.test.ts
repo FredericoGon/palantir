@@ -1191,7 +1191,9 @@ describe("CLI options and usage texts for --ignore-quota", () => {
     expect(topUsage.stderr).toContain(
       "isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate] [--ignore-quota]",
     );
-    expect(topUsage.stderr).toContain("isengard plan <feature> [--ignore-quota]");
+    expect(topUsage.stderr).toContain(
+      "isengard plan <feature> [--provider <name>|alternate] [--ignore-quota]",
+    );
     expect(topUsage.stderr).toContain(
       "isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--ignore-quota]",
     );

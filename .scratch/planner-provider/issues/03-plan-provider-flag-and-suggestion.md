@@ -41,16 +41,16 @@ Covers stories 3, 4, 5, 7 (no suggestion and no extra line with one provider), 8
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `isengard plan <feature> --provider <name>` runs the plan on that listed provider, and `--provider alternate` and a plan with no terminal take the suggestion, each logging the provider and, when there is one, the reason
-- [ ] An unlisted name is refused with `isengard run`'s message and exit code 2, before the claim or any record is written
-- [ ] A paused plan and a plan with an answered Question continue on their provider, with and without `--provider`; with `--provider`, a line says it was not used
-- [ ] The spec, tickets, plan branch and git refusals come before the choice; the program, sign-in, Codex hold and quota checks of the chosen provider come after it
-- [ ] The named provider being low, not signed in or held is refused with the reason (and the reset time when known), and so is a plan with no provider named when no provider can run; `--ignore-quota` starts it on a low provider or on the suggestion
-- [ ] With a reserve primary, a plan is suggested another provider while one can run, and the reserve one, with the reason, only when none can; the quota check behind the suggestion uses the planner's model
-- [ ] With one provider, the plan runs on it as before
-- [ ] Tests through `plan()` in `engine/test/plan.test.ts`, with a fake agent and a fake quota reader (`readQuota`, a fixed `now`; see `docs/agents/lessons.md` on low-quota refusals and on `signInCodexForTest`): a named provider, `alternate`, no terminal, one provider, an unlisted name (through the same code path the CLI uses, for exit code 2), a refusal that comes before the choice, each refusal above and `--ignore-quota`. Check from the run records that the planner and the reviewer (and their retros) ran on the chosen provider. Start new `describe` blocks rather than growing old ones (`max-lines-per-function` is 80)
+- [x] `isengard plan <feature> --provider <name>` runs the plan on that listed provider, and `--provider alternate` and a plan with no terminal take the suggestion, each logging the provider and, when there is one, the reason
+- [x] An unlisted name is refused with `isengard run`'s message and exit code 2, before the claim or any record is written
+- [x] A paused plan and a plan with an answered Question continue on their provider, with and without `--provider`; with `--provider`, a line says it was not used
+- [x] The spec, tickets, plan branch and git refusals come before the choice; the program, sign-in, Codex hold and quota checks of the chosen provider come after it
+- [x] The named provider being low, not signed in or held is refused with the reason (and the reset time when known), and so is a plan with no provider named when no provider can run; `--ignore-quota` starts it on a low provider or on the suggestion
+- [x] With a reserve primary, a plan is suggested another provider while one can run, and the reserve one, with the reason, only when none can; the quota check behind the suggestion uses the planner's model
+- [x] With one provider, the plan runs on it as before
+- [x] Tests through `plan()` in `engine/test/plan.test.ts`, with a fake agent and a fake quota reader (`readQuota`, a fixed `now`; see `docs/agents/lessons.md` on low-quota refusals and on `signInCodexForTest`): a named provider, `alternate`, no terminal, one provider, an unlisted name (through the same code path the CLI uses, for exit code 2), a refusal that comes before the choice, each refusal above and `--ignore-quota`. Check from the run records that the planner and the reviewer (and their retros) ran on the chosen provider. Start new `describe` blocks rather than growing old ones (`max-lines-per-function` is 80)
 
 ## Comments
 

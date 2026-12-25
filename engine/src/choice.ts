@@ -13,6 +13,8 @@ export function ticketsNeedingChoice(taken: readonly Ticket[]): Ticket[] {
 export interface ProviderSuggestion {
   readonly providers: readonly ProviderName[];
   readonly reason?: string;
+  /** True when reserve rules found that no listed provider can run now. */
+  readonly noneAvailable?: true;
 }
 
 export interface SuggestProvidersInput {
@@ -77,6 +79,7 @@ export function suggestProviders(input: SuggestProvidersInput): ProviderSuggesti
   return {
     providers: nonReserve.length > 0 ? nonReserve : rotated,
     reason: formatNoneAvailableReason(input.providers, unavailable),
+    noneAvailable: true,
   };
 }
 
