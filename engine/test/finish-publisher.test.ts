@@ -84,6 +84,47 @@ describe("ghPublisher.findOpenPullRequest with base filter", () => {
   });
 });
 
+it("cancels the gh process when a pull request lookup is interrupted", async () => {
+  const { bin } = installFakeGh("[]");
+  const controller = new AbortController();
+  const lookup = ghPublisher.findOpenPullRequest({
+    cwd: bin,
+    branch: "feature/csv",
+    signal: controller.signal,
+  });
+  controller.abort();
+  await expect(lookup).rejects.toThrow(/aborted/i);
+});
+
+it("keeps the workflow name of jobs reported by gh", async () => {
+  const { bin } = installFakeGh(
+    JSON.stringify([
+      {
+        number: 42,
+        url: "https://github.com/org/repo/pull/42",
+        headRefOid: "abc1234",
+        baseRefName: "main",
+        isDraft: false,
+        statusCheckRollup: [
+          {
+            __typename: "CheckRun",
+            name: "build",
+            workflowName: "Tests",
+            status: "COMPLETED",
+            conclusion: "SUCCESS",
+          },
+          { __typename: "StatusContext", context: "build", state: "PENDING" },
+        ],
+      },
+    ]),
+  );
+  const pr = await ghPublisher.findOpenPullRequest({ cwd: bin, branch: "feature/csv" });
+  expect(pr?.checks).toEqual([
+    { name: "build", workflow: "Tests", state: "passed" },
+    { name: "build", state: "pending" },
+  ]);
+});
+
 describe("ghPublisher.openPullRequest with skipPush", () => {
   it("skips git push and calls gh pr create with the expected arguments", async () => {
     const repo = tempDir("isengard-skip-push-repo-");

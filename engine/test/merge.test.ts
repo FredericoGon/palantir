@@ -116,6 +116,154 @@ const beforeMerge = (publisher: Publisher, inspect: () => void): Publisher => ({
 const go = (publisher: Publisher, extra: Partial<Parameters<typeof merge>[0]> = {}) =>
   merge({ cwd: dir, ticket: "f/01", publisher, log: () => {}, warn: () => {}, ...extra });
 
+const passedBuild = { name: "build", state: "passed" } as const;
+const passedLint = { name: "lint", state: "passed" } as const;
+
+function githubChecks(
+  poll: () => Partial<OpenPullRequest> | Error | null,
+  before: Partial<OpenPullRequest> = { checks: [passedBuild] },
+) {
+  const fake = fakePublisher(before);
+  const lookup = vi.fn<Publisher["findOpenPullRequest"]>((request) => {
+    const answer = poll();
+    if (answer instanceof Error) return Promise.reject(answer);
+    if (answer === null) return Promise.resolve(null);
+    return fakePublisher({ ...before, head: remoteHead(), ...answer }).publisher.findOpenPullRequest(request);
+  }).mockImplementationOnce((request) => fake.publisher.findOpenPullRequest(request));
+  let elapsed = 0;
+  const sleep = vi.fn((ms: number) => {
+    elapsed += ms;
+    return Promise.resolve();
+  });
+  return {
+    ...fake,
+    publisher: { ...fake.publisher, findOpenPullRequest: lookup },
+    lookup,
+    clock: { now: () => new Date(elapsed), sleep },
+    elapsed: () => elapsed,
+  };
+}
+
+describe("isengard merge waits for GitHub checks", () => {
+  beforeEach(() => {
+    pushBranch("ready-for-human");
+  });
+
+  it("waits through empty, partial and pending results", async () => {
+    const reports = [[], [passedBuild], [passedBuild, { name: "lint", state: "pending" } as const], [passedBuild, passedLint]];
+    const { merges, publisher, clock, elapsed } = githubChecks(
+      () => ({ checks: reports.shift() ?? [] }),
+      { checks: [passedBuild, passedLint] },
+    );
+    expect((await go(publisher, { ...clock, checked: true })).outcome).toBe("merged");
+    expect(elapsed()).toBe(60_000);
+    expect(merges).toHaveLength(1);
+  });
+
+  it("names a newly reported failure and keeps the push for another Merge", async () => {
+    const before = remoteHead();
+    const { merges, publisher, clock } = githubChecks(() => ({ checks: [{ name: "deploy", state: "failed" }] }));
+    const result = await go(publisher, { ...clock, checked: true });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toMatch(/deploy.*failed/);
+    expect(merges).toEqual([]);
+    const pushed = remoteHead();
+    expect(pushed).not.toBe(before);
+    expect(git(dir, "rev-parse", BRANCH)).toBe(pushed);
+    const retry = fakePublisher({ checks: [passedBuild] });
+    expect((await go(retry.publisher)).outcome).toBe("merged");
+    expect(retry.merges).toEqual([{ number: 7, head: pushed }]);
+  });
+
+  it("names the missing check after 20 minutes", async () => {
+    const { merges, publisher, clock, elapsed } = githubChecks(() => ({ checks: [] }));
+    const result = await go(publisher, { ...clock, checked: true });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toContain("20 minutes");
+    expect(result.reason).toContain("build");
+    expect(elapsed()).toBe(20 * 60_000);
+    expect(merges).toEqual([]);
+  });
+
+  it.each([
+    ["the pull request closed", "closed", null],
+    ["another pull request replaced it", "closed", { number: 8 }],
+    ["its head changed", "head changed", { head: "another-commit" }],
+  ] as const)("stops when %s", async (_scenario, reason, answer) => {
+    const { merges, publisher, clock } = githubChecks(() => answer);
+    const result = await go(publisher, { ...clock, checked: true });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toContain(reason);
+    expect(merges).toEqual([]);
+  });
+
+  it("tries again after a failed GitHub request", async () => {
+    const reports = [new Error("HTTP 502"), { checks: [passedBuild] }];
+    const { merges, publisher, clock, elapsed } = githubChecks(() => reports.shift() ?? null);
+    expect((await go(publisher, { ...clock, checked: true })).outcome).toBe("merged");
+    expect(elapsed()).toBe(30_000);
+    expect(merges).toHaveLength(1);
+  });
+
+  it("holds the claim and stops on SIGINT during the wait", async () => {
+    const before = remoteHead();
+    const { merges, publisher, clock, lookup } = githubChecks(() => ({ checks: [passedBuild] }));
+    let holder: ReturnType<typeof claimHolder>;
+    clock.sleep.mockImplementationOnce(() => {
+      holder = claimHolder(dir);
+      process.emit("SIGINT");
+      return Promise.resolve();
+    });
+    const result = await go(publisher, { ...clock, checked: true });
+    expect(holder).toMatchObject({ command: "merge", pid: process.pid });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toContain("stopped");
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(merges).toEqual([]);
+    expect(remoteHead()).not.toBe(before);
+    expect(claimHolder(dir)).toBeUndefined();
+  });
+});
+
+it("stops when a GitHub lookup is interrupted after the push", async () => {
+  pushBranch("ready-for-human");
+  const { merges, publisher, clock, lookup } = githubChecks(() => {
+    process.emit("SIGINT");
+    return { checks: [passedBuild] };
+  });
+  const result = await go(publisher, { ...clock, checked: true });
+  expect(result.outcome).toBe("not-merged");
+  expect(result.reason).toContain("stopped");
+  expect(lookup).toHaveBeenCalledTimes(2);
+  expect(merges).toEqual([]);
+});
+
+it("waits for the original workflow when another workflow reports a job with the same name", async () => {
+  pushBranch("ready-for-human");
+  const original = { ...passedBuild, workflow: "Tests" };
+  const other = { ...passedBuild, workflow: "Packaging" };
+  const reports = [[other], [other, original]];
+  const { merges, publisher, clock, elapsed } = githubChecks(
+    () => ({ checks: reports.shift() ?? [] }),
+    { checks: [original] },
+  );
+  expect((await go(publisher, { ...clock, checked: true })).outcome).toBe("merged");
+  expect(elapsed()).toBe(30_000);
+  expect(merges).toHaveLength(1);
+});
+
+it("merges when a previously repeated workflow job passes once after the push", async () => {
+  pushBranch("ready-for-human");
+  const build = { ...passedBuild, workflow: "Tests" };
+  const { merges, publisher, clock, elapsed } = githubChecks(
+    () => ({ checks: [build] }),
+    { checks: [build, build, build] },
+  );
+  expect((await go(publisher, { ...clock, checked: true })).outcome).toBe("merged");
+  expect(elapsed()).toBe(15_000);
+  expect(merges).toHaveLength(1);
+});
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "isengard-merge-"));
   remote = mkdtempSync(join(tmpdir(), "isengard-merge-remote-"));
@@ -609,15 +757,17 @@ Conflicted files:
     expect(git(dir, "worktree", "list")).not.toContain("sandcastle");
   }, 60_000);
 
-  it("does not merge right after a push when the pull request has checks, and says why", async () => {
+  it("merges after the checks pass on the pushed commit", async () => {
     pushBranch();
     moveBase("base.txt", "base moved\n");
-    const { merges, publisher } = fakePublisher({ checks: [{ name: "build", state: "passed" }] });
+    const { merges, publisher, clock, lookup } = githubChecks(() => ({ checks: [passedBuild] }));
     const before = remoteHead();
-    const result = await go(publisher, withAgent(fakeMerger({ shell: MERGE }, NO_FINDINGS)));
-    expect(result).toMatchObject({ outcome: "not-merged", reason: expect.stringMatching(/checks.*running.*merge again once they pass/i) });
-    expect(merges).toEqual([]);
-    expect(remoteHead()).not.toBe(before);
+    const result = await go(publisher, { ...clock, ...withAgent(fakeMerger({ shell: MERGE }, NO_FINDINGS)) });
+    expect(result.outcome).toBe("merged");
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(clock.sleep).toHaveBeenCalledWith(15_000, expect.any(AbortSignal));
+    expect(merges).toHaveLength(1);
+    expect(merges.at(0)?.head).not.toBe(before);
   });
 
   it.each([
@@ -715,14 +865,16 @@ describe("isengard merge with --checked", () => {
     expect(second.merges).toHaveLength(1);
   });
 
-  it("does not merge right after the push when the pull request has checks", async () => {
+  it("waits for checks after pushing the ticket's done status", async () => {
     pushBranch("ready-for-human");
-    const { merges, readies, publisher } = fakePublisher({ draft: true, checks: [{ name: "ci", state: "passed" }] });
-    const result = await go(publisher, { checked: true });
-    expect(result).toMatchObject({ outcome: "not-merged", reason: expect.stringMatching(/checks.*running/) });
+    const { merges, readies, publisher, clock, lookup } = githubChecks(() => ({}), { draft: true, checks: [passedBuild] });
+    const inspecting = beforeMerge(publisher, () => {
+      expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+    });
+    expect((await go(inspecting, { ...clock, checked: true })).outcome).toBe("merged");
+    expect(lookup).toHaveBeenCalledTimes(2);
     expect(readies).toEqual([7]);
-    expect(merges).toEqual([]);
-    expect(git(remote, "--git-dir", remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+    expect(merges).toHaveLength(1);
   });
 
   it("ends look-again for a draft whose branch was behind, leaving it ready-for-human, and a second merge with --checked finishes it", async () => {
