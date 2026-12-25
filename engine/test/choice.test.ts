@@ -16,6 +16,8 @@ import {
   ticketsNeedingChoice,
   type Terminal,
 } from "../src/choice.ts";
+import { resolveProviderSuggestion } from "../src/adapters/provider-suggestion.ts";
+import { loadConfig } from "../src/config.ts";
 import type { ProviderQuota } from "../src/quota.ts";
 import type { PullRequestOpener } from "../src/publisher.ts";
 import { appendRecord, latestTicketProvider, RECORD_SCHEMA_VERSION, UNKNOWN_TOKENS } from "../src/records.ts";
@@ -272,21 +274,51 @@ describe("run(): a ticket resumed after a Question", () => {
   });
 });
 
+const writeRunLines = (lines: readonly Record<string, unknown>[]): void => {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(join(dir, ".isengard/runs.jsonl"), `${lines.map((l) => JSON.stringify(l)).join("\n")}\nnot json\n`);
+};
+
 describe("the latest ticket's provider", () => {
-  it("is that of the most recent run record, plans, merges and fixes excluded", () => {
+  it("counts ticket runs and a plan's planner or reviewer runs, excluding merges and fixes", () => {
     expect(latestTicketProvider(dir)).toBeUndefined();
-    const lines = [
+    writeRunLines([
       { kind: "run", ticket: "f/01", role: "implementer", provider: "antigravity" },
       { kind: "run", ticket: "f/01", role: "merger", provider: "claude-code" },
       { kind: "run", ticket: "f/01", role: "fixer", provider: "codex" },
       { kind: "run", ticket: "f/plan", role: "planner", provider: "claude-code" },
-      { kind: "ticket", ticket: "f/02", provider: "claude-code" },
-    ];
-    mkdirSync(join(dir, ".isengard"), { recursive: true });
-    writeFileSync(join(dir, ".isengard/runs.jsonl"), `${lines.map((l) => JSON.stringify(l)).join("\n")}\nnot json\n`);
+      { kind: "ticket", ticket: "f/02", provider: "codex" },
+    ]);
+    expect(latestTicketProvider(dir)).toBe("claude-code");
+    expect(latestTicketProvider(dir, "f/01")).toBe("antigravity");
+    expect(latestTicketProvider(dir, "f/plan")).toBeUndefined();
+    expect(latestTicketProvider(dir, "f/02")).toBeUndefined();
+  });
+
+  it("counts a plan's reviewer run and ignores plan merges and fixes", () => {
+    writeRunLines([
+      { kind: "run", ticket: "f/01", role: "implementer", provider: "claude-code" },
+      { kind: "run", ticket: "f/plan", role: "planner", provider: "antigravity" },
+      { kind: "run", ticket: "f/plan", role: "reviewer", provider: "codex" },
+      { kind: "run", ticket: "f/plan", role: "merger", provider: "claude-code" },
+      { kind: "run", ticket: "f/plan", role: "merge", provider: "claude-code" },
+      { kind: "run", ticket: "f/plan", role: "fixer", provider: "claude-code" },
+      { kind: "run", ticket: "f/01", role: "fixer", provider: "claude-code" },
+    ]);
+    expect(latestTicketProvider(dir)).toBe("codex");
+    expect(latestTicketProvider(dir, "f/plan")).toBeUndefined();
+    expect(latestTicketProvider(dir, "f/01")).toBe("claude-code");
+  });
+
+  it("lets a later ticket run supersede a plan run", () => {
+    writeRunLines([
+      { kind: "run", ticket: "f/plan", role: "planner", provider: "claude-code" },
+      { kind: "run", ticket: "f/plan", role: "reviewer", provider: "claude-code" },
+      { kind: "run", ticket: "f/01", role: "implementer", provider: "antigravity" },
+    ]);
     expect(latestTicketProvider(dir)).toBe("antigravity");
     expect(latestTicketProvider(dir, "f/01")).toBe("antigravity");
-    expect(latestTicketProvider(dir, "f/02")).toBeUndefined();
+    expect(latestTicketProvider(dir, "f/plan")).toBeUndefined();
   });
 });
 
@@ -747,5 +779,71 @@ describe("run(): reserve suggestion with --ignore-quota and abort", () => {
     });
     expect(result.results).toEqual([]);
     expect(built).toEqual([]);
+  });
+});
+
+describe("plans and tickets taking turns in provider suggestions", () => {
+  it("suggests the provider after a plan's planner or reviewer run for the next ticket", () => {
+    writeProviders([{ name: "claude-code" }, { name: "antigravity" }, { name: "codex" }]);
+    writeRunLines([{ kind: "run", ticket: "f/plan", role: "planner", provider: "claude-code" }]);
+    expect(
+      suggestProviders({ providers: THREE, reserveProviders: [], lastUsed: latestTicketProvider(dir) }).providers,
+    ).toEqual(["antigravity", "codex", "claude-code"]);
+    expect(
+      resolveProviderSuggestion({ cwd: dir, config: loadConfig(dir), quotas: [], now: RESERVE_NOW }).providers,
+    ).toEqual(["antigravity", "codex", "claude-code"]);
+
+    writeRunLines([
+      { kind: "run", ticket: "f/plan", role: "planner", provider: "claude-code" },
+      { kind: "run", ticket: "f/plan", role: "reviewer", provider: "antigravity" },
+    ]);
+    expect(
+      suggestProviders({ providers: THREE, reserveProviders: [], lastUsed: latestTicketProvider(dir) }).providers,
+    ).toEqual(["codex", "claude-code", "antigravity"]);
+    expect(
+      resolveProviderSuggestion({ cwd: dir, config: loadConfig(dir), quotas: [], now: RESERVE_NOW }).providers,
+    ).toEqual(["codex", "claude-code", "antigravity"]);
+  });
+
+  it("moves the turn on for the next plan after a ticket run, including with a reserve provider", () => {
+    writeProviders([{ name: "claude-code" }, { name: "antigravity" }, { name: "codex" }]);
+    writeRunLines([
+      { kind: "run", ticket: "f/plan", role: "planner", provider: "claude-code" },
+      { kind: "run", ticket: "f/01", role: "implementer", provider: "antigravity" },
+    ]);
+    expect(
+      suggestProviders({ providers: THREE, reserveProviders: [], lastUsed: latestTicketProvider(dir) }).providers,
+    ).toEqual(["codex", "claude-code", "antigravity"]);
+    expect(
+      resolveProviderSuggestion({ cwd: dir, config: loadConfig(dir), quotas: [], now: RESERVE_NOW }).providers,
+    ).toEqual(["codex", "claude-code", "antigravity"]);
+
+    writeProviders([{ name: "claude-code", reserve: true }, { name: "antigravity" }, { name: "codex" }]);
+    expect(
+      resolveProviderSuggestion({
+        cwd: dir,
+        config: loadConfig(dir),
+        quotas: [quotaOf("claude-code", 0.9), quotaOf("antigravity", 0.9), quotaOf("codex", 0.9)],
+        now: RESERVE_NOW,
+        providerRefusal: () => undefined,
+        codexHold: () => undefined,
+      }),
+    ).toEqual({ providers: ["codex", "antigravity"] });
+  });
+
+  it("does not move the turn on a plan merge or a fix", () => {
+    writeProviders([{ name: "claude-code" }, { name: "antigravity" }, { name: "codex" }]);
+    writeRunLines([
+      { kind: "run", ticket: "f/plan", role: "planner", provider: "claude-code" },
+      { kind: "run", ticket: "f/plan", role: "merger", provider: "antigravity" },
+      { kind: "run", ticket: "f/plan", role: "merge", provider: "codex" },
+      { kind: "run", ticket: "f/01", role: "fixer", provider: "codex" },
+    ]);
+    expect(
+      suggestProviders({ providers: THREE, reserveProviders: [], lastUsed: latestTicketProvider(dir) }).providers,
+    ).toEqual(["antigravity", "codex", "claude-code"]);
+    expect(
+      resolveProviderSuggestion({ cwd: dir, config: loadConfig(dir), quotas: [], now: RESERVE_NOW }).providers,
+    ).toEqual(["antigravity", "codex", "claude-code"]);
   });
 });

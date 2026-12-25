@@ -542,8 +542,9 @@ export function lastAskedRun(
 }
 
 /**
- * The provider of the most recent run record of a ticket (of the given ticket only, when `ticketId` is given), plans,
- * merges and fixes excluded; undefined with none. Lines that can't be read are ignored.
+ * The provider of the most recent run record of a ticket or a plan's planner/reviewer (when `ticketId` is given, of
+ * that ticket only, plans excluded), merges and fixes excluded; undefined with none. Lines that can't be read are
+ * ignored.
  */
 export function latestTicketProvider(projectDir: string, ticketId?: string): string | undefined {
   let text: string;
@@ -558,8 +559,7 @@ export function latestTicketProvider(projectDir: string, ticketId?: string): str
     try {
       const r: unknown = JSON.parse(line);
       if (!isJsonObject(r) || r.kind !== "run" || typeof r.provider !== "string" || typeof r.ticket !== "string") continue;
-      if (ticketId !== undefined && r.ticket !== ticketId) continue;
-      if (r.ticket.endsWith("/plan") || (typeof r.role === "string" && NOT_TICKET_ROLES.has(r.role))) continue;
+      if (!countsForLatestProvider(r.ticket, r.role, ticketId)) continue;
       found = r.provider;
     } catch {
       // A torn or foreign line says nothing about a run.
@@ -636,6 +636,17 @@ const isNotFixed = (record: unknown): boolean => isJsonObject(record) && record.
 
 /** The roles whose runs say nothing of a ticket's own provider: they run on the primary, or on the provider the ticket already has. */
 const NOT_TICKET_ROLES = new Set(["planner", "merger", "merge", "fixer"]);
+
+/** The roles of a plan whose runs count in the turn of providers. */
+const PLAN_ROLES = new Set(["planner", "reviewer"]);
+
+function countsForLatestProvider(ticket: string, role: unknown, ticketId?: string): boolean {
+  if (ticketId !== undefined && ticket !== ticketId) return false;
+  if (ticket.endsWith("/plan")) {
+    return ticketId === undefined && typeof role === "string" && PLAN_ROLES.has(role);
+  }
+  return typeof role !== "string" || !NOT_TICKET_ROLES.has(role);
+}
 
 function parseRecordedLowLimit(raw: unknown): RecordedLowLimit | undefined {
   if (!isJsonObject(raw)) return undefined;
