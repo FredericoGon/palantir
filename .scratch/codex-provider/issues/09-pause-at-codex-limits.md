@@ -4,8 +4,14 @@
 
 **Blocked by:** 07, 08
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The same Codex quota check skips before the first role, pauses between roles and allows a continuation on Codex when quota permits. Unknown quota and the existing overrides allow the run
-- [ ] A failed Codex run keeps Codex's own message, and the ticket records under `## Comments` that a reached limit isn't recognised yet
-- [ ] Test the quota gate and continuation through `run()` with a fake agent and `engine/test/quota-check.test.ts`.
+- [x] The same Codex quota check skips before the first role, pauses between roles and allows a continuation on Codex when quota permits. Unknown quota and the existing overrides allow the run
+- [x] A failed Codex run keeps Codex's own message, and the ticket records under `## Comments` that a reached limit isn't recognised yet
+- [x] Test the quota gate and continuation through `run()` with a fake agent and `engine/test/quota-check.test.ts`.
+
+## Comments
+
+Ticket 08 already routed Codex quota readings through the shared per-role check. The new `run()` tests replay the trial's captured app-server reply to verify the skip, pause and continuation on Codex. The existing session test verifies the saved figures from the trial's captured session.
+
+The trial did not reach a limit, so Isengard does not yet recognise a reached limit from Codex. It keeps Codex's message in the failure record. The regression test uses known Antigravity wording to check that it cannot turn a Codex failure into a pause.
