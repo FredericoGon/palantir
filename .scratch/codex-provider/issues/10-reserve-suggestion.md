@@ -10,13 +10,17 @@ Show the reason in the terminal and have `--provider alternate` use the shared s
 
 **Blocked by:** 09
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The configuration accepts reserve entries and rejects an all-reserve list, with the first provider still primary
-- [ ] The terminal and `--provider alternate` use the specified cycle and explanation for each case. Low quota, a missing sign-in and a competing hold each exclude an unavailable provider from the reserve-aware suggestion
-- [ ] Any listed provider can still be selected. A pause or Question keeps its provider, and planner, merger and watch keep using the primary for new work even if it is in reserve
-- [ ] `engine/test/choice.test.ts` covers each rule, manual selection, unknown quota, single eligible provider, rotation and the unchanged result without reserves. Check config through `project-config.test.ts` and confirm unattended selection at the existing planner, merger and watch entry points
+- [x] The configuration accepts reserve entries and rejects an all-reserve list, with the first provider still primary
+- [x] The terminal and `--provider alternate` use the specified cycle and explanation for each case. Low quota, a missing sign-in and a competing hold each exclude an unavailable provider from the reserve-aware suggestion
+- [x] Any listed provider can still be selected. A pause or Question keeps its provider, and planner, merger and watch keep using the primary for new work even if it is in reserve
+- [x] `engine/test/choice.test.ts` covers each rule, manual selection, unknown quota, single eligible provider, rotation and the unchanged result without reserves. Check config through `project-config.test.ts` and confirm unattended selection at the existing planner, merger and watch entry points
 
 ## Comments
 
 Rotate in configured order after the last-used provider, then omit ineligible entries. This also defines the next provider when the last-used provider is currently ineligible. With no last-used provider in the configuration, start from the first eligible entry.
+
+Implementation notes:
+- `engine/src/choice.ts` exports `suggestProviders`, `assignFromCycle`, and `ProviderSuggestion` (`{ providers, reason? }`), and `engine/src/adapters/provider-suggestion.ts` exports `resolveProviderSuggestion` so ticket 11 can reuse the exact same ordered cycle and reason in `isengard quota --json`.
+- Removed the pre-choice `checkProviderUpFront(options, config.providers[0]!)` call in `engine/src/session.ts` so per-provider sign-in checks run only after provider selection on the chosen providers; pruned the two now-stale lint baseline entries with `npx numenor baseline --shrink`.

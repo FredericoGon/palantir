@@ -532,3 +532,60 @@ describe("project config: Codex's overrides", () => {
     expect(codexSettingsOf({ providers: [{ name: "claude-code" }, { name: "antigravity" }] }).size).toBe(0);
   });
 });
+
+function loadProvidersConfig(config: unknown): Config {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify(config));
+  return loadConfig(dir);
+}
+
+describe("project config: reserve providers", () => {
+  it("defaults reserveProviders to empty without reserve flags", () => {
+    expect(loadProvidersConfig({}).reserveProviders).toEqual([]);
+    expect(loadProvidersConfig({ providers: [{ name: "claude-code" }, { name: "antigravity", reserve: false }] }).reserveProviders).toEqual([]);
+  });
+
+  it("preserves provider order and primary even when the primary is marked reserve", () => {
+    const config = loadProvidersConfig({
+      agents: { planner: { effort: "high" } },
+      providers: [
+        { name: "claude-code", reserve: true },
+        { name: "antigravity" },
+        { name: "codex", reserve: true },
+      ],
+    });
+    expect(config.providers).toEqual(["claude-code", "antigravity", "codex"]);
+    expect(config.reserveProviders).toEqual(["claude-code", "codex"]);
+    const claude = new Map(Object.entries(new Map(Object.entries(config.providerAgents)).get("claude-code") ?? {}));
+    const agy = new Map(Object.entries(new Map(Object.entries(config.providerAgents)).get("antigravity") ?? {}));
+    expect(claude.get("planner")).toMatchObject({ provider: "claude-code", effort: "high" });
+    expect(claude.get("merger")?.provider).toBe("claude-code");
+    expect(agy.get("planner")).toBeUndefined();
+    expect(new Map(Object.entries(config.agents)).get("implementer")?.provider).toBe("claude-code");
+  });
+
+  it("rejects an all-reserve providers list", () => {
+    expect(() => loadProvidersConfig({ providers: [{ name: "claude-code", reserve: true }] })).toThrow(
+      /cannot mark every provider as reserve/,
+    );
+    expect(() =>
+      loadProvidersConfig({
+        providers: [
+          { name: "claude-code", reserve: true },
+          { name: "antigravity", reserve: true },
+        ],
+      }),
+    ).toThrow(/cannot mark every provider as reserve/);
+  });
+
+  it.each([["yes"], [1], [null], [[]]])("rejects non-boolean reserve value %j", (reserve) => {
+    expect(() =>
+      loadProvidersConfig({ providers: [{ name: "claude-code", reserve }, { name: "antigravity" }] }),
+    ).toThrow(/"providers\[0\]\.reserve" must be a boolean/);
+  });
+
+  it("does not keep reserveProviders from an earlier load", () => {
+    loadProvidersConfig({ providers: [{ name: "claude-code", reserve: true }, { name: "antigravity" }] });
+    expect(loadProvidersConfig({ providers: [{ name: "claude-code" }, { name: "antigravity" }] }).reserveProviders).toEqual([]);
+  });
+});
