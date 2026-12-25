@@ -96,12 +96,7 @@ function hasOnlyMergerQuestion(
 }
 
 /** Whether the commits from head to tip form a linear chain of changes to the ticket file alone. */
-export function hasOnlyTicketCommits(
-  cwd: string,
-  path: string,
-  head: string,
-  tip: string,
-): boolean {
+function hasOnlyTicketCommits(cwd: string, path: string, head: string, tip: string): boolean {
   const history = git(cwd, "rev-list", "--parents", "--first-parent", `${head}..${tip}`);
   if (!history || !gitOk(cwd, "merge-base", "--is-ancestor", head, tip)) return false;
   return history.split("\n").every((line) => {
@@ -112,9 +107,27 @@ export function hasOnlyTicketCommits(
       fields.length === 2 &&
       commit !== undefined &&
       parent !== undefined &&
-      git(cwd, "diff", "--name-only", parent, commit) === path
+      git(cwd, "diff", "--name-only", "-z", parent, commit) === `${path}\0`
     );
   });
+}
+
+/** A resumed check may need one more merge of the base before the merger can ask again. */
+export function hasOnlyMergerQuestionCommits(
+  cwd: string,
+  path: string,
+  before: string,
+  after: string,
+  latestBase?: string,
+): boolean {
+  if (latestBase === undefined) return hasOnlyTicketCommits(cwd, path, before, after);
+  const merges = git(cwd, "rev-list", "--merges", "--first-parent", `${before}..${after}`);
+  if (!merges) return hasOnlyTicketCommits(cwd, path, before, after);
+  if (merges.includes("\n")) return false;
+  return (
+    git(cwd, "show", "-s", "--format=%P", merges) === `${before} ${latestBase}` &&
+    hasOnlyTicketCommits(cwd, path, merges, after)
+  );
 }
 
 /** Rule 5: the branch isn't checked out in a worktree that isn't Sandcastle's, or in a Sandcastle worktree with uncommitted changes. */

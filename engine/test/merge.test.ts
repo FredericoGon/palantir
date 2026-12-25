@@ -1757,6 +1757,46 @@ function answerWithMerger(publisher: Publisher, shell: string, prompts: string[]
   });
 }
 
+it("keeps a follow-up Question local after the resumed merger includes the latest base", async () => {
+  const restoreHome = useScratchHome();
+  try {
+    pushBranch();
+    writeConfig({ check: [BROKEN_BY_MERGE] });
+    const before = remoteHead();
+    moveBase("base.txt", "base moved\n");
+    const { publisher, merges, comments, readies } = fakePublisher();
+    expect((await goFixing(publisher, MERGER_ASKS)).outcome).toBe("asked");
+    const latest = moveBase("later.txt", "base moved again\n");
+    const askAgain = MERGER_ASKS.replaceAll("Question 1", "Question 2").replace("Which side?", "What about the new change?");
+    const answered = await answerWithMerger(publisher, `${MERGE}; ${askAgain}`);
+    expect(lastTicketRecord()).toMatchObject({ outcome: "asked", question: { number: 2 } });
+    expect(git(dir, "show", "-s", "--format=%P", `${BRANCH}^`)).toBe(`${answered.commit} ${latest}`);
+    expect(remoteHead()).toBe(before);
+    expect([merges, comments, readies]).toEqual([[], [], []]);
+  } finally {
+    restoreHome();
+  }
+});
+
+it("refuses an edited Question number after an answer on a conflict", async () => {
+  const restoreHome = useScratchHome();
+  try {
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+    const { publisher } = fakePublisher();
+    expect((await goFixing(publisher, `${MERGE}; git merge --abort; ${MERGER_ASKS}`)).outcome).toBe("asked");
+    await answer({ cwd: dir, ticket: "f/01", text: "Go on.", noResume: true, log: quiet });
+    git(dir, "checkout", "-q", BRANCH);
+    const file = join(dir, TICKET);
+    writeFileSync(file, readFileSync(file, "utf8").replace("### Question 1", "### Question 2"));
+    git(dir, "commit", "-qam", "Change Question number");
+    git(dir, "checkout", "-q", "main");
+    await expect(go(publisher, { agent: NO_AGENT })).rejects.toThrow(/has commits that origin's doesn't/);
+  } finally {
+    restoreHome();
+  }
+});
+
 describe("resuming the Question from a conflict's check fix-up", () => {
   let restoreHome: () => void;
   beforeEach(() => {

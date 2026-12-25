@@ -30,5 +30,6 @@ Covers story 11 and 12 for answers, and the Questions part of the spec's "After 
 
 ## Comments
 
-- Decision: the spec says a resumed merge "runs the merger as today, then the check", without a second try. So a failed check after a resume ends `not-merged` with no one more try; the developer can answer or retry. The reviewer should check that this reading is right.
+- The spec's answered-Question route runs the merger once, then the check. A failed check after a resume ends `not-merged` and keeps the answer for a retry.
 - New merger Questions record the local Question head and the pull request head. A resume verifies that the recorded answer commit is directly on top of that Question. Questions from earlier versions can resume with a linear chain of ticket-only commits.
+- If a resumed merger includes a newer base before asking again, Isengard keeps that merge under the follow-up Question.

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
-import { commitStatus, hasOnlyTicketCommits, isSandcastleWorktree, noPullRequestRefusal, notOnOriginRefusal, originNotAtHeadRefusal, restoreBranch, runAfterAnswer, unpushedCommitsRefusal, updateLocalBranch, worktreeRefusal, worktrees } from "./adapters/pull-request-branch.ts";
+import { commitStatus, hasOnlyMergerQuestionCommits, isSandcastleWorktree, noPullRequestRefusal, notOnOriginRefusal, originNotAtHeadRefusal, restoreBranch, runAfterAnswer, unpushedCommitsRefusal, updateLocalBranch, worktreeRefusal, worktrees } from "./adapters/pull-request-branch.ts";
 import { withMarker } from "./core/pull-request-marker.ts";
 import { withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
@@ -462,8 +462,9 @@ async function runMerger(params: {
   }
   const agentSession = sessionId || stream.sessionId();
   const failedCommands = params.failedCommands ?? resume?.failedCommands;
-  if (asked && !hasOnlyTicketCommits(cwd, ticket.path, before, after)) {
-    failure ??= "The merger must commit its Question on top of the branch it started from, changing only the ticket.";
+  const questionBase = resume?.failedCommands ? baseCommit : undefined;
+  if (asked && !hasOnlyMergerQuestionCommits(cwd, ticket.path, before, after, questionBase)) {
+    failure ??= "The merger must commit its Question on top of its starting branch or its update from the latest base, changing only the ticket.";
   }
   params.record({
     role: "merger",

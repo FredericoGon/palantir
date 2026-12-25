@@ -285,6 +285,7 @@ export function resumeFor(projectDir: string, checkout: string, ticket: Ticket):
   const asked = lastAskedRun(projectDir, ticket.id);
   if (!answered || !asked) return undefined;
   const mergeQuestion = asked.question === answered.number ? asked.mergeQuestion : undefined;
+  if (asked.mergeQuestion && !mergeQuestion) return undefined;
   return {
     role: asked.role, question: answered.number, agentSession: asked.agentSession, answer: answered.answer,
     ...(asked.provider === undefined ? {} : { provider: asked.provider }),
