@@ -2,6 +2,8 @@
 export interface PullRequestCheck {
   readonly name: string;
   readonly state: "passed" | "failed" | "pending";
+  /** GitHub reports an empty workflow name for check runs outside Actions. */
+  readonly workflow?: string;
 }
 
 interface CheckedPullRequest {
@@ -12,6 +14,10 @@ interface CheckedPullRequest {
 
 type CheckDecision =
   { kind: "wait"; outstanding: string[] } | { kind: "passed" } | { kind: "stop"; reason: string };
+
+function checkKey({ name, workflow }: PullRequestCheck): string {
+  return JSON.stringify([workflow, name]);
+}
 
 export function decideGitHubChecks(
   expected: CheckedPullRequest,
@@ -33,13 +39,15 @@ export function decideGitHubChecks(
   const reported = new Map<string, number>();
   const outstanding = [];
   for (const check of current.checks) {
-    reported.set(check.name, (reported.get(check.name) ?? 0) + 1);
+    const key = checkKey(check);
+    reported.set(key, (reported.get(key) ?? 0) + 1);
     if (check.state === "pending") outstanding.push(check.name);
   }
-  for (const { name } of expected.checks) {
-    const count = reported.get(name) ?? 0;
-    if (count === 0) outstanding.push(name);
-    else reported.set(name, count - 1);
+  for (const check of expected.checks) {
+    const key = checkKey(check);
+    const count = reported.get(key) ?? 0;
+    if (count === 0) outstanding.push(check.name);
+    else reported.set(key, count - 1);
   }
   return outstanding.length > 0 ? { kind: "wait", outstanding } : { kind: "passed" };
 }

@@ -238,6 +238,20 @@ it("stops when a GitHub lookup is interrupted after the push", async () => {
   expect(merges).toEqual([]);
 });
 
+it("waits for the original workflow when another workflow reports a job with the same name", async () => {
+  pushBranch("ready-for-human");
+  const original = { ...passedBuild, workflow: "Tests" };
+  const other = { ...passedBuild, workflow: "Packaging" };
+  const reports = [[other], [other, original]];
+  const { merges, publisher, clock, elapsed } = githubChecks(
+    () => ({ checks: reports.shift() ?? [] }),
+    { checks: [original] },
+  );
+  expect((await go(publisher, { ...clock, checked: true })).outcome).toBe("merged");
+  expect(elapsed()).toBe(30_000);
+  expect(merges).toHaveLength(1);
+});
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "isengard-merge-"));
   remote = mkdtempSync(join(tmpdir(), "isengard-merge-remote-"));

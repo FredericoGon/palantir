@@ -84,6 +84,7 @@ function visibilityOf(out: string): Visibility {
 
 interface RollupItem {
   name?: string;
+  workflowName?: string;
   context?: string;
   status?: string;
   conclusion?: string;
@@ -96,10 +97,11 @@ function checkOf(item: RollupItem): PullRequestCheck {
   const name = item.name ?? item.context ?? "unnamed check";
   if (item.context !== undefined) {
     const state = (item.state ?? "").toUpperCase();
-    return { name, state: state === "SUCCESS" ? "passed" : state === "PENDING" || state === "EXPECTED" ? "pending" : "failed" };
+    return { name, state: state === "SUCCESS" ? "passed" : ["PENDING", "EXPECTED"].includes(state) ? "pending" : "failed" };
   }
-  if ((item.status ?? "").toUpperCase() !== "COMPLETED") return { name, state: "pending" };
-  return { name, state: ["SUCCESS", "NEUTRAL", "SKIPPED"].includes((item.conclusion ?? "").toUpperCase()) ? "passed" : "failed" };
+  const workflow = item.workflowName ?? "";
+  if ((item.status ?? "").toUpperCase() !== "COMPLETED") return { name, workflow, state: "pending" };
+  return { name, workflow, state: ["SUCCESS", "NEUTRAL", "SKIPPED"].includes((item.conclusion ?? "").toUpperCase()) ? "passed" : "failed" };
 }
 
 function reasonOf(error: unknown): string {
