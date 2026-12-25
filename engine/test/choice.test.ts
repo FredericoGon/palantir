@@ -713,3 +713,39 @@ describe("run(): manual selection and continuations with reserve providers", () 
     expect(implementerProviders(built)).toEqual(["claude-code"]);
   });
 });
+
+describe("run(): reserve suggestion with --ignore-quota and abort", () => {
+  it("skips reading quotas on --provider alternate when --ignore-quota is set, while still checking sign-in", async () => {
+    writeProviders([{ name: "antigravity" }, { name: "claude-code", reserve: true }]);
+    const built: string[] = [];
+    const readQuota = (): ProviderQuota | undefined => {
+      throw new Error("should not read quota");
+    };
+    const providerRefusal = (p: ProviderName): string | undefined =>
+      p === "antigravity" ? "Antigravity has no sign-in for Isengard. Run `isengard login antigravity`." : undefined;
+    await runCommand(["--provider", "alternate", "--ignore-quota"], dir, undefined, reserveRunOverrides(built, {
+      providerRefusal,
+      readQuota,
+    }));
+    expect(implementerProviders(built)).toEqual(["claude-code", "claude-code"]);
+  });
+
+  it("stops before starting any ticket if aborted while resolving --provider alternate", async () => {
+    writeProviders([{ name: "claude-code", reserve: true }, { name: "antigravity" }]);
+    const abort = new AbortController();
+    const built: string[] = [];
+    const result = await run({
+      ...base(),
+      provider: "alternate",
+      signal: abort.signal,
+      now: () => RESERVE_NOW,
+      agent: recordingAgents(built),
+      readQuota: () => {
+        abort.abort();
+        return undefined;
+      },
+    });
+    expect(result.results).toEqual([]);
+    expect(built).toEqual([]);
+  });
+});

@@ -772,11 +772,12 @@ async function suggestForSession(
     return suggestProviders({ providers: config.providers, reserveProviders: [], lastUsed });
   }
   const now = options.now?.() ?? new Date();
-  const report = existingReport ?? (await choiceQuotas(options, config.providers, now));
+  const needsQuota = !options.ignoreQuota && config.minQuotaPercent > 0;
+  const report = existingReport ?? (needsQuota ? await choiceQuotas(options, config.providers, now) : undefined);
   return resolveProviderSuggestion({
     cwd: options.cwd,
     config,
-    quotas: report.quotas,
+    quotas: report?.quotas ?? [],
     now,
     lastUsed,
     rolesDir: options.rolesDir,
@@ -830,10 +831,10 @@ async function chooseAlternate(
   config: Config,
   needing: readonly Ticket[],
   log: (line: string) => void,
-): Promise<ProviderName[]> {
+): Promise<ProviderName[] | undefined> {
   if (needing.length === 0) return [];
   const suggested = await suggestForSession(options, config);
-  if (options.signal?.aborted) return [];
+  if (options.signal?.aborted) return undefined;
   const assigned = assignFromCycle(suggested.providers, needing.length);
   log(`Providers:\n${needing.map((t, i) => `  ${t.path} -> ${assigned.at(i) ?? ""}`).join("\n")}`);
   if (suggested.reason !== undefined) log(suggested.reason);
@@ -860,10 +861,11 @@ async function chooseProviders(
   config: Config,
   needing: Ticket[],
   log: (line: string) => void,
-): Promise<Map<string, ProviderName>> {
+): Promise<Map<string, ProviderName> | undefined> {
   const { providers } = config;
   const primary = providers[0]!;
-  const pick = (names: readonly ProviderName[]) => new Map(needing.map((t, i) => [t.id, names[i]!] as const));
+  const pick = (names: readonly ProviderName[] | undefined) =>
+    names === undefined ? undefined : new Map(needing.map((t, i) => [t.id, names[i]!] as const));
   if (providers.length < 2) return pick(needing.map(() => primary));
   if (options.providerFor) {
     const unlisted = Object.values(options.providerFor).find((p) => !providers.includes(p));
@@ -873,10 +875,7 @@ async function chooseProviders(
   if (options.provider === "alternate") return pick(await chooseAlternate(options, config, needing, log));
   if (options.provider) return pick(needing.map(() => options.provider as ProviderName));
   if (needing.length === 0) return new Map();
-  if (options.terminal) {
-    const chosen = await chooseInteractively(options, config, needing, options.terminal);
-    return chosen === undefined ? new Map() : pick(chosen);
-  }
+  if (options.terminal) return pick(await chooseInteractively(options, config, needing, options.terminal));
   if (options.requireChoice) {
     throw new ChoiceError(
       `The project lists ${providers.join(" and ")}, and there is no terminal to ask which each ticket runs on. Pass --provider <name> or --provider alternate.`,
