@@ -4,17 +4,17 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
-import { commitStatus, isSandcastleWorktree, noPullRequestRefusal, notOnOriginRefusal, originNotAtHeadRefusal, restoreBranch, runAfterAnswer, unpushedCommitsRefusal, updateLocalBranch, worktreeRefusal, worktrees } from "./adapters/pull-request-branch.ts";
+import { commitStatus, hasOnlyTicketCommits, isSandcastleWorktree, noPullRequestRefusal, notOnOriginRefusal, originNotAtHeadRefusal, restoreBranch, runAfterAnswer, unpushedCommitsRefusal, updateLocalBranch, worktreeRefusal, worktrees } from "./adapters/pull-request-branch.ts";
 import { withMarker } from "./core/pull-request-marker.ts";
 import { withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { createReadySandbox } from "./adapters/ready-sandbox.ts";
 import { checkDocker, checkDockerWithoutAgent, type DockerRunner } from "./adapters/docker-ready.ts";
-import { checkAndPushGitUpdate, checkAndPushMergerUpdate, pushUncheckedMergerUpdate, type CheckFix, type MergerAttempt } from "./adapters/merge-check.ts";
+import { checkAndPushGitUpdate, checkAndPushMergerUpdate, pushUncheckedMergerUpdate, type CheckedUpdate, type CheckFix, type MergerAttempt } from "./adapters/merge-check.ts";
 import { createBaseChecker } from "./adapters/base-check.ts";
 import { mergerCannotStartReason } from "./core/base-check.ts";
 import { MERGE_CHECK_STOPPED } from "./core/merge-check.ts";
-import type { CheckAttempt } from "./core/check.ts";
+import { failingCommands, type CheckAttempt } from "./core/check.ts";
 import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
 import { glossarySandboxPath, withGlossaryContext } from "./core/glossary.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
@@ -127,7 +127,7 @@ function refusal(
   pr: OpenPullRequest | null,
   head: string | undefined,
   checked: boolean,
-  resuming: boolean,
+  resuming: Ticket["resume"],
 ): string | undefined {
   const { branch } = ticket;
   const remoteBranch = `origin/${branch}`;
@@ -136,7 +136,7 @@ function refusal(
   if (openQuestionRecords(cwd).has(ticket.id) || openQuestionOnBranch(cwd, remoteBranch, ticket)) {
     return `${ticket.id} has an open Question. Answer it with \`isengard answer ${ticket.id}\` first.`;
   }
-  const rule4 = notOnOriginRefusal(cwd, ticket) ?? unpushedCommitsRefusal(cwd, ticket, resuming, { command: "merge", role: "merger" });
+  const rule4 = notOnOriginRefusal(cwd, ticket) ?? unpushedCommitsRefusal(cwd, ticket, resuming !== undefined, { command: "merge", role: "merger", mergerResume: resuming });
   if (rule4) return rule4;
   const rule5 = worktreeRefusal(cwd, ticket);
   if (rule5) return rule5;
@@ -235,11 +235,29 @@ async function mergeAfterPush(publisher: Publisher, request: { cwd: string; numb
 /** A merger's answered Question, for the merger to pick up from. */
 interface MergerResume {
   question: number;
-  agentSession?: string;
+  agentSession?: string | undefined;
   /** The provider that asked, when its record says. */
   provider?: string;
   /** The status the ticket has on `origin`'s copy of the branch, to put back. */
   originStatus: string;
+  failedCommands: readonly string[] | undefined;
+}
+
+function mergerAnswerPrompt(ticket: Ticket, resume: MergerResume, baseInstruction: string, baseIncluded: boolean): string {
+  const { failedCommands } = resume;
+  const work = failedCommands
+    ? [
+      "The merge that failed the check is already committed on this branch. Continue fixing the check on top of it.",
+      baseIncluded ? "The latest base commit is already included." : `The base moved since you asked. ${baseInstruction}`,
+      "The commands that failed before you asked were:",
+      ...failedCommands.map((command) => `- \`${command}\``),
+    ]
+    : [`Then redo the merge from the start: the merge you abandoned to ask is gone. ${baseInstruction}`];
+  return [
+    `A human answered Question ${String(resume.question)} in \`${ticket.path}\`, on branch \`${ticket.branch}\`. Read the answer under that Question in the ticket.`,
+    ...work,
+    `Answering set the ticket's status to its ready status; put its status line back to \`${resume.originStatus}\`, which is what it is on \`origin\`. If you still cannot go on, abort any in-progress merge with \`git merge --abort\` and ask a new Question.`,
+  ].join("\n\n");
 }
 
 interface MergerRun {
@@ -259,14 +277,16 @@ async function runMerger(params: {
   baseBranch: string;
   baseCommit: string;
   before: string;
+  originHead: string;
   session: string;
   glossary?: string | undefined;
-  resume?: MergerResume;
+  resume?: MergerResume | undefined;
   /** The prompt section for fixing a check; the merge is already committed. */
   fixCheck?: string | undefined;
+  failedCommands?: readonly string[] | undefined;
   /** The first merger run's session, when this is a check fix-up after a resolved conflict. */
   fixUp?: { agentSession: string | undefined } | undefined;
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
   log: (line: string) => void;
   warn: (line: string) => void;
   record: (r: Omit<RunRecord, "schemaVersion" | "kind" | "session" | "project" | "ticket" | "ticketPath" | "branch">) => void;
@@ -323,11 +343,8 @@ async function runMerger(params: {
       if (!sigintBefore.has(listener)) process.off("SIGINT", listener);
     }
     const ticketText = git(cwd, "show", `${ticket.branch}:${ticket.path}`);
-    const baseSection = [
-      "## The base commit to merge",
-      `Merge the commit \`${baseCommit}\` (the latest \`origin/${baseBranch}\`) into the branch. Use this commit, not the local \`${baseBranch}\`.`,
-    ].join("\n\n");
-    const startSection = params.fixCheck ?? baseSection;
+    const baseInstruction = `Merge the commit \`${baseCommit}\` (the latest \`origin/${baseBranch}\`) into the branch. Use this commit, not the local \`${baseBranch}\`.`;
+    const startSection = params.fixCheck ?? (resume ? undefined : `## The base commit to merge\n\n${baseInstruction}`);
     const watchBase = join(cwd, RECORDS_DIR, "base");
     const promptDir = options.watch !== undefined && existsSync(watchBase) ? watchBase : cwd;
     const glossaryInSandbox = glossarySandboxPath(config.sandbox, glossary);
@@ -335,16 +352,14 @@ async function runMerger(params: {
     try {
       let result;
       if (resume || fixUp) {
-        const answerPrompt = resume ? [
-          `A human answered Question ${resume.question} in \`${ticket.path}\`, on branch \`${ticket.branch}\`. Read the answer under that Question in the ticket.`,
-          `Then redo the merge from the start: the merge you abandoned to ask is gone. ${baseSection.split("\n\n")[1]}`,
-          `Answering set the ticket's status to its ready status; put its status line back to \`${resume.originStatus}\`, which is what it is on \`origin\`. If you still cannot go on, abandon the merge with \`git merge --abort\` and ask a new Question.`,
-        ].join("\n\n") : undefined;
+        const answerPrompt = resume
+          ? mergerAnswerPrompt(ticket, resume, baseInstruction, gitOk(cwd, "merge-base", "--is-ancestor", baseCommit, before))
+          : undefined;
         const again = await runAfterAnswer({
           sandbox,
           agent,
           name,
-          resumePrompt: withGlossaryContext(answerPrompt ?? startSection, glossaryInSandbox),
+          resumePrompt: withGlossaryContext(answerPrompt ?? startSection ?? "", glossaryInSandbox),
           freshPrompt: answerPrompt === undefined ? prompt : `${prompt}\n\n${answerPrompt}`,
           agentSession: resume?.agentSession ?? fixUp?.agentSession,
           ...(fixUp ? { missingSessionReason: "no agent session was captured for the conflict resolution" } : {}),
@@ -446,6 +461,10 @@ async function runMerger(params: {
     }
   }
   const agentSession = sessionId || stream.sessionId();
+  const failedCommands = params.failedCommands ?? resume?.failedCommands;
+  if (asked && !hasOnlyTicketCommits(cwd, ticket.path, before, after)) {
+    failure ??= "The merger must commit its Question on top of the branch it started from, changing only the ticket.";
+  }
   params.record({
     role: "merger",
     roleHash,
@@ -455,7 +474,10 @@ async function runMerger(params: {
     endedAt: (endedAt ?? clock()).toISOString(),
     outcome: failure ? "failed" : runOutcome,
     ...(runFailure ? { failure: runFailure } : {}),
-    ...(asked ? { question: asked.number } : {}),
+    ...(asked && !failure ? {
+      question: asked.number,
+      mergeQuestion: { head: after, originHead: params.originHead, ...(failedCommands ? { failedCommands } : {}) },
+    } : {}),
     start,
     ...(startReason ? { startReason } : {}),
     ...(agentSession ? { agentSession } : {}),
@@ -472,7 +494,7 @@ async function runMerger(params: {
   });
   if (failure) return { failure };
   if (asked) return { asked };
-  if (after === before && params.fixCheck === undefined) return { failure: "The merger committed nothing, so the branch is still behind the base." };
+  if (after === before && failedCommands === undefined) return { failure: "The merger committed nothing, so the branch is still behind the base." };
   return { after, agentSession };
 }
 
@@ -596,6 +618,7 @@ interface LateMerger {
   config: Config;
   ticket: Ticket;
   session: string;
+  originHead: string;
   /** The fetched base commit that was merged. */
   baseCommit: string;
   fixUp?: { agentSession: string | undefined };
@@ -624,10 +647,8 @@ async function readyLateMerger(options: MergeOptions, config: Config, ticket: Ti
 /** What the merger's run gives the check that follows: its branch head, or why there is none. */
 function lateMergerAttempt(late: LateMerger, ran: MergerRun, commit: string): MergerAttempt {
   if (ran.failure !== undefined) return { failure: ran.failure, ran: true };
-  if (ran.asked) {
-    return { failure: `The merger asked Question ${String(ran.asked.number)}, which a merge after a failed check does not take yet; nothing was pushed.`, ran: true };
-  }
   if (late.signal?.aborted === true) return { failure: "The merge was stopped; nothing was pushed.", ran: true };
+  if (ran.asked) return { asked: ran.asked };
   const after = ran.after ?? commit;
   if (!gitOk(late.options.cwd, "merge-base", "--is-ancestor", commit, after)) {
     return { failure: `The merger's result does not contain both the old branch head and ${late.config.baseBranch}'s commit ${late.baseCommit}.`, ran: true };
@@ -656,9 +677,11 @@ async function fixCheckWithMerger(late: LateMerger, section: string, failed: Che
       baseBranch: config.baseBranch,
       baseCommit: late.baseCommit,
       before: commit,
+      originHead: late.originHead,
       session: late.session,
       glossary: ready.glossary,
       fixCheck: section,
+      failedCommands: failingCommands(failed).map(({ command }) => command),
       fixUp: late.fixUp,
       ...(late.signal ? { signal: late.signal } : {}),
       log: late.log,
@@ -703,7 +726,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
   const resuming = asker?.role === "merger" ? asker : undefined;
   const why =
     pullRequestBaseRefusal(config, pr) ??
-    refusal(cwd, ticket, pr, options.head, options.checked === true, resuming !== undefined);
+    refusal(cwd, ticket, pr, options.head, options.checked === true, resuming);
   if (why || !pr) throw new Error(why);
 
   const startedAt = new Date().toISOString();
@@ -743,7 +766,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
   const signal = interrupts.options.signal;
   const checkParams = { cwd, config, commands: config.check ?? [], sandbox: options.sandbox, signal, live: status, log, warn };
   const baseChecker = createBaseChecker(checkParams);
-  const late = { options, config, ticket, session, signal, log, warn };
+  const late = { options, config, ticket, session, originHead: pr.head, signal, log, warn };
   try {
     log(`\n=== Merging ${ticket.path} (${pr.url})`);
     status.startTicket(ticket, [role]);
@@ -794,20 +817,15 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
       }
     };
     try {
+      let checked: CheckedUpdate | undefined;
+      let checkedBase: string | undefined;
       // A resume keeps the local branch: the merger's Question and the answer are on it, and only there.
       if (!resuming) updateLocalBranch(cwd, ticket.branch);
       if (route === "up-to-date") await finishMerge(pr.head, false);
       else if (gitUpdate && route === "check") {
         const fix = checkFixFor({ ...late, baseCommit: gitUpdate.baseCommit }, baseChecker);
-        const checked = await checkAndPushGitUpdate({ ...checkParams, update: gitUpdate, ticketPath: ticket.path, fix });
-        mergeRecord = checked.record;
-        if (!checked.pushed) reason = checked.reason;
-        else if (!checked.lookAgain) await finishMerge(checked.commit, true);
-        else {
-          outcome = "look-again";
-          const body = lookAgainComment(cwd, ticket.id, gitUpdate.head, gitUpdate.baseCommit, checked.commit);
-          await commentOnPullRequest(publisher, { cwd, number: pr.number, body }, warn);
-        }
+        checked = await checkAndPushGitUpdate({ ...checkParams, update: gitUpdate, ticketPath: ticket.path, fix });
+        checkedBase = gitUpdate.baseCommit;
       } else if (gitUpdate) await finishMerge(updateWithGit(cwd, gitUpdate), true);
       else {
         const before = git(cwd, "rev-parse", `refs/heads/${ticket.branch}`);
@@ -821,9 +839,10 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
           baseBranch: base,
           baseCommit,
           before,
+          originHead: pr.head,
           session,
           glossary,
-          resume: resuming ? { question: resuming.question, agentSession: resuming.agentSession, provider: resuming.provider, originStatus } : undefined,
+          resume: resuming ? { ...resuming, originStatus, failedCommands: resuming.mergeQuestion?.failedCommands } : undefined,
           signal: interrupts.options.signal,
           log,
           warn,
@@ -858,22 +877,28 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
           reason = failure;
         } else {
           const update = { branch: ticket.branch, head: before, baseCommit };
-          const checked = checkResolution
+          checked = checkResolution
             ? await checkAndPushMergerUpdate({
               ...checkParams,
               update,
               ticketPath: ticket.path,
               fix: checkFixFor({ ...late, baseCommit, fixUp: { agentSession: ran.agentSession } }, baseChecker),
-            }, after)
+            }, after, resuming !== undefined)
             : pushUncheckedMergerUpdate(cwd, update, after, resuming !== undefined);
-          mergeRecord = checked.record;
-          if (!checked.pushed) reason = checked.reason;
-          else if (!checked.lookAgain) await finishMerge(checked.commit, true);
-          else {
-            outcome = "look-again";
-            const body = lookAgainComment(cwd, ticket.id, before, baseCommit, checked.commit);
-            await commentOnPullRequest(publisher, { cwd, number: pr.number, body }, warn);
-          }
+          checkedBase = baseCommit;
+        }
+      }
+      if (checked && checkedBase) {
+        mergeRecord = checked.record;
+        if ("asked" in checked) {
+          question = { number: checked.asked.number, text: checked.asked.text, role: "merger" };
+          outcome = "asked";
+        } else if (!checked.pushed) reason = checked.reason;
+        else if (!checked.lookAgain) await finishMerge(checked.commit, true);
+        else {
+          outcome = "look-again";
+          const body = lookAgainComment(cwd, ticket.id, pr.head, checkedBase, checked.commit);
+          await commentOnPullRequest(publisher, { cwd, number: pr.number, body }, warn);
         }
       }
     } catch (error) {

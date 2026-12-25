@@ -19,15 +19,16 @@ Covers story 11 and 12 for answers, and the Questions part of the spec's "After 
 
 **Blocked by:** 03, 04
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A Question after a failed check is committed on top of the merge on the local branch; nothing is pushed and the outcome is `asked`
-- [ ] Answering it and resuming merges a base that moved meanwhile, runs the check, and ends `look-again`, pushed with its comment
-- [ ] A Question after a conflict, answered and resumed, runs the check after the merger and ends `look-again`
-- [ ] A resumed merge whose check fails ends `not-merged`, nothing pushed, the Question and answer kept on the local branch
-- [ ] `isengard merge` still refuses any other local commit `origin` lacks
-- [ ] Tests go through `merge()` and `answer()` in `engine/test/merge.test.ts` (each answer scenario in its own `it` with a fresh Question, see `docs/agents/lessons.md`), and `npm run check` passes in `engine/`
+- [x] A Question after a failed check is committed on top of the merge on the local branch; nothing is pushed and the outcome is `asked`
+- [x] Answering it and resuming merges a base that moved meanwhile, runs the check, and ends `look-again`, pushed with its comment
+- [x] A Question after a conflict, answered and resumed, runs the check after the merger and ends `look-again`
+- [x] A resumed merge whose check fails ends `not-merged`, nothing pushed, the Question and answer kept on the local branch
+- [x] `isengard merge` still refuses any other local commit `origin` lacks
+- [x] Tests go through `merge()` and `answer()` in `engine/test/merge.test.ts` (each answer scenario in its own `it` with a fresh Question, see `docs/agents/lessons.md`), and `npm run check` passes in `engine/`
 
 ## Comments
 
 - Decision: the spec says a resumed merge "runs the merger as today, then the check", without a second try. So a failed check after a resume ends `not-merged` with no one more try; the developer can answer or retry. The reviewer should check that this reading is right.
+- New merger Questions record the local Question head and the pull request head. A resume verifies that the recorded answer commit is directly on top of that Question. Questions from earlier versions can resume with a linear chain of ticket-only commits.

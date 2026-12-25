@@ -2,9 +2,10 @@ import type { AgentProvider, createSandbox } from "@ai-hero/sandcastle";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import type { MergeQuestionStart } from "../core/merge-check.ts";
 import { git, gitOk } from "../git.ts";
 import type { OpenPullRequest } from "../publisher.ts";
-import type { RunStart } from "../records.ts";
+import { lastAnswerRecord, type RunStart } from "../records.ts";
 import type { Ticket } from "../tickets.ts";
 
 type Sandbox = Awaited<ReturnType<typeof createSandbox>>;
@@ -56,19 +57,64 @@ export function unpushedCommitsRefusal(
   cwd: string,
   ticket: Ticket,
   resuming: boolean,
-  who: { command: string; role: string },
+  who: { command: string; role: string; mergerResume?: MergerQuestionAnswer | undefined },
 ): string | undefined {
   const { branch } = ticket;
   const remoteBranch = `origin/${branch}`;
   const hasLocal = gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`);
   if (!hasLocal || git(cwd, "rev-list", "--count", `${remoteBranch}..refs/heads/${branch}`) === "0")
     return undefined;
-  if (!resuming)
-    return `The local branch ${branch} has commits that origin's doesn't. Push them or delete the branch, then ${who.command} again.`;
+  const unpushed = `The local branch ${branch} has commits that origin's doesn't. Push them or delete the branch, then ${who.command} again.`;
+  if (!resuming) return unpushed;
   if (!gitOk(cwd, "merge-base", "--is-ancestor", remoteBranch, `refs/heads/${branch}`)) {
     return `The local branch ${branch} and origin's have diverged since the ${who.role} asked. Delete the local branch, then ${who.command} again.`;
   }
+  if (who.role === "merger" && !hasOnlyMergerQuestion(cwd, ticket, who.mergerResume))
+    return unpushed;
   return undefined;
+}
+
+interface MergerQuestionAnswer {
+  readonly question: number;
+  readonly mergeQuestion?: MergeQuestionStart;
+}
+
+/** Older Questions have no recorded head and can only have ticket edits past origin. */
+function hasOnlyMergerQuestion(
+  cwd: string,
+  ticket: Ticket,
+  resume?: MergerQuestionAnswer,
+): boolean {
+  const remoteHead = git(cwd, "rev-parse", `origin/${ticket.branch}`);
+  const local = `refs/heads/${ticket.branch}`;
+  if (!resume?.mergeQuestion) return hasOnlyTicketCommits(cwd, ticket.path, remoteHead, local);
+  const question = resume.mergeQuestion;
+  if (question.originHead !== remoteHead) return false;
+  const answer = lastAnswerRecord(cwd, ticket.id, resume.question)?.commit;
+  const parents = git(cwd, "show", "-s", "--format=%P", local);
+  return answer === git(cwd, "rev-parse", local) && parents === question.head;
+}
+
+/** Whether the commits from head to tip form a linear chain of changes to the ticket file alone. */
+export function hasOnlyTicketCommits(
+  cwd: string,
+  path: string,
+  head: string,
+  tip: string,
+): boolean {
+  const history = git(cwd, "rev-list", "--parents", "--first-parent", `${head}..${tip}`);
+  if (!history || !gitOk(cwd, "merge-base", "--is-ancestor", head, tip)) return false;
+  return history.split("\n").every((line) => {
+    const fields = line.split(" ");
+    const commit = fields.at(0);
+    const parent = fields.at(1);
+    return (
+      fields.length === 2 &&
+      commit !== undefined &&
+      parent !== undefined &&
+      git(cwd, "diff", "--name-only", parent, commit) === path
+    );
+  });
 }
 
 /** Rule 5: the branch isn't checked out in a worktree that isn't Sandcastle's, or in a Sandcastle worktree with uncommitted changes. */

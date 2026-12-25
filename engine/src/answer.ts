@@ -283,6 +283,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
         question: open.number,
         text,
         answeredAt: now.toISOString(),
+        ...(asked.role === "merger" ? { commit } : {}),
         resumed: resume,
       });
       log(`Answered question ${open.number} on ${id}, committed on ${ticket.branch}.`);

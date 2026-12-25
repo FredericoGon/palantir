@@ -1681,6 +1681,193 @@ const mergerRuns = () => loggedRecords().filter((r) => r.kind === "run");
 const RESOLVE_CONFLICT = `${MERGE}; echo resolved > work.txt; git add work.txt; git commit -qm 'Resolve work.txt'`;
 const FAILS_ON_RESOLUTION = "test \"$(cat work.txt)\" != resolved || test -f fixed.txt || { printf 'resolution%s' -failed; exit 1; }";
 
+describe("the merger's Questions when a ticket has a check", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("keeps the clean merge and the Question local and leaves the pull request untouched", async () => {
+    writeConfig({ check: [BROKEN_BY_MERGE] });
+    const before = remoteHead();
+    const base = moveBase("base.txt", "base moved\n");
+    const { publisher, merges, comments, readies } = fakePublisher();
+    expect(await goFixing(publisher, MERGER_ASKS)).toMatchObject({ outcome: "asked" });
+    expect(git(dir, "show", "-s", "--format=%P", `${BRANCH}^`)).toBe(`${before} ${base}`);
+    expect(git(dir, "show", `${BRANCH}:${TICKET}`)).toContain("Which side?");
+    expect(remoteHead()).toBe(before);
+    expect([merges, comments, readies]).toEqual([[], [], []]);
+    expect(lastTicketRecord()).toMatchObject({ outcome: "asked", merge: { check: { outcome: "failed" } } });
+  });
+
+  it("resumes a failed check on top of the local merge and includes the latest base", async () => {
+    writeConfig({ check: [BROKEN_BY_MERGE] });
+    moveBase("base.txt", "base moved\n");
+    expect((await goFixing(fakePublisher().publisher, MERGER_ASKS)).outcome).toBe("asked");
+    const originalMerge = git(dir, "rev-parse", `${BRANCH}^`);
+    const latest = moveBase("later.txt", "base moved again\n");
+    const { publisher, merges, comments } = fakePublisher();
+    const prompts: string[] = [];
+    await answerWithMerger(publisher, `${MERGE}; ${FIX_CHECK}`, prompts);
+    expect(prompts.at(0)).toContain(BROKEN_BY_MERGE);
+    expect(prompts.at(0)).toContain("already committed");
+    expect(git(dir, "merge-base", "--is-ancestor", originalMerge, remoteHead())).toBe("");
+    expect(git(dir, "merge-base", "--is-ancestor", latest, remoteHead())).toBe("");
+    expect(lastTicketRecord()).toMatchObject({ outcome: "look-again", merge: { check: { outcome: "passed" } } });
+    expect(merges).toEqual([]);
+    expect(comments.at(0)?.body).toContain("Fix the check");
+  });
+
+  it("checks a resumed conflict resolution after restoring the ticket status", async () => {
+    moveBase("work.txt", "base version\n");
+    writeConfig({ check: ["grep -qx resolved work.txt", `grep -Fx '**Status:** done' ${TICKET}`] });
+    const { publisher, merges, comments } = fakePublisher();
+    expect((await goFixing(publisher, `${MERGE}; git merge --abort; ${MERGER_ASKS}`)).outcome).toBe("asked");
+    await answerWithMerger(publisher, RESOLVE_CONFLICT);
+    expect(lastTicketRecord()).toMatchObject({ outcome: "look-again", merge: { check: { outcome: "passed" } } });
+    expect(merges).toEqual([]);
+    expect(comments).toHaveLength(1);
+  });
+
+  it("keeps the Question and answer local when the resumed merge fails its check", async () => {
+    const before = remoteHead();
+    moveBase("work.txt", "base version\n");
+    writeConfig({ check: [FAILING] });
+    const { publisher, merges, comments } = fakePublisher();
+    expect((await goFixing(publisher, `${MERGE}; git merge --abort; ${MERGER_ASKS}`)).outcome).toBe("asked");
+    const answered = await answerWithMerger(publisher, RESOLVE_CONFLICT);
+    expect(localHead()).toBe(answered.commit);
+    expect(git(dir, "show", `${BRANCH}:${TICKET}`)).toContain("Go on.");
+    expect(remoteHead()).toBe(before);
+    expect([merges, comments]).toEqual([[], []]);
+    expect(lastTicketRecord()).toMatchObject({ outcome: "not-merged", merge: { baseCheck: { outcome: "failed" } } });
+    expect(lastTicketRecord().reason).toContain("base itself is broken");
+    expect(mergerRuns()).toHaveLength(2);
+  });
+});
+
+function answerWithMerger(publisher: Publisher, shell: string, prompts: string[] = []) {
+  return answer({
+    cwd: dir, ticket: "f/01", text: "Go on.", publisher, sandbox: noSandbox(),
+    agent: fakeMerger({ shell }, NO_FINDINGS, prompts), log: quiet, warn: quiet,
+  });
+}
+
+describe("resuming the Question from a conflict's check fix-up", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+    writeConfig({ check: [FAILS_ON_RESOLUTION] });
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("keeps the resolution local while asking, then checks the fix after the answer", async () => {
+    const before = remoteHead();
+    const { publisher, merges, comments } = fakePublisher();
+    const first = await goFixing(publisher, RESOLVE_CONFLICT, [], { agent: conflictMerger(MERGER_ASKS) });
+    expect(first.outcome).toBe("asked");
+    expect(remoteHead()).toBe(before);
+    expect(comments).toEqual([]);
+    expect(git(dir, "show", `${BRANCH}^:work.txt`)).toBe("resolved");
+    const prompts: string[] = [];
+    await answerWithMerger(publisher, FIX_CHECK, prompts);
+    expect(prompts.at(0)).toContain(FAILS_ON_RESOLUTION);
+    expect(lastTicketRecord()).toMatchObject({ outcome: "look-again", merge: { check: { outcome: "passed" } } });
+    expect(merges).toEqual([]);
+    expect(comments).toHaveLength(1);
+  });
+
+  it("refuses an extra local commit even when the merger's Question was answered", async () => {
+    const { publisher } = fakePublisher();
+    const first = await goFixing(publisher, RESOLVE_CONFLICT, [], { agent: conflictMerger(MERGER_ASKS) });
+    expect(first.outcome).toBe("asked");
+    await answer({ cwd: dir, ticket: "f/01", text: "Go on.", noResume: true, log: quiet });
+    git(dir, "checkout", "-q", BRANCH);
+    git(dir, "commit", "--allow-empty", "-qm", "extra local commit");
+    git(dir, "checkout", "-q", "main");
+    await expect(go(publisher, { agent: NO_AGENT })).rejects.toThrow(/has commits that origin's doesn't/);
+  });
+
+  it("refuses a local commit that replaces the recorded answer", async () => {
+    const { publisher } = fakePublisher();
+    const first = await goFixing(publisher, RESOLVE_CONFLICT, [], { agent: conflictMerger(MERGER_ASKS) });
+    expect(first.outcome).toBe("asked");
+    await answer({ cwd: dir, ticket: "f/01", text: "Go on.", noResume: true, log: quiet });
+    git(dir, "checkout", "-q", BRANCH);
+    git(dir, "commit", "--amend", "-qm", "Replace the answer commit");
+    git(dir, "checkout", "-q", "main");
+    await expect(go(publisher, { agent: NO_AGENT })).rejects.toThrow(/has commits that origin's doesn't/);
+  });
+});
+
+describe("resuming a failed check without a new base commit", () => {
+  let restoreHome: () => void;
+  let before: string;
+  beforeEach(async () => {
+    restoreHome = useScratchHome();
+    pushBranch();
+    before = remoteHead();
+    moveBase("base.txt", "base moved\n");
+    writeConfig({ check: [BROKEN_BY_MERGE] });
+    expect((await goFixing(fakePublisher().publisher, MERGER_ASKS)).outcome).toBe("asked");
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("reports the failed check and keeps the answer without another fix-up", async () => {
+    const { publisher, merges, comments } = fakePublisher();
+    const prompts: string[] = [];
+    const answered = await answerWithMerger(publisher, "true", prompts);
+    expect(prompts.at(0)).toContain("The latest base commit is already included.");
+    expect(lastTicketRecord()).toMatchObject({
+      outcome: "not-merged",
+      merge: { check: { outcome: "failed" }, baseCheck: { outcome: "passed" } },
+    });
+    expect(lastTicketRecord().reason).toContain(BROKEN_BY_MERGE);
+    expect(localHead()).toBe(answered.commit);
+    expect(remoteHead()).toBe(before);
+    expect([merges, comments]).toEqual([[], []]);
+    expect(mergerRuns()).toHaveLength(2);
+  });
+
+  it("restores the answer if the resumed check's setup fails", async () => {
+    writeConfig({ check: [BROKEN_BY_MERGE], setup: ["test ! -f fixed.txt"] });
+    const { publisher, merges, comments } = fakePublisher();
+    const answered = await answerWithMerger(publisher, FIX_CHECK);
+    expect(lastTicketRecord()).toMatchObject({ outcome: "not-merged" });
+    expect(lastTicketRecord().reason).toContain("The check's sandbox could not start");
+    expect(localHead()).toBe(answered.commit);
+    expect(remoteHead()).toBe(before);
+    expect([merges, comments]).toEqual([[], []]);
+    expect(sandcastleWorktrees()).toEqual([]);
+  });
+
+  it("restores the answer if the resumed check is stopped", async () => {
+    const { publisher, merges, comments } = fakePublisher();
+    const answered = await answer({ cwd: dir, ticket: "f/01", text: "Go on.", noResume: true, log: quiet });
+    const controller = new AbortController();
+    const log = (line: string): void => {
+      if (line.startsWith("Running check for")) controller.abort();
+    };
+    const result = await goFixing(publisher, FIX_CHECK, [], { signal: controller.signal, log });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toContain("The merge was stopped during the check");
+    expect(localHead()).toBe(answered.commit);
+    expect(remoteHead()).toBe(before);
+    expect([merges, comments]).toEqual([[], []]);
+    expect(sandcastleWorktrees()).toEqual([]);
+  });
+});
+
 function conflictMerger(shell: string, { missing = false, prompts = [] }: { missing?: boolean; prompts?: string[] } = {}) {
   const first = fakeMerger({ shell: RESOLVE_CONFLICT }, NO_FINDINGS, prompts);
   const fixUp = fakeMerger({ shell }, NO_FINDINGS, prompts);

@@ -1,5 +1,13 @@
 import { buildCheckRecord, failingCommands, type CheckAttempt, type CheckRecord } from "./check.ts";
 
+/** The local branch left by a merger's Question and the pull request head it was based on. */
+export interface MergeQuestionStart {
+  readonly head: string;
+  readonly originHead: string;
+  /** Present when the merger was working on a committed merge that failed the check. */
+  readonly failedCommands?: readonly string[];
+}
+
 /**
  * What a merge's own check did, as the ticket record keeps it. It is not the record's `check`, which says how the
  * ticket's own check went before its pull request opened.
