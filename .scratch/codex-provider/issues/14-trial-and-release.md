@@ -13,5 +13,18 @@ After the trial, release the next minor after 0.23.0, following `docs/releasing.
 
 - [ ] A developer checks the sign-in, removal, terminal question and Palantír dialog by eye
 - [ ] The small ticket resumes both the retro and the answered Question on Codex, the second project is refused while the first holds Codex, and the real ticket follows the throwaway trial
-- [ ] The release follows `docs/releasing.md` for version 0.24.0 and records the upgrade requirement for projects that use reserve
-- [ ] Run the release guide's stricter Git test command, verify the published package in a scratch project and verify a configuration with neither new setting still works
+- [x] The release follows `docs/releasing.md` for version 0.24.0 and records the upgrade requirement for projects that use reserve
+- [x] Run the release guide's stricter Git test command, verify the published package in a scratch project and verify a configuration with neither new setting still works
+
+## Comments
+
+- Trial on 2026-12-25, in private throwaway projects with real agents and a scratch Isengard home.
+  - A small ticket on Codex stopped on a Question, and the answer resumed the same agent session. Its retros ran too.
+  - While it ran, a second project sharing the home was refused at once, for a ticket and for a plan. The refusal named the first project and what it was running.
+  - An agent drove the terminal question and Palantír's dialog and read both Codex limits, a reserve reason and a manual choice there. The developer hasn't looked at them yet.
+  - Commits made on Codex carry only the developer's name, as ticket 05 left it.
+  - No run reached a limit, and no sign-in renewal was noticed during one.
+- Released as 0.24.0 on 2026-12-25, following `docs/releasing.md`: published, tagged, and installed in an empty project, where `isengard run --dry-run` works. The checks passed with the guide's stricter Git setting. The release notes say to upgrade every computer before committing `reserve`. The empty project had neither Codex nor `reserve`.
+- **Still to do:**
+  - By eye, for the developer: `isengard login codex`, removing the sign-in and signing in again, the terminal question, Palantír's dialog and the disabled follow-up chat message.
+  - One real ticket on Codex as part of this trial. None was ready.
