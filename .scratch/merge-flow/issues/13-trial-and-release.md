@@ -15,13 +15,13 @@ In the spec's order:
 
 **Blocked by:** 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 11, 12
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] The clean merge merged with no run record and no agent
 - [x] The conflict ended `look-again`, with a comment giving each check command's result and no output
 - [x] The broken check led to a base check, one merger run and a second check, and the record holds `merge.check`, `merge.baseCheck` and `merge.agent`
 - [x] The repository with GitHub checks merged after the checks passed, with no second click
-- [ ] Palantír showed each step in words
+- [x] Palantír showed each step in words
 - [x] The release follows `docs/releasing.md` (published, tagged, installs in a fresh project), and its notes say what the spec asks
 
 ## Comments
@@ -35,4 +35,6 @@ In the spec's order:
   - GitHub checks: a failing check was refused. With a passing one, Isengard waited and merged with no second click. Where GitHub ran no checks, it merged after about two minutes.
   - Also seen: a base whose own check fails stopped the merge without starting the merger, and the merger asked a Question when two changes disagreed.
 - Released as 0.24.0 on 2026-12-25, following `docs/releasing.md`: published, tagged, and installed in an empty project, where `isengard run --dry-run` works. The checks passed with the guide's stricter Git setting.
-- **Still to do:** see Palantír's step line for the other steps during a real merge. Only the one for the merger resolving was seen live. Palantír's Merge button wasn't tried either: the merges ran from the terminal.
+- Second trial on 2026-12-25, with the published 0.24.0 and Palantír open: a ticket was merged with Palantír's Merge button, on a branch whose check the merge broke. Its confirmation was accepted by a script.
+  - Palantír showed all five steps in words over the two merges: "running the check", "checking the base", "the merger is resolving", "updating with Git" and "waiting for GitHub's checks".
+  - The first merge ended `look-again`, with the merger's fix pushed. The second needed no agent, waited for GitHub's check and merged.
