@@ -31,7 +31,6 @@ test/dry-run.test.ts
 test/e2e.test.ts
 test/fixtures/antigravity/README.md
 test/login.test.ts
-test/merge.test.ts
 test/package.test.ts
 test/plan.test.ts
 test/project-config.test.ts
