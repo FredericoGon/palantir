@@ -22,15 +22,19 @@ Covers story 4, and the `--provider` parts of stories 6 and 7.
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `isengard merge <ticket> --provider <name>` runs a needed merger on that listed provider, including a reserve one, with the line
-- [ ] An unlisted name is refused with exit code 2 before the claim or any record, also for a merge that would need no agent
-- [ ] A named provider that is low, not signed in or held is refused (or ends `not-merged` after a failed check) with the reason, never replaced; `--ignore-quota` starts it when it is only low
-- [ ] A resumed merger Question keeps its provider, and a line says `--provider` was not used
-- [ ] A merge that needs no agent reads no quota with `--provider` given
-- [ ] Tests through `merge()` in `engine/test/merge.test.ts` (a fake agent, a fake quota reader): a named one, a named reserve one, an unlisted name (through the code path the CLI uses, for exit code 2), a named one that is low, with and without `--ignore-quota`, a named one after a failed check, a resumed Question with `--provider`, and a merge with no agent with `--provider`. Parse tests for `--provider` wherever the existing `isengard merge` command-line tests live
+- [x] `isengard merge <ticket> --provider <name>` runs a needed merger on that listed provider, including a reserve one, with the line
+- [x] An unlisted name is refused with exit code 2 before the claim or any record, also for a merge that would need no agent
+- [x] A named provider that is low, not signed in or held is refused (or ends `not-merged` after a failed check) with the reason, never replaced; `--ignore-quota` starts it when it is only low
+- [x] A resumed merger Question keeps its provider, and a line says `--provider` was not used
+- [x] A merge that needs no agent reads no quota with `--provider` given
+- [x] Tests through `merge()` in `engine/test/merge.test.ts` (a fake agent, a fake quota reader): a named one, a named reserve one, an unlisted name (through the code path the CLI uses, for exit code 2), a named one that is low, with and without `--ignore-quota`, a named one after a failed check, a resumed Question with `--provider`, and a merge with no agent with `--provider`. Parse tests for `--provider` wherever the existing `isengard merge` command-line tests live
 
 ## Comments
 
 - The spec names only `--provider <name>`, not `alternate`. Since the merger already takes the order by default, I treat `alternate` as an unlisted name; the reviewer may prefer to accept it as "the default".
+- `--provider` is checked against the list right after the ticket is found and before the claim. A missing ticket is still reported first, with exit code 1.
+- A named provider is checked for sign-in, the Codex hold and a merger model before its line is logged. Its quota is checked afterwards at the usual place (`checkMergerQuota`), so a low named provider's refusal follows the line `The merger runs on <p>, as --provider names.`
+- The `Ignoring --provider ...` line is logged whenever a resumed merger is given `--provider`, even with one listed provider. The CLI's usage text changed; `engine/README.md` is left to ticket 05.
+- `parseMergeArgs` now collects `--head` and `--provider` in a map, as `parseChatArgs` does, to stay under the complexity limit.

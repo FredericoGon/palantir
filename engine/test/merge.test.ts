@@ -10,6 +10,7 @@ import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answer } from "../src/answer.ts";
+import { ChoiceError } from "../src/choice.ts";
 import { merge } from "../src/merge.ts";
 import { run } from "../src/session.ts";
 import { watch } from "../src/watch.ts";
@@ -3524,5 +3525,195 @@ describe("isengard merge keeps the merger's provider when it starts over", () =>
     expect(merges).toEqual([]);
     expect(remoteHead()).toBe(before);
     expect(choiceLines(late.lines)).toHaveLength(1);
+  });
+});
+
+const namedLines = (lines: string[]) => lines.filter((l) => l.includes("--provider"));
+const NO_QUOTA_READ = (): ProviderQuota => {
+  throw new Error("no quota read expected");
+};
+
+describe("isengard merge --provider names the merger's provider", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("runs the merger on the named provider, not the one next in turn, and says so", async () => {
+    const { seen, lines, extra } = conflictOn(CODEX_FIRST);
+    const result = await go(fakePublisher().publisher, { ...extra, provider: "claude-code" });
+    expect(result.outcome).toBe("look-again");
+    expect(seen).toEqual(["claude-code"]);
+    expect(mergerRunProviders()).toEqual(["claude-code"]);
+    expect(choiceLines(lines)).toEqual(["The merger runs on claude-code, as --provider names."]);
+  });
+
+  it("runs the merger on a named reserve provider", async () => {
+    const { seen, lines, extra } = conflictOn(RESERVE_PRIMARY);
+    const result = await go(fakePublisher().publisher, { ...extra, provider: "claude-code" });
+    expect(result.outcome).toBe("look-again");
+    expect(seen).toEqual(["claude-code"]);
+    expect(choiceLines(lines)).toEqual(["The merger runs on claude-code, as --provider names."]);
+  });
+
+  it("works as without the flag when it names the only provider", async () => {
+    const { seen, lines, extra } = conflictOn([{ name: "claude-code" }]);
+    const result = await go(fakePublisher().publisher, { ...extra, provider: "claude-code" });
+    expect(result.outcome).toBe("look-again");
+    expect(seen).toEqual(["claude-code"]);
+    expect(namedLines(lines)).toEqual([]);
+  });
+});
+
+describe("isengard merge --provider refuses an unlisted name", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it.each(["copilot", "alternate"])("refuses %s with a ChoiceError before the claim or any record", async (name) => {
+    const { seen, extra } = conflictOn(RESERVE_PRIMARY);
+    const refused = go(fakePublisher().publisher, { ...extra, provider: name });
+    await expect(refused).rejects.toBeInstanceOf(ChoiceError);
+    await expect(refused).rejects.toThrow(`Unknown provider "${name}". Use one of: claude-code, antigravity.`);
+    expect(seen).toEqual([]);
+    expect(hasRecords()).toBe(false);
+    expect(claimHolder(dir)).toBeUndefined();
+  });
+
+  it("refuses it for a merge that would need no agent too", async () => {
+    pushBranch();
+    writeConfig({ sandbox: "bwrap", providers: RESERVE_PRIMARY });
+    const refused = go(fakePublisher().publisher, { agent: NO_AGENT, readQuota: NO_QUOTA_READ, now: QUOTA_NOW, sandbox: noSandbox(), provider: "codex" });
+    await expect(refused).rejects.toBeInstanceOf(ChoiceError);
+    expect(hasRecords()).toBe(false);
+    expect(claimHolder(dir)).toBeUndefined();
+  });
+});
+
+describe("isengard merge --provider never replaces the named provider", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("refuses a named provider that is low, with the reason and the reset, before anything starts", async () => {
+    const { seen, extra } = conflictOn(CODEX_FIRST);
+    const refused = go(fakePublisher().publisher, { ...extra, provider: "codex", readQuota: CODEX_LOW });
+    await expect(refused).rejects.toThrow(`codex's 5-hour is at 1% (minimum 10%), resets ${formatLocalDateTime("2026-12-24T18:00:00.000Z")}`);
+    expect(seen).toEqual([]);
+    expect(hasRecords()).toBe(false);
+  });
+
+  it("starts a named provider that is only low with --ignore-quota", async () => {
+    const { seen, extra } = conflictOn(CODEX_FIRST);
+    const result = await go(fakePublisher().publisher, { ...extra, provider: "codex", readQuota: CODEX_LOW, ignoreQuota: true });
+    expect(result.outcome).toBe("look-again");
+    expect(seen).toEqual(["codex"]);
+  });
+
+  it("refuses a named provider that is not signed in, even with --ignore-quota", async () => {
+    const { seen, extra } = conflictOn(CODEX_FIRST);
+    const providerRefusal = (provider: string) => (provider === "codex" ? "Codex is not signed in" : undefined);
+    const refused = go(fakePublisher().publisher, { ...extra, providerRefusal, provider: "codex", ignoreQuota: true });
+    await expect(refused).rejects.toThrow("Codex is not signed in");
+    expect(seen).toEqual([]);
+  });
+
+  it("refuses a named provider held by another project", async () => {
+    const { seen, extra } = conflictOn(CODEX_FIRST);
+    const other = holdForOtherProject();
+    try {
+      await expect(go(fakePublisher().publisher, { ...extra, provider: "codex" })).rejects.toThrow();
+    } finally {
+      other.release();
+    }
+    expect(seen).toEqual([]);
+    expect(hasRecords()).toBe(false);
+  });
+
+  it("refuses a named provider with no model for the merger", async () => {
+    const { seen, extra } = conflictOn([{ name: "claude-code" }, COPILOT_ENTRY]);
+    await expect(go(fakePublisher().publisher, { ...extra, provider: "copilot" })).rejects.toThrow("copilot has no model for the merger.");
+    expect(seen).toEqual([]);
+  });
+});
+
+describe("isengard merge --provider after a failed check", () => {
+  let restoreHome: () => void;
+  let flags = "";
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+  });
+  afterEach(() => {
+    restoreHome();
+    rmSync(flags, { recursive: true, force: true });
+  });
+
+  it("runs the late merger on the named provider, with the line", async () => {
+    const late = lateMergerOn(RESERVE_PRIMARY, BROKEN_BY_MERGE);
+    flags = late.flags;
+    const result = await go(fakePublisher().publisher, { ...late.extra, provider: "claude-code" });
+    expect(result.outcome).toBe("look-again");
+    expect(late.seen).toEqual(["claude-code"]);
+    expect(choiceLines(late.lines)).toEqual(["The merger runs on claude-code, as --provider names."]);
+  });
+
+  it("ends not-merged when the named provider is low, moving to no other", async () => {
+    const late = lateMergerOn(CODEX_FIRST, BROKEN_BY_MERGE);
+    flags = late.flags;
+    const before = remoteHead();
+    const { merges, publisher } = fakePublisher();
+    const result = await go(publisher, { ...late.extra, provider: "codex", readQuota: late.quota(CODEX_LOW) });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toContain(`the merger could not start: codex's 5-hour is at 1% (minimum 10%), resets ${formatLocalDateTime("2026-12-24T18:00:00.000Z")}`);
+    expect(late.seen).toEqual([]);
+    expect(merges).toEqual([]);
+    expect(remoteHead()).toBe(before);
+  });
+});
+
+describe("isengard merge --provider with a resumed Question or no agent", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("continues a resumed merger on the provider that asked, saying --provider was not used", async () => {
+    const { seen, lines, extra } = conflictOn(RESERVE_PRIMARY);
+    expect((await go(fakePublisher().publisher, { ...extra, agent: onGivenProvider(seen, [MERGER_ASKS]) })).outcome).toBe("asked");
+    await answer({ cwd: dir, ticket: "f/01", text: "Keep both.", noResume: true, log: quiet, warn: quiet });
+    const asked = lines.length;
+    const providerRefusal = (provider: string) => (provider === "claude-code" ? "claude-code can't run here" : undefined);
+    const result = await go(fakePublisher().publisher, { ...extra, providerRefusal, agent: onGivenProvider(seen, [RESOLVE_CONFLICT]), provider: "claude-code" });
+    expect(result.outcome).toBe("look-again");
+    expect(seen).toEqual(["antigravity", "antigravity"]);
+    expect(namedLines(lines.slice(asked))).toEqual(["Ignoring --provider claude-code: continuing the merger on antigravity."]);
+    expect(choiceLines(lines.slice(asked))).toEqual([]);
+  });
+
+  it("reads no quota, checks no provider and prints no line about it when no agent is needed", async () => {
+    pushBranch();
+    writeConfig({ sandbox: "bwrap", providers: RESERVE_PRIMARY, check: ["true"] });
+    const lines: string[] = [];
+    const log = (line: string) => {
+      lines.push(line);
+    };
+    const result = await go(fakePublisher().publisher, { agent: NO_AGENT, providerRefusal: REFUSING, readQuota: NO_QUOTA_READ, now: QUOTA_NOW, sandbox: noSandbox(), provider: "antigravity", log });
+    expect(result.outcome).toBe("merged");
+    expect(namedLines(lines)).toEqual([]);
+    expect(choiceLines(lines)).toEqual([]);
   });
 });
