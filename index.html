@@ -767,7 +767,8 @@ const runningNow = (p, id) => p.session?.state === "running" && p.session.curren
 const runningChip = (now, what = "") => `<span class="chip c-running">${what}${now.role ? `running · ${esc(now.role)}` : "running"}</span>`;
 // While something runs, only a pull request that exists is worth a row: a first run has none yet.
 const hasPull = (p, branch, rec) => Boolean(safeUrl(rec?.pullRequest) || (branch && pullLists.get(p.name)?.data?.pulls?.some((x) => x.branch === branch)));
-const planChip = (f, p = {}) => runningNow(p, `${f.slug}/plan`) ? runningChip(runningNow(p, `${f.slug}/plan`), "plan ") : f.plan ? `<span class="chip c-${PLAN_CHIP[f.plan] ?? "stalled"}">${esc(PLAN_WORDS[f.plan] ?? f.plan)}</span>` : "";
+// "planned" only says the spec was split, so it goes once there are tickets to speak for the feature.
+const planChip = (f, p = {}) => runningNow(p, `${f.slug}/plan`) ? runningChip(runningNow(p, `${f.slug}/plan`), "plan ") : f.plan && !(f.plan === "planned" && f.tickets?.length) ? `<span class="chip c-${PLAN_CHIP[f.plan] ?? "stalled"}">${esc(PLAN_WORDS[f.plan] ?? f.plan)}</span>` : "";
 const planButton = (p, f) => (f.plan === "ready" || f.plan === "paused" || f.plan === "answered") && !isAlive(p) ? actionBtn(p, "plan", "Plan", { feature: f.slug }) : "";
 // A feature's plan runs, labelled "plan": the planner and the reviewer, with its Question and pull request.
 const planPullHtml = (p, f) => f.plan === "awaiting-review" && (!runningNow(p, `${f.slug}/plan`) || hasPull(p, f.planBranch, f.planRun)) ? pullHtml(p, f.planBranch, f.planRun, `${f.slug}/plan`) : "";
@@ -1062,15 +1063,25 @@ addEventListener("click", async (e) => {
   draw();
 });
 const ticketsHtml = (p) => actionsHtml(p, (p.demoPlace ? { data: demoTicketList(p) } : ticketLists.get(p.name))?.data) + ticketListHtml(p);
+// A feature with nothing left to do: every ticket done, no plan under way and nothing running. It isn't listed.
+const isFinished = (p, f) => f.tickets.length > 0 && f.tickets.every((t) => t.state === "done" && !runningNow(p, t.id))
+  && (!f.plan || f.plan === "planned") && !runningNow(p, `${f.slug}/plan`);
+// How far a feature is: only Isengard's list knows which tickets are done.
+const progressText = (f, source) => {
+  const n = f.tickets.length, count = `${n} ticket${n === 1 ? "" : "s"}`;
+  if (!n && f.plan && f.plan !== "planned") return "spec";
+  if (source !== "isengard") return count;
+  const done = f.tickets.filter((t) => t.state === "done").length;
+  return `${done ? `${done} of ${n} done` : count} · ${f.tickets.filter((t) => t.ready).length} ready`;
+};
 const ticketListHtml = (p) => {
   const l = p.demoPlace ? { data: demoTicketList(p) } : ticketLists.get(p.name);
   const d = l?.data;
   if (!d) return p.tickets?.length ? `<div class="tickets"><b>TICKETS</b>${p.tickets.map((t) => ticketCard(p, t)).join("")}</div>` : l?.error ? `<div class="tickets"><b>TICKETS</b><div class="muted tnote">${esc(l.error)}</div></div>` : "";
-  return `<div class="tickets"><b>TICKETS</b>${d.note ? `<div class="muted tnote">${esc(d.note)}</div>` : ""}${d.features.map((f) => {
+  const open = d.features.filter((f) => !isFinished(p, f));
+  return `<div class="tickets"><b>TICKETS</b>${d.note ? `<div class="muted tnote">${esc(d.note)}</div>` : ""}${d.features.length && !open.length ? `<div class="muted tnote">Every ticket is done.</div>` : ""}${open.map((f) => {
     const k = `feat|${p.name}|${f.slug}`;
-    const n = f.tickets.length, ready = f.tickets.filter((t) => t.ready).length;
-    const waiting = !n && f.plan && f.plan !== "planned";
-    return `<details class="feature" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><b>${esc(f.slug)}</b> <span class="muted">${waiting ? "spec" : `${n} ticket${n === 1 ? "" : "s"}`}${d.source === "isengard" ? ` · ${ready} ready` : ""}</span> ${planChip(f, p)} ${openFileBtn(p, f.specPath, "open spec")} ${planButton(p, f)}</summary>${planRunHtml(p, f)}${f.tickets.map((t) => listedTicketHtml(p, t)).join("")}</details>`;
+    return `<details class="feature" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><b>${esc(f.slug)}</b> <span class="muted">${progressText(f, d.source)}</span> ${planChip(f, p)} ${openFileBtn(p, f.specPath, "open spec")} ${planButton(p, f)}</summary>${planRunHtml(p, f)}${f.tickets.map((t) => listedTicketHtml(p, t)).join("")}</details>`;
   }).join("")}</div>`;
 };
 
