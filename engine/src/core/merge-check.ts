@@ -1,4 +1,12 @@
-import { buildCheckRecord, failingCommands, type CheckAttempt, type CheckRecord } from "./check.ts";
+import {
+  buildCheckRecord,
+  commandResultWord,
+  failingCommands,
+  MERGE_CHECK_SANDBOX_NOTE,
+  type CheckAttempt,
+  type CheckRecord,
+} from "./check.ts";
+import { withMarker } from "./pull-request-marker.ts";
 
 /** The local branch left by a merger's Question and the pull request head it was based on. */
 export interface MergeQuestionStart {
@@ -46,3 +54,51 @@ export function mergeCheckStartReason(message: string): string {
 
 /** Why a merge stopped during its check was not merged. */
 export const MERGE_CHECK_STOPPED = "The merge was stopped during the check; nothing was pushed.";
+
+/** Note telling a reviewer that the pull request description's reviewer's report predates the merge update. */
+export const STALE_REVIEW_REPORT_NOTE =
+  "The reviewer's report in the pull request description is from before this update.";
+
+export interface LookAgainCommentParams {
+  readonly ticketId: string;
+  readonly message: string;
+  readonly laterCommits: readonly string[];
+  readonly check?: CheckRecord | undefined;
+  readonly plan?: boolean | undefined;
+  readonly hasReviewReport?: boolean | undefined;
+}
+
+function mergeCheckLines(check: CheckRecord | undefined, plan: boolean): readonly string[] {
+  if (check === undefined) {
+    return [
+      plan
+        ? "Isengard didn't check this update (a plan holds only ticket files)."
+        : "This project has no `check`, so Isengard didn't check this update.",
+    ];
+  }
+  const commands = check.attempts.at(-1)?.commands ?? [];
+  return [
+    "Check commands:",
+    ...commands.map((result) => `- \`${result.command}\`: ${commandResultWord(result)}`),
+    "",
+    MERGE_CHECK_SANDBOX_NOTE,
+  ];
+}
+
+/** Builds the pull request comment for a `look-again` merge. Never includes check command output. */
+export function formatLookAgainComment(params: LookAgainCommentParams): string {
+  const { ticketId, message, laterCommits, check, plan = false, hasReviewReport = false } = params;
+  return withMarker(
+    [
+      message !== "" ? message : `The base was merged into the branch of ${ticketId}.`,
+      ...(laterCommits.length > 0
+        ? ["", "Other commits in this update:", ...laterCommits.map((line) => `- ${line}`)]
+        : []),
+      "",
+      ...mergeCheckLines(check, plan),
+      ...(hasReviewReport ? ["", STALE_REVIEW_REPORT_NOTE] : []),
+      "",
+      `This update holds code you haven't seen. Look again, then merge once more with \`isengard merge ${ticketId}\`.`,
+    ].join("\n"),
+  );
+}

@@ -11,16 +11,19 @@ Covers stories 13 and 14 (the comment's part).
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** small
 
-- [ ] A `look-again` comment in a project with `check` lists each command with `passed`, and says it ran in Isengard's sandbox
-- [ ] A `look-again` comment in a project with no `check` says Isengard didn't check the update
-- [ ] No comment holds a check's output, even after a failed first check (use output that never appears in the command text)
-- [ ] The reviewer's report line is there, or the ticket's comments say why not
-- [ ] Tests go through `merge()` in `engine/test/merge.test.ts`, and `npm run check` passes in `engine/`
+- [x] A `look-again` comment in a project with `check` lists each command with `passed`, and says it ran in Isengard's sandbox
+- [x] A `look-again` comment in a project with no `check` says Isengard didn't check the update
+- [x] No comment holds a check's output, even after a failed first check (use output that never appears in the command text)
+- [x] The reviewer's report line is there, or the ticket's comments say why not
+- [x] Tests go through `merge()` in `engine/test/merge.test.ts`, and `npm run check` passes in `engine/`
 
 ## Comments
 
 - The reviewer-report spec has no ticket for this line, so whichever of the two features ships second must add it; this ticket checks at the time it is worked on.
+- Checked `.scratch/reviewer-report/issues/02-report-on-the-pull-request.md` on `main`: it is `done`, so the reviewer's report line is included here.
+- Decision: to tell whether the pull request description holds a reviewer's report, `merge()` reads the description via `publisher.readPullRequestBody` (skipped for plans) and matches a rendered report footer via `hasReviewReport` in `engine/src/core/review-report.ts`. A failed read logs a warning and omits the line without blocking the comment or failing the merge. This avoids mentioning a report when the reviewer gave none (`NO_REVIEW_REPORT`), on a plan, or on a pull request opened before ADR 0025.
+- Decision: `formatLookAgainComment` and `STALE_REVIEW_REPORT_NOTE` live in `engine/src/core/merge-check.ts`, reusing `commandResultWord` and a new `MERGE_CHECK_SANDBOX_NOTE` in `engine/src/core/check.ts`. For a plan that ends `look-again` without a check, the comment explains that a plan holds only ticket files rather than saying the project has no `check`.
