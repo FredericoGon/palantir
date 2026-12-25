@@ -1,8 +1,8 @@
 # Spec: Choose the provider the merger runs on
 
-**Status:** draft
+**Status:** ready-for-planner
 
-Set the status to `ready-for-planner` once ticket 11 of `.scratch/codex-provider/` and the tickets of `.scratch/merge-flow/` are merged. This feature builds on the code of both, and the planner must read that code to split this spec.
+Ticket 11 of `.scratch/codex-provider/` and tickets 01 to 12 of `.scratch/merge-flow/` are merged. The developer chose not to wait for ticket 13 of merge-flow, which is its trial and release. This feature builds on the code of both, and the planner must read that code to split this spec.
 
 Idea #230, the provider half. Decisions behind it: ADR 0026 (Isengard brings an accepted branch up to date itself), ADR 0023 (a provider can be kept in reserve), ADR 0024 (a plan chooses its provider as a ticket does), ADR 0014 (low quota pauses, it never switches), and the terms Primary provider, Reserve provider, Quota and Merger in `CONTEXT.md`.
 
