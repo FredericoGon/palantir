@@ -3,7 +3,7 @@ import { MERGE_CHECK_SANDBOX_NOTE } from "../src/core/check.ts";
 import { STALE_REVIEW_REPORT_NOTE } from "../src/core/merge-check.ts";
 import { NO_REVIEW_REPORT, renderReviewReport } from "../src/core/review-report.ts";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
@@ -14,6 +14,7 @@ import { merge } from "../src/merge.ts";
 import { run } from "../src/session.ts";
 import { watch } from "../src/watch.ts";
 import { appendRecord, RECORD_SCHEMA_VERSION } from "../src/records.ts";
+import { readStatus, STATUS_SCHEMA_VERSION, type LiveStatus } from "../src/status.ts";
 import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
 import { tickets } from "../src/overview.ts";
 import { retry } from "../src/retry.ts";
@@ -2837,5 +2838,245 @@ describe("isengard merge handles conflicts on start-over and skips start-over on
     expect(comments).toHaveLength(1);
     expect(mergerRuns()).toHaveLength(1);
     expect(git(dir, "ls-tree", "-r", "--name-only", remoteHead())).not.toContain("base2.txt");
+  });
+});
+
+interface SpySandboxHandle {
+  worktreePath: string;
+  exec(command: string, options?: unknown): Promise<unknown>;
+  close(): Promise<void>;
+}
+
+interface SpySandboxRuntime {
+  create(options: { worktreePath: string; env: Record<string, string> }): Promise<SpySandboxHandle>;
+}
+
+const hasSpySandboxFactory = (provider: object): provider is SpySandboxRuntime =>
+  "create" in provider && typeof provider.create === "function";
+
+function spyingSandbox(onCheck: (branch: string, status: LiveStatus | undefined) => void) {
+  const sandbox = noSandbox();
+  if (!hasSpySandboxFactory(sandbox)) throw new Error("no-sandbox provider is missing its factory");
+  return {
+    ...sandbox,
+    async create(options: Parameters<SpySandboxRuntime["create"]>[0]) {
+      const handle = await sandbox.create(options);
+      let recorded = false;
+      return {
+        ...handle,
+        exec(command: string, execOptions?: unknown) {
+          const current = readStatus(dir);
+          if (!recorded && current?.current?.check?.state === "running") {
+            recorded = true;
+            onCheck(git(handle.worktreePath, "branch", "--show-current"), current);
+          }
+          return handle.exec(command, execOptions);
+        },
+      };
+    },
+  };
+}
+
+function spyingAgent(
+  factory: (role: string) => AgentProvider,
+  onStep: (kind: "work" | "retro", status: LiveStatus | undefined) => void,
+): (role: string) => AgentProvider {
+  return (role) => {
+    const base = factory(role);
+    return {
+      ...base,
+      buildPrintCommand(args) {
+        onStep(args.prompt.includes("<retro>") ? "retro" : "work", readStatus(dir));
+        return base.buildPrintCommand(args);
+      },
+    };
+  };
+}
+
+function captureStatusOnPush(): () => LiveStatus | undefined {
+  const out = join(remote, "pushed-status.json");
+  const hook = join(remote, "hooks", "pre-receive");
+  const src = join(dir, ".isengard", "status.json");
+  const script = [
+    "#!/bin/sh",
+    "read old new ref",
+    'case "$new" in 0000000000000000000000000000000000000000) exit 0;; esac',
+    `cp '${src}' '${out}'`,
+  ].join("\n");
+  writeFileSync(hook, `${script}\n`);
+  chmodSync(hook, 0o755);
+  return () => (existsSync(out) ? (JSON.parse(readFileSync(out, "utf8")) as LiveStatus) : undefined);
+}
+
+const expectEndedCleanly = (secret?: string): void => {
+  const raw = readFileSync(join(dir, ".isengard", "status.json"), "utf8");
+  const ended = readStatus(dir);
+  expect(ended).toMatchObject({ schemaVersion: STATUS_SCHEMA_VERSION, state: "ended", current: null });
+  expect(raw).not.toContain("mergeStep");
+  if (secret !== undefined) expect(raw).not.toContain(secret);
+};
+
+describe("isengard merge reports updating and waiting-for-github in live status", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("reports updating on a behind plan and clears mergeStep before merging", async () => {
+    pushPlan();
+    moveBase("base.txt", "base moved\n");
+    const pushedStatus = captureStatusOnPush();
+    let duringMerge: LiveStatus | undefined;
+    const { publisher } = fakePublisher();
+    const result = await goChecked(beforeMerge(publisher, () => (duringMerge = readStatus(dir))), { ticket: "f/plan" });
+    expect(result.outcome).toBe("merged");
+    expect(pushedStatus()?.current).toMatchObject({ mergeStep: "updating", role: "merge", pipeline: [{ role: "merge", state: "working" }] });
+    expect(duringMerge?.current?.mergeStep).toBeUndefined();
+    expect(duringMerge?.current?.pipeline).toEqual([{ role: "merge", state: "working" }]);
+    expectEndedCleanly();
+  });
+
+  it("reports checking, updating and waiting-for-github without ever showing merger in the pipeline", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    writeConfig({ check: ["test -f base.txt"] });
+    const pushedStatus = captureStatusOnPush();
+    const seenChecks: (LiveStatus | undefined)[] = [];
+    const seenWaits: (LiveStatus | undefined)[] = [];
+    let duringMerge: LiveStatus | undefined;
+    const sandbox = spyingSandbox((_branch, status) => seenChecks.push(status));
+    const reports = [[], [passedBuild]];
+    const { publisher, clock } = githubChecks(() => {
+      seenWaits.push(readStatus(dir));
+      return { checks: reports.shift() ?? [] };
+    });
+    const result = await goChecked(beforeMerge(publisher, () => (duringMerge = readStatus(dir))), { sandbox, ...clock });
+    expect(result.outcome).toBe("merged");
+    expect(seenChecks).toHaveLength(1);
+    expect(seenChecks.at(0)?.current).toMatchObject({
+      mergeStep: "checking",
+      role: "check",
+      check: { state: "running" },
+      pipeline: [{ role: "merge", state: "working" }],
+    });
+    expect(pushedStatus()?.current).toMatchObject({ mergeStep: "updating", role: "merge", pipeline: [{ role: "merge", state: "working" }] });
+    expect(seenWaits).toHaveLength(2);
+    for (const waited of seenWaits) {
+      expect(waited?.current).toMatchObject({ mergeStep: "waiting-for-github", role: "merge", pipeline: [{ role: "merge", state: "working" }] });
+    }
+    expect(duringMerge?.current?.mergeStep).toBeUndefined();
+    expect(duringMerge?.current?.pipeline).toEqual([{ role: "merge", state: "working" }]);
+    expectEndedCleanly();
+  });
+});
+
+describe("isengard merge reports checking-base and keeps merger off the pipeline when no agent runs", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("reports checking and checking-base on a broken base with no merger role and no check output", async () => {
+    writeConfig({ check: [FAILING] });
+    const seen: { branch: string; status: LiveStatus | undefined }[] = [];
+    const sandbox = spyingSandbox((branch, status) => seen.push({ branch, status }));
+    const result = await goChecked(fakePublisher().publisher, { sandbox });
+    expect(result.outcome).toBe("not-merged");
+    expect(seen.map((s) => s.status?.current?.mergeStep)).toEqual(["checking", "checking-base"]);
+    expect(seen.at(0)?.branch).toBe(BRANCH);
+    expect(seen.at(1)?.branch).toMatch(/^isengard\/base-check-/);
+    for (const entry of seen) {
+      expect(entry.status?.current?.pipeline).toEqual([{ role: "merge", state: "working" }]);
+    }
+    expectEndedCleanly("fail-secret");
+  });
+
+  it("never adds merger to the pipeline when the merger cannot start after a failed check", async () => {
+    writeConfig({ check: [BROKEN_BY_MERGE] });
+    const checkRoles: string[][] = [];
+    const sandbox = spyingSandbox((_branch, status) => checkRoles.push(status?.current?.pipeline.map((p) => p.role) ?? []));
+    const result = await goChecked(fakePublisher().publisher, { sandbox });
+    expect(result.outcome).toBe("not-merged");
+    expect(checkRoles).toEqual([["merge"], ["merge"]]);
+    expectEndedCleanly("merge-broke-check");
+  });
+});
+
+describe("isengard merge updates pipeline and mergeStep when the merger runs", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("switches the pipeline to merger after a failed check, covering resolving, retro and the second check", async () => {
+    moveBase("base.txt", "base moved\n");
+    writeConfig({ check: [BROKEN_BY_MERGE] });
+    const checkSteps: { step: string | undefined; roles: string[] }[] = [];
+    const agentSteps: { kind: string; status: LiveStatus | undefined }[] = [];
+    let duringComment: LiveStatus | undefined;
+    const sandbox = spyingSandbox((_branch, status) =>
+      checkSteps.push({ step: status?.current?.mergeStep, roles: status?.current?.pipeline.map((p) => p.role) ?? [] }),
+    );
+    const agent = spyingAgent(fakeMerger({ shell: FIX_CHECK }, NO_FINDINGS), (kind, status) => agentSteps.push({ kind, status }));
+    const { publisher } = fakePublisher();
+    const spying: Publisher = {
+      ...publisher,
+      commentOnPullRequest(request) {
+        duringComment = readStatus(dir);
+        return publisher.commentOnPullRequest(request);
+      },
+    };
+    const result = await goFixing(spying, FIX_CHECK, [], { sandbox, agent });
+    expect(result.outcome).toBe("look-again");
+    expect(checkSteps).toEqual([
+      { step: "checking", roles: ["merge"] },
+      { step: "checking-base", roles: ["merge"] },
+      { step: "checking", roles: ["merger"] },
+    ]);
+    expect(agentSteps.map((s) => s.kind)).toEqual(["work", "retro"]);
+    for (const entry of agentSteps) {
+      expect(entry.status?.current).toMatchObject({ mergeStep: "resolving", role: "merger", pipeline: [{ role: "merger", state: "working" }] });
+    }
+    expect(duringComment?.current?.mergeStep).toBeUndefined();
+    expect(duringComment?.current?.pipeline).toEqual([{ role: "merger", state: "working" }]);
+    expectEndedCleanly("merge-broke-check");
+  });
+
+  it("shows resolving on a conflict resolution, its retro, its one more try and its second retro", async () => {
+    moveBase("work.txt", "base version\n");
+    writeConfig({ check: [FAILS_ON_RESOLUTION] });
+    const checkSteps: (string | undefined)[] = [];
+    const agentSteps: { kind: string; step: string | undefined; role: string | null | undefined; roles: string[] }[] = [];
+    const sandbox = spyingSandbox((_branch, status) => checkSteps.push(status?.current?.mergeStep));
+    const agent = spyingAgent(conflictMerger(FIX_CHECK), (kind, status) =>
+      agentSteps.push({
+        kind,
+        step: status?.current?.mergeStep,
+        role: status?.current?.role,
+        roles: status?.current?.pipeline.map((p) => p.role) ?? [],
+      }),
+    );
+    const result = await goFixing(fakePublisher().publisher, RESOLVE_CONFLICT, [], { sandbox, agent });
+    expect(result.outcome).toBe("look-again");
+    expect(checkSteps).toEqual(["checking", "checking-base", "checking"]);
+    expect(agentSteps).toEqual([
+      { kind: "work", step: "resolving", role: "merger", roles: ["merger"] },
+      { kind: "retro", step: "resolving", role: "merger", roles: ["merger"] },
+      { kind: "work", step: "resolving", role: "merger", roles: ["merger"] },
+      { kind: "retro", step: "resolving", role: "merger", roles: ["merger"] },
+    ]);
+    expectEndedCleanly("resolution-failed");
   });
 });
