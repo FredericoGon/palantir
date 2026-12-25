@@ -69,6 +69,9 @@ export function antigravityEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.Pr
 /** The sign-in made for Isengard alone: `CODEX_HOME` for every `codex` command Isengard runs. */
 export const codexHome = (): string => join(isengardHome(), "codex");
 
+/** Where captured Codex sessions are kept on the host: `<Isengard's home>/sessions/codex`. */
+export const codexSessionsDir = (): string => join(isengardHome(), "sessions", "codex");
+
 /** Where Codex keeps its ChatGPT sign-in under `CODEX_HOME`. Treated as private: never printed or copied. */
 export const codexAuthFile = (): string => join(codexHome(), "auth.json");
 
