@@ -16,15 +16,15 @@ Covers the server part of stories 6 and 16.
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** small
 
-- [ ] `plan` with a listed provider runs `plan <feature> --provider <name>` detached, and with `alternate` runs `plan <feature> --provider alternate`
-- [ ] `plan` with an unlisted provider, or in a project with one listed provider, is refused with status 400 and runs nothing
-- [ ] `plan` with a provider on an Isengard older than the new constant is refused with 409 naming the version needed, and `plan` without a provider still works there as before
-- [ ] `PLAN_PROVIDER_NEEDS` (or the name chosen) sits beside `PLAN_NEEDS` in `server.mjs`, and the same value is in `index.html`
-- [ ] Tests in `test/action.test.mjs` with the fake Isengard, following "a listed provider, or alternate, is passed on as --provider", "a provider not in the project's list is refused" and "plan needs Isengard 0.8.0": `plan` with a provider, with `alternate`, with an unlisted one and with an older version. Update "bad requests are refused" if it relies on the old message
+- [x] `plan` with a listed provider runs `plan <feature> --provider <name>` detached, and with `alternate` runs `plan <feature> --provider alternate`
+- [x] `plan` with an unlisted provider, or in a project with one listed provider, is refused with status 400 and runs nothing
+- [x] `plan` with a provider on an Isengard older than the new constant is refused with 409 naming the version needed, and `plan` without a provider still works there as before
+- [x] `PLAN_PROVIDER_NEEDS` (or the name chosen) sits beside `PLAN_NEEDS` in `server.mjs`, and the same value is in `index.html`
+- [x] Tests in `test/action.test.mjs` with the fake Isengard, following "a listed provider, or alternate, is passed on as --provider", "a provider not in the project's list is refused" and "plan needs Isengard 0.8.0": `plan` with a provider, with `alternate`, with an unlisted one and with an older version. Update "bad requests are refused" if it relies on the old message
 
 ## Comments
 

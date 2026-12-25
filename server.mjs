@@ -610,6 +610,7 @@ async function answerQuestion(req, res) {
 // ---------- GET /tickets and GET /file: every ticket from the project's own Isengard, merged with records ----------
 const TICKETS_NEEDS = "0.6.0";
 const PLAN_NEEDS = "0.8.0";
+const PLAN_PROVIDER_NEEDS = "0.25.0";
 const versionAtLeast = (v, min) => {
   const a = String(v ?? "").match(/^(\d+)\.(\d+)\.(\d+)/), b = min.split(".").map(Number);
   if (!a) return false;
@@ -817,7 +818,7 @@ const FEATURE_SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const MERGE_TICKET = /^[A-Za-z0-9][A-Za-z0-9._-]*\/(\d+|plan)$/;
 const COMMIT_ID = /^[0-9a-fA-F]{7,64}$/;
 const actionArgs = (action, ticket, feature, head, checked, provider, noteFile) => ({
-  run: ["run", ...(provider ? ["--provider", provider] : [])], "run-ticket": ["run", ticket, ...(provider ? ["--provider", provider] : [])], plan: ["plan", feature], watch: ["watch"], stop: ["stop"], "stop-now": ["stop", "--now"], retry: ["retry", ticket],
+  run: ["run", ...(provider ? ["--provider", provider] : [])], "run-ticket": ["run", ticket, ...(provider ? ["--provider", provider] : [])], plan: ["plan", feature, ...(provider ? ["--provider", provider] : [])], watch: ["watch"], stop: ["stop"], "stop-now": ["stop", "--now"], retry: ["retry", ticket],
   merge: ["merge", ticket, ...(head ? ["--head", head] : []), ...(checked ? ["--checked"] : [])],
   fix: ["fix", ticket, ...(noteFile ? ["--note-file", noteFile] : [])],
 })[action];
@@ -873,28 +874,35 @@ async function runAction(req, res) {
     if (note !== undefined && typeof note !== "string") return reply(res, 400, { error: "note must be text" });
     if (note?.length > MAX_NOTE) return reply(res, 400, { error: `the note is too long: at most ${MAX_NOTE} characters` });
   } else if (note !== undefined) return reply(res, 400, { error: "note is only for fix" });
-  if (provider !== undefined && (typeof provider !== "string" || !(action === "run" || action === "run-ticket"))) return reply(res, 400, { error: "provider is only for run and run-ticket, as a name" });
+  if (provider !== undefined && (typeof provider !== "string" || !(action === "run" || action === "run-ticket" || action === "plan"))) return reply(res, 400, { error: "provider is only for run, run-ticket and plan, as a name" });
   if (action === "plan" && (typeof feature !== "string" || !FEATURE_SLUG.test(feature))) return reply(res, 400, { error: "plan needs a feature" });
   if (!(await knownProject(project))) return reply(res, 404, { error: `unknown project ${project}` });
   const bin = join(ROOT, project, "node_modules", ".bin", "isengard");
   try { await stat(bin); } catch { return reply(res, 409, { error: `${project} has no Isengard installed (node_modules/.bin/isengard), so Palantír cannot ${action.replace("-", " ")} for it`, noIsengard: true }); }
   const version = await installedVersion(project);
-  const needs = ACTION_NEEDS[action];
+  const needs = action === "plan" && provider !== undefined ? PLAN_PROVIDER_NEEDS : ACTION_NEEDS[action];
   if (needs !== "0.0.0" && !versionAtLeast(version, needs)) {
-    return reply(res, 409, { error: `${action} needs Isengard ${needs} or newer; ${project} has ${version ?? "an unknown version"}`, needs, isengardVersion: version });
+    const what = action === "plan" && provider !== undefined ? "plan with a provider" : action;
+    return reply(res, 409, { error: `${what} needs Isengard ${needs} or newer; ${project} has ${version ?? "an unknown version"}`, needs, isengardVersion: version });
   }
+  let ticketsJson;
   if (action === "plan") {
     // Only a feature whose spec is ready to plan: ask the project's own Isengard, which knows the plan branch and the tickets.
     const listed = await runAttached(bin, ["tickets", "--json"], join(ROOT, project));
     let f;
-    try { f = JSON.parse(listed.out).features.find((x) => x.slug === feature); } catch { return reply(res, 409, { error: `isengard tickets failed: ${(listed.err || listed.out).trim().slice(0, 300) || `exit ${listed.code}`}` }); }
+    try {
+      ticketsJson = JSON.parse(listed.out);
+      f = ticketsJson.features.find((x) => x.slug === feature);
+    } catch { return reply(res, 409, { error: `isengard tickets failed: ${(listed.err || listed.out).trim().slice(0, 300) || `exit ${listed.code}`}` }); }
     if (!PLAN_RUNNABLE.has(f?.plan)) return reply(res, 409, { error: !f ? `${project} has no feature ${feature}` : f.plan ? `${feature} is not ready to plan (${f.plan})` : `${feature} is not waiting to be planned (its spec is ${f.specStatus ?? "not marked ready-for-planner"})` });
   }
   if (provider !== undefined) {
     // The project's own Isengard says which providers it lists; with fewer than two (or an older list) there is no choice to pass.
-    const listed = await runAttached(bin, ["tickets", "--json"], join(ROOT, project));
-    let providers = [];
-    try { providers = providersOf(JSON.parse(listed.out)); } catch {}
+    if (!ticketsJson) {
+      const listed = await runAttached(bin, ["tickets", "--json"], join(ROOT, project));
+      try { ticketsJson = JSON.parse(listed.out); } catch {}
+    }
+    const providers = providersOf(ticketsJson);
     if (providers.length < 2) return reply(res, 400, { error: `${project} offers no choice of provider` });
     if (provider !== "alternate" && !providers.includes(provider)) return reply(res, 400, { error: `provider must be one of ${providers.join(", ")} or alternate` });
   }
