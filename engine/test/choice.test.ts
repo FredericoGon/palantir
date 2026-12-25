@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { askProviders, nextProvider, parseAnswer, resumeProvider, suggest, ticketsNeedingChoice, type Terminal } from "../src/choice.ts";
 import type { PullRequestOpener } from "../src/publisher.ts";
 import { latestTicketProvider } from "../src/records.ts";
@@ -12,6 +12,8 @@ import { runCommand } from "../src/run-command.ts";
 import type { AgentSettings } from "../src/roles.ts";
 import { run } from "../src/session.ts";
 import type { Ticket } from "../src/tickets.ts";
+import { restoreCodexPath, signInCodexForTest } from "./codex-hold-fixture.ts";
+import { fakeCodexAppServer, trialReadAt, trialReply } from "./codex-quota-fixture.ts";
 
 const BOTH = ["claude-code", "antigravity"] as const;
 const stub = (id: string, resume?: Ticket["resume"]) => ({ id, path: `${id}.md`, title: id, resume }) as Ticket;
@@ -112,6 +114,7 @@ const finishing = (role: string, settings: { provider: string }) =>
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "isengard-choice-"));
+  vi.stubEnv("ISENGARD_HOME", `${dir}-home`);
   remote = mkdtempSync(join(tmpdir(), "isengard-choice-remote-"));
   git(remote, "init", "--bare", "-b", "main");
   git(dir, "init", "-b", "main");
@@ -128,7 +131,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  restoreCodexPath();
+  vi.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
+  rmSync(`${dir}-home`, { recursive: true, force: true });
   rmSync(remote, { recursive: true, force: true });
 });
 
@@ -345,11 +351,15 @@ describe("isengard run: choosing Codex", () => {
 
   it("moves a ticket to Codex at the terminal question, and keeps the suggestion's Codex ticket there", async () => {
     withCodex();
+    signInCodexForTest();
+    fakeCodexAppServer(trialReply);
     const built: string[] = [];
     const printed: string[] = [];
     const answers = ["1", ""];
     const terminal: Terminal = { print: (l) => printed.push(l), ask: () => Promise.resolve(answers.shift() ?? "") };
-    await runCommand([], dir, terminal, quietOverrides(built));
+    await runCommand([], dir, terminal, { ...quietOverrides(built), now: () => trialReadAt });
+    expect(printed.join("\n")).toContain("5-hour: 83% left, resets 2026-12-24T18:50:32.000Z");
+    expect(printed.join("\n")).toContain("7-day: 97% left, resets 2026-12-31T13:50:32.000Z");
     expect(printed.join("\n")).toContain("Providers for the tickets (claude-code, codex)");
     expect(printed.join("\n")).toMatch(/1\. f\/01 {2}claude-code[\s\S]*2\. f\/02 {2}codex[\s\S]*1\. f\/01 {2}codex/);
     expect(built).toEqual([...CODEX_ROLES, ...CODEX_ROLES]);

@@ -728,7 +728,7 @@ describe("worktrees, quota and stop", () => {
   it("quota and stop work with no feature branch checked out", async () => {
     setupFeatureRepo();
     git(dir, "switch", "-q", "main");
-    expect(projectQuotas(dir).schemaVersion).toBe(1);
+    expect((await projectQuotas(dir)).schemaVersion).toBe(1);
     expect(await stop({ cwd: dir, log: quiet })).toEqual({ pid: null, target: null });
   });
 });

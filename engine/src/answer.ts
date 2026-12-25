@@ -142,7 +142,7 @@ async function checkResumable(
   let codexHold: CodexHoldHandle | undefined;
   try {
     // Taken before the quota check, as a ticket's pipeline does; the command that carries on keeps it.
-    codexHold = holdCodexForWork({ cwd: options.cwd, ticket: questionId, provider, now: options.now });
+    codexHold = await holdCodexForWork({ cwd: options.cwd, ticket: questionId, provider, now: options.now });
   } catch (error) {
     return { resume: false, hold: `The answer is recorded but nothing was started: ${(error as Error).message} ${nextStep(onSpec, asked.role, id, "once Codex is free")}` };
   }
@@ -163,7 +163,7 @@ async function quotaAndEnvironment(
   provider: ProviderName,
   next: string,
 ): Promise<{ resume: boolean; hold?: string }> {
-  const quotaCheck = checkQuotaBeforeRun({
+  const quotaCheck = await checkQuotaBeforeRun({
     cwd: options.cwd,
     provider,
     model: modelForRole(config, provider, asked.role, options.rolesDir, asked.small),

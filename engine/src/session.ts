@@ -38,7 +38,7 @@ import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "./core/project-l
 import { warnOnUnkeyedCommits } from "./adapters/commit-subjects.ts";
 import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { StatusWriter, type WatchSection } from "./status.ts";
-import { tryHoldCodex, type CodexHoldHandle } from "./adapters/codex-hold.ts";
+import { tryHoldCodexForWork, type CodexHoldHandle } from "./adapters/codex-hold.ts";
 import { claimProject, refuseIfHeld } from "./adapters/project-claim.ts";
 import type { ClaimHandle } from "./core/claim.ts";
 import { settingsForTicket } from "./core/model.ts";
@@ -343,7 +343,7 @@ async function runClaimed(
       if (options.watch) options.watch.skipped.push({ ticket: ticket.id, reason });
       continue;
     }
-    const acquired = takeResumeHold(options, config, ticket, providerOf(ticket).provider);
+    const acquired = await takeResumeHold(options, config, ticket, providerOf(ticket).provider);
     if (!acquired.ok) {
       const { reason } = acquired;
       if (options.ticket !== undefined) {
@@ -399,7 +399,7 @@ async function runClaimed(
   let singleHold: CodexHoldHandle | undefined;
   if (single !== undefined) {
     try {
-      singleHold = prepareNamedTicket(options, config, single, providerOf(single).provider);
+      singleHold = await prepareNamedTicket(options, config, single, providerOf(single).provider);
     } catch (error) {
       interrupts.release();
       throw error;
@@ -431,7 +431,7 @@ async function runClaimed(
         continue;
       }
       const provider = providerOf(ticket).provider;
-      const acquired = takeTicketHold(options, config, ticket, provider, session, ticket === single ? singleHold : undefined);
+      const acquired = await takeTicketHold(options, config, ticket, provider, session, ticket === single ? singleHold : undefined);
       if (!acquired.ok) {
         log(`Skipping ${ticket.path}: ${acquired.reason}`);
         skippedInLoop.push({ ticket, reason: acquired.reason });
@@ -471,25 +471,25 @@ type TicketHoldAttempt =
   | { readonly taken: true; readonly handle: CodexHoldHandle | undefined }
   | { readonly taken: false; readonly refusal: string };
 
-function tryHoldForTicket(options: RunOptions, ticket: Ticket, provider: ProviderName): TicketHoldAttempt {
+async function tryHoldForTicket(options: RunOptions, ticket: Ticket, provider: ProviderName): Promise<TicketHoldAttempt> {
   if (provider !== "codex") return { taken: true, handle: undefined };
   const refusal = providerRefusalOf(options, provider);
   if (refusal) return { taken: false, refusal };
   if (options.codexHold !== undefined) return { taken: true, handle: undefined };
   const { cwd, now } = options;
-  return tryHoldCodex({ kind: "work", project: cwd, ticket: ticket.id }, now ? { now } : undefined);
+  return tryHoldCodexForWork({ kind: "work", project: cwd, ticket: ticket.id }, now ? { now } : undefined);
 }
 
-function prepareNamedTicket(
+async function prepareNamedTicket(
   options: RunOptions,
   config: Config,
   ticket: Ticket,
   provider: ProviderName,
-): CodexHoldHandle | undefined {
-  const held = tryHoldForTicket(options, ticket, provider);
+): Promise<CodexHoldHandle | undefined> {
+  const held = await tryHoldForTicket(options, ticket, provider);
   if (!held.taken) throw new Error(held.refusal);
   try {
-    const lowReason = options.firstRoleQuotaChecked ? undefined : quotaSkipReason(options, config, ticket, provider);
+    const lowReason = options.firstRoleQuotaChecked ? undefined : await quotaSkipReason(options, config, ticket, provider);
     if (lowReason !== undefined) throw new Error(lowReason);
     return held.handle;
   } catch (error) {
@@ -503,19 +503,19 @@ type AcquireTicketOutcome =
   | { readonly ok: false; readonly reason: string };
 
 /** Holds Codex for a merge or a fix resumed after its Question, then checks the quota: neither counts as a start. */
-function takeResumeHold(
+async function takeResumeHold(
   options: RunOptions,
   config: Config,
   ticket: Ticket,
   provider: ProviderName,
-): AcquireTicketOutcome {
-  const held = tryHoldForTicket(options, ticket, provider);
+): Promise<AcquireTicketOutcome> {
+  const held = await tryHoldForTicket(options, ticket, provider);
   if (!held.taken) return { ok: false, reason: held.refusal };
   if (options.firstRoleQuotaChecked) return { ok: true, hold: held.handle };
   let ready = false;
   try {
     const role = ticket.resume?.role ?? "merger";
-    const lowReason = quotaSkipReasonForRole(options, config, provider, role, undefined, ticket.small);
+    const lowReason = await quotaSkipReasonForRole(options, config, provider, role, undefined, ticket.small);
     if (lowReason !== undefined) return { ok: false, reason: lowReason };
     ready = true;
     return { ok: true, hold: held.handle };
@@ -524,23 +524,23 @@ function takeResumeHold(
   }
 }
 
-function takeTicketHold(
+async function takeTicketHold(
   options: RunOptions,
   config: Config,
   ticket: Ticket,
   provider: ProviderName,
   session: string,
   preheld: CodexHoldHandle | undefined,
-): AcquireTicketOutcome {
+): Promise<AcquireTicketOutcome> {
   let hold = preheld;
   if (hold === undefined) {
-    const held = tryHoldForTicket(options, ticket, provider);
+    const held = await tryHoldForTicket(options, ticket, provider);
     if (!held.taken) return { ok: false, reason: held.refusal };
     hold = held.handle;
   }
   if (options.ticket !== undefined || options.firstRoleQuotaChecked) return { ok: true, hold };
   try {
-    const lowReason = quotaSkipReason(options, config, ticket, provider, session);
+    const lowReason = await quotaSkipReason(options, config, ticket, provider, session);
     if (lowReason !== undefined) {
       hold?.release();
       return { ok: false, reason: lowReason };
@@ -623,7 +623,7 @@ function formatPausedDetail(lowLimit: RecordedLowLimit | undefined, failure: Run
   return `limit reached${limitPart}, ${resetPart}`;
 }
 
-function laterRoleLowLimit(params: {
+async function laterRoleLowLimit(params: {
   options: RunOptions;
   config: Config;
   provider: ProviderName;
@@ -631,9 +631,9 @@ function laterRoleLowLimit(params: {
   runCount: number;
   session: string;
   now: Date;
-}): RecordedLowLimit | undefined {
+}): Promise<RecordedLowLimit | undefined> {
   if (params.runCount === 0) return undefined;
-  const quotaCheck = checkQuotaBeforeRun({
+  const quotaCheck = await checkQuotaBeforeRun({
     cwd: params.options.cwd,
     provider: params.provider,
     model: params.model,
@@ -718,15 +718,15 @@ export function modelForRole(
   return settings ? settingsForTicket(settings, small).model : null;
 }
 
-function quotaSkipReasonForRole(
+async function quotaSkipReasonForRole(
   options: RunOptions,
   config: Config,
   provider: ProviderName,
   role: string,
   currentSession?: string,
   small?: boolean,
-): string | undefined {
-  const result = checkQuotaBeforeRun({
+): Promise<string | undefined> {
+  const result = await checkQuotaBeforeRun({
     cwd: options.cwd,
     provider,
     model: modelForRole(config, provider, role, options.rolesDir, small),
@@ -739,13 +739,13 @@ function quotaSkipReasonForRole(
   return result.ok ? undefined : result.low.reason;
 }
 
-function quotaSkipReason(
+async function quotaSkipReason(
   options: RunOptions,
   config: Config,
   ticket: Ticket,
   provider: ProviderName,
   currentSession?: string,
-): string | undefined {
+): Promise<string | undefined> {
   const firstRole = startingRole(config, ticket);
   if (!firstRole) return undefined;
   return quotaSkipReasonForRole(options, config, provider, firstRole, currentSession, ticket.small);
@@ -761,15 +761,17 @@ async function chooseWhileStoppable(
   if (!options.terminal || options.signal !== undefined || options.shouldStop !== undefined) {
     return chooseProviders(options, providers, needing, suggestion);
   }
+  const abort = new AbortController();
   let onSigint: (() => void) | undefined;
   const stopped = new Promise<undefined>((resolve) => {
     onSigint = () => {
+      abort.abort();
       resolve(undefined);
     };
     process.on("SIGINT", onSigint);
   });
   try {
-    return await Promise.race([chooseProviders(options, providers, needing, suggestion), stopped]);
+    return await Promise.race([chooseProviders({ ...options, signal: abort.signal }, providers, needing, suggestion), stopped]);
   } finally {
     if (onSigint) process.off("SIGINT", onSigint);
     options.terminal.close?.();
@@ -795,16 +797,8 @@ async function chooseProviders(
   if (options.provider) return pick(needing.map(() => options.provider as ProviderName));
   if (needing.length === 0) return new Map();
   if (options.terminal) {
-    const now = options.now?.() ?? new Date();
-    const reader = options.readQuota;
-    const report: QuotaReport = reader
-      ? {
-          schemaVersion: 1,
-          quotas: providers.map(
-            (p) => reader(p, now) ?? { provider: p, limits: [], unknown: "no quota reading" },
-          ),
-        }
-      : readQuotas(providers, now);
+    const report = await choiceQuotas(options, providers);
+    if (options.signal?.aborted) return new Map();
     const quotas = formatQuotas(report);
     return pick(await askProviders(options.terminal, providers, needing, suggestion, quotas));
   }
@@ -814,6 +808,16 @@ async function chooseProviders(
     );
   }
   return pick(needing.map(() => primary));
+}
+
+function choiceQuotas(options: RunOptions, providers: readonly ProviderName[]): Promise<QuotaReport> {
+  const now = options.now?.() ?? new Date();
+  const reader = options.readQuota;
+  if (!reader) return readQuotas(providers, now, options.signal);
+  return Promise.resolve({
+    schemaVersion: 1,
+    quotas: providers.map((p) => reader(p, now) ?? { provider: p, limits: [], unknown: "no quota reading" }),
+  });
 }
 
 /**
@@ -1139,7 +1143,7 @@ export async function runTicket(
         }
         const role = step.role;
         if (runCount > 0 && lastCommits === 0 && step.fixUp === undefined) continue;
-        const lowLimit = laterRoleLowLimit({
+        const lowLimit = await laterRoleLowLimit({
           options,
           config,
           provider,
@@ -1229,7 +1233,7 @@ export async function runTicket(
           // The branch may hold commits, so it is treated as if it does: it must not be removed.
           anyCommits ||= commits.length > 0 || error instanceof UnreadableCommitsError;
           runEndedAt = clock();
-          runFailure = resolveRunFailure({
+          runFailure = await resolveRunFailure({
             error,
             provider: agent.name,
             model: settingsFor(role).model,
@@ -1402,7 +1406,7 @@ export async function runTicket(
     if (!ticketFailure) {
       failureEndedAt = clock();
       const firstRole = roles.at(0) ?? pipeline.at(0) ?? "";
-      ticketFailure = resolveRunFailure({
+      ticketFailure = await resolveRunFailure({
         error,
         provider: runCount === 0 ? provider : null,
         model: runCount === 0 ? settingsFor(firstRole).model : null,

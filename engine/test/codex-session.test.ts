@@ -4,8 +4,11 @@ import { dirname, join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildAgent } from "../src/agents.ts";
+import { holdCodex } from "../src/adapters/codex-hold.ts";
 import { parseCodexSessionUsage, subtractCodexUsage } from "../src/core/codex.ts";
 import { codexHome, codexSessionsDir } from "../src/home.ts";
+import { readQuotas } from "../src/quota.ts";
+import { trialLimits, trialReadAt } from "./codex-quota-fixture.ts";
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "codex");
 const SESSION_ID = "00000000-0000-4000-8000-000000000001";
@@ -296,4 +299,28 @@ describe("Codex agent provider session storage", () => {
       ).rejects.toThrow();
     }
   });
+});
+
+it("saves the last rate_limits event when a role captures its real trial session", async () => {
+  const env = makeEnvFixture();
+  env.setup();
+  const held = holdCodex({ kind: "login" });
+  try {
+    const storage = requireStorage(buildAgent("implementer", CODEX_SETTINGS));
+    const sandboxFile = join(codexHome(), "sessions", SESSION_REL);
+    const session = fixtureLines("session.jsonl").join("\n");
+    await storage.captureToHost({
+      hostCwd: "/host/repo",
+      sandboxCwd: "/tmp/repo",
+      sessionId: SESSION_ID,
+      handle: fakeSandbox({ [sandboxFile]: session }).handle,
+    });
+    const report = await readQuotas(["codex"], trialReadAt);
+    expect(report.quotas.at(0)?.limits).toEqual(
+      trialLimits.map((limit) => ({ ...limit, readAt: "2026-12-24T15:14:34.945Z" })),
+    );
+  } finally {
+    held.release();
+    env.teardown();
+  }
 });

@@ -6,6 +6,7 @@ import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { answer } from "../src/answer.ts";
+import { holdCodex } from "../src/adapters/codex-hold.ts";
 import { antigravity } from "../src/antigravity.ts";
 import { formatLocalDateTime } from "../src/core/quota.ts";
 import { merge } from "../src/merge.ts";
@@ -21,6 +22,8 @@ import {
 } from "../src/records.ts";
 import { run } from "../src/session.ts";
 import { watch } from "../src/watch.ts";
+import { restoreIsengardHome, signInCodexForTest } from "./codex-hold-fixture.ts";
+import { fakeCodexAppServer, trialReply } from "./codex-quota-fixture.ts";
 
 let dir: string;
 let remote: string;
@@ -302,6 +305,59 @@ describe("isengard plan: quota refusal before planner", () => {
     expect(git(dir, "branch", "--list", PLAN_BRANCH)).toBe("");
     expect(existsSync(join(dir, RECORDS_DIR, RECORDS_FILE))).toBe(false);
   });
+});
+
+it("prints live Codex quota and gives its saved percentages, reset times and read time in JSON", () => {
+  writeConfig({ sandbox: "bwrap", providers: [{ name: "codex" }] });
+  const savedHome = process.env.ISENGARD_HOME;
+  process.env.ISENGARD_HOME = home;
+  signInCodexForTest();
+  const quota = (...args: string[]) =>
+    spawnSync(process.execPath, [CLI, "quota", ...args], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 15_000,
+    });
+  try {
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    const reply = trialReply
+      .replaceAll("1798138232", String(reset))
+      .replaceAll("1798725032", String(reset + 604800));
+    const trace = fakeCodexAppServer(reply);
+    const live = quota();
+    expect(live.status).toBe(0);
+    const dailyReset = new Date(reset * 1000).toISOString();
+    const weeklyReset = new Date((reset + 604800) * 1000).toISOString();
+    expect(live.stdout).toContain(`5-hour: 83% left, resets ${dailyReset}`);
+    expect(live.stdout).toContain(`7-day: 97% left, resets ${weeklyReset}`);
+    const readAt = /read (\S+)/.exec(live.stdout)?.at(1);
+    expect(readAt).toBeDefined();
+    const held = holdCodex({ kind: "work", project: "project-a", ticket: "f/01" });
+    try {
+      const saved = quota("--json");
+      expect(saved.status).toBe(0);
+      const report: unknown = JSON.parse(saved.stdout);
+      expect(report).toEqual({
+        schemaVersion: 1,
+        quotas: [
+          {
+            provider: "codex",
+            limits: [
+              { label: "5-hour", remaining: 0.83, resetsAt: dailyReset, readAt },
+              { label: "7-day", remaining: 0.97, resetsAt: weeklyReset, readAt },
+            ],
+          },
+        ],
+      });
+      expect(readFileSync(trace, "utf8")).toBe(
+        "initialize\ninitialized\naccount/rateLimits/read\n",
+      );
+    } finally {
+      held.release();
+    }
+  } finally {
+    restoreIsengardHome(savedHome);
+  }
 });
 
 describe("isengard plan: pausing when reviewer quota is low", () => {

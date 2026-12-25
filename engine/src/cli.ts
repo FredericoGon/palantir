@@ -331,7 +331,7 @@ if (args[0] === "answer") {
   const rest = args.slice(1);
   if (rest.some((a) => a !== "--json")) fail("Usage: isengard quota [--json]", 2);
   try {
-    const report = projectQuotas(process.cwd());
+    const report = await projectQuotas(process.cwd());
     console.log(rest.includes("--json") ? JSON.stringify(report, null, 2) : formatQuotas(report));
   } catch (error) {
     fail((error as Error).message, 1);

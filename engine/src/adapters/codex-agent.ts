@@ -13,6 +13,7 @@ import {
   type CodexTokenUsage,
 } from "../core/codex.ts";
 import { codexHome, codexSessionsDir } from "../home.ts";
+import { recordCodexSessionQuota } from "./codex-quota.ts";
 
 type AgentSessionStorage = NonNullable<AgentProvider["sessionStorage"]>;
 
@@ -169,7 +170,12 @@ function wrapSessionStorage(
         // A finished run stays finished: without the file the session is reported as not resumable.
         // An earlier turn's file goes too, or a resume would silently continue without this turn.
         await removeHostSession(inner, args.sessionId);
+        return;
       }
+      const content = await inner
+        .readHostSession(args.hostCwd, args.sessionId)
+        .catch(() => undefined);
+      if (content !== undefined) recordCodexSessionQuota(content);
     },
     async resumeIntoSandbox(args) {
       if (!isValidCodexSessionId(args.sessionId)) {
