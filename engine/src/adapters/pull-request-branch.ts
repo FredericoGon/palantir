@@ -144,7 +144,7 @@ export function restoreBranch(cwd: string, branch: string, commit: string): void
 type SandboxRun = Awaited<ReturnType<Sandbox["run"]>>;
 
 /**
- * Runs a role again after its Question was answered: in the asking run's agent session when that can be resumed,
+ * Continues a role in the previous run's agent session when that can be resumed,
  * otherwise in a fresh session with `freshPrompt` and the reason as `startReason`.
  */
 export async function runAfterAnswer(params: {
@@ -155,8 +155,9 @@ export async function runAfterAnswer(params: {
   resumePrompt: string;
   /** What to tell a fresh session. */
   freshPrompt: string;
-  /** The agent session that asked, when one was captured. */
+  /** The previous agent session, when one was captured. */
   agentSession: string | undefined;
+  missingSessionReason?: string;
   /** Why the provider that asked cannot be resumed, when it is no longer listed. */
   staleReason: string | undefined;
   signal: AbortSignal | undefined;
@@ -170,7 +171,8 @@ export async function runAfterAnswer(params: {
   if (params.staleReason) unresumable = params.staleReason;
   else if (!agent.sessionStorage) unresumable = `${agent.name} cannot resume a session`;
   else if (!params.agentSession)
-    unresumable = "no agent session was captured for the run that asked";
+    unresumable =
+      params.missingSessionReason ?? "no agent session was captured for the run that asked";
   if (!unresumable) {
     try {
       params.onStart();

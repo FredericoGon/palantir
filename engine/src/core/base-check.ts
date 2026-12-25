@@ -20,9 +20,14 @@ const quoted = (commands: readonly string[]): string =>
   commands.map((command) => `\`${command}\``).join(", ");
 
 /** Why a merge whose check also fails on the base was not merged: the base is broken, and which commands show it. */
-export function brokenBaseReason(baseBranch: string, commands: readonly string[]): string {
+export function brokenBaseReason(
+  baseBranch: string,
+  commands: readonly string[],
+  resolvedConflict: boolean,
+): string {
+  const stopped = resolvedConflict ? "there was no check fix-up" : "the merger did not start";
   return [
-    `The base itself is broken: ${quoted(commands)} also failed on ${baseBranch}'s commit alone, so the merger did not start.`,
+    `The base itself is broken: ${quoted(commands)} also failed on ${baseBranch}'s commit alone, so ${stopped}.`,
     "Nothing was pushed; the output is in `.isengard/runs.jsonl`.",
   ].join(" ");
 }
@@ -61,7 +66,7 @@ export function failedCommandsSection(failures: readonly FailedCommandForPrompt[
   ]);
 }
 
-/** What the merger's prompt needs when it fixes a check that a clean merge broke. */
+/** What the merger's prompt needs when it fixes a check on a committed merge. */
 export interface MergeCheckFix {
   readonly branch: string;
   readonly baseBranch: string;
@@ -69,11 +74,21 @@ export interface MergeCheckFix {
   readonly mergeCommit: string;
 }
 
-/** The prompt section for the merger after a clean Git merge broke the check: the merge is already committed. */
-export function mergeCheckFixSection(fix: MergeCheckFix, failed: CheckAttempt): string {
+/** The prompt section for the merger when the check failed on a committed merge. */
+export function mergeCheckFixSection(
+  fix: MergeCheckFix,
+  failed: CheckAttempt,
+  resolvedConflict: boolean,
+): string {
+  const merge = resolvedConflict
+    ? `The merger resolved the conflict with \`${fix.baseCommit}\` (\`origin/${fix.baseBranch}\`) on \`${fix.branch}\`. The branch is now at \`${fix.mergeCommit}\`.`
+    : `Isengard already merged the commit \`${fix.baseCommit}\` (the latest \`origin/${fix.baseBranch}\`) into \`${fix.branch}\` with Git, with no conflict, and committed it as \`${fix.mergeCommit}\`.`;
+  const heading = resolvedConflict
+    ? "## The check after resolving the conflict"
+    : "## The check that the merge broke";
   return [
-    "## The check that the merge broke",
-    `Isengard already merged the commit \`${fix.baseCommit}\` (the latest \`origin/${fix.baseBranch}\`) into \`${fix.branch}\` with Git, with no conflict, and committed it as \`${fix.mergeCommit}\`. Do not merge again. Isengard then ran the project's check on the merge, and these commands failed. The check passes on \`${fix.baseBranch}\` alone. The end of each output follows.`,
+    heading,
+    `${merge} Do not merge again. Isengard ran the project's check on the merge, and these commands failed. These commands pass on \`${fix.baseBranch}\` alone. The end of each output follows.`,
     ...failedCommandsSection(failingCommands(failed)),
     "Make the check pass on top of the merge: fix the cause, run the failing commands again, and commit. Do not loosen the project's standards to make a check pass: do not edit the standards' configuration, grow a baseline, add an ignore or relax a rule. Keep the ticket's status as it is. Isengard runs the check again afterwards.",
   ].join("\n\n");

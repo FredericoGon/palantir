@@ -17,12 +17,18 @@ Covers stories 9, 10 and 11, and 15 for a conflict.
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A conflict resolved with a passing check ends `look-again`, pushed and commented
-- [ ] A conflict resolved with a failing check, fixed on the second try, ends `look-again`; the second run's record has `checkFixUp: true`, `start: "resumed"` and its own retro
-- [ ] When the session can't be resumed, the second try starts fresh and the run record says why
-- [ ] Failing twice ends `not-merged`: nothing pushed, the local branch restored, `merge.check` with both attempts' failed commands, and no output in `reason`
-- [ ] A broken base after a resolved conflict ends `not-merged`, saying so, with no second try
-- [ ] The base is tested at most once for one base commit in one merge
-- [ ] Tests go through `merge()` in `engine/test/merge.test.ts`, and `npm run check` passes in `engine/`
+- [x] A conflict resolved with a passing check ends `look-again`, pushed and commented
+- [x] A conflict resolved with a failing check, fixed on the second try, ends `look-again`; the second run's record has `checkFixUp: true`, `start: "resumed"` and its own retro
+- [x] When the session can't be resumed, the second try starts fresh and the run record says why
+- [x] Failing twice ends `not-merged`: nothing pushed, the local branch restored, `merge.check` with both attempts' failed commands, and no output in `reason`
+- [x] A broken base after a resolved conflict ends `not-merged`, saying so, with no second try
+- [x] The base is tested at most once for one base commit in one merge
+- [x] Tests go through `merge()` in `engine/test/merge.test.ts`, and `npm run check` passes in `engine/`
+
+## Comments
+
+The conflict path shares the sandboxed check and the per-merge base checker with the clean Git update path. Isengard releases its Codex hold after the first merger's retro and checks prerequisites again before the check fix-up. A merger sandbox close failure stops the merge. A stop during base-check cleanup ends the merge as stopped.
+
+The engine check passed all 11 steps. The engine suite passed 1,299 tests with one skipped, and all 239 root tests passed.

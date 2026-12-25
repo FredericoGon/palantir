@@ -13,9 +13,9 @@ export interface MergeRecord {
   readonly agent: boolean;
 }
 
-/** The ticket record's `merge` after Isengard checked a Git update with no agent. */
-export function mergeCheckRecord(attempt: CheckAttempt): MergeRecord {
-  return { check: buildCheckRecord([attempt]), agent: false };
+/** The ticket record's `merge` after the first check on the updated branch. */
+export function mergeCheckRecord(attempt: CheckAttempt, agent: boolean): MergeRecord {
+  return { check: buildCheckRecord([attempt]), agent };
 }
 
 /**
