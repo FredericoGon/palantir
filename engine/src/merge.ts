@@ -50,7 +50,7 @@ import { ticketKey } from "./core/ticket-key.ts";
 import { gitMergeMessage, mergeRoute, SUGGEST_CHECK_LINE, type MergeDecision } from "./core/merge-route.ts";
 import { hasBaseMoved, mergeTreeOf, updateWithGit, type GitUpdate } from "./adapters/git-update.ts";
 import { buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
-import { resumeProvider } from "./choice.ts";
+import { ChoiceError, resumeProvider } from "./choice.ts";
 import { checkProvider, modelForRole, ownInterrupts } from "./session.ts";
 import { underClaim } from "./adapters/project-claim.ts";
 import { holdCodexForWork, releaseIfThrows, type CodexHoldHandle } from "./adapters/codex-hold.ts";
@@ -73,6 +73,8 @@ export interface MergeOptions {
   checked?: boolean;
   /** `--ignore-quota`: skip the quota check before starting the merger, including limits just hit. */
   ignoreQuota?: boolean;
+  /** `--provider`: the listed provider a needed merger runs on, never replaced; a resumed merger keeps its own. */
+  provider?: string;
   /** Internal: caller already checked the merger's quota just before handing over. */
   quotaChecked?: boolean;
   /** What started the merge, as its ticket record says; `merge` when absent. `answer`, `run` and `watch` resume a merger's Question. */
@@ -578,7 +580,15 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
   const planFeature = id.match(/^(.+)\/plan$/)?.[1];
   const ticket = planFeature ? planTicket(config, planFeature) : findMergeTicket(cwd, config, id, options.watch !== undefined);
   if (!ticket) throw new Error(`No ticket ${id}. Use <feature>/<NN> or <feature>/plan, as in the records.`);
+  refuseUnlistedProvider(options, config);
   return underClaim(cwd, "merge", log, options.claim !== undefined || options.watch !== undefined, () => mergeClaimed(options, config, ticket, feature));
+}
+
+/** Refuses a `--provider` that names no listed provider, before the claim and whether or not a merger is needed. */
+function refuseUnlistedProvider(options: MergeOptions, config: Config): void {
+  const named = options.provider;
+  if (named === undefined || config.providers.some((p) => p === named)) return;
+  throw new ChoiceError(`Unknown provider "${named}". Use one of: ${config.providers.join(", ")}.`);
 }
 
 function primaryOf(config: Config): ProviderName {
@@ -594,17 +604,35 @@ function mergerSettingsOn(config: Config, provider: ProviderName): AgentSettings
 
 /**
  * The provider the merger runs on when a merge starts it, checked before anything starts: the one that asked, when
- * resuming; the primary, with one listed provider; or else the first that can run, logged with why.
+ * resuming, saying that `--provider` was not used; else as `chooseProvider` has it.
  */
 async function mergerProvider(options: MergeOptions, config: Config, resuming: Ticket["resume"], log: (line: string) => void): Promise<ProviderName> {
-  const provider = resuming ? resumeProvider(config.providers, resuming).provider : await chooseProvider(options, config, log);
+  const provider = resuming ? resumedProvider(options, config, resuming, log) : await chooseProvider(options, config, log);
   checkProvider(options, provider);
   mergerSettingsOn(config, provider);
   return provider;
 }
 
+function resumedProvider(options: MergeOptions, config: Config, resuming: NonNullable<Ticket["resume"]>, log: (line: string) => void): ProviderName {
+  const { provider } = resumeProvider(config.providers, resuming);
+  if (options.provider !== undefined) log(`Ignoring --provider ${options.provider}: continuing the merger on ${provider}.`);
+  return provider;
+}
+
+/**
+ * The provider a merger that doesn't resume a Question runs on: the primary, with one listed provider; the one
+ * `--provider` names, never replaced, refused when it can't run (its quota is checked later, as the primary's is);
+ * or else the first that can run. Logs which and why, except with one provider.
+ */
 async function chooseProvider(options: MergeOptions, config: Config, log: (line: string) => void): Promise<ProviderName> {
   if (config.providers.length < 2) return primaryOf(config);
+  const named = config.providers.find((p) => p === options.provider);
+  if (named !== undefined) {
+    checkProvider(options, named);
+    mergerSettingsOn(config, named);
+    log(`The merger runs on ${named}, as --provider names.`);
+    return named;
+  }
   const choice = await chooseMergerProvider({
     cwd: options.cwd,
     config,

@@ -1195,7 +1195,7 @@ describe("CLI options and usage texts for --ignore-quota", () => {
       "isengard plan <feature> [--provider <name>|alternate] [--ignore-quota]",
     );
     expect(topUsage.stderr).toContain(
-      "isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--ignore-quota]",
+      "isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--provider <name>] [--ignore-quota]",
     );
     expect(topUsage.stderr).toContain(
       "isengard answer <ticket | feature> <text> [--file <path>] [--no-resume] [--ignore-quota]",
@@ -1238,6 +1238,46 @@ describe("CLI options and usage texts for --ignore-quota", () => {
     });
     expect(answerBad.status).toBe(1);
     expect(answerBad.stderr).toContain("No ticket f/01");
+  });
+});
+
+describe("CLI options for `isengard merge --provider`", () => {
+  const mergeCli = (...args: string[]) =>
+    spawnSync(process.execPath, [CLI, "merge", ...args], {
+      cwd: dir,
+      env: { ...process.env, ISENGARD_HOME: home },
+      encoding: "utf8",
+    });
+
+  it("documents --provider in the merge usage", () => {
+    const res = mergeCli();
+    expect(res.status).toBe(2);
+    expect(res.stderr).toContain(
+      "Usage: isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--provider <name>] [--ignore-quota]",
+    );
+  });
+
+  it("is a usage error without a value", () => {
+    const res = mergeCli("f/01", "--provider");
+    expect(res.status).toBe(2);
+    expect(res.stderr).toContain("Usage: isengard merge");
+  });
+
+  it("refuses an unlisted name with exit code 2", () => {
+    mkdirSync(join(dir, ".scratch/f/issues"), { recursive: true });
+    writeFileSync(
+      join(dir, T1),
+      "# 01: A\n\n**What to build:** a\n\n**Blocked by:** None\n\n**Status:** done\n",
+    );
+    const res = mergeCli("f/01", "--provider", "nope");
+    expect(res.status).toBe(2);
+    expect(res.stderr).toContain('Unknown provider "nope". Use one of: claude-code.');
+  });
+
+  it("accepts a listed name, then fails on what follows it with exit code 1", () => {
+    const res = mergeCli("f/01", "--provider", "claude-code");
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("No ticket f/01");
   });
 });
 
