@@ -125,7 +125,7 @@ async function loadPageHelpers() {
   const html = await readFile(INDEX, "utf8");
   const escSrc = html.match(/const esc = .*\n/)[0];
   const helpersSrc = html.match(/const fmtNum = [\s\S]*?\nconst ticketCard = [\s\S]*?\n};\n/)[0];
-  const planSrc = html.match(/const planRunHtml = .*\n/)[0];
+  const planSrc = html.match(/const runningNow = .*\n/)[0] + html.match(/const planRunHtml = .*\n/)[0];
   const demoSrc = html.match(/function demoTickets\(feat\) \{[\s\S]*?\n}\n/)[0];
 const fn = new Function(
     "addEventListener", "ago", "planPullHtml", "openFileBtn", "ticketActionsHtml", "pullHtml",
