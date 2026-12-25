@@ -1510,16 +1510,156 @@ describe("the line about check", () => {
     expect(loggedRecords().find((r) => r.kind === "run")).toMatchObject({ role: "merger" });
   });
 
-  it("is not printed when the project sets check, and the merger still runs for now", async () => {
+  it("is not printed when the project sets check, and Isengard checks the update with no agent", async () => {
     pushBranch();
     moveBase("base.txt", "base moved\n");
     writeConfig({ check: ["true"] });
     expect(await linesOf()).not.toContain(CHECK_LINE);
-    expect(loggedRecords().find((r) => r.kind === "run")).toMatchObject({ role: "merger" });
+    expect(loggedRecords().filter((r) => r.kind === "run")).toEqual([]);
   });
 
   it("is not printed for an up-to-date ticket", async () => {
     pushBranch();
     expect(await linesOf()).not.toContain(CHECK_LINE);
+  });
+});
+
+interface CheckedCommand {
+  command: string;
+  output?: string;
+}
+interface CheckedTicketRecord {
+  kind?: string;
+  outcome?: string;
+  reason?: string;
+  merge?: { agent: boolean; check?: { outcome: string; attempts: { commands: CheckedCommand[] }[] } };
+}
+const lastTicketRecord = (): CheckedTicketRecord => {
+  const all = readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8").trim().split("\n");
+  const last = all.map((l) => JSON.parse(l) as CheckedTicketRecord).filter((r) => r.kind === "ticket").at(-1);
+  if (!last) throw new Error("no ticket record");
+  return last;
+};
+const runRecords = () => loggedRecords().filter((r) => r.kind === "run");
+const sandcastleWorktrees = () => git(dir, "worktree", "list", "--porcelain").split("\n").filter((l) => l.includes(".sandcastle/worktrees"));
+const localHead = () => git(dir, "rev-parse", `refs/heads/${BRANCH}`);
+/** A merge that may start no agent, with a provider that can't run and a low quota. */
+const goChecked = (publisher: Publisher, extra: Partial<Parameters<typeof merge>[0]> = {}) =>
+  go(publisher, { agent: NO_AGENT, sandbox: noSandbox(), providerRefusal: REFUSING, readQuota: LOW_QUOTA, now: QUOTA_NOW, log: quiet, warn: quiet, ...extra });
+const CHECK_WRITES = ["echo junk > check-wrote.txt", "echo c > check-committed.txt && git add check-committed.txt && git commit -qm 'check commits'"];
+const FAILING = "printf 'fail%s' -secret; exit 1";
+
+describe("isengard merge of a behind ticket with check, with no agent", () => {
+  let restoreHome: () => void;
+  let before: string;
+  let baseCommit: string;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+    before = remoteHead();
+    baseCommit = moveBase("base.txt", "base moved\n");
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("checks Git's own merge and pushes that commit, without what the check wrote or committed", async () => {
+    writeConfig({ check: [...CHECK_WRITES, "test -f base.txt"] });
+    const { merges, comments, publisher } = fakePublisher();
+    let onOrigin = "";
+    const result = await goChecked(beforeMerge(publisher, () => (onOrigin = remoteHead())));
+    expect(result.outcome).toBe("merged");
+    const pushed = merges.at(0)?.head ?? "";
+    expect(git(dir, "log", "-1", "--format=%P", pushed)).toBe(`${before} ${baseCommit}`);
+    expect(git(dir, "rev-parse", `${pushed}^{tree}`)).toBe(git(dir, "merge-tree", "--write-tree", before, baseCommit));
+    expect(onOrigin).toBe(pushed);
+    expect(git(dir, "ls-tree", "-r", "--name-only", pushed)).not.toMatch(/check-(wrote|committed)/);
+    expect(comments).toEqual([]);
+    expect(runRecords()).toEqual([]);
+    expect(lastTicketRecord()).toMatchObject({ outcome: "merged", merge: { agent: false, check: { outcome: "passed" } } });
+    expect(sandcastleWorktrees()).toEqual([]);
+  });
+
+  it("pushes nothing when the check fails, puts the local branch back and keeps the output in the record only", async () => {
+    writeConfig({ check: [...CHECK_WRITES, FAILING, "true"] });
+    const { merges, publisher } = fakePublisher();
+    const result = await goChecked(publisher);
+    expect(result.outcome).toBe("not-merged");
+    expect(merges).toEqual([]);
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    expect(runRecords()).toEqual([]);
+    const record = lastTicketRecord();
+    expect(record).toMatchObject({ outcome: "not-merged", merge: { agent: false, check: { outcome: "failed" } } });
+    const commands = record.merge?.check?.attempts.at(0)?.commands ?? [];
+    expect(commands.map((c) => c.command)).toEqual([...CHECK_WRITES, FAILING, "true"]);
+    expect(commands.find((c) => c.command === FAILING)?.output).toContain("fail-secret");
+    for (const reason of [result.reason, record.reason]) {
+      expect(reason).toContain(`\`${FAILING}\``);
+      expect(reason).toContain(".isengard/runs.jsonl");
+      expect(reason).not.toContain("fail-secret");
+    }
+  });
+
+  it("is not blocked by anything a failed check left behind", async () => {
+    writeConfig({ check: [...CHECK_WRITES, FAILING] });
+    expect((await goChecked(fakePublisher().publisher)).outcome).toBe("not-merged");
+    expect(sandcastleWorktrees()).toEqual([]);
+    writeConfig({ check: ["test ! -e check-wrote.txt", "test ! -e check-committed.txt"] });
+    const { merges, publisher } = fakePublisher();
+    expect((await goChecked(publisher)).outcome).toBe("merged");
+    expect(git(dir, "log", "-1", "--format=%P", merges.at(0)?.head ?? "")).toBe(`${before} ${baseCommit}`);
+  });
+});
+
+describe("isengard merge with check, when the check can't finish", () => {
+  let restoreHome: () => void;
+  let before: string;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+    before = remoteHead();
+    moveBase("base.txt", "base moved\n");
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("ends not-merged with the reason when setup fails, starting no agent", async () => {
+    writeConfig({ check: ["true"], setup: ["exit 3"] });
+    const { merges, publisher } = fakePublisher();
+    const result = await goChecked(publisher);
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toMatch(/sandbox could not start.*exit 3/);
+    expect(merges).toEqual([]);
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    expect(runRecords()).toEqual([]);
+    expect(lastTicketRecord()).not.toHaveProperty("merge");
+  });
+
+  it("ends not-merged when stopped during the check, with the local branch back where it was", async () => {
+    writeConfig({ check: ["true"] });
+    const controller = new AbortController();
+    const log = (line: string): void => {
+      if (line.startsWith("Running check")) controller.abort();
+    };
+    const { merges, publisher } = fakePublisher();
+    const result = await goChecked(publisher, { log, signal: controller.signal });
+    expect(result).toMatchObject({ outcome: "not-merged" });
+    expect(result.reason).toMatch(/stopped during the check/);
+    expect(merges).toEqual([]);
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    expect(sandcastleWorktrees()).toEqual([]);
+  });
+
+  it("runs no check for a ticket that is up to date", async () => {
+    git(dir, "reset", "-q", "--hard", "HEAD~1");
+    git(dir, "push", "-q", "--force", "origin", "main");
+    writeConfig({ check: ["exit 1"] });
+    const result = await goChecked(fakePublisher().publisher);
+    expect(result.outcome).toBe("merged");
+    expect(lastTicketRecord()).not.toHaveProperty("merge");
   });
 });

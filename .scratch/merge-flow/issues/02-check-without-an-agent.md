@@ -23,18 +23,23 @@ Covers stories 4 and 5, and 15 and 16 for a check with no agent.
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A behind ticket with a passing check is merged with no agent, even when the primary provider can't run; the pushed commit has both parents and Git's own tree, and a file the check wrote (or committed) is not in it
-- [ ] An up-to-date ticket with `check` set runs no check
-- [ ] A failing check pushes nothing, puts the local branch back, ends `not-merged`, and the ticket record's `merge.check` holds the failed commands with their output
-- [ ] The `reason` names the failed commands and `.isengard/runs.jsonl`, and holds none of the output (use output that never appears in the command text, as `docs/agents/lessons.md` says)
-- [ ] A failing `setup` ends `not-merged` with that reason and starts no agent
-- [ ] A stop during the check ends `not-merged` with the local branch back where it was
-- [ ] A second merge after a failed check is not blocked by anything the check left behind
-- [ ] Tests go through `merge()` in `engine/test/merge.test.ts` with its real Git repositories and fake sandbox, and `npm run check` passes in `engine/`
+- [x] A behind ticket with a passing check is merged with no agent, even when the primary provider can't run; the pushed commit has both parents and Git's own tree, and a file the check wrote (or committed) is not in it
+- [x] An up-to-date ticket with `check` set runs no check
+- [x] A failing check pushes nothing, puts the local branch back, ends `not-merged`, and the ticket record's `merge.check` holds the failed commands with their output
+- [x] The `reason` names the failed commands and `.isengard/runs.jsonl`, and holds none of the output (use output that never appears in the command text, as `docs/agents/lessons.md` says)
+- [x] A failing `setup` ends `not-merged` with that reason and starts no agent
+- [x] A stop during the check ends `not-merged` with the local branch back where it was
+- [x] A second merge after a failed check is not blocked by anything the check left behind
+- [x] Tests go through `merge()` in `engine/test/merge.test.ts` with its real Git repositories and fake sandbox, and `npm run check` passes in `engine/`
 
 ## Comments
 
 - Decision: the record schema version stays 10. `merge` is an optional addition and the spec asks for no bump; the README's records section (ticket 12) describes the field.
 - Decision: until ticket 03 lands, a failed check ends `not-merged` at once. That is already the spec's end state when the check still fails, so nothing shipped here is undone later.
+- Decision: a behind ticket with `check` set and no conflict takes a new `check` route in `core/merge-route.ts`. The sandbox, check and push live in `engine/src/adapters/merge-check.ts`; the record shape (`MergeRecord`) and the reason texts in `engine/src/core/merge-check.ts`. `updateWithGit` is split into `makeMergeCommit` and `pushMergeCommit`.
+- Decision: the check's sandbox is built by a new `buildSandboxWithoutAgent` in `agents.ts`: no options at all, so no sign-in, credentials, shell setting or glossary mount. With `docker`, a new `checkDockerWithoutAgent` checks the engine and the image (not the token) up front, refusing with no record, as the merger's Docker check does.
+- Decision: before the sandbox closes, Isengard resets and cleans its worktree (so Sandcastle doesn't keep it as dirty), and then `restoreBranch` puts the local branch back on the old head and force-removes any worktree left. On a pass, the merge commit is pushed by its id and only then becomes the local branch.
+- Decision: when the sandbox or `setup` fails, `reason` holds only the first line of the error (which names the failed `setup` command), so `setup`'s output doesn't reach it either; the whole error is logged to the console.
+- For the reviewer: tests use `noSandbox()`. The check has not been tried with a real `bwrap` or `docker` sandbox: try one behind ticket with a passing and a failing `check` on a throwaway project, and see that the sandbox's commands find `PATH` with no options.

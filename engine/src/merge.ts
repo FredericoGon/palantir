@@ -9,7 +9,8 @@ import { withMarker } from "./core/pull-request-marker.ts";
 import { withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { createReadySandbox } from "./adapters/ready-sandbox.ts";
-import { checkDocker, type DockerRunner } from "./adapters/docker-ready.ts";
+import { checkDocker, checkDockerWithoutAgent, type DockerRunner } from "./adapters/docker-ready.ts";
+import { checkAndPushGitUpdate } from "./adapters/merge-check.ts";
 import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
 import { glossarySandboxPath, withGlossaryContext } from "./core/glossary.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
@@ -34,6 +35,7 @@ import {
   type StartedBy,
   type Tokens,
   type TicketOutcome,
+  type MergeRecord,
 } from "./records.ts";
 import { runRetro } from "./retro.ts";
 import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "./core/project-lessons.ts";
@@ -555,7 +557,7 @@ function routeOf(cwd: string, config: Config, ticket: Ticket, resuming: boolean)
   const behind = !gitOk(cwd, "merge-base", "--is-ancestor", baseCommit, head);
   const tree = behind && !resuming ? mergeTreeOf(cwd, head, baseCommit) : undefined;
   const decision = mergeRoute({ behind, resuming, conflict: tree === undefined, plan: ticket.plan === true, hasCheck: config.check !== undefined });
-  if (decision.route !== "git" || tree === undefined) return decision;
+  if ((decision.route !== "git" && decision.route !== "check") || tree === undefined) return decision;
   const message = gitMergeMessage(config.baseBranch, ticket.branch, ticketKey(config.ticketKey, ticket.feature));
   return { ...decision, gitUpdate: { branch: ticket.branch, head, baseCommit, tree, message } };
 }
@@ -601,6 +603,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
   if (needsAgent) checkMergerProviders(options, config, resuming);
   const glossary = checkGlossary(cwd, config.glossary, needsAgent);
   await checkDocker(options, config, needsAgent ? [mergerProvider(config, resuming)] : []);
+  if (route === "check") await checkDockerWithoutAgent(options, config);
   await checkDockerGlossary(options, config, glossary);
   // Only the merger runs an agent: Codex is held from before its quota check until it and its retro are done.
   const codexHold = needsAgent
@@ -618,6 +621,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
   let question: MergeResult["question"];
   let outcome = "not-merged" as MergeResult["outcome"];
   let reason: string | undefined;
+  let mergeRecord: MergeRecord | undefined;
   let mergedHead = pr.head;
   try {
     log(`\n=== Merging ${ticket.path} (${pr.url})`);
@@ -672,7 +676,13 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
       // A resume keeps the local branch: the merger's Question and the answer are on it, and only there.
       if (!resuming) updateLocalBranch(cwd, ticket.branch);
       if (route === "up-to-date") await finishMerge(pr.head, false);
-      else if (gitUpdate) await finishMerge(updateWithGit(cwd, gitUpdate), true);
+      else if (gitUpdate && route === "check") {
+        const commands = config.check ?? [];
+        const checked = await checkAndPushGitUpdate({ cwd, config, update: gitUpdate, commands, ticketPath: ticket.path, sandbox: options.sandbox, signal: interrupts.options.signal, live: status, log, warn });
+        mergeRecord = checked.record;
+        if (checked.pushed) await finishMerge(checked.commit, true);
+        else reason = checked.reason;
+      } else if (gitUpdate) await finishMerge(updateWithGit(cwd, gitUpdate), true);
       else {
         const before = git(cwd, "rev-parse", `refs/heads/${ticket.branch}`);
         const baseCommit = git(cwd, "rev-parse", `origin/${base}`);
@@ -773,6 +783,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
       pullRequest: pr.url,
       ...(question ? { question } : {}),
       ...(reason ? { reason } : {}),
+      ...(mergeRecord ? { merge: mergeRecord } : {}),
     });
     if (outcome === "merged") {
       // Only once the merge is on record: nothing that goes wrong here may make it look refused.

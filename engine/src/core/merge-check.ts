@@ -1,0 +1,35 @@
+import { buildCheckRecord, failingCommands, type CheckAttempt, type CheckRecord } from "./check.ts";
+
+/**
+ * What a merge's own check did, as the ticket record keeps it. It is not the record's `check`, which says how the
+ * ticket's own check went before its pull request opened.
+ */
+export interface MergeRecord {
+  /** The project's check on the updated branch, with the output of the commands that failed. */
+  readonly check?: CheckRecord;
+  /** Whether the merger ran. */
+  readonly agent: boolean;
+}
+
+/** The ticket record's `merge` after Isengard checked a Git update with no agent. */
+export function mergeCheckRecord(attempt: CheckAttempt): MergeRecord {
+  return { check: buildCheckRecord([attempt]), agent: false };
+}
+
+/** Why a merge whose check failed was not merged: the failed commands and where their output is, never the output. */
+export function failedMergeCheckReason(attempt: CheckAttempt): string {
+  const failed = failingCommands(attempt).map((result) => `\`${result.command}\``);
+  return [
+    `The project's check failed on the update: ${failed.join(", ")}.`,
+    "Nothing was pushed; the output is in `.isengard/runs.jsonl`.",
+  ].join(" ");
+}
+
+/** Why a merge was not merged when its check's sandbox or `setup` failed: the error's first line, never its output. */
+export function mergeCheckStartReason(message: string): string {
+  const first = message.split("\n", 1).at(0) ?? "";
+  return `The check's sandbox could not start, so nothing was pushed: ${first}`;
+}
+
+/** Why a merge stopped during its check was not merged. */
+export const MERGE_CHECK_STOPPED = "The merge was stopped during the check; nothing was pushed.";

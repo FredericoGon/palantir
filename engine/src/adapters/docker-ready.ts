@@ -97,3 +97,16 @@ export async function checkDocker(
   const why = await dockerProblem({ cwd: options.cwd, providers, run: options.dockerRunner });
   if (why !== undefined) throw new DockerNotReadyError(why);
 }
+
+/**
+ * Throws why Docker is not ready to run commands with no agent, such as a merge's check: the engine and the image are
+ * checked, and no sign-in is. Only the `docker` sandbox is checked.
+ */
+export async function checkDockerWithoutAgent(
+  options: { cwd: string; dockerRunner?: DockerRunner | undefined },
+  config: { sandbox: SandboxName },
+): Promise<void> {
+  if (config.sandbox !== "docker") return;
+  const why = await dockerProblem({ cwd: options.cwd, providers: [], run: options.dockerRunner });
+  if (why !== undefined) throw new DockerNotReadyError(why);
+}

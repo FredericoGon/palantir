@@ -7,6 +7,7 @@ import type {
   CheckRecord,
 } from "./core/check.ts";
 import type { FailureKind, RunFailure } from "./core/failure.ts";
+import type { MergeRecord } from "./core/merge-check.ts";
 import type { ReviewReport, ReviewVerdict } from "./core/review-report.ts";
 
 export type {
@@ -15,6 +16,7 @@ export type {
   CheckOutcome,
   CheckRecord,
   FailureKind,
+  MergeRecord,
   RunFailure,
 };
 
@@ -175,6 +177,8 @@ export interface TicketRecord {
   question?: { number: number; text: string; role: string };
   /** Why the pull request was not merged or the ticket not fixed, when the outcome is `not-merged` or `not-fixed`. */
   reason?: string;
+  /** What a merge's own check did, when Isengard ran it; not the same as `check`. */
+  merge?: MergeRecord;
   /** What a fix did; present on the ticket record of an `isengard fix`. */
   fix?: FixRecord;
 }

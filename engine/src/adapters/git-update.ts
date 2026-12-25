@@ -30,13 +30,17 @@ export interface GitUpdate {
   message: string;
 }
 
+/** Makes the merge commit with Git alone, with no checkout and no worktree, and returns it; changes no branch. */
+export function makeMergeCommit(cwd: string, update: GitUpdate): string {
+  const { head, baseCommit, tree, message } = update;
+  return git(cwd, "commit-tree", tree, "-p", head, "-p", baseCommit, "-m", message);
+}
+
 /**
- * Makes the merge commit with Git alone, with no checkout and no worktree, pushes that exact commit to `origin` by its
- * id, and then sets the local branch to it. Returns the commit. A rejected push throws, leaving the local branch as it was.
+ * Pushes `commit` to `origin` by its id, never the local branch, and then sets the local branch to it. A rejected
+ * push throws, leaving the local branch as it was.
  */
-export function updateWithGit(cwd: string, update: GitUpdate): string {
-  const { branch, head, baseCommit, tree, message } = update;
-  const commit = git(cwd, "commit-tree", tree, "-p", head, "-p", baseCommit, "-m", message);
+export function pushMergeCommit(cwd: string, branch: string, commit: string): void {
   try {
     git(cwd, "push", "--quiet", "origin", `${commit}:refs/heads/${branch}`);
   } catch (error) {
@@ -47,5 +51,11 @@ export function updateWithGit(cwd: string, update: GitUpdate): string {
   const checkedOut = worktrees(cwd).find((w) => w.branch === branch);
   if (checkedOut) git(checkedOut.path, "reset", "--hard", "--quiet", commit);
   else git(cwd, "branch", "--force", branch, commit);
+}
+
+/** Makes the merge commit, pushes it by its id and sets the local branch to it. Returns the commit. */
+export function updateWithGit(cwd: string, update: GitUpdate): string {
+  const commit = makeMergeCommit(cwd, update);
+  pushMergeCommit(cwd, update.branch, commit);
   return commit;
 }
