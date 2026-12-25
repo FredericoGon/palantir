@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
+import { codexQuota } from "./adapters/codex-quota.ts";
 import { loadConfig } from "./config.ts";
 import { antigravityEnv, antigravityHome, antigravityTokenFile, isengardHome } from "./home.ts";
 
@@ -142,21 +143,28 @@ function antigravityQuota(now: Date): ProviderQuota {
 }
 
 /** What is left on each of the given providers. Never throws: a quota that can't be read is unknown with its reason. */
-export function readQuotas(providers: readonly string[], now: Date = new Date()): QuotaReport {
-  const quotas = providers.map((provider): ProviderQuota => {
-    try {
-      if (provider === CLAUDE_CODE) return claudeCodeQuota(now);
-      if (provider === "antigravity") return antigravityQuota(now);
-      return { provider, limits: [], unknown: "Isengard cannot read this provider's limits" };
-    } catch (error) {
-      return { provider, limits: [], unknown: `the limits could not be read: ${(error as Error).message}` };
-    }
-  });
+export async function readQuotas(providers: readonly string[], now: Date = new Date(), signal?: AbortSignal): Promise<QuotaReport> {
+  const quotas: ProviderQuota[] = [];
+  for (const provider of providers) {
+    if (signal?.aborted) break;
+    quotas.push(await readProviderQuota(provider, now, signal));
+  }
   return { schemaVersion: 1, quotas };
 }
 
+export async function readProviderQuota(provider: string, now: Date, signal?: AbortSignal): Promise<ProviderQuota> {
+  try {
+    if (provider === CLAUDE_CODE) return claudeCodeQuota(now);
+    if (provider === "antigravity") return antigravityQuota(now);
+    if (provider === "codex") return await codexQuota(now, signal);
+    return { provider, limits: [], unknown: "Isengard cannot read this provider's limits" };
+  } catch (error) {
+    return { provider, limits: [], unknown: `the limits could not be read: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
 /** The quotas of the project's listed providers (the one provider when there is no list). */
-export function projectQuotas(cwd: string, now: Date = new Date()): QuotaReport {
+export function projectQuotas(cwd: string, now: Date = new Date()): Promise<QuotaReport> {
   return readQuotas(loadConfig(cwd).providers, now);
 }
 

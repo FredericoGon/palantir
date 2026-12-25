@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { constants as osConstants } from "node:os";
-import { findExecutableOnPath } from "./adapters/chat.ts";
+import { findExecutableOnPath } from "./adapters/executable.ts";
 import { tryHoldCodex } from "./adapters/codex-hold.ts";
 import {
   antigravityEnv,

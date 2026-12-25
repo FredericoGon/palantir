@@ -314,9 +314,9 @@ function refuseProvider(
 }
 
 /** Refusal 7, second part: the provider has quota for the fixer's model, unless the caller checked it already. */
-function refuseQuota(options: FixOptions, config: Config, runsOn: RunsOn): void {
+async function refuseQuota(options: FixOptions, config: Config, runsOn: RunsOn): Promise<void> {
   if (options.quotaChecked) return;
-  const quota = quotaRefusal({
+  const quota = await quotaRefusal({
     cwd: options.cwd,
     config,
     provider: runsOn.provider,
@@ -324,6 +324,7 @@ function refuseQuota(options: FixOptions, config: Config, runsOn: RunsOn): void 
     ignoreQuota: options.ignoreQuota === true,
     now: options.now ? options.now() : new Date(),
     readQuota: options.readQuota,
+    signal: options.signal,
   });
   if (quota) throw new Error(quota);
 }
@@ -353,7 +354,7 @@ async function refuseOrPrepare(
   const chosen = await commentsFor(options, ticket, pr, note, resume);
   const runsOn = refuseProvider(options, config, ticket, resume);
   // Codex is held from before the quota check until the fixer, its retro and the check's fix-up are done.
-  const codexHold = holdCodexForWork({
+  const codexHold = await holdCodexForWork({
     cwd,
     ticket: ticket.id,
     provider: runsOn.provider,
@@ -361,7 +362,7 @@ async function refuseOrPrepare(
     now: options.now,
   });
   return releaseIfThrows(codexHold, async () => {
-    refuseQuota(options, config, runsOn);
+    await refuseQuota(options, config, runsOn);
     const glossary = checkGlossary(cwd, config.glossary);
     await checkDocker(options, config, [runsOn.provider]);
     await checkDockerGlossary(options, config, glossary);

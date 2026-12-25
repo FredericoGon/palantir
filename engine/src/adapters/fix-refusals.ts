@@ -136,7 +136,7 @@ export function fixerSettings(config: Config, provider: ProviderName): AgentSett
 }
 
 /** Refusal 7, the quota part: why the provider's quota is too low for the fixer's model, unless `ignoreQuota`. */
-export function quotaRefusal(params: {
+export async function quotaRefusal(params: {
   cwd: string;
   config: Config;
   provider: ProviderName;
@@ -144,11 +144,13 @@ export function quotaRefusal(params: {
   ignoreQuota: boolean;
   now: Date;
   readQuota?: QuotaReader | undefined;
-}): string | undefined {
-  const result = checkQuotaBeforeRun({
+  signal?: AbortSignal | undefined;
+}): Promise<string | undefined> {
+  const result = await checkQuotaBeforeRun({
     cwd: params.cwd,
     provider: params.provider,
     model: params.model,
+    signal: params.signal,
     minQuotaPercent: params.config.minQuotaPercent,
     ...(params.ignoreQuota ? { ignoreQuota: true } : {}),
     now: params.now,

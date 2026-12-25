@@ -6,10 +6,15 @@ Persist live readings and the last session-file `rate_limits` after each role in
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Live quota follows the verified protocol and stops at reply, failure or timeout, releasing its hold
-- [ ] The terminal question and quota command can show both percentages and reset times. JSON provides the last read time for saved figures
-- [ ] Both live replies and session readings update the saved figures. Busy readers use the cache without touching the sign-in, and expired, unavailable or unreadable values appear as unknown
-- [ ] A ticket can proceed when a short quota reading ends. An owner between roles can read without taking a second hold, and a competing reader cannot start while that agent is running
-- [ ] Use the real trial fixtures in quota parsing and recording tests, `engine/test/quota-commands.test.ts` for CLI output, and a two-project contention test with a stand-in app-server for the handshake, timeout and cache paths
+- [x] Live quota follows the verified protocol and stops at reply, failure or timeout, releasing its hold
+- [x] The terminal question and quota command can show both percentages and reset times. JSON provides the last read time for saved figures
+- [x] Both live replies and session readings update the saved figures. Busy readers use the cache without touching the sign-in, and expired, unavailable or unreadable values appear as unknown
+- [x] A ticket can proceed when a short quota reading ends. An owner between roles can read without taking a second hold, and a competing reader cannot start while that agent is running
+- [x] Use the real trial fixtures in quota parsing and recording tests, `engine/test/quota-commands.test.ts` for CLI output, and a two-project contention test with a stand-in app-server for the handshake, timeout and cache paths
+
+## Comments
+
+- The cache keeps the newest usable reading. A failed live request displays unknown. A later busy reader can still show the last usable figures until their limits reset.
+- The terminal question was checked in a terminal with the trial reply. The installed Codex CLI acknowledged the handshake and returned an account error in an unsigned scratch home. The signed-in reply and session were verified using the trial's captured output.

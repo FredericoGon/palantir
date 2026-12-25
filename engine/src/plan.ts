@@ -145,14 +145,15 @@ function planProvider(config: Config, ticket: Ticket) {
   return config.providers.at(0) ?? "claude-code";
 }
 
-function checkPlanQuota(options: PlanOptions, config: Config, ticket: Ticket, provider: ReturnType<typeof planProvider>): void {
+async function checkPlanQuota(options: PlanOptions, config: Config, ticket: Ticket, provider: ReturnType<typeof planProvider>): Promise<void> {
   const firstRole = startingRole(config, ticket);
   if (options.firstRoleQuotaChecked || !firstRole) return;
-  const quotaCheck = checkQuotaBeforeRun({
+  const quotaCheck = await checkQuotaBeforeRun({
     cwd: options.cwd,
     provider,
     model: modelForRole(config, provider, firstRole, options.rolesDir),
     minQuotaPercent: config.minQuotaPercent,
+    signal: options.signal,
     ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
     now: options.now ? options.now() : new Date(),
     ...(options.readQuota ? { readQuota: options.readQuota } : {}),
@@ -180,7 +181,7 @@ async function planClaimed(options: PlanOptions, config: Config): Promise<PlanRe
   checkProvider(options, provider);
   if (options.checkout === undefined) preflight(options.cwd, config.baseBranch);
   // Codex is held from before the quota check until the planner, the reviewer and their retros are done.
-  const hold = holdCodexForWork({ cwd: options.cwd, ticket: ticket.id, provider, held: options.codexHold, now: options.now });
+  const hold = await holdCodexForWork({ cwd: options.cwd, ticket: ticket.id, provider, held: options.codexHold, now: options.now });
   try {
     return await planHeld(options, config, ticket, provider);
   } finally {
@@ -192,7 +193,7 @@ async function planHeld(options: PlanOptions, config: Config, ticket: Ticket, pr
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
   const { cwd, feature } = options;
-  checkPlanQuota(options, config, ticket, provider);
+  await checkPlanQuota(options, config, ticket, provider);
   const glossary = checkGlossary(cwd, config.glossary);
   await checkDocker(options, config, [provider]);
   await checkDockerGlossary(options, config, glossary);

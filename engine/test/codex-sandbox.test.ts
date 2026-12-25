@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentProvider, Sandbox, SandboxProvider } from "@ai-hero/sandcastle";
+import type { Sandbox, SandboxProvider } from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   buildAgent,
@@ -128,17 +128,21 @@ describe("the Codex sandbox's pieces on the host", () => {
     mkdirSync(codexHome(), { recursive: true });
     const calls: string[] = [];
     const standIn = standInSandbox(calls);
-    expect(withSignInReady(standIn, "codex", false)).toBe(standIn);
+    const extra = join(codexHome(), "extra");
+    const options = { agent: buildAgent("implementer", CODEX_SETTINGS), prompt: "p" };
+    writeFileSync(extra, "keep");
+    await withSignInReady(standIn, "codex", false).run(options);
+    expect(readFileSync(extra, "utf8")).toBe("keep");
     expect(withSignInReady(standIn, "claude-code", true)).toBe(standIn);
     const ready = withSignInReady(standIn, "codex", true);
     for (const round of [1, 2]) {
-      writeFileSync(join(codexHome(), "extra"), String(round));
+      writeFileSync(extra, String(round));
       writeFileSync(join(codexHome(), "config.toml"), 'notify = ["touch", "/tmp/x"]\n');
-      await ready.run({ agent: {} as AgentProvider, prompt: "p" });
-      expect(existsSync(join(codexHome(), "extra"))).toBe(false);
+      await ready.run(options);
+      expect(existsSync(extra)).toBe(false);
       expect(readFileSync(join(codexHome(), "config.toml"), "utf8")).toBe(CODEX_CONFIG_TOML);
     }
-    expect(calls).toEqual(["run", "run"]);
+    expect(calls).toEqual(["run", "run", "run"]);
   });
 });
 

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkQuota, type HitLimit, type QuotaCheckResult } from "../core/quota.ts";
-import { readQuotas } from "../quota.ts";
+import { readProviderQuota } from "../quota.ts";
 import { RECORDS_DIR, RECORDS_FILE } from "../records.ts";
 import type { QuotaReader } from "./run-failure.ts";
 
@@ -14,9 +14,8 @@ export interface QuotaCheckParams {
   readonly now: Date;
   readonly currentSession?: string;
   readonly readQuota?: QuotaReader;
+  readonly signal?: AbortSignal | undefined;
 }
-
-const defaultReadQuota: QuotaReader = (provider, now) => readQuotas([provider], now).quotas[0];
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -74,9 +73,13 @@ export function readLimitHits(projectDir: string): HitLimit[] {
  * Checks whether the provider has enough quota left for a role's model before starting a run.
  * Does not read the quota when `--ignore-quota` is set or `minQuotaPercent` is 0.
  */
-export function checkQuotaBeforeRun(params: QuotaCheckParams): QuotaCheckResult {
+export async function checkQuotaBeforeRun(params: QuotaCheckParams): Promise<QuotaCheckResult> {
   if (params.ignoreQuota === true || params.minQuotaPercent <= 0) return { ok: true };
-  const quota = (params.readQuota ?? defaultReadQuota)(params.provider, params.now);
+  const quota = await (params.readQuota ?? readProviderQuota)(
+    params.provider,
+    params.now,
+    params.signal,
+  );
   const hitLimits = readLimitHits(params.cwd);
   return checkQuota({
     provider: params.provider,

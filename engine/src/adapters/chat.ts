@@ -2,8 +2,6 @@ import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-  accessSync,
-  constants,
   copyFileSync,
   existsSync,
   linkSync,
@@ -12,10 +10,9 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  statSync,
 } from "node:fs";
 import { homedir, constants as osConstants } from "node:os";
-import { basename, delimiter, dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { antigravity } from "../antigravity.ts";
 import type { Terminal } from "../choice.ts";
 import { loadConfig, type Config } from "../config.ts";
@@ -40,6 +37,7 @@ import {
 import { RECORDS_DIR, RECORDS_FILE } from "../records.ts";
 import { listTickets, normalizeId } from "../tickets.ts";
 import { BASE_WORKTREE } from "../watch.ts";
+import { findExecutableOnPath } from "./executable.ts";
 import { claimHolder } from "./project-claim.ts";
 
 export interface ListChatOptions {
@@ -117,25 +115,6 @@ function ticketExistsOnDisk(cwd: string, config: Config, id: string): boolean {
 function defaultSessionStorage(provider: string): AgentProvider["sessionStorage"] {
   if (provider === "claude-code") return claudeCode("sonnet").sessionStorage;
   if (provider === "antigravity") return antigravity("claude-sonnet-5-5-medium").sessionStorage;
-  return undefined;
-}
-
-/** Whether an executable named `program` exists on `pathVariable`. */
-export function findExecutableOnPath(
-  program: string,
-  pathVariable: string | undefined = process.env.PATH,
-): string | undefined {
-  for (const dir of (pathVariable ?? "").split(delimiter)) {
-    if (!dir) continue;
-    const file = join(dir, program);
-    try {
-      if (!statSync(file).isFile()) continue;
-      accessSync(file, constants.X_OK);
-      return realpathSync(file);
-    } catch {
-      // Not executable or absent in this PATH entry.
-    }
-  }
   return undefined;
 }
 
