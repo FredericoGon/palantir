@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
   CheckAttempt,
@@ -271,18 +271,15 @@ export function sumUsage(
 
 const IGNORE_CONTENT = "*\n";
 
-/** Creates the folder and its own ignore file, which hides everything in it from git. */
+/**
+ * Creates the folder and its own ignore file, which hides everything in it from git. An ignore file that is already
+ * there stays as it is: it may be committed, and changing it would leave the checkout with uncommitted changes.
+ */
 export function ensureRecordsDir(projectDir: string): string {
   const dir = join(projectDir, RECORDS_DIR);
   mkdirSync(dir, { recursive: true });
   const ignore = join(dir, ".gitignore");
-  let current: string | undefined;
-  try {
-    current = readFileSync(ignore, "utf8");
-  } catch {
-    current = undefined;
-  }
-  if (current !== IGNORE_CONTENT) writeFileSync(ignore, IGNORE_CONTENT);
+  if (!existsSync(ignore)) writeFileSync(ignore, IGNORE_CONTENT);
   return dir;
 }
 
