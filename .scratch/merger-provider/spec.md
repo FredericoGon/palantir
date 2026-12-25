@@ -1,6 +1,6 @@
 # Spec: Choose the provider the merger runs on
 
-**Status:** ready-for-planner
+**Status:** planned
 
 Ticket 11 of `.scratch/codex-provider/` and tickets 01 to 12 of `.scratch/merge-flow/` are merged. The developer chose not to wait for ticket 13 of merge-flow, which is its trial and release. This feature builds on the code of both, and the planner must read that code to split this spec.
 
