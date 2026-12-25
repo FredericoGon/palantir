@@ -7,6 +7,8 @@ import { buildCheckRecord, failingCommands, type CheckAttempt, type CheckRecord 
 export interface MergeRecord {
   /** The project's check on the updated branch, with the output of the commands that failed. */
   readonly check?: CheckRecord;
+  /** The project's check on the base commit alone, after the check failed on the updated branch. */
+  readonly baseCheck?: CheckRecord;
   /** Whether the merger ran. */
   readonly agent: boolean;
 }
@@ -16,11 +18,14 @@ export function mergeCheckRecord(attempt: CheckAttempt): MergeRecord {
   return { check: buildCheckRecord([attempt]), agent: false };
 }
 
-/** Why a merge whose check failed was not merged: the failed commands and where their output is, never the output. */
-export function failedMergeCheckReason(attempt: CheckAttempt): string {
+/**
+ * Why a merge whose check still failed after the merger was not merged: the failed commands and where their output
+ * is, never the output.
+ */
+export function failedAfterMergerReason(attempt: CheckAttempt): string {
   const failed = failingCommands(attempt).map((result) => `\`${result.command}\``);
   return [
-    `The project's check failed on the update: ${failed.join(", ")}.`,
+    `The project's check still failed after the merger: ${failed.join(", ")}.`,
     "Nothing was pushed; the output is in `.isengard/runs.jsonl`.",
   ].join(" ");
 }
