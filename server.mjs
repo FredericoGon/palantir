@@ -195,6 +195,11 @@ const pauseOf = (r) => {
 // The project check's outcome, never its attempts or command output: records before schema version 9 have none.
 const CHECK_OUTCOMES = new Set(["passed", "fixed", "failed"]);
 const checkOf = (r) => (CHECK_OUTCOMES.has(r?.check?.outcome) ? r.check.outcome : null);
+// The reviewer's verdict and reason as the pull request's first line has them: records before schema version 11 have none, and an
+// unknown verdict is no verdict.
+const REVIEW_VERDICTS = new Set(["ready", "look-first", "none"]);
+const reviewOf = (x) => (x && typeof x === "object" && REVIEW_VERDICTS.has(x.verdict)
+  ? { verdict: x.verdict, reason: typeof x.reason === "string" && x.reason !== "" ? x.reason : null } : null);
 const conversationOf = (r) => (typeof r?.agentSession === "string" && r.agentSession !== "" ? r.agentSession : null);
 
 // A Question is open from its `asked` ticket record until an `answer` record names the same ticket and number.
@@ -244,7 +249,7 @@ const standAt = (t, r) => {
 function buildTickets(records) {
   const byTicket = new Map();
   const entry = (r) => {
-    if (!byTicket.has(r.ticket)) byTicket.set(r.ticket, { id: r.ticket, plan: isPlanId(r.ticket), ticketPath: r.ticketPath ?? null, branch: null, outcome: null, standing: null, reason: null, failure: null, lowLimit: null, pause: null, check: null, fix: null, startedBy: null, pullRequest: null, attempts: 0, runs: [], lastEnd: "" });
+    if (!byTicket.has(r.ticket)) byTicket.set(r.ticket, { id: r.ticket, plan: isPlanId(r.ticket), ticketPath: r.ticketPath ?? null, branch: null, outcome: null, standing: null, reason: null, failure: null, lowLimit: null, pause: null, check: null, review: null, fix: null, startedBy: null, pullRequest: null, attempts: 0, runs: [], lastEnd: "" });
     return byTicket.get(r.ticket);
   };
   for (const r of records) {
@@ -254,6 +259,8 @@ function buildTickets(records) {
     t.branch ??= r.branch ?? null;
     if (r.kind === "ticket") {
       t.attempts++;
+      if (r.review !== undefined && (r.endedAt ?? "") >= (t.reviewAt ?? "")) { t.review = reviewOf(r.review); t.reviewAt = r.endedAt ?? ""; }
+      if (r.outcome === "fixed" && (r.endedAt ?? "") > (t.fixedAt ?? "")) t.fixedAt = r.endedAt ?? "";
       if (!t.outcomeAt || (r.endedAt ?? "") >= t.outcomeAt) { t.outcome = r.outcome ?? null; standAt(t, r); t.reason = r.reason ?? null; t.failure = failureOf(r); t.lowLimit = lowLimitOf(r); t.pause = pauseOf(r); t.check = checkOf(r); t.fix = fixOf(r); t.outcomeSession = r.session ?? null; t.startedBy = r.startedBy ?? null; t.pullRequest = r.pullRequest ?? t.pullRequest; t.outcomeAt = r.endedAt ?? ""; }
       continue;
     }
@@ -279,7 +286,9 @@ function buildTickets(records) {
       retro: v1 ? null : retroOf(r),
     });
   }
-  return [...byTicket.values()].sort((a, b) => b.lastEnd.localeCompare(a.lastEnd)).map(({ lastEnd, outcomeAt, outcomeSession, lastV1End, beforeAsked, ...t }) => {
+  return [...byTicket.values()].sort((a, b) => b.lastEnd.localeCompare(a.lastEnd)).map(({ lastEnd, outcomeAt, outcomeSession, lastV1End, beforeAsked, reviewAt, fixedAt, ...t }) => {
+    // A fix that pushed after the review changed the code the review describes.
+    if (t.review) t.review = { ...t.review, beforeFix: (fixedAt ?? "") > (reviewAt ?? "") };
     t.runs.sort((a, b) => (a.startedAt ?? "").localeCompare(b.startedAt ?? ""));
     // A failed merge or fix records `not-merged` or `not-fixed` on its ticket record and the failure on its own run record.
     if ((t.outcome === "failed" || t.outcome === "not-merged" || t.outcome === "not-fixed") && !t.failure && outcomeSession) {
