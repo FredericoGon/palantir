@@ -1,6 +1,5 @@
 import {
   claudeCode,
-  codex,
   copilot,
   cursor,
   opencode,
@@ -12,6 +11,7 @@ import {
 import { accessSync, constants, existsSync, realpathSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { findExecutableOnPath } from "./adapters/chat.ts";
+import { buildCodexAgent } from "./adapters/codex-agent.ts";
 import { antigravity } from "./antigravity.ts";
 import type { SandboxName } from "./config.ts";
 import { glossaryMount, glossarySandboxPath, type GlossaryMount } from "./core/glossary.ts";
@@ -64,7 +64,7 @@ export function buildAgent(_role: string, settings: AgentSettings, projectHasAtt
       };
     }
     case "codex":
-      return codexAgent(model, effort);
+      return buildCodexAgent(model, effort);
     case "copilot":
       return copilot(model, { effort: effort as never });
     case "cursor":
@@ -76,22 +76,6 @@ export function buildAgent(_role: string, settings: AgentSettings, projectHasAtt
     case "antigravity":
       return antigravity(model, { command: findAgy() });
   }
-}
-
-/**
- * Sandcastle's Codex provider with no session handling until Isengard keeps Codex sessions itself: by default it copies
- * sessions into, and looks them up in, the developer's own `~/.codex/sessions`, which Isengard must never touch.
- * Without `sessionStorage`, a role that would resume starts fresh and its retro is skipped.
- */
-function codexAgent(model: string, effort: string | undefined): AgentProvider {
-  const agent = codex(model, { effort: effort as never, captureSessions: false });
-  return {
-    name: agent.name,
-    env: agent.env,
-    captureSessions: agent.captureSessions,
-    buildPrintCommand: (options) => agent.buildPrintCommand(options),
-    parseStreamLine: (line) => agent.parseStreamLine(line),
-  };
 }
 
 /** The real path of `agy` on the host's `PATH`, or undefined when there is none. */
