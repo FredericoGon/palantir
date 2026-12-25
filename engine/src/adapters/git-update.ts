@@ -69,3 +69,15 @@ export function isPlainMerge(
 ): boolean {
   return mergeTreeOf(cwd, before, baseCommit) === git(cwd, "rev-parse", `${after}^{tree}`);
 }
+
+/** Fetches `origin/<base>` and returns whether it moved away from `expected`. */
+export function hasBaseMoved(cwd: string, base: string, expected: string): boolean {
+  try {
+    git(cwd, "fetch", "--quiet", "origin", base);
+  } catch (error) {
+    throw new Error(`Cannot fetch ${base} from origin: ${(error as Error).message}`, {
+      cause: error,
+    });
+  }
+  return git(cwd, "rev-parse", `origin/${base}`) !== expected;
+}

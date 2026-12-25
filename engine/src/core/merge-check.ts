@@ -55,6 +55,21 @@ export function mergeCheckStartReason(message: string): string {
 /** Why a merge stopped during its check was not merged. */
 export const MERGE_CHECK_STOPPED = "The merge was stopped during the check; nothing was pushed.";
 
+/** Why a merge whose base moved a second time during the merge was not merged. */
+export function baseMovedAgainReason(baseBranch: string): string {
+  return `The base ${baseBranch} kept moving during the merge; merge again once it settles.`;
+}
+
+/** Combines merge check records across a start-over, keeping the latest check and whether the merger ran in either round. */
+export function combineMergeRecords(
+  prior: MergeRecord | undefined,
+  next: MergeRecord | undefined,
+): MergeRecord | undefined {
+  if (next === undefined) return prior;
+  if (prior === undefined) return next;
+  return { ...next, agent: prior.agent || next.agent };
+}
+
 /** Note telling a reviewer that the pull request description's reviewer's report predates the merge update. */
 export const STALE_REVIEW_REPORT_NOTE =
   "The reviewer's report in the pull request description is from before this update.";
