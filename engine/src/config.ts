@@ -26,6 +26,8 @@ export interface Config {
   agents: Record<string, AgentSettings>;
   /** The providers the project uses, the primary first. Without a `providers` key, the one provider the pipeline's roles use. */
   providers: ProviderName[];
+  /** The listed providers marked as reserve, in configured order. */
+  reserveProviders: ProviderName[];
   /** Every listed provider's merged agent settings by role, for the pipeline's roles, the planner, the merger and the fixer. A provider with no model for the fixer has no `fixer` entry. */
   providerAgents: Record<string, Record<string, AgentSettings>>;
   sandbox: SandboxName;
@@ -59,6 +61,7 @@ const DEFAULTS: Config = {
   pipeline: ["implementer", "reviewer"],
   agents: {},
   providers: ["claude-code"],
+  reserveProviders: [],
   providerAgents: {},
   sandbox: "bwrap",
   setup: [],
@@ -136,11 +139,18 @@ function mergeInto(merged: AgentSettings, where: string, value: unknown, withLis
   return merged;
 }
 
-const PROVIDER_ENTRY_KEYS = ["name", "agents"];
+const PROVIDER_ENTRY_KEYS = ["name", "agents", "reserve"];
 
 interface ProviderEntry {
   name: ProviderName;
   agents: Record<string, unknown>;
+  reserve: boolean;
+}
+
+function parseProviderReserve(value: unknown, where: string): boolean {
+  if (value === undefined) return false;
+  if (typeof value !== "boolean") return fail(`"${where}.reserve" must be a boolean`);
+  return value;
 }
 
 function parseProviders(value: unknown, roles: Record<string, Role>): ProviderEntry[] {
@@ -166,8 +176,12 @@ function parseProviders(value: unknown, roles: Record<string, Role>): ProviderEn
         if (key !== "model" && key !== "effort") fail(`unknown key "${where}.agents.${role}.${key}"`);
       }
     }
-    entries.push({ name: name as ProviderName, agents });
+    const reserve = parseProviderReserve(item.reserve, where);
+    entries.push({ name: name as ProviderName, agents, reserve });
   });
+  if (entries.every((e) => e.reserve)) {
+    fail(`"providers" cannot mark every provider as reserve: at least one must not be reserve`);
+  }
   return entries;
 }
 
@@ -229,7 +243,7 @@ function readConfigFile(file: string, label: string): Record<string, unknown> {
 
 export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: string[]): Config {
   const roles = loadRoles(rolesDir);
-  const config: Config = { ...DEFAULTS, pipeline: [...DEFAULTS.pipeline], agents: {}, providers: [...DEFAULTS.providers], providerAgents: {}, setup: [], copyToWorktree: [], watch: { ...DEFAULTS.watch } };
+  const config: Config = { ...DEFAULTS, pipeline: [...DEFAULTS.pipeline], agents: {}, providers: [...DEFAULTS.providers], reserveProviders: [], providerAgents: {}, setup: [], copyToWorktree: [], watch: { ...DEFAULTS.watch } };
   const raw = { ...readConfigFile(join(projectDir, CONFIG_PATH), CONFIG_PATH), ...readConfigFile(join(projectDir, LOCAL_CONFIG_PATH), LOCAL_CONFIG_PATH) };
   let agentChanges: Record<string, unknown> = {};
   let providerValue: unknown;
@@ -346,6 +360,7 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
   // The planner and the merger run on the primary only, so only the primary needs settings for them.
   const primaryOnly = ["planner", "merger"].filter((r) => r in roles && !config.pipeline.includes(r));
   config.providers = entries.map((e) => e.name);
+  config.reserveProviders = entries.filter((e) => e.reserve).map((e) => e.name);
   entries.forEach((entry, index) => {
     const names = new Set([...config.pipeline, ...(index === 0 ? primaryOnly : [])]);
     if (index === 0) for (const role of Object.keys(agentChanges)) names.add(role);

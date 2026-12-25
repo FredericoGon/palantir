@@ -5,14 +5,25 @@ import { join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { askProviders, nextProvider, parseAnswer, resumeProvider, suggest, ticketsNeedingChoice, type Terminal } from "../src/choice.ts";
+import {
+  askProviders,
+  assignFromCycle,
+  nextProvider,
+  parseAnswer,
+  resumeProvider,
+  suggest,
+  suggestProviders,
+  ticketsNeedingChoice,
+  type Terminal,
+} from "../src/choice.ts";
+import type { ProviderQuota } from "../src/quota.ts";
 import type { PullRequestOpener } from "../src/publisher.ts";
-import { latestTicketProvider } from "../src/records.ts";
+import { appendRecord, latestTicketProvider, RECORD_SCHEMA_VERSION, UNKNOWN_TOKENS } from "../src/records.ts";
 import { runCommand } from "../src/run-command.ts";
-import type { AgentSettings } from "../src/roles.ts";
-import { run } from "../src/session.ts";
+import type { AgentSettings, ProviderName } from "../src/roles.ts";
+import { run, type RunOptions } from "../src/session.ts";
 import type { Ticket } from "../src/tickets.ts";
-import { restoreCodexPath, signInCodexForTest } from "./codex-hold-fixture.ts";
+import { holdForOtherProject, OTHER_REFUSAL, restoreCodexPath, signInCodexForTest } from "./codex-hold-fixture.ts";
 import { fakeCodexAppServer, trialReadAt, trialReply } from "./codex-quota-fixture.ts";
 
 const BOTH = ["claude-code", "antigravity"] as const;
@@ -389,5 +400,352 @@ describe("run(): Codex's merged settings reach the ticket's roles", () => {
       "implementer claude-code haiku -",
       "reviewer claude-code sonnet -",
     ]);
+  });
+});
+
+const RESERVE_NOW = new Date("2026-12-25T10:00:00.000Z");
+const RESERVE_RESET = "2026-12-25T15:00:00.000Z";
+const quiet = (): void => undefined;
+
+const writeProviders = (providers: readonly { name: ProviderName; reserve?: boolean }[], minQuotaPercent = 10): void => {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ sandbox: "bwrap", minQuotaPercent, providers }));
+};
+
+const quotaOf = (provider: ProviderName, remaining: number, group?: string): ProviderQuota => ({
+  provider,
+  limits: [
+    {
+      label: group ? `${group}: 5-hour` : "5-hour",
+      ...(group !== undefined ? { group } : {}),
+      remaining,
+      resetsAt: RESERVE_RESET,
+      readAt: RESERVE_NOW.toISOString(),
+    },
+  ],
+});
+
+const recordLastUsed = (provider: ProviderName): void => {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(
+    join(dir, ".isengard/runs.jsonl"),
+    `${JSON.stringify({ kind: "run", ticket: "f/00", role: "implementer", provider, outcome: "committed" })}\n`,
+  );
+};
+
+const implementerProviders = (built: readonly string[]): string[] =>
+  built.filter((line) => line.startsWith("implementer ")).map((line) => line.split(" ").at(1) ?? "");
+
+const reserveRunOverrides = (built: string[], extra: Partial<RunOptions> = {}): Partial<RunOptions> => ({
+  log: quiet,
+  warn: quiet,
+  providerRefusal: () => undefined,
+  agent: recordingAgents(built),
+  sandbox: noSandbox(),
+  publisher,
+  now: () => RESERVE_NOW,
+  ...extra,
+});
+
+const THREE: readonly ProviderName[] = ["claude-code", "antigravity", "codex"];
+
+describe("reserve suggestion rules", () => {
+  it("preserves suggest unchanged when no provider is marked reserve", () => {
+    const unavailable = new Map<ProviderName, string>([["antigravity", "low quota"]]);
+    for (const lastUsed of [undefined, "claude-code", "antigravity", "codex", "pi"]) {
+      const result = suggestProviders({ providers: THREE, reserveProviders: [], lastUsed, unavailable });
+      expect(result.reason).toBeUndefined();
+      expect(assignFromCycle(result.providers, 4)).toEqual(suggest(THREE, lastUsed, 4));
+    }
+  });
+
+  it("rotates in configured order after lastUsed and omits reserves and ineligible entries", () => {
+    const reserves: readonly ProviderName[] = ["claude-code"];
+    expect(suggestProviders({ providers: THREE, reserveProviders: reserves, lastUsed: undefined })).toEqual({
+      providers: ["antigravity", "codex"],
+    });
+    expect(suggestProviders({ providers: THREE, reserveProviders: reserves, lastUsed: "antigravity" })).toEqual({
+      providers: ["codex", "antigravity"],
+    });
+    expect(suggestProviders({ providers: THREE, reserveProviders: reserves, lastUsed: "claude-code" })).toEqual({
+      providers: ["antigravity", "codex"],
+    });
+    const unavailable = new Map<ProviderName, string>([["antigravity", "low quota"]]);
+    const single = suggestProviders({ providers: THREE, reserveProviders: reserves, lastUsed: "antigravity", unavailable });
+    expect(single).toEqual({ providers: ["codex"] });
+    expect(assignFromCycle(single.providers, 3)).toEqual(["codex", "codex", "codex"]);
+  });
+
+  it("rotates available reserve providers with a reason naming each non-reserve provider when none outside reserve can run", () => {
+    const four: readonly ProviderName[] = ["claude-code", "antigravity", "codex", "pi"];
+    const unavailable = new Map<ProviderName, string>([
+      ["antigravity", "antigravity's Claude: 5-hour is at 4% (minimum 10%), resets 2026-12-25 15:00"],
+      ["codex", "Codex is in use by project-b (ticket g/02)."],
+    ]);
+    const suggested = suggestProviders({ providers: four, reserveProviders: ["claude-code", "pi"], lastUsed: "claude-code", unavailable });
+    expect(suggested.providers).toEqual(["pi", "claude-code"]);
+    expect(suggested.reason).toContain("antigravity");
+    expect(suggested.reason).toContain("at 4%");
+    expect(suggested.reason).toContain("Codex is in use by project-b (ticket g/02)");
+  });
+
+  it("cycles non-reserve providers and says none is available when no provider can run", () => {
+    const unavailable = new Map<ProviderName, string>([
+      ["claude-code", "low quota"],
+      ["antigravity", "not signed in"],
+      ["codex", "in use"],
+    ]);
+    const suggested = suggestProviders({ providers: THREE, reserveProviders: ["claude-code"], lastUsed: "antigravity", unavailable });
+    expect(suggested.providers).toEqual(["codex", "antigravity"]);
+    expect(suggested.reason).toMatch(/No provider is available.*claude-code.*low quota.*antigravity.*not signed in.*codex.*in use/);
+  });
+
+  it("prints the reason above choices in askProviders while keeping every listed provider selectable", async () => {
+    const lines: string[] = [];
+    const answers = ["1", ""];
+    const terminal: Terminal = { print: (l) => lines.push(l), ask: () => Promise.resolve(answers.shift() ?? "") };
+    const chosen = await askProviders(terminal, THREE, [stub("f/01")], ["claude-code"], "QUOTAS", "Suggesting reserve: both low.");
+    expect(chosen).toEqual(["antigravity"]);
+    expect(lines.at(0)).toBe("QUOTAS");
+    expect(lines.at(1)).toBe("\nSuggesting reserve: both low.");
+    expect(lines.at(2)).toContain("Providers for the tickets (claude-code, antigravity, codex)");
+  });
+});
+
+describe("run(): reserve suggestion with available non-reserve providers", () => {
+  it("alternates non-reserve providers, treats unknown quota as enough, and saves the reserve", async () => {
+    writeProviders([{ name: "claude-code", reserve: true }, { name: "antigravity" }, { name: "codex" }]);
+    recordLastUsed("antigravity");
+    const built: string[] = [];
+    const logs: string[] = [];
+    const readQuota = (p: string): ProviderQuota | undefined =>
+      p === "codex" ? quotaOf("codex", 0.8) : undefined;
+    await runCommand(["--provider", "alternate"], dir, undefined, reserveRunOverrides(built, { log: (l) => logs.push(l), readQuota }));
+    expect(implementerProviders(built)).toEqual(["codex", "antigravity"]);
+    expect(logs.join("\n")).toMatch(/01-a\.md -> codex\n.*02-b\.md -> antigravity/);
+    expect(logs.join("\n")).not.toContain("Suggesting reserve");
+  });
+
+  it("suggests the single eligible non-reserve provider for every ticket when another non-reserve has low quota", async () => {
+    writeProviders([{ name: "claude-code", reserve: true }, { name: "antigravity" }, { name: "codex" }]);
+    const built: string[] = [];
+    const printed: string[] = [];
+    const terminal: Terminal = { print: (l) => printed.push(l), ask: () => Promise.resolve("") };
+    const readQuota = (p: string): ProviderQuota | undefined =>
+      p === "antigravity" ? quotaOf("antigravity", 0.05, "Claude") : quotaOf("codex", 0.9);
+    await runCommand([], dir, terminal, reserveRunOverrides(built, { readQuota }));
+    expect(implementerProviders(built)).toEqual(["codex", "codex"]);
+    expect(printed.join("\n")).not.toContain("Suggesting reserve");
+    expect(printed.join("\n")).toContain("1. f/01  codex");
+    expect(printed.join("\n")).toContain("2. f/02  codex");
+  });
+
+  it("leaves the suggestion unchanged without reserves even when a provider has low quota", async () => {
+    writeProviders([{ name: "claude-code" }, { name: "antigravity" }]);
+    const printed: string[] = [];
+    const built: string[] = [];
+    const terminal: Terminal = { print: (l) => printed.push(l), ask: () => Promise.resolve("") };
+    const readQuota = (p: string): ProviderQuota | undefined =>
+      p === "antigravity" ? quotaOf("antigravity", 0.05, "Claude") : quotaOf("claude-code", 0.9);
+    await runCommand([], dir, terminal, reserveRunOverrides(built, { readQuota }));
+    expect(printed.join("\n")).toContain("1. f/01  claude-code");
+    expect(printed.join("\n")).toContain("2. f/02  antigravity");
+    expect(printed.join("\n")).not.toContain("Suggesting reserve");
+    expect(implementerProviders(built)).toEqual(["claude-code"]);
+  });
+});
+
+describe("run(): reserve fallback, none available and per-provider checks", () => {
+  it("suggests the reserve in terminal and --provider alternate when non-reserves are low or held by another project", async () => {
+    writeProviders([{ name: "claude-code", reserve: true }, { name: "antigravity" }, { name: "codex" }]);
+    signInCodexForTest();
+    const other = holdForOtherProject();
+    try {
+      const readQuota = (p: string): ProviderQuota | undefined =>
+        p === "antigravity" ? quotaOf("antigravity", 0.04, "Claude") : quotaOf("claude-code", 0.8);
+      const printed: string[] = [];
+      const termBuilt: string[] = [];
+      const terminal: Terminal = { print: (l) => printed.push(l), ask: () => Promise.resolve("") };
+      await runCommand(["--max-tickets", "1"], dir, terminal, reserveRunOverrides(termBuilt, { readQuota }));
+      expect(implementerProviders(termBuilt)).toEqual(["claude-code"]);
+      expect(printed.join("\n")).toContain("Suggesting reserve:");
+      expect(printed.join("\n")).toContain("antigravity");
+      expect(printed.join("\n")).toContain(OTHER_REFUSAL.replace(/\.$/, ""));
+
+      const altLogs: string[] = [];
+      const altBuilt: string[] = [];
+      await runCommand(["--provider", "alternate"], dir, undefined, reserveRunOverrides(altBuilt, { log: (l) => altLogs.push(l), readQuota }));
+      expect(implementerProviders(altBuilt)).toEqual(["claude-code"]);
+      expect(altLogs.join("\n")).toContain("02-b.md -> claude-code");
+      expect(altLogs.join("\n")).toContain("Suggesting reserve:");
+      expect(altLogs.join("\n")).toContain("antigravity");
+      expect(altLogs.join("\n")).toContain(OTHER_REFUSAL.replace(/\.$/, ""));
+    } finally {
+      other.release();
+    }
+  });
+
+  it("excludes an unsigned-in primary from the suggestion and runs the selected reserve without blocking on the primary", async () => {
+    writeProviders([{ name: "antigravity" }, { name: "claude-code", reserve: true }]);
+    const built: string[] = [];
+    const logs: string[] = [];
+    const providerRefusal = (p: ProviderName): string | undefined =>
+      p === "antigravity" ? "Antigravity has no sign-in for Isengard. Run `isengard login antigravity`." : undefined;
+    await runCommand(["--provider", "alternate"], dir, undefined, reserveRunOverrides(built, {
+      log: (l) => logs.push(l),
+      providerRefusal,
+      readQuota: () => undefined,
+    }));
+    expect(implementerProviders(built)).toEqual(["claude-code", "claude-code"]);
+    expect(logs.join("\n")).toContain("Suggesting reserve:");
+    expect(logs.join("\n")).toContain("isengard login antigravity");
+  });
+
+  it("cycles non-reserve providers when none is available, says so, and lets ordinary checks skip or refuse", async () => {
+    writeProviders([{ name: "claude-code", reserve: true }, { name: "antigravity" }, { name: "codex" }]);
+    signInCodexForTest();
+    const other = holdForOtherProject();
+    try {
+      const readQuota = (p: string): ProviderQuota | undefined =>
+        p === "antigravity" ? quotaOf("antigravity", 0.03, "Claude") : quotaOf("claude-code", 0.02);
+      const logs: string[] = [];
+      const built: string[] = [];
+      await runCommand(["--provider", "alternate"], dir, undefined, reserveRunOverrides(built, { log: (l) => logs.push(l), readQuota }));
+      expect(built).toEqual([]);
+      expect(logs.join("\n")).toContain("01-a.md -> antigravity");
+      expect(logs.join("\n")).toContain("02-b.md -> codex");
+      expect(logs.join("\n")).toContain("No provider is available:");
+      await expect(
+        runCommand(["f/01", "--provider", "alternate"], dir, undefined, reserveRunOverrides(built, { readQuota })),
+      ).rejects.toThrow(/at 3% \(minimum 10%\)/);
+    } finally {
+      other.release();
+    }
+  });
+});
+
+function seedPausedReserveTicket(): void {
+  git(dir, "branch", BRANCH1);
+  appendRecord(dir, {
+    schemaVersion: RECORD_SCHEMA_VERSION,
+    kind: "run",
+    session: "s-pause",
+    project: "p",
+    ticket: "f/01",
+    ticketPath: T1,
+    branch: BRANCH1,
+    role: "implementer",
+    roleHash: "h",
+    provider: "claude-code",
+    model: "opus",
+    startedAt: RESERVE_NOW.toISOString(),
+    endedAt: RESERVE_NOW.toISOString(),
+    outcome: "committed",
+    start: "new",
+    tokens: UNKNOWN_TOKENS,
+    commits: ["abc"],
+    retro: { outcome: "skipped", reason: "test", tokens: UNKNOWN_TOKENS, commits: [], findings: [] },
+  });
+  appendRecord(dir, {
+    schemaVersion: RECORD_SCHEMA_VERSION,
+    kind: "ticket",
+    session: "s-pause",
+    project: "p",
+    ticket: "f/01",
+    ticketPath: T1,
+    branch: BRANCH1,
+    ticketBlob: null,
+    startedAt: RESERVE_NOW.toISOString(),
+    endedAt: RESERVE_NOW.toISOString(),
+    startedBy: "run",
+    outcome: "paused",
+    pause: { role: "reviewer", provider: "claude-code" },
+    pullRequest: null,
+  });
+}
+
+describe("run(): manual selection and continuations with reserve providers", () => {
+  it("still lets the human pick a reserve provider manually at the terminal or with --provider", async () => {
+    writeProviders([{ name: "claude-code", reserve: true }, { name: "antigravity" }]);
+    const readQuota = (): ProviderQuota | undefined => undefined;
+    const built: string[] = [];
+    const answers = ["1", ""];
+    const terminal: Terminal = { print: quiet, ask: () => Promise.resolve(answers.shift() ?? "") };
+    await runCommand(["--max-tickets", "1"], dir, terminal, reserveRunOverrides(built, { readQuota }));
+    expect(implementerProviders(built)).toEqual(["claude-code"]);
+
+    const directBuilt: string[] = [];
+    await runCommand(["--provider", "claude-code"], dir, undefined, reserveRunOverrides(directBuilt, { readQuota }));
+    expect(implementerProviders(directBuilt)).toEqual(["claude-code"]);
+  });
+
+  it("keeps a paused ticket's provider even when it is marked reserve", async () => {
+    writeProviders([{ name: "claude-code", reserve: true }, { name: "antigravity" }]);
+    seedPausedReserveTicket();
+    const built: string[] = [];
+    const terminal: Terminal = { print: quiet, ask: () => Promise.reject(new Error("asked")) };
+    await runCommand(["f/01"], dir, terminal, reserveRunOverrides(built, { readQuota: () => undefined }));
+    expect(built).toEqual(["reviewer claude-code sonnet -"]);
+  });
+
+  it("keeps the provider that asked a Question even when it is marked reserve", async () => {
+    writeProviders([{ name: "claude-code", reserve: true }, { name: "antigravity" }]);
+    await run({
+      ...base(),
+      ticket: "f/01",
+      provider: "claude-code",
+      agent: (role, settings) => fakeAgent(role === "reviewer" ? "true" : ask(T1), settings.provider),
+    });
+    const wt = mkdtempSync(join(tmpdir(), "isengard-choice-wt-"));
+    git(dir, "worktree", "add", wt, BRANCH1);
+    try {
+      execFileSync(
+        "sh",
+        ["-c", `printf '\\n**Answer** (2026-12-25):\\nThis one.\\n' >> ${T1}; perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** ready-for-agent/' ${T1}; git add -A; git commit -qm answer`],
+        { cwd: wt },
+      );
+    } finally {
+      git(dir, "worktree", "remove", "--force", wt);
+    }
+    const built: string[] = [];
+    const terminal: Terminal = { print: quiet, ask: () => Promise.reject(new Error("asked")) };
+    await runCommand(["f/01"], dir, terminal, reserveRunOverrides(built, { readQuota: () => undefined }));
+    expect(implementerProviders(built)).toEqual(["claude-code"]);
+  });
+});
+
+describe("run(): reserve suggestion with --ignore-quota and abort", () => {
+  it("skips reading quotas on --provider alternate when --ignore-quota is set, while still checking sign-in", async () => {
+    writeProviders([{ name: "antigravity" }, { name: "claude-code", reserve: true }]);
+    const built: string[] = [];
+    const readQuota = (): ProviderQuota | undefined => {
+      throw new Error("should not read quota");
+    };
+    const providerRefusal = (p: ProviderName): string | undefined =>
+      p === "antigravity" ? "Antigravity has no sign-in for Isengard. Run `isengard login antigravity`." : undefined;
+    await runCommand(["--provider", "alternate", "--ignore-quota"], dir, undefined, reserveRunOverrides(built, {
+      providerRefusal,
+      readQuota,
+    }));
+    expect(implementerProviders(built)).toEqual(["claude-code", "claude-code"]);
+  });
+
+  it("stops before starting any ticket if aborted while resolving --provider alternate", async () => {
+    writeProviders([{ name: "claude-code", reserve: true }, { name: "antigravity" }]);
+    const abort = new AbortController();
+    const built: string[] = [];
+    const result = await run({
+      ...base(),
+      provider: "alternate",
+      signal: abort.signal,
+      now: () => RESERVE_NOW,
+      agent: recordingAgents(built),
+      readQuota: () => {
+        abort.abort();
+        return undefined;
+      },
+    });
+    expect(result.results).toEqual([]);
+    expect(built).toEqual([]);
   });
 });

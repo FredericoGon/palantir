@@ -1,4 +1,14 @@
-import { askProviders, ChoiceError, resumeProvider, suggest, ticketsNeedingChoice, type Terminal } from "./choice.ts";
+import {
+  askProviders,
+  assignFromCycle,
+  ChoiceError,
+  resumeProvider,
+  suggestProviders,
+  ticketsNeedingChoice,
+  type ProviderSuggestion,
+  type Terminal,
+} from "./choice.ts";
+import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
 import { formatQuotas, readQuotas, withQuotaRecording, type QuotaReport } from "./quota.ts";
 import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { signInRefusal, buildAgent, hasAttributionPreference, buildSandbox, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
@@ -227,7 +237,6 @@ async function runClaimed(
     if (!entry.ready) throw new Error(`${entry.id} is not ready (${entry.state}): ${entry.reason ?? entry.state}`);
     options = { ...options, only: entry.id };
   }
-  if (!options.dryRun) checkProviderUpFront(options, config.providers[0]!);
   if (!options.dryRun && options.checkout === undefined) preflight(options.cwd, config.baseBranch);
   const remoteBase = `origin/${config.baseBranch}`;
   let fetched = false;
@@ -301,14 +310,14 @@ async function runClaimed(
     options.watch.skipped = [...skipped, ...skippedForLimit].map((s) => ({ ticket: s.ticket.id, reason: s.reason }));
   }
   const needing = ticketsNeedingChoice(taken);
-  const suggestion = suggest(config.providers, latestTicketProvider(options.cwd), needing.length);
-  if (options.dryRun && config.providers.length > 1 && needing.length > 0) {
-    log(`Suggested providers:\n${needing.map((t, i) => `  ${t.path} -> ${suggestion[i]}`).join("\n")}`);
-  }
-  if (options.dryRun || (options.watch && taken.length === 0)) {
+  if (options.dryRun) {
+    await logDryRunSuggestion(options, config, needing, log);
     return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
   }
-  const chosen = await chooseWhileStoppable(options, config.providers, needing, suggestion);
+  if (options.watch && taken.length === 0) {
+    return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
+  }
+  const chosen = await chooseWhileStoppable(options, config, needing, log);
   if (chosen === undefined) {
     log("Stopped before any ticket started.");
     return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
@@ -753,15 +762,52 @@ async function quotaSkipReason(
   return quotaSkipReasonForRole(options, config, provider, firstRole, currentSession, ticket.small);
 }
 
+async function suggestForSession(
+  options: RunOptions,
+  config: Config,
+  existingReport?: QuotaReport,
+): Promise<ProviderSuggestion> {
+  const lastUsed = latestTicketProvider(options.cwd);
+  if (config.reserveProviders.length === 0) {
+    return suggestProviders({ providers: config.providers, reserveProviders: [], lastUsed });
+  }
+  const now = options.now?.() ?? new Date();
+  const needsQuota = !options.ignoreQuota && config.minQuotaPercent > 0;
+  const report = existingReport ?? (needsQuota ? await choiceQuotas(options, config.providers, now) : undefined);
+  return resolveProviderSuggestion({
+    cwd: options.cwd,
+    config,
+    quotas: report?.quotas ?? [],
+    now,
+    lastUsed,
+    rolesDir: options.rolesDir,
+    ignoreQuota: options.ignoreQuota,
+    providerRefusal: options.providerRefusal,
+  });
+}
+
+async function logDryRunSuggestion(
+  options: RunOptions,
+  config: Config,
+  needing: readonly Ticket[],
+  log: (line: string) => void,
+): Promise<void> {
+  if (config.providers.length < 2 || needing.length === 0) return;
+  const suggested = await suggestForSession(options, config);
+  const assigned = assignFromCycle(suggested.providers, needing.length);
+  log(`Suggested providers:\n${needing.map((t, i) => `  ${t.path} -> ${assigned.at(i) ?? ""}`).join("\n")}`);
+  if (suggested.reason !== undefined) log(suggested.reason);
+}
+
 /** `chooseProviders`, ended by Ctrl-C or `isengard stop` while it asks: undefined then, and nothing has started. */
 async function chooseWhileStoppable(
   options: RunOptions,
-  providers: readonly ProviderName[],
+  config: Config,
   needing: Ticket[],
-  suggestion: ProviderName[],
+  log: (line: string) => void,
 ): Promise<Map<string, ProviderName> | undefined> {
   if (!options.terminal || options.signal !== undefined || options.shouldStop !== undefined) {
-    return chooseProviders(options, providers, needing, suggestion);
+    return chooseProviders(options, config, needing, log);
   }
   const abort = new AbortController();
   let onSigint: (() => void) | undefined;
@@ -773,37 +819,63 @@ async function chooseWhileStoppable(
     process.on("SIGINT", onSigint);
   });
   try {
-    return await Promise.race([chooseProviders({ ...options, signal: abort.signal }, providers, needing, suggestion), stopped]);
+    return await Promise.race([chooseProviders({ ...options, signal: abort.signal }, config, needing, log), stopped]);
   } finally {
     if (onSigint) process.off("SIGINT", onSigint);
     options.terminal.close?.();
   }
 }
 
+async function chooseAlternate(
+  options: RunOptions,
+  config: Config,
+  needing: readonly Ticket[],
+  log: (line: string) => void,
+): Promise<ProviderName[] | undefined> {
+  if (needing.length === 0) return [];
+  const suggested = await suggestForSession(options, config);
+  if (options.signal?.aborted) return undefined;
+  const assigned = assignFromCycle(suggested.providers, needing.length);
+  log(`Providers:\n${needing.map((t, i) => `  ${t.path} -> ${assigned.at(i) ?? ""}`).join("\n")}`);
+  if (suggested.reason !== undefined) log(suggested.reason);
+  return assigned;
+}
+
+async function chooseInteractively(
+  options: RunOptions,
+  config: Config,
+  needing: readonly Ticket[],
+  terminal: Terminal,
+): Promise<ProviderName[] | undefined> {
+  const now = options.now?.() ?? new Date();
+  const report = await choiceQuotas(options, config.providers, now);
+  if (options.signal?.aborted) return undefined;
+  const suggested = await suggestForSession(options, config, report);
+  const assigned = assignFromCycle(suggested.providers, needing.length);
+  return askProviders(terminal, config.providers, needing, assigned, formatQuotas(report), suggested.reason);
+}
+
 /** Which provider each ticket needing a choice runs on: from `--provider`, the caller's choice, or the question. */
 async function chooseProviders(
   options: RunOptions,
-  providers: readonly ProviderName[],
+  config: Config,
   needing: Ticket[],
-  suggestion: ProviderName[],
-): Promise<Map<string, ProviderName>> {
+  log: (line: string) => void,
+): Promise<Map<string, ProviderName> | undefined> {
+  const { providers } = config;
   const primary = providers[0]!;
-  const pick = (names: ProviderName[]) => new Map(needing.map((t, i) => [t.id, names[i]!] as const));
+  const pick = (names: readonly ProviderName[] | undefined) =>
+    names === undefined ? undefined : new Map(needing.map((t, i) => [t.id, names[i]!] as const));
   if (providers.length < 2) return pick(needing.map(() => primary));
   if (options.providerFor) {
     const unlisted = Object.values(options.providerFor).find((p) => !providers.includes(p));
     if (unlisted) throw new ChoiceError(`Unknown provider "${unlisted}". Use one of: ${providers.join(", ")}.`);
     return pick(needing.map((t) => options.providerFor![t.id] ?? primary));
   }
-  if (options.provider === "alternate") return pick(suggestion);
+  if (options.provider === "alternate") return pick(await chooseAlternate(options, config, needing, log));
   if (options.provider) return pick(needing.map(() => options.provider as ProviderName));
   if (needing.length === 0) return new Map();
-  if (options.terminal) {
-    const report = await choiceQuotas(options, providers);
-    if (options.signal?.aborted) return new Map();
-    const quotas = formatQuotas(report);
-    return pick(await askProviders(options.terminal, providers, needing, suggestion, quotas));
-  }
+  if (options.terminal) return pick(await chooseInteractively(options, config, needing, options.terminal));
   if (options.requireChoice) {
     throw new ChoiceError(
       `The project lists ${providers.join(" and ")}, and there is no terminal to ask which each ticket runs on. Pass --provider <name> or --provider alternate.`,
@@ -812,8 +884,7 @@ async function chooseProviders(
   return pick(needing.map(() => primary));
 }
 
-function choiceQuotas(options: RunOptions, providers: readonly ProviderName[]): Promise<QuotaReport> {
-  const now = options.now?.() ?? new Date();
+function choiceQuotas(options: RunOptions, providers: readonly ProviderName[], now: Date): Promise<QuotaReport> {
   const reader = options.readQuota;
   if (!reader) return readQuotas(providers, now, options.signal);
   return Promise.resolve({

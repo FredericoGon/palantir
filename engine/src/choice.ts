@@ -9,6 +9,84 @@ export function ticketsNeedingChoice(taken: readonly Ticket[]): Ticket[] {
   return taken.filter((t) => t.resume === undefined && t.pause === undefined);
 }
 
+/** Ordered providers to take turns among, starting with the next one, and why when reserves or none apply. */
+export interface ProviderSuggestion {
+  readonly providers: readonly ProviderName[];
+  readonly reason?: string;
+}
+
+export interface SuggestProvidersInput {
+  readonly providers: readonly ProviderName[];
+  readonly reserveProviders: readonly ProviderName[];
+  readonly lastUsed: string | undefined;
+  /** Unavailability reason per provider; consulted only when `reserveProviders` is non-empty. */
+  readonly unavailable?: ReadonlyMap<ProviderName, string> | undefined;
+}
+
+function rotatedProviders(providers: readonly ProviderName[], lastUsed: string | undefined): ProviderName[] {
+  if (providers.length === 0) return [];
+  const last = providers.findIndex((p) => p === lastUsed);
+  const start = last === -1 ? 0 : (last + 1) % providers.length;
+  return [...providers.slice(start), ...providers.slice(0, start)];
+}
+
+function describeProviderUnavailable(provider: ProviderName, detail: string | undefined): string {
+  const text = (detail ?? "unavailable").trim().replace(/\.+$/, "");
+  if (text === "") return `${provider}: unavailable`;
+  const escaped = provider.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (new RegExp(`\\b${escaped}\\b`, "i").test(text)) return text;
+  return `${provider}: ${text}`;
+}
+
+function formatReserveReason(
+  nonReserve: readonly ProviderName[],
+  unavailable: ReadonlyMap<ProviderName, string>,
+): string {
+  const parts = nonReserve.map((p) => describeProviderUnavailable(p, unavailable.get(p)));
+  return `Suggesting reserve: ${parts.join("; ")}.`;
+}
+
+function formatNoneAvailableReason(
+  providers: readonly ProviderName[],
+  unavailable: ReadonlyMap<ProviderName, string>,
+): string {
+  const parts = providers.map((p) => describeProviderUnavailable(p, unavailable.get(p)));
+  return `No provider is available: ${parts.join("; ")}.`;
+}
+
+/**
+ * Shared provider suggestion cycle and optional reason.
+ * Without reserves, returns the listed providers rotated after `lastUsed` with no reason.
+ * With reserves, rotates in configured order after `lastUsed` and omits ineligible providers:
+ * prefers available non-reserve providers, falls back to available reserves with a reason naming
+ * each non-reserve provider, and otherwise cycles non-reserve providers while noting none is available.
+ */
+export function suggestProviders(input: SuggestProvidersInput): ProviderSuggestion {
+  const rotated = rotatedProviders(input.providers, input.lastUsed);
+  const reserves = new Set(input.reserveProviders);
+  if (reserves.size === 0) return { providers: rotated };
+  const unavailable = input.unavailable ?? new Map<ProviderName, string>();
+  const nonReserve = rotated.filter((p) => !reserves.has(p));
+  const availableNonReserve = nonReserve.filter((p) => !unavailable.has(p));
+  if (availableNonReserve.length > 0) return { providers: availableNonReserve };
+  const availableReserve = rotated.filter((p) => reserves.has(p) && !unavailable.has(p));
+  if (availableReserve.length > 0) {
+    const blocked = input.providers.filter((p) => !reserves.has(p));
+    return { providers: availableReserve, reason: formatReserveReason(blocked, unavailable) };
+  }
+  return {
+    providers: nonReserve.length > 0 ? nonReserve : rotated,
+    reason: formatNoneAvailableReason(input.providers, unavailable),
+  };
+}
+
+/** Expands an ordered provider cycle to `count` ticket assignments, repeating in order. */
+export function assignFromCycle(cycle: readonly ProviderName[], count: number): ProviderName[] {
+  const first = cycle.at(0);
+  if (first === undefined || count <= 0) return [];
+  return Array.from({ length: count }, (_, i) => cycle.at(i % cycle.length) ?? first);
+}
+
 /**
  * Alternates through the listed providers, one per ticket, starting with the provider the latest ticket did not
  * use: the one after it in the list. With no earlier ticket, or one on a provider no longer listed, it starts with
@@ -74,9 +152,11 @@ export async function askProviders(
   tickets: readonly Ticket[],
   suggestion: readonly ProviderName[],
   quotas: string,
+  reason?: string,
 ): Promise<ProviderName[]> {
   const chosen = [...suggestion];
   terminal.print(quotas);
+  if (reason) terminal.print(`\n${reason}`);
   for (;;) {
     terminal.print(`\nProviders for the tickets (${providers.join(", ")}):\n${formatChoice(tickets, chosen)}`);
     const answer = parseAnswer(await terminal.ask("Enter accepts; a ticket's number moves it to the next provider: "), tickets.length);

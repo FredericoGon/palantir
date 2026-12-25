@@ -514,3 +514,26 @@ describe("isengard plan on Codex: the hold", () => {
     expect(holderNow()).toBeUndefined();
   });
 });
+
+describe("isengard plan: primary provider in reserve", () => {
+  it("uses the primary provider for a new plan even when the primary is marked reserve", async () => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(
+      join(dir, ".isengard/config.json"),
+      JSON.stringify({
+        sandbox: "bwrap",
+        providers: [{ name: "claude-code", reserve: true }, { name: "antigravity" }],
+      }),
+    );
+    const providers: string[] = [];
+    const { promise } = go(PLANNER, "true", {
+      providerRefusal: () => undefined,
+      agent: (role, settings) => {
+        providers.push(`${role}:${settings.provider}`);
+        return fakeAgent(role === "reviewer" ? "true" : PLANNER);
+      },
+    });
+    expect((await promise).outcome).toBe("done");
+    expect(providers).toEqual(["planner:claude-code", "reviewer:claude-code"]);
+  });
+});
