@@ -2615,3 +2615,227 @@ describe("the look-again comment and the reviewer's report", () => {
     expect(warnings.some((line) => line.includes("gh view failed"))).toBe(true);
   });
 });
+
+/** Pushes a new commit to `origin`'s `main` from a separate clone, so `dir`'s `origin/main` stays stale until fetched. */
+function moveBaseOnRemote(file: string, content: string, message = "base moves on origin"): string {
+  const clone = mkdtempSync(join(tmpdir(), "isengard-merge-base-"));
+  try {
+    git(clone, "clone", "-q", remote, ".");
+    git(clone, "config", "user.email", "t@example.com");
+    git(clone, "config", "user.name", "Test");
+    writeFileSync(join(clone, file), content);
+    git(clone, "add", "-A");
+    git(clone, "commit", "-qm", message);
+    git(clone, "push", "-q", "origin", "main");
+    return git(clone, "rev-parse", "HEAD");
+  } finally {
+    rmSync(clone, { recursive: true, force: true });
+  }
+}
+
+describe("isengard merge starts over once when the base moves before push", () => {
+  let restoreHome: () => void;
+  let before: string;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+    before = remoteHead();
+    moveBase("base1.txt", "first base\n");
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("starts over once when the base moves during the check, checks against the new base and merges", async () => {
+    writeConfig({ check: ["test -f base1.txt", "test -f work.txt"] });
+    let closes = 0;
+    let base2 = "";
+    const sandbox = sandboxWithClose(() => {
+      closes++;
+      if (closes === 1) base2 = moveBaseOnRemote("base2.txt", "second base\n");
+    });
+    const { merges, publisher } = fakePublisher();
+    const result = await goChecked(publisher, { sandbox });
+    expect(result.outcome).toBe("merged");
+    expect(closes).toBe(2);
+    const pushed = merges.at(0)?.head ?? "";
+    expect(git(dir, "log", "-1", "--format=%P", pushed)).toBe(`${before} ${base2}`);
+    expect(runRecords()).toEqual([]);
+    expect(lastTicketRecord()).toMatchObject({ outcome: "merged", merge: { agent: false, check: { outcome: "passed" } } });
+  });
+
+  it("ends not-merged when the base moves twice before push, pushing nothing", async () => {
+    writeConfig({ check: ["test -f work.txt"] });
+    let closes = 0;
+    const sandbox = sandboxWithClose(() => {
+      closes++;
+      moveBaseOnRemote(`base-${String(closes)}.txt`, `move ${String(closes)}\n`);
+    });
+    const { merges, publisher } = fakePublisher();
+    const result = await goChecked(publisher, { sandbox });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toMatch(/kept moving/i);
+    expect(closes).toBe(2);
+    expect(merges).toEqual([]);
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+  });
+
+  it("starts over when a merger's checked plain merge sees the base move before push", async () => {
+    const flags = mkdtempSync(join(tmpdir(), "isengard-merge-flaky-move-"));
+    writeConfig({ check: [`test -f '${flags}/ran' || { touch '${flags}/ran'; exit 1; }`] });
+    let closes = 0;
+    let base2 = "";
+    const sandbox = sandboxWithClose(() => {
+      closes++;
+      if (closes === 4) base2 = moveBaseOnRemote("base2.txt", "second base\n");
+    });
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, "true", [], { sandbox });
+    rmSync(flags, { recursive: true, force: true });
+    expect(result.outcome).toBe("merged");
+    expect(git(dir, "log", "-1", "--format=%P", merges.at(0)?.head ?? "")).toBe(`${before} ${base2}`);
+    expect(comments).toEqual([]);
+    expect(mergerRuns()).toHaveLength(1);
+    expect(lastTicketRecord()).toMatchObject({ outcome: "merged", merge: { agent: true, check: { outcome: "passed" } } });
+  });
+});
+
+describe("isengard merge starts over when the base moves during the GitHub wait", () => {
+  let restoreHome: () => void;
+  let before: string;
+  let base1: string;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+    before = remoteHead();
+    base1 = moveBase("base1.txt", "first base\n");
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("starts over from the pushed branch and merges what it checked", async () => {
+    writeConfig({ check: ["test -f work.txt"] });
+    let polls = 0;
+    let pushed1 = "";
+    let base2 = "";
+    const { merges, publisher, clock } = githubChecks(() => {
+      polls++;
+      if (polls === 1) {
+        pushed1 = remoteHead();
+        base2 = moveBaseOnRemote("base2.txt", "second base\n");
+      }
+      return { checks: [passedBuild] };
+    });
+    const result = await goChecked(publisher, { ...clock });
+    expect(result.outcome).toBe("merged");
+    expect(git(dir, "log", "-1", "--format=%P", pushed1)).toBe(`${before} ${base1}`);
+    const pushed2 = merges.at(0)?.head ?? "";
+    expect(git(dir, "log", "-1", "--format=%P", pushed2)).toBe(`${pushed1} ${base2}`);
+    expect(runRecords()).toEqual([]);
+  });
+
+  it("puts the local branch back on the pushed commit when the second round fails", async () => {
+    writeConfig({ check: ["test ! -f base2.txt"] });
+    let pushed1 = "";
+    const { merges, publisher, clock } = githubChecks(() => {
+      pushed1 = remoteHead();
+      moveBaseOnRemote("base2.txt", "breaks check\n");
+      return { checks: [passedBuild] };
+    });
+    const result = await goChecked(publisher, { ...clock });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toMatch(/base itself is broken/);
+    expect(merges).toEqual([]);
+    expect(pushed1).not.toBe(before);
+    expect(remoteHead()).toBe(pushed1);
+    expect(localHead()).toBe(pushed1);
+  });
+
+  it("keeps the first push and restores the local branch to it when the base moves again in round 2", async () => {
+    writeConfig({ check: ["test -f work.txt"] });
+    let pushed1 = "";
+    let closes = 0;
+    const sandbox = sandboxWithClose(() => {
+      closes++;
+      if (closes === 2) moveBaseOnRemote("base3.txt", "third base\n");
+    });
+    const { merges, publisher, clock } = githubChecks(() => {
+      pushed1 = remoteHead();
+      moveBaseOnRemote("base2.txt", "second base\n");
+      return { checks: [passedBuild] };
+    });
+    const result = await goChecked(publisher, { ...clock, sandbox });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toMatch(/kept moving/i);
+    expect(merges).toEqual([]);
+    expect(remoteHead()).toBe(pushed1);
+    expect(localHead()).toBe(pushed1);
+  });
+});
+
+describe("isengard merge handles conflicts on start-over and skips start-over on look-again", () => {
+  let restoreHome: () => void;
+  let before: string;
+  let base1: string;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+    before = remoteHead();
+    base1 = moveBase("base.txt", "base moved\n");
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("runs the merger on round 2 when the new base conflicts after a GitHub wait and restores to the pushed commit on failure", async () => {
+    writeConfig({ check: ["test -f work.txt"] });
+    let pushed1 = "";
+    const { merges, publisher, clock } = githubChecks(() => {
+      pushed1 = remoteHead();
+      moveBaseOnRemote("work.txt", "conflicting base\n");
+      return { checks: [passedBuild] };
+    });
+    const result = await goChecked(publisher, { ...clock });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toContain("the provider can't run here");
+    expect(merges).toEqual([]);
+    expect(remoteHead()).toBe(pushed1);
+    expect(localHead()).toBe(pushed1);
+  });
+
+  it("does not start over when a merger's fix ends look-again", async () => {
+    writeConfig({ check: [BROKEN_BY_MERGE] });
+    let closes = 0;
+    const sandbox = sandboxWithClose(() => {
+      closes++;
+      if (closes === 1) moveBaseOnRemote("base2.txt", "second base\n");
+    });
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, FIX_CHECK, [], { sandbox });
+    expect(result.outcome).toBe("look-again");
+    expect(merges).toEqual([]);
+    expect(comments).toHaveLength(1);
+    const pushed = remoteHead();
+    expect(git(dir, "log", "-1", "--format=%P", `${pushed}~1`)).toBe(`${before} ${base1}`);
+    expect(git(dir, "ls-tree", "-r", "--name-only", pushed)).not.toContain("base2.txt");
+  });
+
+  it("does not start over when a resolved conflict ends look-again", async () => {
+    moveBase("work.txt", "base version\n");
+    writeConfig({ check: ["grep -qx resolved work.txt"] });
+    let closes = 0;
+    const sandbox = sandboxWithClose(() => {
+      closes++;
+      if (closes === 1) moveBaseOnRemote("base2.txt", "second base\n");
+    });
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, RESOLVE_CONFLICT, [], { sandbox });
+    expect(result.outcome).toBe("look-again");
+    expect(merges).toEqual([]);
+    expect(comments).toHaveLength(1);
+    expect(mergerRuns()).toHaveLength(1);
+    expect(git(dir, "ls-tree", "-r", "--name-only", remoteHead())).not.toContain("base2.txt");
+  });
+});

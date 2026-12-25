@@ -14,15 +14,19 @@ Covers story 7.
 
 **Blocked by:** 03, 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The base moves once before the push of a checked update: Isengard starts over, checks the update against the new base, and merges; the merged head contains the new base commit
-- [ ] The base moves twice: `not-merged`, saying so, with nothing from the second round pushed
-- [ ] The base moves during the GitHub wait: Isengard starts over from the pushed branch and merges what it checked
-- [ ] After a push, a later failure puts the local branch back on the pushed commit
-- [ ] A merge that ends `look-again` doesn't start over
-- [ ] Tests go through `merge()` in `engine/test/merge.test.ts` (moving the base from a fake sandbox's check or the fake publisher), and `npm run check` passes in `engine/`
+- [x] The base moves once before the push of a checked update: Isengard starts over, checks the update against the new base, and merges; the merged head contains the new base commit
+- [x] The base moves twice: `not-merged`, saying so, with nothing from the second round pushed
+- [x] The base moves during the GitHub wait: Isengard starts over from the pushed branch and merges what it checked
+- [x] After a push, a later failure puts the local branch back on the pushed commit
+- [x] A merge that ends `look-again` doesn't start over
+- [x] Tests go through `merge()` in `engine/test/merge.test.ts` (moving the base from a fake sandbox's check or the fake publisher), and `npm run check` passes in `engine/`
 
 ## Comments
 
 - Decision: the refetch before a push applies only to an update Isengard checked, as the spec says. A plan's Git update needs no check, so it is pushed right after its fetch; the refetch after the GitHub wait still covers it.
+- Decision: `hasBaseMoved` in `engine/src/adapters/git-update.ts` fetches `origin/<base>` and compares it with the round's base commit. `pushChecked` in `engine/src/adapters/merge-check.ts` calls it only when `!lookAgain` and returns `{ pushed: false, baseMoved: true, record }` without pushing; `finishMerge` calls it after `waitForGitHubChecks` succeeds. One loop in `mergeClaimed` (`engine/src/merge.ts`) decides to start over once or end `not-merged` (`baseMovedAgainReason`).
+- Decision: `notePushed` updates `originHead`, `restoreTo`, and `refs/remotes/origin/<branch>` on every successful push so a start-over begins from the pushed commit even in single-branch clones, and any later failure restores the local branch to the last pushed commit.
+- Decision: when round 2 enters a route that was not checked up front (such as a conflict requiring the merger, or `check` after an up-to-date `--checked` push), round 2 runs `readyLateMerger` or `checkDockerWithoutAgent` inside the merge so failures end `not-merged` rather than throwing unrecorded. `combineMergeRecords` keeps the latest check record while preserving `agent: true` if the merger ran in either round.
+- Extracting the single-round helpers out of `mergeClaimed` also eliminated its baselined `max-depth` violation in `engine/eslint-suppressions.json` (removed via `numenor baseline --shrink`).

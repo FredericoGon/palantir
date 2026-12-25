@@ -14,7 +14,7 @@ import { checkAndPushGitUpdate, checkAndPushMergerUpdate, pushUncheckedMergerUpd
 import { createBaseChecker } from "./adapters/base-check.ts";
 import { waitForGitHubChecks } from "./adapters/github-checks.ts";
 import { mergerCannotStartReason } from "./core/base-check.ts";
-import { formatLookAgainComment, MERGE_CHECK_STOPPED } from "./core/merge-check.ts";
+import { baseMovedAgainReason, combineMergeRecords, formatLookAgainComment, MERGE_CHECK_STOPPED } from "./core/merge-check.ts";
 import { failingCommands, type CheckAttempt, type CheckRecord } from "./core/check.ts";
 import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
 import { glossarySandboxPath, withGlossaryContext } from "./core/glossary.ts";
@@ -47,7 +47,7 @@ import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "./core/project-l
 import { warnOnUnkeyedCommits } from "./adapters/commit-subjects.ts";
 import { ticketKey } from "./core/ticket-key.ts";
 import { gitMergeMessage, mergeRoute, SUGGEST_CHECK_LINE, type MergeDecision } from "./core/merge-route.ts";
-import { mergeTreeOf, updateWithGit, type GitUpdate } from "./adapters/git-update.ts";
+import { hasBaseMoved, mergeTreeOf, updateWithGit, type GitUpdate } from "./adapters/git-update.ts";
 import { buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { resumeProvider } from "./choice.ts";
 import { checkProvider, modelForRole, ownInterrupts } from "./session.ts";
@@ -732,6 +732,350 @@ function checkFixFor(late: LateMerger, baseChecker: CheckFix["baseChecker"]): Ch
   };
 }
 
+interface MergeFlow {
+  readonly options: MergeOptions;
+  readonly config: Config;
+  readonly ticket: Ticket;
+  readonly pr: OpenPullRequest;
+  readonly publisher: Publisher;
+  readonly session: string;
+  readonly base: string;
+  readonly signal: AbortSignal | undefined;
+  readonly status: StatusWriter;
+  readonly baseChecker: ReturnType<typeof createBaseChecker>;
+  readonly log: (line: string) => void;
+  readonly warn: (line: string) => void;
+  originHead: string;
+  restoreTo: string;
+  draft: boolean;
+  dockerWithoutAgentChecked: boolean;
+  suggestedCheck: boolean;
+  mergeRecord?: MergeRecord | undefined;
+  outcome: MergeResult["outcome"];
+  reason?: string | undefined;
+  question?: MergeResult["question"] | undefined;
+  mergedHead: string;
+}
+
+interface MergeRound {
+  readonly decision: ReturnType<typeof routeOf>;
+  readonly baseCommit: string;
+  readonly resuming: Ticket["resume"];
+  readonly glossary: string | undefined;
+  readonly codexHold: CodexHoldHandle | undefined;
+  readonly isRestart: boolean;
+}
+
+function checkParamsFor(flow: MergeFlow) {
+  return {
+    cwd: flow.options.cwd,
+    config: flow.config,
+    commands: flow.config.check ?? [],
+    sandbox: flow.options.sandbox,
+    signal: flow.signal,
+    live: flow.status,
+    log: flow.log,
+    warn: flow.warn,
+  };
+}
+
+function lateFor(flow: MergeFlow, baseCommit: string): LateMerger {
+  return {
+    options: flow.options,
+    config: flow.config,
+    ticket: flow.ticket,
+    session: flow.session,
+    originHead: flow.originHead,
+    baseCommit,
+    signal: flow.signal,
+    log: flow.log,
+    warn: flow.warn,
+  };
+}
+
+function notePushed(flow: MergeFlow, commit: string): void {
+  flow.originHead = commit;
+  flow.restoreTo = commit;
+  gitOk(flow.options.cwd, "update-ref", `refs/remotes/origin/${flow.ticket.branch}`, commit);
+}
+
+async function prepareToMerge(
+  flow: MergeFlow,
+  tip: string,
+  alreadyPushed: boolean,
+): Promise<{ readonly head: string; readonly pushed: boolean } | undefined> {
+  const { options, ticket, pr, publisher } = flow;
+  const { cwd } = options;
+  let head = tip;
+  let pushed = alreadyPushed;
+  const humanCheck =
+    !ticket.plan &&
+    options.checked === true &&
+    statusOnBranch(cwd, flow.originHead, ticket) === "ready-for-human";
+  if (humanCheck) {
+    try {
+      head = commitDone(cwd, ticket, tip);
+      notePushed(flow, head);
+      pushed = true;
+    } catch (error) {
+      flow.outcome = "not-merged";
+      flow.reason = (error as Error).message;
+      return undefined;
+    }
+  }
+  // Also when the ticket was already done: an earlier merge may have stopped between marking it done and this.
+  if (flow.draft) {
+    try {
+      await publisher.markPullRequestReady({ cwd, number: pr.number });
+      flow.draft = false;
+    } catch (error) {
+      flow.outcome = "not-merged";
+      flow.reason = `The pull request could not be taken out of draft; merge again to retry: ${(error as Error).message}`;
+      return undefined;
+    }
+  }
+  return { head, pushed };
+}
+
+function checkBaseAfterWait(flow: MergeFlow, baseCommit: string): "unchanged" | "base-moved" | "done" {
+  if (flow.signal?.aborted) {
+    flow.outcome = "not-merged";
+    flow.reason = "The merge was stopped before the pull request was merged.";
+    return "done";
+  }
+  try {
+    return hasBaseMoved(flow.options.cwd, flow.base, baseCommit) ? "base-moved" : "unchanged";
+  } catch (error) {
+    flow.outcome = "not-merged";
+    flow.reason = (error as Error).message;
+    return "done";
+  }
+}
+
+async function finishMerge(
+  flow: MergeFlow,
+  tip: string,
+  alreadyPushed: boolean,
+  baseCommit: string,
+): Promise<"done" | "base-moved"> {
+  const prepared = await prepareToMerge(flow, tip, alreadyPushed);
+  if (!prepared) return "done";
+  const { head, pushed } = prepared;
+  const { options, ticket, pr, publisher, signal, log } = flow;
+  const { cwd } = options;
+  if (pushed && pr.checks.length > 0) {
+    log("Waiting for GitHub checks on the pushed commit.");
+    const waitReason = await waitForGitHubChecks({
+      publisher,
+      cwd,
+      branch: ticket.branch,
+      previous: pr,
+      head,
+      signal,
+      now: options.now,
+      sleep: options.sleep,
+    });
+    if (waitReason !== undefined) {
+      flow.outcome = "not-merged";
+      flow.reason = waitReason;
+      return "done";
+    }
+    const afterWait = checkBaseAfterWait(flow, baseCommit);
+    if (afterWait !== "unchanged") return afterWait;
+  }
+  if (signal?.aborted) {
+    flow.outcome = "not-merged";
+    flow.reason = "The merge was stopped before the pull request was merged.";
+    return "done";
+  }
+  try {
+    const request = { cwd, number: pr.number, head };
+    if (pushed) await mergeAfterPush(publisher, request, signal);
+    else await publisher.mergePullRequest(request);
+    flow.outcome = "merged";
+    flow.mergedHead = head;
+  } catch (error) {
+    flow.outcome = "not-merged";
+    flow.reason = `GitHub refused to merge the pull request: ${(error as Error).message}`;
+  }
+  return "done";
+}
+
+async function applyCheckedUpdate(
+  flow: MergeFlow,
+  checked: CheckedUpdate,
+  baseCommit: string,
+): Promise<"done" | "base-moved"> {
+  flow.mergeRecord = combineMergeRecords(flow.mergeRecord, checked.record);
+  if ("asked" in checked) {
+    flow.question = { number: checked.asked.number, text: checked.asked.text, role: "merger" };
+    flow.outcome = "asked";
+    return "done";
+  }
+  if ("baseMoved" in checked) return "base-moved";
+  if (!checked.pushed) {
+    flow.outcome = "not-merged";
+    flow.reason = checked.reason;
+    return "done";
+  }
+  const beforePush = flow.originHead;
+  notePushed(flow, checked.commit);
+  if (!checked.lookAgain) return finishMerge(flow, checked.commit, true, baseCommit);
+  flow.outcome = "look-again";
+  const hasReport = await pullRequestHasReviewReport(
+    flow.publisher,
+    flow.options.cwd,
+    flow.pr.number,
+    flow.ticket.plan === true,
+    flow.warn,
+  );
+  const body = lookAgainComment({
+    cwd: flow.options.cwd,
+    ticket: flow.ticket,
+    before: beforePush,
+    baseCommit,
+    after: checked.commit,
+    check: checked.record?.check,
+    hasReviewReport: hasReport,
+  });
+  await commentOnPullRequest(flow.publisher, { cwd: flow.options.cwd, number: flow.pr.number, body }, flow.warn);
+  return "done";
+}
+
+async function prepareMergerRound(
+  flow: MergeFlow,
+  round: MergeRound,
+): Promise<{ glossary: string | undefined; codexHold: CodexHoldHandle | undefined } | undefined> {
+  if (!round.isRestart) return { glossary: round.glossary, codexHold: round.codexHold };
+  if (round.decision.suggestCheck && !flow.suggestedCheck) {
+    flow.log(SUGGEST_CHECK_LINE);
+    flow.suggestedCheck = true;
+  }
+  try {
+    return await readyLateMerger(flow.options, flow.config, flow.ticket);
+  } catch (error) {
+    flow.outcome = "not-merged";
+    flow.reason = (error as Error).message;
+    return undefined;
+  }
+}
+
+function validateMergerResult(
+  flow: MergeFlow,
+  params: { ran: MergerRun; before: string; baseCommit: string; originStatus: string; resuming: boolean },
+): { after?: string | undefined; failure?: string | undefined } {
+  const { cwd } = flow.options;
+  const { ran, before, baseCommit, originStatus, resuming } = params;
+  if (ran.failure) return { failure: ran.failure };
+  if (flow.signal?.aborted) return { failure: "The merge was stopped; nothing was pushed." };
+  let after = ran.after;
+  if (!after) return {};
+  if (!gitOk(cwd, "merge-base", "--is-ancestor", before, after) || !gitOk(cwd, "merge-base", "--is-ancestor", baseCommit, after)) {
+    return { failure: `The merger's result does not contain both the old branch head and ${flow.base}'s commit ${baseCommit}.` };
+  }
+  if (resuming && statusOnBranch(cwd, after, flow.ticket) !== originStatus) {
+    // The answer made the ticket ready again; the pushed branch must say what `origin`'s says.
+    try {
+      after = commitStatus(
+        cwd,
+        flow.ticket,
+        originStatus,
+        `Restore the status of ${flow.ticket.id} to ${originStatus} after the merger's Question`,
+      );
+    } catch (error) {
+      return { failure: (error as Error).message };
+    }
+  }
+  return { after };
+}
+
+async function runMergerRoute(flow: MergeFlow, round: MergeRound): Promise<"done" | "base-moved"> {
+  const ready = await prepareMergerRound(flow, round);
+  if (!ready) return "done";
+  const { options, config, ticket, base, session, signal, log, warn } = flow;
+  const { cwd } = options;
+  const { decision, baseCommit, resuming } = round;
+  const before = git(cwd, "rev-parse", `refs/heads/${ticket.branch}`);
+  const originStatus = statusOnBranch(cwd, flow.originHead, ticket) ?? "";
+  let ran: MergerRun;
+  try {
+    ran = await runMerger({
+      options,
+      config,
+      ticket,
+      baseBranch: base,
+      baseCommit,
+      before,
+      originHead: flow.originHead,
+      session,
+      glossary: ready.glossary,
+      resume: resuming ? { ...resuming, originStatus, failedCommands: resuming.mergeQuestion?.failedCommands } : undefined,
+      signal,
+      log,
+      warn,
+      record: runRecorder(cwd, session, ticket),
+    });
+  } finally {
+    ready.codexHold?.release();
+  }
+  if (flow.mergeRecord !== undefined) flow.mergeRecord = { ...flow.mergeRecord, agent: true };
+  if (ran.asked) {
+    // Kept on the local branch for the answer; nothing is pushed and the pull request is untouched.
+    flow.question = { number: ran.asked.number, text: ran.asked.text, role: "merger" };
+    flow.outcome = "asked";
+    return "done";
+  }
+  const { after, failure } = validateMergerResult(flow, { ran, before, baseCommit, originStatus, resuming: resuming !== undefined });
+  if (failure || !after) {
+    restoreBranch(cwd, ticket.branch, before);
+    flow.outcome = "not-merged";
+    flow.reason = failure;
+    return "done";
+  }
+  const update = { branch: ticket.branch, head: before, baseCommit };
+  const checked = decision.checkResolution
+    ? await checkAndPushMergerUpdate(
+        {
+          ...checkParamsFor(flow),
+          update,
+          ticketPath: ticket.path,
+          fix: checkFixFor({ ...lateFor(flow, baseCommit), fixUp: { agentSession: ran.agentSession } }, flow.baseChecker),
+        },
+        after,
+        resuming !== undefined,
+      )
+    : pushUncheckedMergerUpdate(cwd, update, after, resuming !== undefined);
+  return applyCheckedUpdate(flow, checked, baseCommit);
+}
+
+async function runMergeRound(flow: MergeFlow, round: MergeRound): Promise<"done" | "base-moved"> {
+  const { cwd } = flow.options;
+  const { decision, baseCommit, resuming, isRestart } = round;
+  // A resume keeps the local branch: the merger's Question and the answer are on it, and only there.
+  if (!resuming) updateLocalBranch(cwd, flow.ticket.branch);
+  if (decision.route === "up-to-date") return finishMerge(flow, flow.originHead, false, baseCommit);
+  if (decision.gitUpdate && decision.route === "check") {
+    if (isRestart && !flow.dockerWithoutAgentChecked) {
+      await checkDockerWithoutAgent(flow.options, flow.config);
+      flow.dockerWithoutAgentChecked = true;
+    }
+    const fix = checkFixFor(lateFor(flow, baseCommit), flow.baseChecker);
+    const checked = await checkAndPushGitUpdate({
+      ...checkParamsFor(flow),
+      update: decision.gitUpdate,
+      ticketPath: flow.ticket.path,
+      fix,
+    });
+    return applyCheckedUpdate(flow, checked, baseCommit);
+  }
+  if (decision.gitUpdate) {
+    const pushed = updateWithGit(cwd, decision.gitUpdate);
+    notePushed(flow, pushed);
+    return finishMerge(flow, pushed, true, baseCommit);
+  }
+  return runMergerRoute(flow, round);
+}
+
 async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticket, feature: Feature | undefined): Promise<MergeResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
@@ -768,7 +1112,8 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
       return null;
     }
   })();
-  const { route, gitUpdate, suggestCheck, checkResolution } = routeOf(cwd, config, ticket, resuming !== undefined);
+  const initialDecision = routeOf(cwd, config, ticket, resuming !== undefined);
+  const { route, suggestCheck } = initialDecision;
   const needsAgent = route === "merger";
   if (needsAgent) checkMergerProviders(options, config, resuming);
   const glossary = checkGlossary(cwd, config.glossary, needsAgent);
@@ -788,155 +1133,64 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
   });
   if (suggestCheck) log(SUGGEST_CHECK_LINE);
   const role = needsAgent ? "merger" : "merge";
-  let question: MergeResult["question"];
-  let outcome = "not-merged" as MergeResult["outcome"];
-  let reason: string | undefined;
-  let mergeRecord: MergeRecord | undefined;
-  let mergedHead = pr.head;
   const signal = interrupts.options.signal;
-  const checkParams = { cwd, config, commands: config.check ?? [], sandbox: options.sandbox, signal, live: status, log, warn };
-  const baseChecker = createBaseChecker(checkParams);
-  const late = { options, config, ticket, session, originHead: pr.head, signal, log, warn };
+  const flow: MergeFlow = {
+    options,
+    config,
+    ticket,
+    pr,
+    publisher,
+    session,
+    base,
+    signal,
+    status,
+    baseChecker: createBaseChecker({ cwd, config, commands: config.check ?? [], sandbox: options.sandbox, signal, live: status, log, warn }),
+    log,
+    warn,
+    originHead: pr.head,
+    restoreTo: resuming ? git(cwd, "rev-parse", `refs/heads/${ticket.branch}`) : pr.head,
+    draft: pr.draft,
+    dockerWithoutAgentChecked: route === "check",
+    suggestedCheck: suggestCheck,
+    outcome: "not-merged",
+    mergedHead: pr.head,
+  };
   try {
     log(`\n=== Merging ${ticket.path} (${pr.url})`);
     status.startTicket(ticket, [role]);
     status.setRole(role, "working");
-    const humanCheck = !ticket.plan && options.checked === true && statusOnBranch(cwd, `origin/${ticket.branch}`, ticket) === "ready-for-human";
-    const finishMerge = async (tip: string, alreadyPushed: boolean) => {
-      let head = tip;
-      let pushed = alreadyPushed;
-      if (humanCheck) {
-        try {
-          head = commitDone(cwd, ticket, tip);
-          pushed = true;
-        } catch (error) {
-          outcome = "not-merged";
-          reason = (error as Error).message;
-          return;
-        }
-      }
-      // Also when the ticket was already done: an earlier merge may have stopped between marking it done and this.
-      if (pr.draft) {
-        try {
-          await publisher.markPullRequestReady({ cwd, number: pr.number });
-        } catch (error) {
-          outcome = "not-merged";
-          reason = `The pull request could not be taken out of draft; merge again to retry: ${(error as Error).message}`;
-          return;
-        }
-      }
-      if (pushed && pr.checks.length > 0) {
-        log("Waiting for GitHub checks on the pushed commit.");
-        reason = await waitForGitHubChecks({ publisher, cwd, branch: ticket.branch, previous: pr, head, signal, now: options.now, sleep: options.sleep });
-        if (reason) return;
-      }
-      if (interrupts.options.signal?.aborted) {
-        outcome = "not-merged";
-        reason = "The merge was stopped before the pull request was merged.";
-        return;
-      }
-      try {
-        const request = { cwd, number: pr.number, head };
-        if (pushed) await mergeAfterPush(publisher, request, interrupts.options.signal);
-        else await publisher.mergePullRequest(request);
-        outcome = "merged";
-        mergedHead = head;
-      } catch (error) {
-        outcome = "not-merged";
-        reason = `GitHub refused to merge the pull request: ${(error as Error).message}`;
-      }
-    };
     try {
-      let checked: CheckedUpdate | undefined;
-      let checkedBase: string | undefined;
-      // A resume keeps the local branch: the merger's Question and the answer are on it, and only there.
-      if (!resuming) updateLocalBranch(cwd, ticket.branch);
-      if (route === "up-to-date") await finishMerge(pr.head, false);
-      else if (gitUpdate && route === "check") {
-        const fix = checkFixFor({ ...late, baseCommit: gitUpdate.baseCommit }, baseChecker);
-        checked = await checkAndPushGitUpdate({ ...checkParams, update: gitUpdate, ticketPath: ticket.path, fix });
-        checkedBase = gitUpdate.baseCommit;
-      } else if (gitUpdate) await finishMerge(updateWithGit(cwd, gitUpdate), true);
-      else {
-        const before = git(cwd, "rev-parse", `refs/heads/${ticket.branch}`);
+      for (let round = 0; ; round++) {
+        const isRestart = round > 0;
+        const decision = isRestart ? routeOf(cwd, config, ticket, false) : initialDecision;
         const baseCommit = git(cwd, "rev-parse", `origin/${base}`);
-        const record = runRecorder(cwd, session, ticket);
-        const originStatus = statusOnBranch(cwd, `origin/${ticket.branch}`, ticket) ?? "";
-        const ran = await runMerger({
-          options,
-          config,
-          ticket,
-          baseBranch: base,
+        const step = await runMergeRound(flow, {
+          decision,
           baseCommit,
-          before,
-          originHead: pr.head,
-          session,
-          glossary,
-          resume: resuming ? { ...resuming, originStatus, failedCommands: resuming.mergeQuestion?.failedCommands } : undefined,
-          signal: interrupts.options.signal,
-          log,
-          warn,
-          record,
+          resuming: isRestart ? undefined : resuming,
+          glossary: isRestart ? undefined : glossary,
+          codexHold: isRestart ? undefined : codexHold,
+          isRestart,
         });
-        codexHold?.release();
-        let after = ran.after;
-        let failure = ran.failure;
-        if (ran.asked) {
-          question = { number: ran.asked.number, text: ran.asked.text, role: "merger" };
-          outcome = "asked";
-          after = undefined;
-        } else if (!failure && interrupts.options.signal?.aborted) {
-          // Stopped once the merger was done, during its retro.
-          failure = "The merge was stopped; nothing was pushed.";
-        } else if (after && !(gitOk(cwd, "merge-base", "--is-ancestor", before, after) && gitOk(cwd, "merge-base", "--is-ancestor", baseCommit, after))) {
-          failure = `The merger's result does not contain both the old branch head and ${base}'s commit ${baseCommit}.`;
+        if (step === "done") break;
+        if (isRestart) {
+          flow.outcome = "not-merged";
+          flow.reason = baseMovedAgainReason(base);
+          break;
         }
-        if (!failure && after && resuming && statusOnBranch(cwd, after, ticket) !== originStatus) {
-          // The answer made the ticket ready again; the pushed branch must say what `origin`'s says.
-          try {
-            after = commitStatus(cwd, ticket, originStatus, `Restore the status of ${ticket.id} to ${originStatus} after the merger's Question`);
-          } catch (error) {
-            failure = (error as Error).message;
-          }
+        if (signal?.aborted) {
+          flow.outcome = "not-merged";
+          flow.reason = "The merge was stopped before starting over.";
+          break;
         }
-        if (ran.asked) {
-          // Kept on the local branch for the answer; nothing is pushed and the pull request is untouched.
-        } else if (failure || !after) {
-          restoreBranch(cwd, ticket.branch, before);
-          outcome = "not-merged";
-          reason = failure;
-        } else {
-          const update = { branch: ticket.branch, head: before, baseCommit };
-          checked = checkResolution
-            ? await checkAndPushMergerUpdate({
-              ...checkParams,
-              update,
-              ticketPath: ticket.path,
-              fix: checkFixFor({ ...late, baseCommit, fixUp: { agentSession: ran.agentSession } }, baseChecker),
-            }, after, resuming !== undefined)
-            : pushUncheckedMergerUpdate(cwd, update, after, resuming !== undefined);
-          checkedBase = baseCommit;
-        }
-      }
-      if (checked && checkedBase) {
-        mergeRecord = checked.record;
-        if ("asked" in checked) {
-          question = { number: checked.asked.number, text: checked.asked.text, role: "merger" };
-          outcome = "asked";
-        } else if (!checked.pushed) reason = checked.reason;
-        else if (!checked.lookAgain) await finishMerge(checked.commit, true);
-        else {
-          outcome = "look-again";
-          const hasReport = await pullRequestHasReviewReport(publisher, cwd, pr.number, ticket.plan === true, warn);
-          const body = lookAgainComment({ cwd, ticket, before: pr.head, baseCommit: checkedBase, after: checked.commit, check: checked.record?.check, hasReviewReport: hasReport });
-          await commentOnPullRequest(publisher, { cwd, number: pr.number, body }, warn);
-        }
+        log(`The base ${base} moved during the merge; starting over from origin/${ticket.branch}.`);
       }
     } catch (error) {
-      outcome = "not-merged";
-      reason = (error as Error).message;
+      if (flow.outcome !== "asked") restoreBranch(cwd, ticket.branch, flow.restoreTo);
+      flow.outcome = "not-merged";
+      flow.reason = (error as Error).message;
     }
-    status.setRole(role, outcome === "not-merged" ? "failed" : "done");
+    status.setRole(role, flow.outcome === "not-merged" ? "failed" : "done");
     appendRecord(cwd, {
       schemaVersion: RECORD_SCHEMA_VERSION,
       kind: "ticket",
@@ -949,35 +1203,41 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
       ticketBlob,
       startedBy: options.startedBy ?? "merge",
       endedAt: new Date().toISOString(),
-      outcome,
+      outcome: flow.outcome,
       pullRequest: pr.url,
-      ...(question ? { question } : {}),
-      ...(reason ? { reason } : {}),
-      ...(mergeRecord ? { merge: mergeRecord } : {}),
+      ...(flow.question ? { question: flow.question } : {}),
+      ...(flow.reason ? { reason: flow.reason } : {}),
+      ...(flow.mergeRecord ? { merge: flow.mergeRecord } : {}),
     });
-    if (outcome === "merged") {
+    if (flow.outcome === "merged") {
       // Only once the merge is on record: nothing that goes wrong here may make it look refused.
       try {
-        cleanUp(cwd, ticket.branch, base, mergedHead, log, warn);
+        cleanUp(cwd, ticket.branch, base, flow.mergedHead, log, warn);
       } catch (error) {
         warn(`Warning: could not finish cleaning up after the merge: ${(error as Error).message}`);
       }
     }
-    status.finishTicket(ticket, outcome, pr.url);
+    status.finishTicket(ticket, flow.outcome, pr.url);
   } finally {
     codexHold?.release();
     interrupts.release();
     status.end();
   }
   log(
-    outcome === "merged"
+    flow.outcome === "merged"
       ? `Merged ${pr.url}.`
-      : outcome === "asked"
-        ? `The merger asked Question ${question?.number}; nothing was pushed and the pull request is untouched. Answer it with \`isengard answer ${ticket.id}\`.`
-        : outcome === "look-again"
+      : flow.outcome === "asked"
+        ? `The merger asked Question ${flow.question?.number}; nothing was pushed and the pull request is untouched. Answer it with \`isengard answer ${ticket.id}\`.`
+        : flow.outcome === "look-again"
         ? `Pushed an update that holds code you haven't seen; look at ${pr.url}, then merge again.`
-        : `Not merged: ${reason}`,
+        : `Not merged: ${flow.reason}`,
   );
-  if (outcome === "merged") logIfReadyToFinish(cwd, feature, log);
-  return { ticket: ticket.id, outcome, pullRequest: pr.url, ...(question ? { question } : {}), ...(reason ? { reason } : {}) };
+  if (flow.outcome === "merged") logIfReadyToFinish(cwd, feature, log);
+  return {
+    ticket: ticket.id,
+    outcome: flow.outcome,
+    pullRequest: pr.url,
+    ...(flow.question ? { question: flow.question } : {}),
+    ...(flow.reason ? { reason: flow.reason } : {}),
+  };
 }

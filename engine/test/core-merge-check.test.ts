@@ -5,7 +5,12 @@ import {
   MERGE_CHECK_SANDBOX_NOTE,
   type CheckCommandResult,
 } from "../src/core/check.ts";
-import { formatLookAgainComment, STALE_REVIEW_REPORT_NOTE } from "../src/core/merge-check.ts";
+import {
+  baseMovedAgainReason,
+  combineMergeRecords,
+  formatLookAgainComment,
+  STALE_REVIEW_REPORT_NOTE,
+} from "../src/core/merge-check.ts";
 import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
 
 const passed = (command: string): CheckCommandResult => ({
@@ -112,5 +117,23 @@ describe("formatLookAgainComment without check and with reviewer's report", () =
       hasReviewReport: false,
     });
     expect(withoutReport).not.toContain(STALE_REVIEW_REPORT_NOTE);
+  });
+});
+
+describe("baseMovedAgainReason and combineMergeRecords", () => {
+  it("names the base branch and says it kept moving", () => {
+    expect(baseMovedAgainReason("main")).toContain("main");
+    expect(baseMovedAgainReason("main")).toMatch(/kept moving/i);
+  });
+
+  it("keeps the latest check and preserves agent: true across rounds", () => {
+    const first = { check: buildCheckRecord([{ commands: [passed("npm test")] }]), agent: true };
+    const second = {
+      check: buildCheckRecord([{ commands: [passed("npm run lint")] }]),
+      agent: false,
+    };
+    expect(combineMergeRecords(first, second)).toEqual({ check: second.check, agent: true });
+    expect(combineMergeRecords(first, undefined)).toEqual(first);
+    expect(combineMergeRecords(undefined, second)).toEqual(second);
   });
 });

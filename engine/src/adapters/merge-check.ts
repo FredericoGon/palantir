@@ -13,7 +13,13 @@ import type { OpenQuestion } from "../tickets.ts";
 import type { BaseChecker } from "./base-check.ts";
 import { runProjectCheck, type CheckLive } from "./check-fixup.ts";
 import { closeDiscarding, openCheckSandbox, type CheckSandboxParams } from "./check-sandbox.ts";
-import { isPlainMerge, makeMergeCommit, pushMergeCommit, type GitUpdate } from "./git-update.ts";
+import {
+  hasBaseMoved,
+  isPlainMerge,
+  makeMergeCommit,
+  pushMergeCommit,
+  type GitUpdate,
+} from "./git-update.ts";
 import { restoreBranch } from "./pull-request-branch.ts";
 
 /** What the merger did with a committed merge whose check failed: its branch head, or why it gave none. */
@@ -64,6 +70,7 @@ export type CheckedUpdate =
       readonly record?: MergeRecord;
       readonly lookAgain: boolean;
     }
+  | { readonly pushed: false; readonly baseMoved: true; readonly record: MergeRecord }
   | { readonly pushed: false; readonly reason: string; readonly record?: MergeRecord }
   | { readonly pushed: false; readonly asked: OpenQuestion; readonly record: MergeRecord };
 
@@ -107,7 +114,7 @@ async function checkOnBranch(params: MergeCheckParams, commit: string): Promise<
   }
 }
 
-/** Pushes a checked commit by its id, unless the merge was stopped. */
+/** Pushes a checked commit by its id, unless the merge was stopped or (when about to merge) the base moved. */
 function pushChecked(
   params: MergeCheckParams,
   commit: string,
@@ -116,6 +123,15 @@ function pushChecked(
 ): CheckedUpdate {
   if (params.signal?.aborted === true)
     return { pushed: false, reason: MERGE_CHECK_STOPPED, record };
+  if (!lookAgain) {
+    try {
+      if (hasBaseMoved(params.cwd, params.fix.baseBranch, params.update.baseCommit)) {
+        return { pushed: false, baseMoved: true, record };
+      }
+    } catch (error) {
+      return { pushed: false, reason: (error as Error).message, record };
+    }
+  }
   try {
     pushMergeCommit(params.cwd, params.update.branch, commit);
   } catch (error) {
