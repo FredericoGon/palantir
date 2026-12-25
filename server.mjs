@@ -193,6 +193,7 @@ const pauseOf = (r) => {
   };
 };
 // The project check's outcome, never its attempts or command output: records before schema version 9 have none.
+// A ticket record's `merge` object holds merge-check output too and is intentionally never forwarded to the page.
 const CHECK_OUTCOMES = new Set(["passed", "fixed", "failed"]);
 const checkOf = (r) => (CHECK_OUTCOMES.has(r?.check?.outcome) ? r.check.outcome : null);
 // The reviewer's verdict and reason as the pull request's first line has them: records before schema version 11 have none, and an

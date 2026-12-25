@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 8,
+  "base": "main",
+  "source": "local",
+  "providers": [
+    "claude-code"
+  ],
+  "featureBranch": null,
+  "features": [
+    {
+      "slug": "cart",
+      "specPath": ".scratch/cart/spec.md",
+      "specStatus": "planned",
+      "plan": "planned",
+      "planPaused": null,
+      "planBranch": "sandcastle/cart/plan",
+      "tickets": [
+        {
+          "id": "cart/01",
+          "path": ".scratch/cart/issues/01-broken-base.md",
+          "title": "01: Broken base check",
+          "branch": "sandcastle/cart/01-broken-base",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": false,
+          "state": "awaiting-review",
+          "reason": "branch sandcastle/cart/01-broken-base already exists, awaiting review",
+          "provider": null,
+          "paused": null,
+          "pullRequest": null,
+          "commitsAhead": null,
+          "lastFix": null
+        },
+        {
+          "id": "cart/02",
+          "path": ".scratch/cart/issues/02-failing-after-merger.md",
+          "title": "02: Failing merge check",
+          "branch": "sandcastle/cart/02-failing-after-merger",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": false,
+          "state": "awaiting-review",
+          "reason": "branch sandcastle/cart/02-failing-after-merger already exists, awaiting review",
+          "provider": null,
+          "paused": null,
+          "pullRequest": null,
+          "commitsAhead": null,
+          "lastFix": null
+        }
+      ]
+    }
+  ]
+}

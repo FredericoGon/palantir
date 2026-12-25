@@ -23,5 +23,10 @@ Files:
   - `.isengard/runs.jsonl`: the records so far.
   - `tickets.json`: `isengard tickets --json`. `cart/03` is `awaiting-review` to look again, `cart/04`, `cart/05` and the plan of `gift` are awaiting review, and `cart/06` is `waiting-for-answer`.
   - `gh-pr-list.json`: `gh pr list --state open --json number,url,headRefName,headRefOid,isDraft,mergeable`, run right after the push: one `UNKNOWN` (`cart/03`), one `CONFLICTING` (`cart/06`), one draft (`cart/04`) and two that merge cleanly.
+- `projects/demo-merge-failed/`: schema version 11 records and schema version 8 `tickets.json` from this repository's engine build on a throwaway project with `check: ["node check.mjs"]` and a scripted merger agent:
+  - `cart/01`: behind, Git updated cleanly, `node check.mjs` failed on the updated branch and also failed on `main` alone (`outcome: "not-merged"`, `merge.agent: false`, `merge.check` and `merge.baseCheck` both hold the failing output).
+  - `cart/02`: behind, Git updated cleanly, `node check.mjs` failed on the updated branch while `main` passed, the merger ran, and `node check.mjs` still failed afterwards (`outcome: "not-merged"`, `merge.agent: true`, `merge.check` holds both failed attempts' output and `merge.baseCheck` passed).
+  - `tickets.json`: `isengard tickets --json` showing both tickets still `awaiting-review`.
+  - `gh-pr-list.json`: the open pull requests for both branches.
 
 The only change from the originals: the repository's name was replaced with `example/demo`. There were no local paths to replace.
