@@ -287,8 +287,8 @@ test("a merge that runs the merger goes on in the background after the wait", as
 
 // ---- the provider choice (schema 3 tickets list) ----
 const listWith = (extra) => JSON.stringify({ schemaVersion: 3, base: "main", source: "local", features: [], ...extra });
-async function makeChoiceProject(name, list, quota) {
-  const dir = await makeProject(name, { version: "0.11.0" });
+async function makeChoiceProject(name, list, quota, version = "0.11.0") {
+  const dir = await makeProject(name, { version });
   const cli = join(dir, "node_modules", "@fredericogon", "isengard", "dist", "cli.js");
   const body = await readFile(cli, "utf8");
   const stub = `if (args[0] === "tickets") { process.stdout.write(${JSON.stringify(list)}); process.exit(0); }
@@ -297,6 +297,72 @@ if (args[0] === "quota") { ${quota ? `process.stdout.write(${JSON.stringify(quot
   await writeFile(cli, body.replace(`if (args[0] === "tickets")`, stub + `if (false)`));
   return dir;
 }
+
+test("plan with a listed provider, or alternate, passes --provider detached", async () => {
+  const features = JSON.parse(await readFile(PLANNER_TICKETS, "utf8")).features;
+  await makeChoiceProject("plan-two", listWith({ providers: ["claude-code", "antigravity"], features }), null, "0.25.0");
+  for (const [provider, args] of [
+    ["antigravity", ["plan", "later", "--provider", "antigravity"]],
+    ["alternate", ["plan", "later", "--provider", "alternate"]],
+  ]) {
+    const r = await post({ project: "plan-two", action: "plan", feature: "later", provider });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.match(r.body.log, /^\.isengard\/console\/\d{8}T\d{6}Z-plan\.log$/);
+    const call = (await plans("plan-two")).at(-1);
+    assert.deepEqual(call.args, args);
+    assert.ok(call.cwd.endsWith("/projects/plan-two"));
+    assert.match(await readFile(join(projects, "plan-two", r.body.log), "utf8"), new RegExp(`^Started ${args.join(" ")}$`, "m"));
+  }
+});
+
+test("plan with an unlisted provider, one provider, or bad provider is refused and runs nothing", async () => {
+  const features = JSON.parse(await readFile(PLANNER_TICKETS, "utf8")).features;
+  await makeChoiceProject("plan-two-b", listWith({ providers: ["claude-code", "antigravity"], features }), null, "0.25.0");
+  await makeChoiceProject("plan-one", listWith({ providers: ["claude-code"], features }), null, "0.25.0");
+
+  const unlisted = await post({ project: "plan-two-b", action: "plan", feature: "later", provider: "gpt" });
+  assert.equal(unlisted.status, 400);
+  assert.match(unlisted.body.error, /provider must be one of claude-code, antigravity or alternate/);
+  const badType = await post({ project: "plan-two-b", action: "plan", feature: "later", provider: 3 });
+  assert.equal(badType.status, 400);
+  assert.match(badType.body.error, /provider is only for run, run-ticket and plan, as a name/);
+  const notReady = await post({ project: "plan-two-b", action: "plan", feature: "textstats", provider: "gpt" });
+  assert.equal(notReady.status, 409, "readiness is checked before the provider");
+  assert.match(notReady.body.error, /textstats is not ready to plan \(planned\)/);
+  assert.equal((await plans("plan-two-b")).length, 0);
+
+  const single = await post({ project: "plan-one", action: "plan", feature: "later", provider: "claude-code" });
+  assert.equal(single.status, 400);
+  assert.match(single.body.error, /offers no choice of provider/);
+  assert.equal((await plans("plan-one")).length, 0);
+});
+
+test("plan with a provider needs Isengard 0.25.0, while plan without one still works on older versions", async () => {
+  const features = JSON.parse(await readFile(PLANNER_TICKETS, "utf8")).features;
+  await makeChoiceProject("plan-old-prov", listWith({ providers: ["claude-code", "antigravity"], features }), null, "0.24.0");
+
+  const refused = await post({ project: "plan-old-prov", action: "plan", feature: "later", provider: "antigravity" });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.needs, "0.25.0");
+  assert.equal(refused.body.isengardVersion, "0.24.0");
+  assert.match(refused.body.error, /needs Isengard 0\.25\.0 or newer; plan-old-prov has 0\.24\.0/);
+  assert.equal((await calls("plan-old-prov")).length, 0);
+
+  const plain = await post({ project: "plan-old-prov", action: "plan", feature: "later" });
+  assert.equal(plain.status, 200, JSON.stringify(plain.body));
+  assert.deepEqual((await plans("plan-old-prov")).map((c) => c.args), [["plan", "later"]]);
+});
+
+test("PLAN_PROVIDER_NEEDS matches in server.mjs and index.html", async () => {
+  const server = await readFile(SERVER, "utf8");
+  const html = await readFile(INDEX, "utf8");
+  const serverMatch = server.match(/const PLAN_NEEDS = "[^"]+";\nconst PLAN_PROVIDER_NEEDS = "([^"]+)";/);
+  const htmlMatch = html.match(/const ACTION_NEEDS = \{[^\n]+\};\nconst PLAN_PROVIDER_NEEDS = "([^"]+)";/);
+  assert.ok(serverMatch, "PLAN_PROVIDER_NEEDS sits beside PLAN_NEEDS in server.mjs");
+  assert.ok(htmlMatch, "PLAN_PROVIDER_NEEDS sits beside ACTION_NEEDS in index.html");
+  assert.equal(serverMatch[1], "0.25.0");
+  assert.equal(htmlMatch[1], serverMatch[1]);
+});
 
 test("a listed provider, or alternate, is passed on as --provider", async () => {
   await makeChoiceProject("two", listWith({ providers: ["claude-code", "antigravity"] }));
