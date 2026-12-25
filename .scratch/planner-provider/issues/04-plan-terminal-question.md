@@ -14,15 +14,18 @@ Covers stories 1, 2 and 7 (no question with one provider).
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] With two providers, a terminal and no `--provider`, the plan prints the quotas, the reason if there is one and the plan with its suggested provider, and Enter starts the plan on the suggestion
-- [ ] `1` moves the plan to the next provider before Enter, and the plan then runs on it; another answer prints the plan's own help text and asks again
-- [ ] The texts say "plan" for a plan, and `isengard run`'s question is unchanged
-- [ ] With one provider, with `--provider`, and for a paused or answered plan, nothing is asked
-- [ ] Ctrl-C at the question starts nothing and leaves no claim, hold, record or branch behind
-- [ ] Tests in `engine/test/plan.test.ts` with a fake terminal (`Terminal` from `engine/src/choice.ts`) and a fake quota reader: accepting, changing, one provider, a resumed plan and Ctrl-C (a waiting terminal and `process.emit("SIGINT")`, as `describe("a run waiting at the provider question")` in `engine/test/claim.test.ts` does for `run()`, also checking that the claim is held while it waits); the run records show both roles on the chosen provider. Check `isengard run`'s existing question tests in `engine/test/choice.test.ts` still pass unchanged. Checking the question by eye is left to ticket 08
+- [x] With two providers, a terminal and no `--provider`, the plan prints the quotas, the reason if there is one and the plan with its suggested provider, and Enter starts the plan on the suggestion
+- [x] `1` moves the plan to the next provider before Enter, and the plan then runs on it; another answer prints the plan's own help text and asks again
+- [x] The texts say "plan" for a plan, and `isengard run`'s question is unchanged
+- [x] With one provider, with `--provider`, and for a paused or answered plan, nothing is asked
+- [x] Ctrl-C at the question starts nothing and leaves no claim, hold, record or branch behind
+- [x] Tests in `engine/test/plan.test.ts` with a fake terminal (`Terminal` from `engine/src/choice.ts`) and a fake quota reader: accepting, changing, one provider, a resumed plan and Ctrl-C (a waiting terminal and `process.emit("SIGINT")`, as `describe("a run waiting at the provider question")` in `engine/test/claim.test.ts` does for `run()`, also checking that the claim is held while it waits); the run records show both roles on the chosen provider. Check `isengard run`'s existing question tests in `engine/test/choice.test.ts` still pass unchanged. Checking the question by eye is left to ticket 08
 
 ## Comments
 
 - `session.ts` is near several baselined limits (`docs/agents/lessons.md`): if `chooseWhileStoppable` needs changing to be shared, extract it rather than growing it.
+- Extracted `runStoppableChoice` and `readChoiceQuotas` into `engine/src/adapters/provider-choice.ts` so `session.ts` and `plan.ts` share the Ctrl-C/stop handling and quota reading without growing `session.ts`.
+- On Ctrl-C at the plan provider question, `plan()` logs `"Stopped before the plan started."` and returns `{ feature, outcome: "stopped" }` (exiting 0 from the CLI, matching a stopped `isengard run` question), leaving no claim, hold, live status, record or branch.
+- `askProviders` keeps its 6-parameter signature (matching ESLint's `max-params` limit and all existing callers) by accepting either `reason?: string` or `{ reason?, subject?: "tickets" | "plan" }`, and `parseAnswer` accepts an optional `subject` parameter defaulting to `"tickets"`. Plan wording uses `"Providers for the plan (…):"` for the heading, `"Enter accepts; 1 moves the plan to the next provider: "` for the prompt, and `"Press Enter to accept, or type 1 to move the plan to the next provider."` for unrecognised answers.

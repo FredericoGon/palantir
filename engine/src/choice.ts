@@ -121,18 +121,26 @@ export function resumeProvider(
 
 export type Answer = { kind: "accept" } | { kind: "switch"; index: number } | { kind: "invalid"; message: string };
 
+export type ChoiceSubject = "tickets" | "plan";
+
+export interface AskProvidersOptions {
+  readonly reason?: string | undefined;
+  readonly subject?: ChoiceSubject | undefined;
+}
+
 /** Reads the answer to the question: Enter accepts, a ticket's number (as listed) switches it, anything else is explained. */
-export function parseAnswer(line: string, ticketCount: number): Answer {
+export function parseAnswer(line: string, ticketCount: number, subject: ChoiceSubject = "tickets"): Answer {
   const text = line.trim();
   if (text === "") return { kind: "accept" };
   if (/^\d+$/.test(text)) {
     const number = Number(text);
     if (number >= 1 && number <= ticketCount) return { kind: "switch", index: number - 1 };
   }
-  return {
-    kind: "invalid",
-    message: `Press Enter to accept, or type a ticket's number (1-${ticketCount}) to move it to the next provider.`,
-  };
+  const message =
+    subject === "plan"
+      ? "Press Enter to accept, or type 1 to move the plan to the next provider."
+      : `Press Enter to accept, or type a ticket's number (1-${ticketCount}) to move it to the next provider.`;
+  return { kind: "invalid", message };
 }
 
 /** The list shown above the question: each ticket numbered with its provider. */
@@ -148,21 +156,47 @@ export interface Terminal {
   close?: () => void;
 }
 
-/** Asks which provider each ticket runs on, starting from the suggestion, until the human accepts. */
+function choiceTexts(subject: ChoiceSubject): { readonly heading: string; readonly prompt: string } {
+  if (subject === "plan") {
+    return {
+      heading: "Providers for the plan",
+      prompt: "Enter accepts; 1 moves the plan to the next provider: ",
+    };
+  }
+  return {
+    heading: "Providers for the tickets",
+    prompt: "Enter accepts; a ticket's number moves it to the next provider: ",
+  };
+}
+
+function normalizeAskOptions(reasonOrOptions?: string | AskProvidersOptions): {
+  reason?: string;
+  subject: ChoiceSubject;
+} {
+  if (typeof reasonOrOptions === "string") return { reason: reasonOrOptions, subject: "tickets" };
+  return {
+    ...(reasonOrOptions?.reason !== undefined ? { reason: reasonOrOptions.reason } : {}),
+    subject: reasonOrOptions?.subject ?? "tickets",
+  };
+}
+
+/** Asks which provider each ticket (or plan) runs on, starting from the suggestion, until the human accepts. */
 export async function askProviders(
   terminal: Terminal,
   providers: readonly ProviderName[],
   tickets: readonly Ticket[],
   suggestion: readonly ProviderName[],
   quotas: string,
-  reason?: string,
+  reasonOrOptions?: string | AskProvidersOptions,
 ): Promise<ProviderName[]> {
+  const { reason, subject } = normalizeAskOptions(reasonOrOptions);
+  const { heading, prompt } = choiceTexts(subject);
   const chosen = [...suggestion];
   terminal.print(quotas);
   if (reason) terminal.print(`\n${reason}`);
   for (;;) {
-    terminal.print(`\nProviders for the tickets (${providers.join(", ")}):\n${formatChoice(tickets, chosen)}`);
-    const answer = parseAnswer(await terminal.ask("Enter accepts; a ticket's number moves it to the next provider: "), tickets.length);
+    terminal.print(`\n${heading} (${providers.join(", ")}):\n${formatChoice(tickets, chosen)}`);
+    const answer = parseAnswer(await terminal.ask(prompt), tickets.length, subject);
     if (answer.kind === "accept") return chosen;
     if (answer.kind === "invalid") terminal.print(answer.message);
     else chosen[answer.index] = nextProvider(providers, chosen[answer.index]!);

@@ -6,7 +6,7 @@ import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { answer } from "../src/answer.ts";
-import { ChoiceError } from "../src/choice.ts";
+import { ChoiceError, type Terminal } from "../src/choice.ts";
 import { formatLocalDateTime } from "../src/core/quota.ts";
 import { plan } from "../src/plan.ts";
 import type { ProviderQuota } from "../src/quota.ts";
@@ -1084,4 +1084,233 @@ describe("isengard plan: all providers unavailable with reserves, and --ignore-q
       { role: "reviewer", provider: "codex", retroOutcome: "done" },
     ]);
   });
+});
+
+interface RecordedTerminal {
+  readonly terminal: Terminal;
+  readonly printed: string[];
+  readonly prompts: string[];
+  readonly closed: () => boolean;
+}
+
+function scriptedTerminal(answers: readonly string[]): RecordedTerminal {
+  const queue = [...answers];
+  const printed: string[] = [];
+  const prompts: string[] = [];
+  let closed = false;
+  const terminal: Terminal = {
+    print: (line) => {
+      printed.push(line);
+    },
+    ask: (prompt) => {
+      prompts.push(prompt);
+      const next = queue.shift();
+      if (next === undefined) return Promise.reject(new Error("unexpected prompt"));
+      return Promise.resolve(next);
+    },
+    close: () => {
+      closed = true;
+    },
+  };
+  return { terminal, printed, prompts, closed: () => closed };
+}
+
+function waitingPlanTerminal(): {
+  readonly terminal: Terminal;
+  readonly asked: Promise<void>;
+  readonly closed: () => boolean;
+} {
+  let closed = false;
+  let markAsked: () => void = quietLog;
+  const asked = new Promise<void>((resolve) => {
+    markAsked = resolve;
+  });
+  const terminal: Terminal = {
+    print: quietLog,
+    ask: () => {
+      markAsked();
+      return new Promise<string>(quietLog);
+    },
+    close: () => {
+      closed = true;
+    },
+  };
+  return { terminal, asked, closed: () => closed };
+}
+
+describe("isengard plan: terminal provider question", () => {
+  it("prints quotas, reserve reason and plan suggestion, and Enter starts on the suggestion", async () => {
+    writeProjectConfig({
+      sandbox: "bwrap",
+      providers: [{ name: "claude-code", reserve: true }, { name: "antigravity" }],
+    });
+    const t = scriptedTerminal([""]);
+    const { logs, promise } = runPlanWith({
+      terminal: t.terminal,
+      providerRefusal: (p) => (p === "antigravity" ? "not signed in" : undefined),
+      readQuota: (p) => (p === "claude-code" ? quotaOf(p, 0.85) : quotaOf(p, 0.5)),
+    });
+    expect((await promise).outcome).toBe("done");
+    const shown = t.printed.join("\n");
+    expect(shown).toContain("claude-code");
+    expect(shown).toContain("85% left");
+    expect(shown).toContain("Suggesting reserve:");
+    expect(shown).toContain("Providers for the plan (claude-code, antigravity):");
+    expect(shown).toContain("1. f/plan  claude-code  f: tickets");
+    expect(shown).not.toContain("Providers for the tickets");
+    expect(t.prompts).toEqual(["Enter accepts; 1 moves the plan to the next provider: "]);
+    expect(logs).toContain("Planning on claude-code.");
+    expect(readPlanRunRecords()).toEqual([
+      { role: "planner", provider: "claude-code", retroOutcome: "done" },
+      { role: "reviewer", provider: "claude-code", retroOutcome: "done" },
+    ]);
+  });
+
+  it("moves the plan to the next provider on 1, explains another answer in plan wording, and runs on the choice", async () => {
+    writeProjectConfig({
+      sandbox: "bwrap",
+      providers: [{ name: "claude-code" }, { name: "antigravity" }],
+    });
+    const t = scriptedTerminal(["2", "nope", "1", ""]);
+    const { logs, promise } = runPlanWith({
+      terminal: t.terminal,
+      providerRefusal: () => undefined,
+      readQuota: (p) => quotaOf(p, 0.9),
+    });
+    expect((await promise).outcome).toBe("done");
+    const shown = t.printed.join("\n");
+    expect(shown).toContain("1. f/plan  claude-code  f: tickets");
+    expect(shown).toContain("1. f/plan  antigravity  f: tickets");
+    const help = "Press Enter to accept, or type 1 to move the plan to the next provider.";
+    expect(t.printed.filter((l) => l === help)).toHaveLength(2);
+    expect(shown).not.toContain("ticket's number");
+    expect(t.prompts).toHaveLength(4);
+    expect(logs).toContain("Planning on antigravity.");
+    expect(readPlanRunRecords()).toEqual([
+      { role: "planner", provider: "antigravity", retroOutcome: "done" },
+      { role: "reviewer", provider: "antigravity", retroOutcome: "done" },
+    ]);
+  });
+});
+
+describe("isengard plan: when the terminal question is skipped", () => {
+  let savedHome: string | undefined;
+  beforeEach(() => {
+    savedHome = useScratchIsengardHome();
+  });
+  afterEach(() => {
+    restoreIsengardHome(savedHome);
+  });
+
+  it("asks nothing with one provider or with --provider", async () => {
+    const one = scriptedTerminal([]);
+    expect((await runPlanWith({ terminal: one.terminal, readQuota: () => undefined }).promise).outcome).toBe("done");
+    expect(one.printed).toEqual([]);
+    expect(one.prompts).toEqual([]);
+
+    git(dir, "branch", "-D", BRANCH);
+    git(dir, "push", "origin", "--delete", BRANCH);
+    writeProjectConfig({
+      sandbox: "bwrap",
+      providers: [{ name: "claude-code" }, { name: "antigravity" }],
+    });
+    const named = scriptedTerminal([]);
+    expect(
+      (
+        await runPlanWith({
+          terminal: named.terminal,
+          provider: "antigravity",
+          providerRefusal: () => undefined,
+          readQuota: () => undefined,
+        }).promise
+      ).outcome,
+    ).toBe("done");
+    expect(named.printed).toEqual([]);
+    expect(named.prompts).toEqual([]);
+
+    git(dir, "branch", "-D", BRANCH);
+    git(dir, "push", "origin", "--delete", BRANCH);
+    const alt = scriptedTerminal([]);
+    expect(
+      (
+        await runPlanWith({
+          terminal: alt.terminal,
+          provider: "alternate",
+          providerRefusal: () => undefined,
+          readQuota: () => undefined,
+        }).promise
+      ).outcome,
+    ).toBe("done");
+    expect(alt.printed).toEqual([]);
+    expect(alt.prompts).toEqual([]);
+  });
+
+  it("asks nothing for a paused plan or one with an answered Question", async () => {
+    writeProjectConfig({
+      sandbox: "bwrap",
+      providers: [{ name: "claude-code" }, CODEX_ENTRY],
+    });
+    let codexReads = 0;
+    const paused = await runPlanWith({
+      provider: "codex",
+      readQuota: (p) => (p === "codex" && codexReads++ >= 1 ? quotaOf(p, 0.02) : quotaOf(p, 0.8)),
+    }).promise;
+    expect(paused.outcome).toBe("paused");
+    const pausedTerm = scriptedTerminal([]);
+    expect((await runPlanWith({ terminal: pausedTerm.terminal, readQuota: (p) => quotaOf(p, 0.8) }).promise).outcome).toBe("done");
+    expect(pausedTerm.prompts).toEqual([]);
+    expect(readPlanRunRecords().map((r) => r.provider)).toEqual(["codex", "codex"]);
+
+    git(dir, "branch", "-D", BRANCH);
+    git(dir, "push", "origin", "--delete", BRANCH);
+    rmSync(join(dir, ".isengard/runs.jsonl"), { force: true });
+    expect((await runPlanWith({ provider: "codex", readQuota: () => undefined }, PLAN_ASKS).promise).outcome).toBe("asked");
+    await answer({ cwd: dir, ticket: "f", text: "Use X.", noResume: true, now: () => PLAN_NOW, log: quietLog });
+    const answeredTerm = scriptedTerminal([]);
+    expect((await runPlanWith({ terminal: answeredTerm.terminal, readQuota: () => undefined }).promise).outcome).toBe("done");
+    expect(answeredTerm.prompts).toEqual([]);
+    expect(readPlanRunRecords().map((r) => r.provider)).toEqual(["codex", "codex", "codex"]);
+  });
+});
+
+describe("isengard plan: Ctrl-C at the provider question", () => {
+  let savedHome: string | undefined;
+  beforeEach(() => {
+    savedHome = useScratchIsengardHome();
+    writeProjectConfig({
+      sandbox: "bwrap",
+      providers: [CODEX_ENTRY, { name: "claude-code" }],
+    });
+  });
+  afterEach(() => {
+    restoreIsengardHome(savedHome);
+  });
+
+  it("holds the claim while waiting, and SIGINT starts nothing and leaves no claim, hold, status, record or branch", async () => {
+    const w = waitingPlanTerminal();
+    const { calls, logs, promise } = runPlanWith({
+      terminal: w.terminal,
+      readQuota: (p) => quotaOf(p, 0.9),
+      agent: () => {
+        throw new Error("started an agent");
+      },
+    });
+    await w.asked;
+    expect(existsSync(join(dir, ".isengard/claim.json"))).toBe(true);
+    await expect(runPlanWith({ readQuota: () => undefined }).promise).rejects.toThrow(
+      /A session is running in this project \(pid \d+, isengard plan, since .*, no ticket started yet\)/,
+    );
+    expect(holderNow()).toBeUndefined();
+    process.emit("SIGINT");
+    const result = await promise;
+    expect(result).toEqual({ feature: "f", outcome: "stopped" });
+    expect(logs).toContain("Stopped before the plan started.");
+    expect(w.closed()).toBe(true);
+    expect(calls).toEqual([]);
+    expect(holderNow()).toBeUndefined();
+    expect(existsSync(join(dir, ".isengard/claim.json"))).toBe(false);
+    expect(existsSync(join(dir, ".isengard/status.json"))).toBe(false);
+    expect(existsSync(join(dir, ".isengard/runs.jsonl"))).toBe(false);
+    expect(git(dir, "branch", "--list", "sandcastle/*")).toBe("");
+  }, 30_000);
 });
