@@ -322,6 +322,8 @@ Each finding is one markdown file named `<date>-<role>-<slug>.md`. Its front mat
 
 Isengard writes two files to `.isengard/`, for you and for tools such as Palantír. Both carry a `schemaVersion`.
 
+Isengard also creates `.isengard/.gitignore`, which hides everything in the folder from git, when there is none. It never changes one that is already there, so if you commit your own, make it ignore everything except the files you want to commit, such as `config.json`.
+
 `runs.jsonl` is append-only, one JSON object per line (schema version 11). A plan session's lines use the ticket id `<feature>/plan`:
 
 - A `"kind": "run"` line is written as soon as each run ends. A check fix-up run — for a ticket, a fix, or the merger's one more try after a resolved conflict — has `checkFixUp: true`. It holds the session id, ticket, role, `roleHash`, provider, model, start and end time, outcome (`committed`, `no-commits`, `failed` or `asked`), `failure` (when `outcome` is `failed`, for tickets, plans and merges), `start` (`new`, `resumed` or `fresh`), `question` (the Question's number, when the run asked) and `agentSession` (when the provider reported one), tokens (`input`, `output`, `cacheRead`, `cacheWrite`), branch and commits. Tokens are the whole run's totals, and `null` when the provider reports none. A `retro` object holds the retro's `outcome` (`done`, `skipped` or `failed`), a `reason` when it was skipped or failed, its own `tokens` (counted the same way), its `commits` (apart from the run's) and its `findings`, each with a `kind` and a `summary`.
