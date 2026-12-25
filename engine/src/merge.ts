@@ -416,7 +416,18 @@ async function runMerger(params: {
     try {
       await sandbox?.close();
     } catch (error) {
-      warn(`Warning: could not close the merger's sandbox: ${(error as Error).message}`);
+      if (!failure) {
+        endedAt ??= clock();
+        runFailure ??= resolveRunFailure({
+          error,
+          provider: agent.name,
+          model: settings.model,
+          aborted: signal?.aborted === true,
+          started: true,
+          endedAt,
+        });
+      }
+      failure ??= `Could not close the sandbox: ${(error as Error).message}`;
     }
   }
   const after = gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${ticket.branch}`)

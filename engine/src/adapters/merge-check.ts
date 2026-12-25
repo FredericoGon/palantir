@@ -176,6 +176,7 @@ async function afterFailedCheck(
   const base = await params.fix.baseChecker.check(params.update.baseCommit);
   if (!("attempt" in base)) return { pushed: false, reason: base.reason, record: first };
   const record = { ...first, baseCheck: buildCheckRecord([base.attempt]) };
+  if (stopped(params)) return { pushed: false, reason: MERGE_CHECK_STOPPED, record };
   const verdict = judgeBase(failed, base.attempt);
   if (verdict.broken) {
     const reason = brokenBaseReason(params.fix.baseBranch, verdict.commands, first.agent);

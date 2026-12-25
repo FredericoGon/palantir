@@ -29,6 +29,6 @@ Covers stories 9, 10 and 11, and 15 for a conflict.
 
 ## Comments
 
-The conflict path shares the sandboxed check and the per-merge base checker with the clean Git update path. Isengard releases its Codex hold after the first merger's retro and checks prerequisites again before the check fix-up. A sandbox close failure is reported as a warning.
+The conflict path shares the sandboxed check and the per-merge base checker with the clean Git update path. Isengard releases its Codex hold after the first merger's retro and checks prerequisites again before the check fix-up. A merger sandbox close failure stops the merge. A stop during base-check cleanup ends the merge as stopped.
 
 The engine check passed all 11 steps. The engine suite passed 1,299 tests with one skipped, and all 239 root tests passed.

@@ -1702,6 +1702,83 @@ function conflictMerger(shell: string, { missing = false, prompts = [] }: { miss
   };
 }
 
+interface NoSandboxRuntime {
+  create(options: { worktreePath: string; env: Record<string, string> }): Promise<{
+    worktreePath: string;
+    close(): Promise<void>;
+  }>;
+}
+
+/** Sandcastle dispatches to `create`, but omits it from the public no-sandbox type. */
+const hasSandboxFactory = (provider: object): provider is NoSandboxRuntime =>
+  "create" in provider && typeof provider.create === "function";
+
+function sandboxWithClose(onClose: (worktreePath: string) => void) {
+  const sandbox = noSandbox();
+  if (!hasSandboxFactory(sandbox)) throw new Error("no-sandbox provider is missing its factory");
+  return {
+    ...sandbox,
+    async create(options: Parameters<NoSandboxRuntime["create"]>[0]) {
+      const handle = await sandbox.create(options);
+      return {
+        ...handle,
+        async close() {
+          await handle.close();
+          onClose(handle.worktreePath);
+        },
+      };
+    },
+  };
+}
+
+describe("isengard merge stops on cleanup of a conflict resolution", () => {
+  let restoreHome: () => void;
+  let before: string;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+    before = remoteHead();
+    moveBase("work.txt", "base version\n");
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("restores the branch and records failure when the merger sandbox cannot close", async () => {
+    writeConfig({ check: ["true"] });
+    const sandbox = sandboxWithClose(() => {
+      throw new Error("sandbox close failed");
+    });
+    const { publisher, comments } = fakePublisher();
+    const result = await goFixing(publisher, RESOLVE_CONFLICT, [], { sandbox });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toContain("Could not close the sandbox");
+    expect(mergerRuns().at(0)).toMatchObject({ outcome: "failed" });
+    expect(lastTicketRecord().merge?.check).toBeUndefined();
+    expect(comments).toEqual([]);
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    expect(sandcastleWorktrees()).toEqual([]);
+  });
+
+  it("reports a stop while the failed base check is closing", async () => {
+    writeConfig({ check: [FAILING] });
+    const controller = new AbortController();
+    const sandbox = sandboxWithClose((path) => {
+      if (git(path, "branch", "--show-current").startsWith("isengard/base-check-")) controller.abort();
+    });
+    const { publisher } = fakePublisher();
+    const result = await goFixing(publisher, RESOLVE_CONFLICT, [], { sandbox, signal: controller.signal });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toContain("The merge was stopped during the check");
+    expect(mergerRuns()).toHaveLength(1);
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    expect(baseCheckBranches()).toBe("");
+    expect(sandcastleWorktrees()).toEqual([]);
+  });
+});
+
 describe("isengard merge checks a resolved conflict", () => {
   let restoreHome: () => void;
   let before: string;
