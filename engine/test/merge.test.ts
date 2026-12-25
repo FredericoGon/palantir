@@ -2911,9 +2911,13 @@ function captureStatusOnPush(): () => LiveStatus | undefined {
 const expectEndedCleanly = (secret?: string): void => {
   const raw = readFileSync(join(dir, ".isengard", "status.json"), "utf8");
   const ended = readStatus(dir);
-  expect(ended).toMatchObject({ schemaVersion: STATUS_SCHEMA_VERSION, state: "ended", current: null });
+  expect(STATUS_SCHEMA_VERSION).toBe(2);
+  expect(ended).toMatchObject({ schemaVersion: 2, state: "ended", current: null });
   expect(raw).not.toContain("mergeStep");
-  if (secret !== undefined) expect(raw).not.toContain(secret);
+  if (secret !== undefined) {
+    expect(JSON.stringify(lastTicketRecord())).toContain(secret);
+    expect(raw).not.toContain(secret);
+  }
 };
 
 describe("isengard merge reports updating and waiting-for-github in live status", () => {
@@ -2935,7 +2939,7 @@ describe("isengard merge reports updating and waiting-for-github in live status"
     expect(result.outcome).toBe("merged");
     expect(pushedStatus()?.current).toMatchObject({ mergeStep: "updating", role: "merge", pipeline: [{ role: "merge", state: "working" }] });
     expect(duringMerge?.current?.mergeStep).toBeUndefined();
-    expect(duringMerge?.current?.pipeline).toEqual([{ role: "merge", state: "working" }]);
+    expect(duringMerge?.current).toMatchObject({ role: "merge", pipeline: [{ role: "merge", state: "working" }] });
     expectEndedCleanly();
   });
 
@@ -2968,7 +2972,7 @@ describe("isengard merge reports updating and waiting-for-github in live status"
       expect(waited?.current).toMatchObject({ mergeStep: "waiting-for-github", role: "merge", pipeline: [{ role: "merge", state: "working" }] });
     }
     expect(duringMerge?.current?.mergeStep).toBeUndefined();
-    expect(duringMerge?.current?.pipeline).toEqual([{ role: "merge", state: "working" }]);
+    expect(duringMerge?.current).toMatchObject({ role: "merge", pipeline: [{ role: "merge", state: "working" }] });
     expectEndedCleanly();
   });
 });
@@ -2996,17 +3000,28 @@ describe("isengard merge reports checking-base and keeps merger off the pipeline
     for (const entry of seen) {
       expect(entry.status?.current?.pipeline).toEqual([{ role: "merge", state: "working" }]);
     }
+    expect(JSON.stringify(seen)).not.toContain("fail-secret");
     expectEndedCleanly("fail-secret");
   });
 
   it("never adds merger to the pipeline when the merger cannot start after a failed check", async () => {
     writeConfig({ check: [BROKEN_BY_MERGE] });
     const checkRoles: string[][] = [];
+    let duringRefusal: LiveStatus | undefined;
     const sandbox = spyingSandbox((_branch, status) => checkRoles.push(status?.current?.pipeline.map((p) => p.role) ?? []));
-    const result = await goChecked(fakePublisher().publisher, { sandbox });
+    const result = await goChecked(fakePublisher().publisher, {
+      sandbox,
+      providerRefusal: () => {
+        duringRefusal = readStatus(dir);
+        return REFUSING();
+      },
+    });
     expect(result.outcome).toBe("not-merged");
     expect(checkRoles).toEqual([["merge"], ["merge"]]);
-    expectEndedCleanly("merge-broke-check");
+    expect(duringRefusal?.current?.mergeStep).toBeUndefined();
+    expect(duringRefusal?.current).toMatchObject({ role: "merge", pipeline: [{ role: "merge", state: "working" }] });
+    expect(JSON.stringify(duringRefusal)).not.toContain("broke-here");
+    expectEndedCleanly("broke-here");
   });
 });
 
@@ -3050,8 +3065,8 @@ describe("isengard merge updates pipeline and mergeStep when the merger runs", (
       expect(entry.status?.current).toMatchObject({ mergeStep: "resolving", role: "merger", pipeline: [{ role: "merger", state: "working" }] });
     }
     expect(duringComment?.current?.mergeStep).toBeUndefined();
-    expect(duringComment?.current?.pipeline).toEqual([{ role: "merger", state: "working" }]);
-    expectEndedCleanly("merge-broke-check");
+    expect(duringComment?.current).toMatchObject({ role: "merger", pipeline: [{ role: "merger", state: "working" }] });
+    expectEndedCleanly("broke-here");
   });
 
   it("shows resolving on a conflict resolution, its retro, its one more try and its second retro", async () => {
