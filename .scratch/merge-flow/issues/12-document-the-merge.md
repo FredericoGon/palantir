@@ -14,9 +14,9 @@ Covers story 2, and the documents for stories 1–18.
 
 **Blocked by:** 05, 07, 08, 09, 11
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Every section named above matches the code as built, with nothing left from the old "merge again once they pass" behaviour
-- [ ] The README has the rule for sessions, with `--head`
-- [ ] The records and live status sections describe `merge` and `mergeStep`
-- [ ] `npm run check` passes in `engine/` (its Prettier step covers the README)
+- [x] Every section named above matches the code as built, with nothing left from the old "merge again once they pass" behaviour
+- [x] The README has the rule for sessions, with `--head`
+- [x] The records and live status sections describe `merge` and `mergeStep`
+- [x] `npm run check` passes in `engine/` (its Prettier step covers the README)
