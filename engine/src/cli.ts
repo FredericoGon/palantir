@@ -6,6 +6,7 @@ import { finish } from "./adapters/finish.ts";
 import { fix, readNote } from "./adapters/fix.ts";
 import { formatFixList, listFix } from "./adapters/fix-list.ts";
 import { formatChatList } from "./core/chat.ts";
+import { ChoiceError } from "./choice.ts";
 import { login } from "./login.ts";
 import { merge } from "./merge.ts";
 import { plan } from "./plan.ts";
@@ -262,17 +263,39 @@ async function chatCommand(rest: string[]): Promise<void> {
   });
 }
 
-async function planCommand(rest: string[]): Promise<void> {
-  const usage = "Usage: isengard plan <feature> [--ignore-quota]";
+function parsePlanArgs(
+  rest: string[],
+  usage: string,
+): { feature: string; provider?: string; ignoreQuota: boolean } {
   let ignoreQuota = false;
+  let provider: string | undefined;
   const positional: string[] = [];
-  for (const arg of rest) {
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest.at(i);
     if (arg === "--ignore-quota") ignoreQuota = true;
-    else positional.push(arg);
+    else if (arg === "--provider") {
+      provider = rest.at(++i);
+      if (!provider || provider.startsWith("--")) fail(usage, 2);
+    } else if (arg !== undefined) positional.push(arg);
   }
   const feature = positional.at(0);
   if (positional.length !== 1 || !feature || feature.startsWith("--")) fail(usage, 2);
-  await plan({ cwd: process.cwd(), feature, ...(ignoreQuota ? { ignoreQuota: true } : {}) });
+  return {
+    feature,
+    ignoreQuota,
+    ...(provider !== undefined ? { provider } : {}),
+  };
+}
+
+async function planCommand(rest: string[]): Promise<void> {
+  const usage = "Usage: isengard plan <feature> [--provider <name>|alternate] [--ignore-quota]";
+  const parsed = parsePlanArgs(rest, usage);
+  await plan({
+    cwd: process.cwd(),
+    feature: parsed.feature,
+    ...(parsed.provider !== undefined ? { provider: parsed.provider } : {}),
+    ...(parsed.ignoreQuota ? { ignoreQuota: true } : {}),
+  });
 }
 
 if (args[0] === "answer") {
@@ -316,7 +339,7 @@ if (args[0] === "answer") {
   try {
     await planCommand(args.slice(1));
   } catch (error) {
-    fail((error as Error).message, 1);
+    fail((error as Error).message, error instanceof ChoiceError ? 2 : 1);
   }
 } else if (args[0] === "tickets") {
   const rest = args.slice(1);
@@ -374,5 +397,5 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else {
-  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate] [--ignore-quota]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature> [--ignore-quota]\n       isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--ignore-quota]\n       isengard fix <feature>/<NN> [--note \"<text>\" | --note-file <path>] [--ignore-quota]\n       isengard fix <feature>/<NN> --list [--json]\n       isengard chat <feature>/<NN | plan> [--role <role> | --conversation <id>] [--model <model>]\n       isengard chat <feature>/<NN | plan> --list [--json]\n       isengard finish\n       isengard tickets [--json]\n       isengard quota [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard login antigravity [--remove]\n       isengard login codex [--remove]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume] [--ignore-quota]", 2);
+  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate] [--ignore-quota]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature> [--provider <name>|alternate] [--ignore-quota]\n       isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--ignore-quota]\n       isengard fix <feature>/<NN> [--note \"<text>\" | --note-file <path>] [--ignore-quota]\n       isengard fix <feature>/<NN> --list [--json]\n       isengard chat <feature>/<NN | plan> [--role <role> | --conversation <id>] [--model <model>]\n       isengard chat <feature>/<NN | plan> --list [--json]\n       isengard finish\n       isengard tickets [--json]\n       isengard quota [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard login antigravity [--remove]\n       isengard login codex [--remove]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume] [--ignore-quota]", 2);
 }

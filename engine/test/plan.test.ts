@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,11 +6,15 @@ import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { answer } from "../src/answer.ts";
+import { ChoiceError } from "../src/choice.ts";
+import { formatLocalDateTime } from "../src/core/quota.ts";
 import { plan } from "../src/plan.ts";
+import type { ProviderQuota } from "../src/quota.ts";
+import { appendRecord, RECORD_SCHEMA_VERSION } from "../src/records.ts";
 import { retry } from "../src/retry.ts";
 import { run } from "../src/session.ts";
 import { tickets } from "../src/overview.ts";
-import { loadRoles, hashRoleText } from "../src/roles.ts";
+import { loadRoles, hashRoleText, type AgentSettings } from "../src/roles.ts";
 import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
 import { holdClaim } from "./hold-claim.ts";
 import {
@@ -515,25 +519,569 @@ describe("isengard plan on Codex: the hold", () => {
   });
 });
 
+interface RecordedPlanCall {
+  role: string;
+  provider: string;
+  model: string;
+  retro: boolean;
+}
+
+interface ParsedRunRecord {
+  role: string | undefined;
+  provider: string | undefined;
+  retroOutcome: string | undefined;
+}
+
+const PLAN_NOW = new Date("2026-12-25T10:00:00.000Z");
+const PLAN_RESET = "2026-12-25T15:00:00.000Z";
+const CLI_PATH = join(import.meta.dirname, "../src/cli.ts");
+const quietLog = (): void => undefined;
+
+function writeProjectConfig(config: Record<string, unknown>): void {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify(config));
+}
+
+function quotaOf(
+  provider: string,
+  remaining: number,
+  resetsAt: string | null = PLAN_RESET,
+  label = "5-hour",
+  group?: string,
+): ProviderQuota {
+  return {
+    provider,
+    limits: [
+      {
+        label,
+        ...(group !== undefined ? { group } : {}),
+        remaining,
+        resetsAt,
+        readAt: PLAN_NOW.toISOString(),
+      },
+    ],
+  };
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function readPlanRunRecords(): ParsedRunRecord[] {
+  const path = join(dir, ".isengard/runs.jsonl");
+  if (!existsSync(path)) return [];
+  const out: ParsedRunRecord[] = [];
+  for (const line of readFileSync(path, "utf8").trim().split("\n")) {
+    const parsed: unknown = JSON.parse(line);
+    if (!isObjectRecord(parsed) || parsed.kind !== "run") continue;
+    const retro = isObjectRecord(parsed.retro) ? parsed.retro : undefined;
+    out.push({
+      role: typeof parsed.role === "string" ? parsed.role : undefined,
+      provider: typeof parsed.provider === "string" ? parsed.provider : undefined,
+      retroOutcome: typeof retro?.outcome === "string" ? retro.outcome : undefined,
+    });
+  }
+  return out;
+}
+
+function recordPriorRun(provider: string): void {
+  appendRecord(dir, {
+    schemaVersion: RECORD_SCHEMA_VERSION,
+    kind: "run",
+    session: "s-prev",
+    project: "p",
+    ticket: "prev/01",
+    ticketPath: ".scratch/prev/issues/01-a.md",
+    branch: "sandcastle/prev/01-a",
+    role: "implementer",
+    roleHash: "000000000000",
+    provider,
+    model: "m",
+    startedAt: PLAN_NOW.toISOString(),
+    endedAt: PLAN_NOW.toISOString(),
+    outcome: "committed",
+    tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+    start: "new",
+    commits: [],
+    retro: {
+      outcome: "skipped",
+      tokens: { input: null, output: null, cacheRead: null, cacheWrite: null },
+      commits: [],
+      findings: [],
+    },
+  });
+}
+
+function resumablePlanAgent(
+  role: string,
+  settings: AgentSettings,
+  script: string,
+  calls: RecordedPlanCall[],
+): AgentProvider {
+  const retroJson = '<retro>{"findings":[],"failedCommands":[]}</retro>';
+  let ran = false;
+  return {
+    name: settings.provider,
+    env: {},
+    captureSessions: false,
+    sessionStorage: {
+      captureToHost: () => Promise.resolve(),
+      resumeIntoSandbox: () => Promise.resolve(),
+      readHostSession: () => Promise.resolve(undefined),
+      existsOnHost: () => Promise.resolve(true),
+      hostSessionFilePath: () => undefined,
+      findByIdOnHost: () => Promise.resolve({ path: "/fake", searchedRoot: "/fake" }),
+    },
+    buildPrintCommand: () => {
+      const isRetro = ran;
+      ran = true;
+      calls.push({ role, provider: settings.provider, model: settings.model, retro: isRetro });
+      if (isRetro) return { command: `sh -c 'printf "%s\\n" '"'"'TEXT:${retroJson}'"'"''` };
+      const runPart = `${script} && printf 'SESSION:%s\\n' '${role}-sess'`;
+      return { command: `sh -c '${runPart.replaceAll("'", "'\\''")}'` };
+    },
+    parseStreamLine: (line) => {
+      if (line.startsWith("SESSION:")) return [{ type: "session_id", sessionId: line.slice(8) }];
+      if (line.startsWith("TEXT:")) return [{ type: "text", text: line.slice(5) }];
+      return [];
+    },
+  };
+}
+
+function runPlanWith(
+  extra: Partial<Parameters<typeof plan>[0]> = {},
+  planner = PLANNER,
+  reviewer = "true",
+) {
+  const calls: RecordedPlanCall[] = [];
+  const logs: string[] = [];
+  const { requests, publisher } = fakePublisher();
+  const promise = plan({
+    cwd: dir,
+    feature: "f",
+    now: () => PLAN_NOW,
+    log: (l) => logs.push(l),
+    warn: (l) => logs.push(l),
+    sandbox: noSandbox(),
+    publisher,
+    agent: (role, settings) =>
+      resumablePlanAgent(role, settings, role === "reviewer" ? reviewer : planner, calls),
+    ...extra,
+  });
+  return { calls, logs, requests, promise };
+}
+
 describe("isengard plan: primary provider in reserve", () => {
-  it("uses the primary provider for a new plan even when the primary is marked reserve", async () => {
-    mkdirSync(join(dir, ".isengard"), { recursive: true });
-    writeFileSync(
-      join(dir, ".isengard/config.json"),
-      JSON.stringify({
-        sandbox: "bwrap",
-        providers: [{ name: "claude-code", reserve: true }, { name: "antigravity" }],
-      }),
-    );
-    const providers: string[] = [];
-    const { promise } = go(PLANNER, "true", {
+  it("suggests another provider while one can run instead of the reserve primary", async () => {
+    writeProjectConfig({
+      sandbox: "bwrap",
+      providers: [{ name: "claude-code", reserve: true }, { name: "antigravity" }],
+    });
+    const { calls, logs, promise } = runPlanWith({
       providerRefusal: () => undefined,
-      agent: (role, settings) => {
-        providers.push(`${role}:${settings.provider}`);
-        return fakeAgent(role === "reviewer" ? "true" : PLANNER);
+      readQuota: () => undefined,
+    });
+    expect((await promise).outcome).toBe("done");
+    expect(logs).toContain("Planning on antigravity.");
+    expect(logs.join("\n")).not.toContain("Suggesting reserve");
+    expect(readPlanRunRecords()).toEqual([
+      { role: "planner", provider: "antigravity", retroOutcome: "done" },
+      { role: "reviewer", provider: "antigravity", retroOutcome: "done" },
+    ]);
+    expect(calls.every((c) => c.provider === "antigravity")).toBe(true);
+  });
+
+  it("suggests the reserve primary with the reason only when no other provider can run", async () => {
+    writeProjectConfig({
+      sandbox: "bwrap",
+      providers: [{ name: "claude-code", reserve: true }, { name: "antigravity" }],
+    });
+    const { logs, promise } = runPlanWith({
+      providerRefusal: (p) => (p === "antigravity" ? "not signed in" : undefined),
+      readQuota: () => undefined,
+    });
+    expect((await promise).outcome).toBe("done");
+    expect(logs.some((l) => l.startsWith("Planning on claude-code.") && l.includes("Suggesting reserve:") && l.includes("antigravity"))).toBe(true);
+    expect(readPlanRunRecords()).toEqual([
+      { role: "planner", provider: "claude-code", retroOutcome: "done" },
+      { role: "reviewer", provider: "claude-code", retroOutcome: "done" },
+    ]);
+  });
+
+  it("uses the planner's model (not the implementer's or reviewer's) for the suggestion's quota check", async () => {
+    writeProjectConfig({
+      sandbox: "bwrap",
+      providers: [
+        { name: "claude-code", reserve: true },
+        {
+          name: "antigravity",
+          agents: {
+            planner: { model: "claude-opus-4-6" },
+            implementer: { model: "gemini-3-pro" },
+            reviewer: { model: "gemini-3-pro" },
+          },
+        },
+      ],
+    });
+    const agyQuota: ProviderQuota = {
+      provider: "antigravity",
+      limits: [
+        { label: "Claude: 5-hour", group: "Claude", remaining: 0.02, resetsAt: PLAN_RESET, readAt: PLAN_NOW.toISOString() },
+        { label: "Gemini: 5-hour", group: "Gemini", remaining: 0.85, resetsAt: PLAN_RESET, readAt: PLAN_NOW.toISOString() },
+      ],
+    };
+    const { logs, promise } = runPlanWith({
+      providerRefusal: () => undefined,
+      readQuota: (p) => (p === "antigravity" ? agyQuota : quotaOf(p, 0.9)),
+    });
+    expect((await promise).outcome).toBe("done");
+    expect(logs.some((l) => l.startsWith("Planning on claude-code.") && l.includes("at 2% (minimum 10%)"))).toBe(true);
+    expect(readPlanRunRecords().map((r) => r.provider)).toEqual(["claude-code", "claude-code"]);
+  });
+});
+
+describe("isengard plan: named provider, alternate, no terminal and one provider", () => {
+  it("runs planner, reviewer and their retros on the named provider and logs it", async () => {
+    writeProjectConfig({
+      sandbox: "bwrap",
+      providers: [{ name: "claude-code" }, { name: "antigravity" }],
+    });
+    const { calls, logs, promise } = runPlanWith({
+      provider: "antigravity",
+      providerRefusal: () => undefined,
+      readQuota: () => undefined,
+    });
+    expect((await promise).outcome).toBe("done");
+    expect(logs).toContain("Planning on antigravity.");
+    expect(readPlanRunRecords()).toEqual([
+      { role: "planner", provider: "antigravity", retroOutcome: "done" },
+      { role: "reviewer", provider: "antigravity", retroOutcome: "done" },
+    ]);
+    expect(calls.map((c) => [c.role, c.provider, c.retro])).toEqual([
+      ["planner", "antigravity", false],
+      ["planner", "antigravity", true],
+      ["reviewer", "antigravity", false],
+      ["reviewer", "antigravity", true],
+    ]);
+  });
+
+  it("takes the suggestion for --provider alternate and for no terminal, without reading quotas when there is no reserve", async () => {
+    writeProjectConfig({
+      sandbox: "bwrap",
+      providers: [{ name: "claude-code" }, { name: "antigravity" }],
+    });
+    recordPriorRun("claude-code");
+    const quotaProviders: string[] = [];
+    const alt = runPlanWith({
+      provider: "alternate",
+      providerRefusal: () => undefined,
+      readQuota: (p) => {
+        quotaProviders.push(p);
+        return undefined;
+      },
+    });
+    expect((await alt.promise).outcome).toBe("done");
+    expect(alt.logs).toContain("Planning on antigravity.");
+    expect(quotaProviders.includes("claude-code")).toBe(false);
+    expect(readPlanRunRecords().slice(1)).toEqual([
+      { role: "planner", provider: "antigravity", retroOutcome: "done" },
+      { role: "reviewer", provider: "antigravity", retroOutcome: "done" },
+    ]);
+
+    git(dir, "branch", "-D", BRANCH);
+    git(dir, "push", "origin", "--delete", BRANCH);
+    const noTerm = runPlanWith({
+      providerRefusal: () => undefined,
+      readQuota: () => undefined,
+    });
+    expect((await noTerm.promise).outcome).toBe("done");
+    expect(noTerm.logs).toContain("Planning on claude-code.");
+    expect(readPlanRunRecords().slice(3)).toEqual([
+      { role: "planner", provider: "claude-code", retroOutcome: "done" },
+      { role: "reviewer", provider: "claude-code", retroOutcome: "done" },
+    ]);
+  });
+
+  it("runs on the one listed provider as before with no suggestion and no extra line", async () => {
+    const { logs, promise } = runPlanWith({ readQuota: () => undefined });
+    expect((await promise).outcome).toBe("done");
+    expect(logs.some((l) => l.startsWith("Planning on "))).toBe(false);
+    expect(readPlanRunRecords()).toEqual([
+      { role: "planner", provider: "claude-code", retroOutcome: "done" },
+      { role: "reviewer", provider: "claude-code", retroOutcome: "done" },
+    ]);
+  });
+});
+
+describe("isengard plan: unlisted provider and CLI usage", () => {
+  it("refuses an unlisted name with ChoiceError before claiming or writing any record", async () => {
+    writeProjectConfig({
+      sandbox: "bwrap",
+      providers: [{ name: "claude-code" }, { name: "antigravity" }],
+    });
+    holdClaim(dir, "run");
+    const err = await plan({ cwd: dir, feature: "f", provider: "codex", log: quietLog }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ChoiceError);
+    expect((err as Error).message).toBe(
+      'Unknown provider "codex". Use one of: claude-code, antigravity, or alternate.',
+    );
+    expect(existsSync(join(dir, ".isengard/runs.jsonl"))).toBe(false);
+  });
+
+  it("exits 2 from the CLI for an unlisted provider or bad --provider usage, and 1 for other refusals", () => {
+    writeProjectConfig({
+      sandbox: "bwrap",
+      providers: [{ name: "claude-code" }, { name: "antigravity" }],
+    });
+    const unlisted = spawnSync(process.execPath, [CLI_PATH, "plan", "f", "--provider", "codex"], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+    expect(unlisted.status).toBe(2);
+    expect(unlisted.stderr.trim()).toBe(
+      'Unknown provider "codex". Use one of: claude-code, antigravity, or alternate.',
+    );
+    expect(existsSync(join(dir, ".isengard/claim.json"))).toBe(false);
+    expect(existsSync(join(dir, ".isengard/runs.jsonl"))).toBe(false);
+
+    for (const badArgs of [["plan", "f", "--provider"], ["plan", "f", "--provider", "--ignore-quota"]]) {
+      const bad = spawnSync(process.execPath, [CLI_PATH, ...badArgs], { cwd: dir, encoding: "utf8" });
+      expect(bad.status).toBe(2);
+      expect(bad.stderr).toContain("isengard plan <feature> [--provider <name>|alternate] [--ignore-quota]");
+    }
+
+    const missing = spawnSync(process.execPath, [CLI_PATH, "plan", "missing"], { cwd: dir, encoding: "utf8" });
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain("missing has no spec");
+  });
+});
+
+describe("isengard plan: resuming keeps its provider", () => {
+  let savedHome: string | undefined;
+  beforeEach(() => {
+    savedHome = useScratchIsengardHome();
+    writeProjectConfig({
+      sandbox: "bwrap",
+      providers: [{ name: "claude-code" }, CODEX_ENTRY],
+    });
+  });
+  afterEach(() => {
+    restoreIsengardHome(savedHome);
+  });
+
+  it("continues a paused plan on its provider, with and without --provider", async () => {
+    let codexReads = 0;
+    const paused = await runPlanWith({
+      provider: "codex",
+      readQuota: (p) => (p === "codex" && codexReads++ >= 1 ? quotaOf(p, 0.02) : quotaOf(p, 0.8)),
+    }).promise;
+    expect(paused.outcome).toBe("paused");
+
+    const resumed = runPlanWith({
+      provider: "claude-code",
+      readQuota: (p) => quotaOf(p, 0.8),
+    });
+    expect((await resumed.promise).outcome).toBe("done");
+    expect(resumed.logs.some((l) => l.includes("--provider claude-code") && l.includes("codex"))).toBe(true);
+    expect(readPlanRunRecords()).toEqual([
+      { role: "planner", provider: "codex", retroOutcome: "done" },
+      { role: "reviewer", provider: "codex", retroOutcome: "done" },
+    ]);
+
+    git(dir, "branch", "-D", BRANCH);
+    git(dir, "push", "origin", "--delete", BRANCH);
+    rmSync(join(dir, ".isengard/runs.jsonl"), { force: true });
+    codexReads = 0;
+    const pausedAgain = await runPlanWith({
+      provider: "codex",
+      readQuota: (p) => (p === "codex" && codexReads++ >= 1 ? quotaOf(p, 0.02) : quotaOf(p, 0.8)),
+    }).promise;
+    expect(pausedAgain.outcome).toBe("paused");
+
+    const resumedNoFlag = runPlanWith({ readQuota: (p) => quotaOf(p, 0.8) });
+    expect((await resumedNoFlag.promise).outcome).toBe("done");
+    expect(resumedNoFlag.logs.some((l) => l.includes("Ignoring --provider"))).toBe(false);
+    expect(readPlanRunRecords()).toEqual([
+      { role: "planner", provider: "codex", retroOutcome: "done" },
+      { role: "reviewer", provider: "codex", retroOutcome: "done" },
+    ]);
+  });
+
+  it("continues a plan with an answered Question on its provider through answer() and through plan(--provider)", async () => {
+    expect((await runPlanWith({ provider: "codex", readQuota: () => undefined }, PLAN_ASKS).promise).outcome).toBe("asked");
+    const calls: RecordedPlanCall[] = [];
+    const ans = await answer({
+      cwd: dir,
+      ticket: "f",
+      text: "Use X.",
+      now: () => PLAN_NOW,
+      log: quietLog,
+      warn: quietLog,
+      sandbox: noSandbox(),
+      publisher: fakePublisher().publisher,
+      readQuota: () => undefined,
+      agent: (role, settings) =>
+        resumablePlanAgent(role, settings, role === "reviewer" ? "true" : PLANNER, calls),
+    });
+    expect(ans.resumed).toBe(true);
+    expect(readPlanRunRecords()).toEqual([
+      { role: "planner", provider: "codex", retroOutcome: "skipped" },
+      { role: "planner", provider: "codex", retroOutcome: "done" },
+      { role: "reviewer", provider: "codex", retroOutcome: "done" },
+    ]);
+
+    git(dir, "branch", "-D", BRANCH);
+    git(dir, "push", "origin", "--delete", BRANCH);
+    rmSync(join(dir, ".isengard/runs.jsonl"), { force: true });
+    expect((await runPlanWith({ provider: "codex", readQuota: () => undefined }, PLAN_ASKS).promise).outcome).toBe("asked");
+    await answer({ cwd: dir, ticket: "f", text: "Use Y.", noResume: true, now: () => PLAN_NOW, log: quietLog });
+    const continued = runPlanWith({ provider: "claude-code", readQuota: () => undefined });
+    expect((await continued.promise).outcome).toBe("done");
+    expect(continued.logs.some((l) => l.includes("--provider claude-code") && l.includes("codex"))).toBe(true);
+    expect(readPlanRunRecords().map((r) => r.provider)).toEqual(["codex", "codex", "codex"]);
+  });
+});
+
+describe("isengard plan: check order before and after provider choice", () => {
+  it("refuses spec, tickets, plan branch and git preflight ahead of choosing or checking a provider", async () => {
+    writeProjectConfig({
+      sandbox: "bwrap",
+      providers: [{ name: "claude-code", reserve: true }, { name: "antigravity" }],
+    });
+    let quotaCalls = 0;
+    let refusalCalls = 0;
+    const guards = {
+      providerRefusal: () => {
+        refusalCalls++;
+        return "not signed in";
+      },
+      readQuota: () => {
+        quotaCalls++;
+        return quotaOf("claude-code", 0.01);
+      },
+    };
+    git(dir, "checkout", "-q", "-b", "other");
+    await expect(runPlanWith(guards).promise).rejects.toThrow(/Check out main first/);
+    git(dir, "checkout", "-q", "main");
+    git(dir, "branch", BRANCH);
+    await expect(runPlanWith(guards).promise).rejects.toThrow(/plan branch sandcastle\/f\/plan already exists/);
+    git(dir, "branch", "-D", BRANCH);
+    expect(quotaCalls).toBe(0);
+    expect(refusalCalls).toBe(0);
+    await expect(runPlanWith(guards).promise).rejects.toThrow(/No provider is available:/);
+    expect(refusalCalls).toBeGreaterThan(0);
+  });
+});
+
+describe("isengard plan: provider refusals and --ignore-quota", () => {
+  let savedHome: string | undefined;
+  beforeEach(() => {
+    savedHome = useScratchIsengardHome();
+    writeProjectConfig({
+      sandbox: "bwrap",
+      providers: [{ name: "claude-code" }, CODEX_ENTRY, { name: "antigravity" }],
+    });
+  });
+  afterEach(() => {
+    restoreIsengardHome(savedHome);
+  });
+
+  it("refuses a low, unsigned-in or held named provider, and a low suggested provider without reserves, starting nothing", async () => {
+    const reset = formatLocalDateTime(PLAN_RESET);
+    const low = runPlanWith({
+      provider: "codex",
+      readQuota: (p) => (p === "codex" ? quotaOf(p, 0.01) : quotaOf(p, 0.9)),
+    });
+    await expect(low.promise).rejects.toThrow(`codex's 5-hour is at 1% (minimum 10%), resets ${reset}`);
+    expect(low.calls).toEqual([]);
+
+    const unsigned = runPlanWith({
+      provider: "antigravity",
+      providerRefusal: (p) => (p === "antigravity" ? "run `isengard login antigravity`" : undefined),
+    });
+    await expect(unsigned.promise).rejects.toThrow(/isengard login antigravity/);
+    expect(unsigned.calls).toEqual([]);
+
+    const other = holdForOtherProject();
+    try {
+      await expect(runPlanWith({ provider: "codex", readQuota: () => undefined }).promise).rejects.toThrow(OTHER_REFUSAL);
+    } finally {
+      other.release();
+    }
+
+    const lowSuggested = runPlanWith({
+      readQuota: (p) => (p === "claude-code" ? quotaOf(p, 0.02) : quotaOf(p, 0.9)),
+    });
+    await expect(lowSuggested.promise).rejects.toThrow(`claude-code's 5-hour is at 2% (minimum 10%), resets ${reset}`);
+    expect(existsSync(join(dir, ".isengard/runs.jsonl"))).toBe(false);
+    expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+  });
+
+  it("starts a low named provider with --ignore-quota", async () => {
+    const { logs, promise } = runPlanWith({
+      provider: "codex",
+      ignoreQuota: true,
+      readQuota: (p) => quotaOf(p, 0.01),
+    });
+    expect((await promise).outcome).toBe("done");
+    expect(logs).toContain("Planning on codex.");
+    expect(readPlanRunRecords().map((r) => r.provider)).toEqual(["codex", "codex"]);
+  });
+});
+
+describe("isengard plan: all providers unavailable with reserves, and --ignore-quota", () => {
+  let savedHome: string | undefined;
+  beforeEach(() => {
+    savedHome = useScratchIsengardHome();
+    writeProjectConfig({
+      sandbox: "bwrap",
+      providers: [{ name: "claude-code", reserve: true }, CODEX_ENTRY, { name: "antigravity" }],
+    });
+  });
+  afterEach(() => {
+    restoreIsengardHome(savedHome);
+  });
+
+  it("refuses with every provider's reason and reset time when no provider can run", async () => {
+    const reset = formatLocalDateTime(PLAN_RESET);
+    const other = holdForOtherProject();
+    try {
+      const readQuota = (p: string) => (p === "claude-code" ? quotaOf(p, 0.01) : quotaOf(p, 0.9));
+      const providerRefusal = (p: string) => (p === "antigravity" ? "not signed in" : undefined);
+      for (const extra of [{}, { provider: "alternate" }]) {
+        const res = runPlanWith({ ...extra, readQuota, providerRefusal });
+        const err = await res.promise.catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(Error);
+        const msg = (err as Error).message;
+        expect(msg).toContain("No provider is available:");
+        expect(msg).toContain(`claude-code's 5-hour is at 1% (minimum 10%), resets ${reset}`);
+        expect(msg).toContain(OTHER_REFUSAL.replace(/\.$/, ""));
+        expect(msg).toContain("antigravity: not signed in");
+        expect(res.calls).toEqual([]);
+      }
+    } finally {
+      other.release();
+    }
+    expect(existsSync(join(dir, ".isengard/runs.jsonl"))).toBe(false);
+    expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+  });
+
+  it("starts on the suggestion with --ignore-quota when low quota is the only obstacle", async () => {
+    let quotaReads = 0;
+    const { logs, promise } = runPlanWith({
+      ignoreQuota: true,
+      providerRefusal: () => undefined,
+      readQuota: (p) => {
+        quotaReads++;
+        return quotaOf(p, 0.01);
       },
     });
     expect((await promise).outcome).toBe("done");
-    expect(providers).toEqual(["planner:claude-code", "reviewer:claude-code"]);
+    expect(quotaReads).toBe(0);
+    expect(logs).toContain("Planning on codex.");
+    expect(readPlanRunRecords()).toEqual([
+      { role: "planner", provider: "codex", retroOutcome: "done" },
+      { role: "reviewer", provider: "codex", retroOutcome: "done" },
+    ]);
   });
 });
