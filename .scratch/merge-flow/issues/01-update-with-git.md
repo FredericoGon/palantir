@@ -26,19 +26,24 @@ Covers stories 3, 4 (for a plan) and 8, 9 and 14 for the routes above, and 17 fo
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A behind plan with no conflict is merged with no agent and no check: the pushed commit has the old head and the base commit as its parents, Git's own merge tree, and the message `Merge <base> into <branch>`
-- [ ] With `ticketKey` set, the merge commit's message starts with the key
-- [ ] A behind plan merges even when the primary provider can't run (`providerRefusal` refusing) and with a low quota, and writes no run record
-- [ ] An up-to-date branch merges as today, with no agent
-- [ ] A conflict, a behind ticket with no `check`, and an answered Question run the merger as today, and are refused up front, with no record, when the provider can't run or the quota is low (unless `--ignore-quota`)
-- [ ] A behind ticket in a project with no `check` prints the line about `check`
-- [ ] A rejected push of the Git-made commit ends `not-merged` with the local branch where it was
-- [ ] Tests go through `merge()` in `engine/test/merge.test.ts` (new `describe` blocks, each under the 80-line limit), today's tests still pass with the new line, and `npm run check` passes in `engine/`
+- [x] A behind plan with no conflict is merged with no agent and no check: the pushed commit has the old head and the base commit as its parents, Git's own merge tree, and the message `Merge <base> into <branch>`
+- [x] With `ticketKey` set, the merge commit's message starts with the key
+- [x] A behind plan merges even when the primary provider can't run (`providerRefusal` refusing) and with a low quota, and writes no run record
+- [x] An up-to-date branch merges as today, with no agent
+- [x] A conflict, a behind ticket with no `check`, and an answered Question run the merger as today, and are refused up front, with no record, when the provider can't run or the quota is low (unless `--ignore-quota`)
+- [x] A behind ticket in a project with no `check` prints the line about `check`
+- [x] A rejected push of the Git-made commit ends `not-merged` with the local branch where it was
+- [x] Tests go through `merge()` in `engine/test/merge.test.ts` (new `describe` blocks, each under the 80-line limit), today's tests still pass with the new line, and `npm run check` passes in `engine/`
 
 ## Comments
 
 - Decision: a behind ticket with `check` set keeps today's merger route in this ticket, so that each ticket ships working behaviour; ticket 02 switches it to the Git update and the check.
 - Decision: for a plan that conflicts, the merger runs and no check follows, since the spec's table runs the check after a conflict only "for a ticket with `check` set".
 - The spec notes that ticket 04 of `.scratch/codex-provider/` also changes `merge.ts`. That ticket is `done` on `main`, so nothing waits for it.
+- Decision: the line about `check` is printed only for a behind ticket that Git would merge cleanly (no conflict, no answered Question), since only there would `check` avoid the agent. It is printed once the agent checks have passed, so a refused merge doesn't print it.
+- Decision: the route is decided from `origin`'s copy of the branch (the pull request's head, which the refusals already require) and the fetched base, before any agent check. The provider checks now run after the refusals, not before the fetch: a merge that is refused for two reasons may now name the other one.
+- Decision: after the push, the local branch is set to the Git-made commit the way `updateLocalBranch` does it, with `git reset --hard` in a worktree that has the branch checked out.
+- The existing test "runs the merger on a plan branch that is behind" now makes the plan conflict with the base (a clean behind plan no longer starts the merger), and so ends `look-again`. The plan Question test likewise moves the base on a file the plan changed.
+- `engine/README.md`'s merge section is updated for the plan route and the line about `check`; the full rewrite of the "Merge" and "Check" sections waits for the later tickets.
