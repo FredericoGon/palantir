@@ -59,3 +59,13 @@ export function updateWithGit(cwd: string, update: GitUpdate): string {
   pushMergeCommit(cwd, update.branch, commit);
   return commit;
 }
+
+/** Whether `after` is exactly what Git's own merge of `baseCommit` into `before` gives. */
+export function isPlainMerge(
+  cwd: string,
+  before: string,
+  baseCommit: string,
+  after: string,
+): boolean {
+  return mergeTreeOf(cwd, before, baseCommit) === git(cwd, "rev-parse", `${after}^{tree}`);
+}

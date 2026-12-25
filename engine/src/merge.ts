@@ -10,7 +10,10 @@ import { withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { createReadySandbox } from "./adapters/ready-sandbox.ts";
 import { checkDocker, checkDockerWithoutAgent, type DockerRunner } from "./adapters/docker-ready.ts";
-import { checkAndPushGitUpdate } from "./adapters/merge-check.ts";
+import { checkAndPushGitUpdate, type CheckFix, type MergerAttempt } from "./adapters/merge-check.ts";
+import { createBaseChecker } from "./adapters/base-check.ts";
+import { mergerCannotStartReason } from "./core/base-check.ts";
+import type { CheckAttempt } from "./core/check.ts";
 import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
 import { glossarySandboxPath, withGlossaryContext } from "./core/glossary.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
@@ -42,7 +45,7 @@ import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "./core/project-l
 import { warnOnUnkeyedCommits } from "./adapters/commit-subjects.ts";
 import { ticketKey } from "./core/ticket-key.ts";
 import { gitMergeMessage, mergeRoute, SUGGEST_CHECK_LINE, type MergeDecision } from "./core/merge-route.ts";
-import { mergeTreeOf, updateWithGit, type GitUpdate } from "./adapters/git-update.ts";
+import { isPlainMerge, mergeTreeOf, updateWithGit, type GitUpdate } from "./adapters/git-update.ts";
 import { buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { resumeProvider } from "./choice.ts";
 import { checkProvider, modelForRole, ownInterrupts } from "./session.ts";
@@ -257,6 +260,8 @@ async function runMerger(params: {
   session: string;
   glossary?: string | undefined;
   resume?: MergerResume;
+  /** The prompt section for fixing a check that a clean Git merge broke; the merge is then already committed. */
+  fixCheck?: string | undefined;
   signal?: AbortSignal;
   log: (line: string) => void;
   warn: (line: string) => void;
@@ -318,10 +323,11 @@ async function runMerger(params: {
       "## The base commit to merge",
       `Merge the commit \`${baseCommit}\` (the latest \`origin/${baseBranch}\`) into the branch. Use this commit, not the local \`${baseBranch}\`.`,
     ].join("\n\n");
+    const startSection = params.fixCheck ?? baseSection;
     const watchBase = join(cwd, RECORDS_DIR, "base");
     const promptDir = options.watch !== undefined && existsSync(watchBase) ? watchBase : cwd;
     const glossaryInSandbox = glossarySandboxPath(config.sandbox, glossary);
-    const prompt = [buildPrompt("merger", { projectDir: promptDir, ticket, baseBranch, ticketText, ticketKey: key, glossary: glossaryInSandbox }, options.rolesDir), baseSection].join("\n\n");
+    const prompt = [buildPrompt("merger", { projectDir: promptDir, ticket, baseBranch, ticketText, ticketKey: key, glossary: glossaryInSandbox }, options.rolesDir), startSection].join("\n\n");
     try {
       let result;
       if (resume) {
@@ -459,7 +465,7 @@ async function runMerger(params: {
   });
   if (failure) return { failure };
   if (asked) return { asked };
-  if (after === before) return { failure: "The merger committed nothing, so the branch is still behind the base." };
+  if (after === before && params.fixCheck === undefined) return { failure: "The merger committed nothing, so the branch is still behind the base." };
   return { after };
 }
 
@@ -480,16 +486,6 @@ function lookAgainComment(cwd: string, ticketId: string, before: string, baseCom
       `This update holds code you haven't seen. Look again, then merge once more with \`isengard merge ${ticketId}\`.`,
     ].join("\n"),
   );
-}
-
-/** Whether the branch after the merger is exactly what Git's own merge of the base gives. */
-function isPlainMerge(cwd: string, before: string, baseCommit: string, after: string): boolean {
-  try {
-    const tree = git(cwd, "merge-tree", "--write-tree", before, baseCommit).split("\n")[0];
-    return tree === git(cwd, "rev-parse", `${after}^{tree}`);
-  } catch {
-    return false;
-  }
 }
 
 /** Why the pull request can't be merged when it goes into another branch than the feature branch. */
@@ -560,6 +556,107 @@ function routeOf(cwd: string, config: Config, ticket: Ticket, resuming: boolean)
   if ((decision.route !== "git" && decision.route !== "check") || tree === undefined) return decision;
   const message = gitMergeMessage(config.baseBranch, ticket.branch, ticketKey(config.ticketKey, ticket.feature));
   return { ...decision, gitUpdate: { branch: ticket.branch, head, baseCommit, tree, message } };
+}
+
+/** Writes the merger's run record into the project's records. */
+function runRecorder(cwd: string, session: string, ticket: Ticket): Parameters<typeof runMerger>[0]["record"] {
+  return (r) => {
+    appendRecord(cwd, {
+      schemaVersion: RECORD_SCHEMA_VERSION,
+      kind: "run",
+      session,
+      project: basename(cwd),
+      ticket: ticket.id,
+      ticketPath: ticket.path,
+      branch: ticket.branch,
+      ...r,
+    });
+  };
+}
+
+/** Comments on the pull request; a failure is only a warning, since the update is already pushed. */
+async function commentOnPullRequest(publisher: Publisher, request: { cwd: string; number: number; body: string }, warn: (line: string) => void): Promise<void> {
+  try {
+    await publisher.commentOnPullRequest(request);
+  } catch (error) {
+    warn(`Warning: could not comment on the pull request: ${(error as Error).message}`);
+  }
+}
+
+/** What the merger needs to fix a check that a clean Git merge broke. */
+interface LateMerger {
+  options: MergeOptions;
+  config: Config;
+  ticket: Ticket;
+  session: string;
+  /** The fetched base commit that Git merged. */
+  baseCommit: string;
+  signal: AbortSignal | undefined;
+  log: (line: string) => void;
+  warn: (line: string) => void;
+}
+
+/**
+ * Checks what the merger needs, only now that it is about to start after a failed check: its provider, the glossary,
+ * Docker with that provider, the Codex hold and the quota. Throws why it can't start; returns the hold to release.
+ */
+async function readyLateMerger(options: MergeOptions, config: Config, ticket: Ticket): Promise<{ glossary: string | undefined; codexHold: CodexHoldHandle | undefined }> {
+  const provider = mergerProvider(config, undefined);
+  checkProvider(options, provider);
+  const glossary = checkGlossary(options.cwd, config.glossary);
+  await checkDocker(options, config, [provider]);
+  await checkDockerGlossary(options, config, glossary);
+  const codexHold = holdCodexForWork({ cwd: options.cwd, ticket: ticket.id, provider, held: options.codexHold, now: options.now });
+  return releaseIfThrows(codexHold, () => {
+    checkMergerQuota(options, config, undefined);
+    return { glossary, codexHold };
+  });
+}
+
+/** What the merger's run gives the check that follows: its branch head, or why there is none. */
+function lateMergerAttempt(late: LateMerger, ran: MergerRun, commit: string): MergerAttempt {
+  if (ran.failure !== undefined) return { failure: ran.failure, ran: true };
+  if (ran.asked) {
+    return { failure: `The merger asked Question ${String(ran.asked.number)}, which a merge after a failed check does not take yet; nothing was pushed.`, ran: true };
+  }
+  if (late.signal?.aborted === true) return { failure: "The merge was stopped; nothing was pushed.", ran: true };
+  const after = ran.after ?? commit;
+  if (!gitOk(late.options.cwd, "merge-base", "--is-ancestor", commit, after)) {
+    return { failure: `The merger's result does not contain both the old branch head and ${late.config.baseBranch}'s commit ${late.baseCommit}.`, ran: true };
+  }
+  return { after };
+}
+
+/** Runs the merger once, on the local branch set to the committed Git merge whose check failed. */
+async function fixCheckWithMerger(late: LateMerger, section: string, failed: CheckAttempt, commit: string): Promise<MergerAttempt> {
+  const { options, config, ticket } = late;
+  let ready: Awaited<ReturnType<typeof readyLateMerger>>;
+  try {
+    ready = await readyLateMerger(options, config, ticket);
+  } catch (error) {
+    return { failure: mergerCannotStartReason(failed, (error as Error).message), ran: false };
+  }
+  try {
+    restoreBranch(options.cwd, ticket.branch, commit);
+    const ran = await runMerger({
+      options,
+      config,
+      ticket,
+      baseBranch: config.baseBranch,
+      baseCommit: late.baseCommit,
+      before: commit,
+      session: late.session,
+      glossary: ready.glossary,
+      fixCheck: section,
+      ...(late.signal ? { signal: late.signal } : {}),
+      log: late.log,
+      warn: late.warn,
+      record: runRecorder(options.cwd, late.session, ticket),
+    });
+    return lateMergerAttempt(late, ran, commit);
+  } finally {
+    ready.codexHold?.release();
+  }
 }
 
 async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticket, feature: Feature | undefined): Promise<MergeResult> {
@@ -677,26 +774,25 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
       if (!resuming) updateLocalBranch(cwd, ticket.branch);
       if (route === "up-to-date") await finishMerge(pr.head, false);
       else if (gitUpdate && route === "check") {
-        const commands = config.check ?? [];
-        const checked = await checkAndPushGitUpdate({ cwd, config, update: gitUpdate, commands, ticketPath: ticket.path, sandbox: options.sandbox, signal: interrupts.options.signal, live: status, log, warn });
+        const signal = interrupts.options.signal;
+        const checkParams = { cwd, config, commands: config.check ?? [], sandbox: options.sandbox, signal, live: status, log, warn };
+        const late: LateMerger = { options, config, ticket, session, baseCommit: gitUpdate.baseCommit, signal, log, warn };
+        const startMerger: CheckFix["startMerger"] = (section, failed, commit) => fixCheckWithMerger(late, section, failed, commit);
+        const fix = { baseBranch: base, baseChecker: createBaseChecker(checkParams), startMerger };
+        const checked = await checkAndPushGitUpdate({ ...checkParams, update: gitUpdate, ticketPath: ticket.path, fix });
         mergeRecord = checked.record;
-        if (checked.pushed) await finishMerge(checked.commit, true);
-        else reason = checked.reason;
+        if (!checked.pushed) reason = checked.reason;
+        else if (!checked.lookAgain) await finishMerge(checked.commit, true);
+        else {
+          outcome = "look-again";
+          const body = lookAgainComment(cwd, ticket.id, gitUpdate.head, gitUpdate.baseCommit, checked.commit);
+          await commentOnPullRequest(publisher, { cwd, number: pr.number, body }, warn);
+        }
       } else if (gitUpdate) await finishMerge(updateWithGit(cwd, gitUpdate), true);
       else {
         const before = git(cwd, "rev-parse", `refs/heads/${ticket.branch}`);
         const baseCommit = git(cwd, "rev-parse", `origin/${base}`);
-        const record = (r: Parameters<typeof runMerger>[0]["record"] extends (x: infer R) => void ? R : never) =>
-          appendRecord(cwd, {
-            schemaVersion: RECORD_SCHEMA_VERSION,
-            kind: "run",
-            session,
-            project: basename(cwd),
-            ticket: ticket.id,
-            ticketPath: ticket.path,
-            branch: ticket.branch,
-            ...r,
-          });
+        const record = runRecorder(cwd, session, ticket);
         const originStatus = statusOnBranch(cwd, `origin/${ticket.branch}`, ticket) ?? "";
         const ran = await runMerger({
           options,

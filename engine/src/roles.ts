@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { failedCommandsSection, type FailedCommandForPrompt } from "./core/base-check.ts";
 import { commitKeyLine } from "./core/commit-key.ts";
 import { glossaryContext, withGlossaryContext } from "./core/glossary.ts";
 import type { Visibility } from "./publisher.ts";
@@ -32,17 +33,8 @@ export function buildAnswerPrompt(ticket: Ticket, question: number, glossary?: s
 }
 
 /** The prompt for the one fix-up run after the project's check failed; lists each failing command with the end of its output. */
-export function buildCheckFixUpPrompt(
-  ticket: Ticket,
-  failures: readonly { command: string; output?: string | undefined; timedOut: boolean; exitCode: number | null }[],
-): string {
-  const lines = failures.flatMap((failure) => [
-    `### \`${failure.command}\``,
-    failure.timedOut ? "It timed out." : `It exited with code ${String(failure.exitCode)}.`,
-    "```",
-    failure.output ?? "",
-    "```",
-  ]);
+export function buildCheckFixUpPrompt(ticket: Ticket, failures: readonly FailedCommandForPrompt[]): string {
+  const lines = failedCommandsSection(failures);
   return [
     `Isengard ran the project's check on branch \`${ticket.branch}\` for \`${ticket.path}\` before opening the pull request, and these commands failed. The end of each output follows.`,
     ...lines,

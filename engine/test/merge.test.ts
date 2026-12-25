@@ -1528,11 +1528,15 @@ interface CheckedCommand {
   command: string;
   output?: string;
 }
+interface CheckedRecord {
+  outcome: string;
+  attempts: { commands: CheckedCommand[] }[];
+}
 interface CheckedTicketRecord {
   kind?: string;
   outcome?: string;
   reason?: string;
-  merge?: { agent: boolean; check?: { outcome: string; attempts: { commands: CheckedCommand[] }[] } };
+  merge?: { agent: boolean; check?: CheckedRecord; baseCheck?: CheckedRecord };
 }
 const lastTicketRecord = (): CheckedTicketRecord => {
   const all = readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8").trim().split("\n");
@@ -1580,7 +1584,7 @@ describe("isengard merge of a behind ticket with check, with no agent", () => {
     expect(sandcastleWorktrees()).toEqual([]);
   });
 
-  it("pushes nothing when the check fails, puts the local branch back and keeps the output in the record only", async () => {
+  it("pushes nothing when the check fails on the base too, starts no agent and keeps the output in the record only", async () => {
     writeConfig({ check: [...CHECK_WRITES, FAILING, "true"] });
     const { merges, publisher } = fakePublisher();
     const result = await goChecked(publisher);
@@ -1590,11 +1594,12 @@ describe("isengard merge of a behind ticket with check, with no agent", () => {
     expect(localHead()).toBe(before);
     expect(runRecords()).toEqual([]);
     const record = lastTicketRecord();
-    expect(record).toMatchObject({ outcome: "not-merged", merge: { agent: false, check: { outcome: "failed" } } });
+    expect(record).toMatchObject({ outcome: "not-merged", merge: { agent: false, check: { outcome: "failed" }, baseCheck: { outcome: "failed" } } });
     const commands = record.merge?.check?.attempts.at(0)?.commands ?? [];
     expect(commands.map((c) => c.command)).toEqual([...CHECK_WRITES, FAILING, "true"]);
     expect(commands.find((c) => c.command === FAILING)?.output).toContain("fail-secret");
     for (const reason of [result.reason, record.reason]) {
+      expect(reason).toMatch(/base itself is broken/);
       expect(reason).toContain(`\`${FAILING}\``);
       expect(reason).toContain(".isengard/runs.jsonl");
       expect(reason).not.toContain("fail-secret");
@@ -1661,5 +1666,204 @@ describe("isengard merge with check, when the check can't finish", () => {
     const result = await goChecked(fakePublisher().publisher);
     expect(result.outcome).toBe("merged");
     expect(lastTicketRecord()).not.toHaveProperty("merge");
+  });
+});
+
+/** Fails only on the merge of the branch (work.txt) and the base (base.txt), until fixed.txt is committed. */
+const BROKEN_BY_MERGE = "test ! -f base.txt || test ! -f work.txt || test -f fixed.txt || { printf 'broke%s' -here; exit 1; }";
+/** Passes on the branch and its merge, fails on the base alone. */
+const FAILS_ON_BASE_ONLY = "test -f work.txt";
+const FIX_CHECK = "echo ok > fixed.txt; git add fixed.txt; git commit -qm 'Fix the check'";
+const baseCheckBranches = () => git(dir, "for-each-ref", "--format=%(refname)", "refs/heads/isengard");
+/** A merge whose merger fixes the check with `shell`; its prompts are kept in `prompts`. */
+const goFixing = (publisher: Publisher, shell: string, prompts: string[] = [], extra: Partial<Parameters<typeof merge>[0]> = {}) =>
+  go(publisher, { agent: fakeMerger({ shell }, NO_FINDINGS, prompts), sandbox: noSandbox(), log: quiet, warn: quiet, ...extra });
+const mergerRuns = () => loggedRecords().filter((r) => r.kind === "run");
+
+describe("isengard merge with check, after a check that the base fails too", () => {
+  let restoreHome: () => void;
+  let before: string;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+    before = remoteHead();
+    moveBase("base.txt", "base moved\n");
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("ends not-merged naming only the commands that failed on both, with no agent and no temporary branch left", async () => {
+    writeConfig({ check: [FAILING, "true"] });
+    const { merges, publisher } = fakePublisher();
+    const result = await goChecked(publisher);
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toMatch(/base itself is broken: `printf 'fail%s' -secret; exit 1` also failed on main/);
+    expect(result.reason).not.toContain("`true`");
+    expect(merges).toEqual([]);
+    expect(remoteHead()).toBe(before);
+    expect(runRecords()).toEqual([]);
+    const baseCommands = lastTicketRecord().merge?.baseCheck?.attempts.at(0)?.commands ?? [];
+    expect(baseCommands.map((c) => c.command)).toEqual([FAILING, "true"]);
+    expect(baseCheckBranches()).toBe("");
+    expect(sandcastleWorktrees()).toEqual([]);
+  });
+
+  it("removes the temporary branch when stopped during the check of the base", async () => {
+    writeConfig({ check: [FAILING] });
+    const controller = new AbortController();
+    const log = (line: string): void => {
+      if (line.startsWith("Running check for the base commit")) controller.abort();
+    };
+    const { merges, publisher } = fakePublisher();
+    const result = await goChecked(publisher, { log, signal: controller.signal });
+    expect(result).toMatchObject({ outcome: "not-merged" });
+    expect(result.reason).toMatch(/stopped during the check/);
+    expect(merges).toEqual([]);
+    expect(localHead()).toBe(before);
+    expect(baseCheckBranches()).toBe("");
+    expect(sandcastleWorktrees()).toEqual([]);
+  });
+});
+
+describe("isengard merge with check, when the merger fixes a check that the merge broke", () => {
+  let restoreHome: () => void;
+  let before: string;
+  let baseCommit: string;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+    before = remoteHead();
+    baseCommit = moveBase("base.txt", "base moved\n");
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("pushes the fix on top of Git's merge, comments and ends look-again, with a run record and agent: true", async () => {
+    writeConfig({ check: [BROKEN_BY_MERGE, FAILS_ON_BASE_ONLY] });
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, FIX_CHECK);
+    expect(result.outcome).toBe("look-again");
+    expect(merges).toEqual([]);
+    const pushed = remoteHead();
+    expect(localHead()).toBe(pushed);
+    expect(git(dir, "log", "-1", "--format=%s", pushed)).toBe("Fix the check");
+    expect(git(dir, "log", "-1", "--format=%P", `${pushed}~1`)).toBe(`${before} ${baseCommit}`);
+    expect(comments).toHaveLength(1);
+    expect(comments.at(0)?.body).toContain("Fix the check");
+    expect(comments.at(0)?.body).not.toContain("broke-here");
+    expect(mergerRuns()).toEqual([expect.objectContaining({ role: "merger", outcome: "committed" })]);
+    expect(lastTicketRecord()).toMatchObject({
+      outcome: "look-again",
+      merge: { agent: true, check: { outcome: "fixed" }, baseCheck: { outcome: "failed" } },
+    });
+    expect(baseCheckBranches()).toBe("");
+  });
+
+  it("gives the merger the failed commands with the end of their output, saying the merge is committed", async () => {
+    writeConfig({ check: [BROKEN_BY_MERGE] });
+    const prompts: string[] = [];
+    await goFixing(fakePublisher().publisher, FIX_CHECK, prompts);
+    const prompt = prompts.at(0) ?? "";
+    expect(prompt).toContain("# Role: merger");
+    expect(prompt).toContain(`### \`${BROKEN_BY_MERGE}\``);
+    expect(prompt).toContain("broke-here");
+    expect(prompt).toMatch(/already merged the commit `[0-9a-f]{40}`/);
+    expect(prompt).toContain("Do not merge again");
+    expect(prompt).not.toContain("before opening the pull request");
+    expect(prompt).not.toContain("## The base commit to merge");
+  });
+
+  it("merges Git's own merge when the merger changes nothing and the check passes the second time", async () => {
+    const flags = mkdtempSync(join(tmpdir(), "isengard-merge-flaky-"));
+    writeConfig({ check: [`test -f '${flags}/ran' || { touch '${flags}/ran'; exit 1; }`] });
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, "true");
+    rmSync(flags, { recursive: true, force: true });
+    expect(result.outcome).toBe("merged");
+    expect(git(dir, "log", "-1", "--format=%P", merges.at(0)?.head ?? "")).toBe(`${before} ${baseCommit}`);
+    expect(comments).toEqual([]);
+    expect(mergerRuns()).toEqual([expect.objectContaining({ role: "merger", outcome: "no-commits" })]);
+    expect(lastTicketRecord()).toMatchObject({ outcome: "merged", merge: { agent: true, check: { outcome: "fixed" }, baseCheck: { outcome: "passed" } } });
+  });
+});
+
+describe("isengard merge with check, when the check still fails after the merger", () => {
+  let restoreHome: () => void;
+  let before: string;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+    before = remoteHead();
+    moveBase("base.txt", "base moved\n");
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("pushes nothing and restores the local branch, with the failed commands in merge.check and no output in reason", async () => {
+    writeConfig({ check: [BROKEN_BY_MERGE] });
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, "echo no > other.txt; git add other.txt; git commit -qm 'Not a fix'");
+    expect(result.outcome).toBe("not-merged");
+    expect(merges).toEqual([]);
+    expect(comments).toEqual([]);
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    const record = lastTicketRecord();
+    expect(record).toMatchObject({ outcome: "not-merged", merge: { agent: true, check: { outcome: "failed" } } });
+    const attempts = record.merge?.check?.attempts ?? [];
+    expect(attempts).toHaveLength(2);
+    expect(attempts.at(1)?.commands.at(0)?.output).toContain("broke-here");
+    for (const reason of [result.reason, record.reason]) {
+      expect(reason).toContain(`\`${BROKEN_BY_MERGE}\``);
+      expect(reason).toMatch(/still failed after the merger/);
+      expect(reason).not.toContain("broke-here");
+    }
+    expect(sandcastleWorktrees()).toEqual([]);
+  });
+});
+
+describe("isengard merge with check, when the merger can't start after a failed check", () => {
+  let restoreHome: () => void;
+  let before: string;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+    before = remoteHead();
+    moveBase("base.txt", "base moved\n");
+    writeConfig({ check: [BROKEN_BY_MERGE] });
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("ends not-merged with the reset time on a low quota, pushing nothing and starting no agent", async () => {
+    const { merges, publisher } = fakePublisher();
+    const result = await go(publisher, { agent: NO_AGENT, sandbox: noSandbox(), readQuota: LOW_QUOTA, now: QUOTA_NOW, log: quiet, warn: quiet });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toMatch(/at 1% \(minimum 10%\), resets /);
+    expect(result.reason).toContain(`\`${BROKEN_BY_MERGE}\``);
+    expect(result.reason).not.toContain("broke-here");
+    expect(merges).toEqual([]);
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    expect(mergerRuns()).toEqual([]);
+    expect(lastTicketRecord()).toMatchObject({ outcome: "not-merged", merge: { agent: false, baseCheck: { outcome: "passed" } } });
+  });
+
+  it("ends not-merged when the provider can't run", async () => {
+    const result = await goChecked(fakePublisher().publisher);
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toMatch(/merger could not start: the provider can't run here/);
+    expect(remoteHead()).toBe(before);
+    expect(mergerRuns()).toEqual([]);
+  });
+
+  it("runs the merger with a low quota and --ignore-quota", async () => {
+    const result = await goFixing(fakePublisher().publisher, FIX_CHECK, [], { readQuota: LOW_QUOTA, now: QUOTA_NOW, ignoreQuota: true });
+    expect(result.outcome).toBe("look-again");
+    expect(mergerRuns()).toEqual([expect.objectContaining({ role: "merger" })]);
   });
 });

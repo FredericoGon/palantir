@@ -93,7 +93,7 @@
       "count": 3
     },
     "@typescript-eslint/no-confusing-void-expression": {
-      "count": 2
+      "count": 1
     },
     "@typescript-eslint/no-non-null-assertion": {
       "count": 2
