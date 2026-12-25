@@ -2,13 +2,14 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
+import { claudeCode, codex, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { codexHoldHolder } from "../src/adapters/codex-hold.ts";
 import type { QuotaReader } from "../src/adapters/run-failure.ts";
 import { answer } from "../src/answer.ts";
 import { antigravity } from "../src/antigravity.ts";
+import { CODEX_DEFAULT_MODEL } from "../src/core/codex.ts";
 import { formatLocalDateTime } from "../src/core/quota.ts";
 import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
 import type { ProviderQuota } from "../src/quota.ts";
@@ -356,22 +357,33 @@ describe("isengard run: Codex quota", () => {
     expect(roles).toEqual(["codex/implementer"]);
     expect(requests).toEqual([]);
     expect(codexHoldHolder()).toBeUndefined();
+    expect(worktreeList()).toHaveLength(1);
     const pausedHead = git(dir, "rev-parse", B1);
 
     const stillLow = await run(options);
     expect(stillLow.skipped.at(0)?.reason).toContain("codex's 5-hour is at 83%");
     expect(git(dir, "rev-parse", B1)).toBe(pausedHead);
 
-    const continued = await run({
+    const retryOptions: RunOptions = {
       ...options,
       provider: "claude-code",
       now: () => new Date(reset),
-    });
+    };
+    const nextReset = Date.parse(reset) / 1000 + 5 * 60 * 60;
+    fakeCodexAppServer(codexWindowReply(12, nextReset));
+    const belowMinimumAfterReset = await run(retryOptions);
+    expect(belowMinimumAfterReset.skipped.at(0)?.reason).toContain("codex's 5-hour is at 88%");
+    expect(roles).toEqual(["codex/implementer"]);
+    expect(git(dir, "rev-parse", B1)).toBe(pausedHead);
+    expect(codexHoldHolder()).toBeUndefined();
+
+    fakeCodexAppServer(codexWindowReply(5, nextReset));
+    const continued = await run(retryOptions);
     expect(continued.results.map((r) => r.outcome)).toEqual(["done"]);
     expect(roles).toEqual(["codex/implementer", "codex/reviewer"]);
     expect(requests.map((r) => r.branch)).toEqual([B1]);
     expect(git(dir, "rev-parse", B1)).toBe(pausedHead);
-    expect(readFileSync(trace, "utf8").match(/account\/rateLimits\/read/g)).toHaveLength(5);
+    expect(readFileSync(trace, "utf8").match(/account\/rateLimits\/read/g)).toHaveLength(6);
     expect(codexHoldHolder()).toBeUndefined();
   });
 
@@ -395,6 +407,12 @@ describe("isengard run: Codex quota", () => {
     },
   );
 });
+
+function codexWindowReply(usedPercent: number, resetsAt: number): string {
+  return JSON.stringify({
+    result: { rateLimits: { primary: { usedPercent, resetsAt, windowDurationMins: 300 } } },
+  });
+}
 
 function configureCodex(minQuotaPercent: number): void {
   vi.stubEnv("ISENGARD_HOME", scratch);
@@ -424,18 +442,16 @@ describe("isengard run: Codex failures", () => {
     configureCodex(10);
     const { requests, publisher } = fakePublisher();
     const trace = fakeCodexAppServer(trialReply);
-    // Antigravity wording exercises the classifier boundary without assuming a Codex error format.
+    // Sandcastle parses the generic turn failure. The message exercises the limit classifier.
     const message = "5-hour third-party usage limit reached. Resets in 43m33s.";
+    const failedTurn = JSON.stringify({ type: "turn.failed", error: { message } });
     const result = await run({
       ...codexRunOptions(publisher),
       provider: "codex",
       agent: (role) =>
         role === "implementer"
           ? fakeAgent(markDone(T1), "codex")
-          : {
-              ...fakeAgent("printf 'failure\\n'", "codex"),
-              parseStreamLine: () => [{ type: "error", message }],
-            },
+          : failingStreamAgent(codex(CODEX_DEFAULT_MODEL), [failedTurn]),
     });
 
     const error = `codex reported an error:\n${message}`;
