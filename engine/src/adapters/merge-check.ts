@@ -10,8 +10,8 @@ import {
 } from "../core/merge-check.ts";
 import { git } from "../git.ts";
 import type { OpenQuestion } from "../tickets.ts";
-import type { BaseChecker } from "./base-check.ts";
-import { runProjectCheck, type CheckLive } from "./check-fixup.ts";
+import type { BaseChecker, MergeLive } from "./base-check.ts";
+import { runProjectCheck } from "./check-fixup.ts";
 import { closeDiscarding, openCheckSandbox, type CheckSandboxParams } from "./check-sandbox.ts";
 import {
   hasBaseMoved,
@@ -52,7 +52,7 @@ export interface MergeCheckParams extends CheckSandboxParams {
   readonly ticketPath: string;
   readonly fix: CheckFix;
   readonly signal?: AbortSignal | undefined;
-  readonly live: CheckLive;
+  readonly live: MergeLive;
   readonly log: (line: string) => void;
   readonly warn: (line: string) => void;
 }
@@ -81,6 +81,15 @@ type CheckRun = { readonly attempt: CheckAttempt } | { readonly reason: string }
  * worktree is discarded and the local branch is back on the update's old head.
  */
 async function checkOnBranch(params: MergeCheckParams, commit: string): Promise<CheckRun> {
+  params.live.setMergeStep("checking");
+  try {
+    return await runBranchCheck(params, commit);
+  } finally {
+    params.live.setMergeStep(null);
+  }
+}
+
+async function runBranchCheck(params: MergeCheckParams, commit: string): Promise<CheckRun> {
   const { cwd, update, signal } = params;
   restoreBranch(cwd, update.branch, commit);
   let sandbox: Sandbox;
@@ -123,6 +132,20 @@ function pushChecked(
 ): CheckedUpdate {
   if (params.signal?.aborted === true)
     return { pushed: false, reason: MERGE_CHECK_STOPPED, record };
+  if (!record.agent) params.live.setMergeStep("updating");
+  try {
+    return pushCheckedCommit(params, commit, record, lookAgain);
+  } finally {
+    if (!record.agent) params.live.setMergeStep(null);
+  }
+}
+
+function pushCheckedCommit(
+  params: MergeCheckParams,
+  commit: string,
+  record: MergeRecord,
+  lookAgain: boolean,
+): CheckedUpdate {
   if (!lookAgain) {
     try {
       if (hasBaseMoved(params.cwd, params.fix.baseBranch, params.update.baseCommit)) {
@@ -220,7 +243,14 @@ const stopped = (params: { readonly signal?: AbortSignal | undefined }): boolean
 export function checkAndPushGitUpdate(
   params: MergeCheckParams & { readonly update: GitUpdate },
 ): Promise<CheckedUpdate> {
-  const commit = makeMergeCommit(params.cwd, params.update);
+  let commit: string;
+  params.live.setMergeStep("updating");
+  try {
+    commit = makeMergeCommit(params.cwd, params.update);
+  } catch (error) {
+    params.live.setMergeStep(null);
+    throw error;
+  }
   return checkAndPushUpdate(params, commit, "git");
 }
 

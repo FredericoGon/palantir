@@ -9,6 +9,9 @@ export const STATUS_REFRESH_MS = 15_000;
 
 export type RoleProgress = "waiting" | "working" | "done" | "failed";
 
+/** Which long step a merge is currently at, on `current` in the live status. */
+export type MergeStep = "updating" | "checking" | "checking-base" | "resolving" | "waiting-for-github";
+
 /** Progress or result of the project's check. Never carries command output. */
 export interface LiveCheckStatus {
   state: "running" | "passed" | "failed";
@@ -54,6 +57,7 @@ export interface LiveStatus {
     startedAt: string;
     pipeline: { role: string; state: RoleProgress }[];
     check?: LiveCheckStatus;
+    mergeStep?: MergeStep;
   }) | null;
   finished: (TicketRef & { outcome: TicketOutcome; pullRequest: string | null; check?: LiveCheckStatus })[];
   updatedAt: string;
@@ -134,11 +138,29 @@ export class StatusWriter {
     this.write();
   }
 
+  /** Replaces the current ticket's pipeline with one role in `state`, updating `role` when `working`. */
+  switchRole(role: string, state: RoleProgress): void {
+    const current = this.status.current;
+    if (!current) return;
+    current.pipeline = [{ role, state }];
+    if (state === "working") current.role = role;
+    this.write();
+  }
+
   setCheck(check: LiveCheckStatus): void {
     const current = this.status.current;
     if (!current) return;
     current.check = check;
     if (check.state === "running") current.role = "check";
+    this.write();
+  }
+
+  /** Sets or, with `null`, clears the merge step on the ticket currently at work. */
+  setMergeStep(step: MergeStep | null): void {
+    const current = this.status.current;
+    if (!current) return;
+    if (step === null) delete current.mergeStep;
+    else current.mergeStep = step;
     this.write();
   }
 

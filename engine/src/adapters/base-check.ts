@@ -4,14 +4,20 @@ import { baseCheckStartReason } from "../core/base-check.ts";
 import type { CheckAttempt } from "../core/check.ts";
 import { MERGE_CHECK_STOPPED } from "../core/merge-check.ts";
 import { git, gitOk } from "../git.ts";
+import type { MergeStep } from "../status.ts";
 import { runProjectCheck, type CheckLive } from "./check-fixup.ts";
 import { closeDiscarding, openCheckSandbox, type CheckSandboxParams } from "./check-sandbox.ts";
+
+/** What a merge's check reports about itself while it runs. */
+export interface MergeLive extends CheckLive {
+  setMergeStep(step: MergeStep | null): void;
+}
 
 export interface BaseCheckParams extends CheckSandboxParams {
   /** The project's check commands: all of them run on the base, since one may need what an earlier one built. */
   readonly commands: readonly string[];
   readonly signal?: AbortSignal | undefined;
-  readonly live: CheckLive;
+  readonly live: MergeLive;
   readonly log: (line: string) => void;
   readonly warn: (line: string) => void;
 }
@@ -78,11 +84,13 @@ async function checkInSandbox(
  */
 async function checkBaseCommit(params: BaseCheckParams, baseCommit: string): Promise<BaseCheckRun> {
   const branch = `isengard/base-check-${randomUUID().slice(0, 8)}`;
+  params.live.setMergeStep("checking-base");
   try {
     git(params.cwd, "branch", "--no-track", branch, baseCommit);
     return await checkInSandbox(params, branch, `the base commit ${baseCommit.slice(0, 12)}`);
   } finally {
     deleteBranch(params.cwd, branch, params.warn);
+    params.live.setMergeStep(null);
   }
 }
 

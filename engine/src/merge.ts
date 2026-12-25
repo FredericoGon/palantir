@@ -11,7 +11,7 @@ import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { createReadySandbox } from "./adapters/ready-sandbox.ts";
 import { checkDocker, checkDockerWithoutAgent, type DockerRunner } from "./adapters/docker-ready.ts";
 import { checkAndPushGitUpdate, checkAndPushMergerUpdate, pushUncheckedMergerUpdate, type CheckedUpdate, type CheckFix, type MergerAttempt } from "./adapters/merge-check.ts";
-import { createBaseChecker } from "./adapters/base-check.ts";
+import { createBaseChecker, type MergeLive } from "./adapters/base-check.ts";
 import { waitForGitHubChecks } from "./adapters/github-checks.ts";
 import { mergerCannotStartReason } from "./core/base-check.ts";
 import { baseMovedAgainReason, combineMergeRecords, formatLookAgainComment, MERGE_CHECK_STOPPED } from "./core/merge-check.ts";
@@ -54,7 +54,7 @@ import { checkProvider, modelForRole, ownInterrupts } from "./session.ts";
 import { underClaim } from "./adapters/project-claim.ts";
 import { holdCodexForWork, releaseIfThrows, type CodexHoldHandle } from "./adapters/codex-hold.ts";
 import type { ClaimHandle } from "./core/claim.ts";
-import { StatusWriter, type WatchSection } from "./status.ts";
+import { StatusWriter, type MergeStep, type WatchSection } from "./status.ts";
 import { listTickets, normalizeId, openQuestionOnBranch, planTicket, resumeFor, statusOnBranch, type OpenQuestion, type Ticket } from "./tickets.ts";
 
 export interface MergeOptions {
@@ -655,6 +655,8 @@ interface LateMerger {
   signal: AbortSignal | undefined;
   log: (line: string) => void;
   warn: (line: string) => void;
+  onMergerStart: () => void;
+  onMergerEnd: () => void;
 }
 
 /**
@@ -700,6 +702,7 @@ async function fixCheckWithMerger(late: LateMerger, section: string, failed: Che
   try {
     if (stopped()) return { failure: MERGE_CHECK_STOPPED, ran: false };
     restoreBranch(options.cwd, ticket.branch, commit);
+    late.onMergerStart();
     const ran = await runMerger({
       options,
       config,
@@ -720,6 +723,7 @@ async function fixCheckWithMerger(late: LateMerger, section: string, failed: Che
     });
     return lateMergerAttempt(late, ran, commit);
   } finally {
+    late.onMergerEnd();
     ready.codexHold?.release();
   }
 }
@@ -742,9 +746,11 @@ interface MergeFlow {
   readonly base: string;
   readonly signal: AbortSignal | undefined;
   readonly status: StatusWriter;
+  readonly live: MergeLive;
   readonly baseChecker: ReturnType<typeof createBaseChecker>;
   readonly log: (line: string) => void;
   readonly warn: (line: string) => void;
+  role: "merge" | "merger";
   originHead: string;
   restoreTo: string;
   draft: boolean;
@@ -766,6 +772,28 @@ interface MergeRound {
   readonly isRestart: boolean;
 }
 
+function setMergeStep(status: StatusWriter, role: string, step: MergeStep | null): void {
+  if (step !== "checking" && step !== "checking-base") status.setRole(role, "working");
+  status.setMergeStep(step);
+}
+
+function mergeLive(status: StatusWriter, role: () => string): MergeLive {
+  return {
+    setCheck: (check) => {
+      status.setCheck(check);
+    },
+    setMergeStep: (step) => {
+      setMergeStep(status, role(), step);
+    },
+  };
+}
+
+function enterMerger(flow: MergeFlow): void {
+  flow.role = "merger";
+  flow.status.switchRole("merger", "working");
+  flow.status.setMergeStep("resolving");
+}
+
 function checkParamsFor(flow: MergeFlow) {
   return {
     cwd: flow.options.cwd,
@@ -773,7 +801,7 @@ function checkParamsFor(flow: MergeFlow) {
     commands: flow.config.check ?? [],
     sandbox: flow.options.sandbox,
     signal: flow.signal,
-    live: flow.status,
+    live: flow.live,
     log: flow.log,
     warn: flow.warn,
   };
@@ -790,6 +818,12 @@ function lateFor(flow: MergeFlow, baseCommit: string): LateMerger {
     signal: flow.signal,
     log: flow.log,
     warn: flow.warn,
+    onMergerStart: () => {
+      enterMerger(flow);
+    },
+    onMergerEnd: () => {
+      flow.live.setMergeStep(null);
+    },
   };
 }
 
@@ -865,16 +899,22 @@ async function finishMerge(
   const { cwd } = options;
   if (pushed && pr.checks.length > 0) {
     log("Waiting for GitHub checks on the pushed commit.");
-    const waitReason = await waitForGitHubChecks({
-      publisher,
-      cwd,
-      branch: ticket.branch,
-      previous: pr,
-      head,
-      signal,
-      now: options.now,
-      sleep: options.sleep,
-    });
+    flow.live.setMergeStep("waiting-for-github");
+    let waitReason: string | undefined;
+    try {
+      waitReason = await waitForGitHubChecks({
+        publisher,
+        cwd,
+        branch: ticket.branch,
+        previous: pr,
+        head,
+        signal,
+        now: options.now,
+        sleep: options.sleep,
+      });
+    } finally {
+      flow.live.setMergeStep(null);
+    }
     if (waitReason !== undefined) {
       flow.outcome = "not-merged";
       flow.reason = waitReason;
@@ -999,6 +1039,7 @@ async function runMergerRoute(flow: MergeFlow, round: MergeRound): Promise<"done
   const originStatus = statusOnBranch(cwd, flow.originHead, ticket) ?? "";
   let ran: MergerRun;
   try {
+    enterMerger(flow);
     ran = await runMerger({
       options,
       config,
@@ -1016,6 +1057,7 @@ async function runMergerRoute(flow: MergeFlow, round: MergeRound): Promise<"done
       record: runRecorder(cwd, session, ticket),
     });
   } finally {
+    flow.live.setMergeStep(null);
     ready.codexHold?.release();
   }
   if (flow.mergeRecord !== undefined) flow.mergeRecord = { ...flow.mergeRecord, agent: true };
@@ -1069,7 +1111,13 @@ async function runMergeRound(flow: MergeFlow, round: MergeRound): Promise<"done"
     return applyCheckedUpdate(flow, checked, baseCommit);
   }
   if (decision.gitUpdate) {
-    const pushed = updateWithGit(cwd, decision.gitUpdate);
+    flow.live.setMergeStep("updating");
+    let pushed: string;
+    try {
+      pushed = updateWithGit(cwd, decision.gitUpdate);
+    } finally {
+      flow.live.setMergeStep(null);
+    }
     notePushed(flow, pushed);
     return finishMerge(flow, pushed, true, baseCommit);
   }
@@ -1134,6 +1182,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
   if (suggestCheck) log(SUGGEST_CHECK_LINE);
   const role = needsAgent ? "merger" : "merge";
   const signal = interrupts.options.signal;
+  const live = mergeLive(status, () => flow.role);
   const flow: MergeFlow = {
     options,
     config,
@@ -1144,9 +1193,11 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
     base,
     signal,
     status,
-    baseChecker: createBaseChecker({ cwd, config, commands: config.check ?? [], sandbox: options.sandbox, signal, live: status, log, warn }),
+    live,
+    baseChecker: createBaseChecker({ cwd, config, commands: config.check ?? [], sandbox: options.sandbox, signal, live, log, warn }),
     log,
     warn,
+    role,
     originHead: pr.head,
     restoreTo: resuming ? git(cwd, "rev-parse", `refs/heads/${ticket.branch}`) : pr.head,
     draft: pr.draft,
@@ -1157,8 +1208,8 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
   };
   try {
     log(`\n=== Merging ${ticket.path} (${pr.url})`);
-    status.startTicket(ticket, [role]);
-    status.setRole(role, "working");
+    status.startTicket(ticket, [flow.role]);
+    status.setRole(flow.role, "working");
     try {
       for (let round = 0; ; round++) {
         const isRestart = round > 0;
@@ -1190,7 +1241,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
       flow.outcome = "not-merged";
       flow.reason = (error as Error).message;
     }
-    status.setRole(role, flow.outcome === "not-merged" ? "failed" : "done");
+    status.setRole(flow.role, flow.outcome === "not-merged" ? "failed" : "done");
     appendRecord(cwd, {
       schemaVersion: RECORD_SCHEMA_VERSION,
       kind: "ticket",
