@@ -8,8 +8,9 @@ import {
   type ProviderSuggestion,
   type Terminal,
 } from "./choice.ts";
+import { readChoiceQuotas, runStoppableChoice } from "./adapters/provider-choice.ts";
 import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
-import { formatQuotas, readQuotas, withQuotaRecording, type QuotaReport } from "./quota.ts";
+import { formatQuotas, withQuotaRecording, type QuotaReport } from "./quota.ts";
 import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { signInRefusal, buildAgent, hasAttributionPreference, buildSandbox, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
 import { randomUUID } from "node:crypto";
@@ -800,30 +801,15 @@ async function logDryRunSuggestion(
 }
 
 /** `chooseProviders`, ended by Ctrl-C or `isengard stop` while it asks: undefined then, and nothing has started. */
-async function chooseWhileStoppable(
+function chooseWhileStoppable(
   options: RunOptions,
   config: Config,
   needing: Ticket[],
   log: (line: string) => void,
 ): Promise<Map<string, ProviderName> | undefined> {
-  if (!options.terminal || options.signal !== undefined || options.shouldStop !== undefined) {
-    return chooseProviders(options, config, needing, log);
-  }
-  const abort = new AbortController();
-  let onSigint: (() => void) | undefined;
-  const stopped = new Promise<undefined>((resolve) => {
-    onSigint = () => {
-      abort.abort();
-      resolve(undefined);
-    };
-    process.on("SIGINT", onSigint);
-  });
-  try {
-    return await Promise.race([chooseProviders({ ...options, signal: abort.signal }, config, needing, log), stopped]);
-  } finally {
-    if (onSigint) process.off("SIGINT", onSigint);
-    options.terminal.close?.();
-  }
+  return runStoppableChoice(options, (signal) =>
+    chooseProviders(signal === undefined ? options : { ...options, signal }, config, needing, log),
+  );
 }
 
 async function chooseAlternate(
@@ -885,12 +871,7 @@ async function chooseProviders(
 }
 
 function choiceQuotas(options: RunOptions, providers: readonly ProviderName[], now: Date): Promise<QuotaReport> {
-  const reader = options.readQuota;
-  if (!reader) return readQuotas(providers, now, options.signal);
-  return Promise.resolve({
-    schemaVersion: 1,
-    quotas: providers.map((p) => reader(p, now) ?? { provider: p, limits: [], unknown: "no quota reading" }),
-  });
+  return readChoiceQuotas(providers, now, options.readQuota, options.signal);
 }
 
 /**

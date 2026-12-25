@@ -290,9 +290,11 @@ function parsePlanArgs(
 async function planCommand(rest: string[]): Promise<void> {
   const usage = "Usage: isengard plan <feature> [--provider <name>|alternate] [--ignore-quota]";
   const parsed = parsePlanArgs(rest, usage);
+  const terminal = standardTerminal();
   await plan({
     cwd: process.cwd(),
     feature: parsed.feature,
+    ...(terminal !== undefined ? { terminal } : {}),
     ...(parsed.provider !== undefined ? { provider: parsed.provider } : {}),
     ...(parsed.ignoreQuota ? { ignoreQuota: true } : {}),
   });

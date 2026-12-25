@@ -6,12 +6,13 @@ import { holdCodexForWork } from "./adapters/codex-hold.ts";
 import { checkDocker } from "./adapters/docker-ready.ts";
 import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
 import { underClaim } from "./adapters/project-claim.ts";
+import { readChoiceQuotas, runStoppableChoice } from "./adapters/provider-choice.ts";
 import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
-import { ChoiceError, resumeProvider, type ProviderSuggestion } from "./choice.ts";
+import { askProviders, ChoiceError, resumeProvider, type ProviderSuggestion, type Terminal } from "./choice.ts";
 import type { Config } from "./config.ts";
 import { loadFeatureConfig } from "./adapters/feature-config.ts";
 import { gitOk } from "./git.ts";
-import { readQuotas, type ProviderQuota } from "./quota.ts";
+import { formatQuotas, type QuotaReport } from "./quota.ts";
 import { pausedTicketRecords, type RecordedLowLimit, type RunFailure, type TicketPause, type TicketRecord } from "./records.ts";
 import type { ProviderName } from "./roles.ts";
 import {
@@ -51,7 +52,7 @@ export interface PlanOptions extends Omit<RunOptions, "dryRun" | "maxTickets" | 
 
 export interface PlanResult {
   feature: string;
-  outcome: Outcome;
+  outcome: Outcome | "stopped";
   pullRequest?: string;
   question?: TicketRecord["question"];
   pause?: TicketPause;
@@ -156,25 +157,24 @@ interface PlanProviderChoice {
   readonly reason?: string;
 }
 
-async function planQuotas(
+async function suggestForPlan(
   options: PlanOptions,
-  providers: readonly ProviderName[],
-  now: Date,
-): Promise<readonly ProviderQuota[]> {
-  const reader = options.readQuota;
-  if (!reader) return (await readQuotas(providers, now, options.signal)).quotas;
-  return providers.map((p) => reader(p, now) ?? { provider: p, limits: [], unknown: "no quota reading" });
-}
-
-async function suggestForPlan(options: PlanOptions, config: Config): Promise<ProviderSuggestion> {
-  const now = options.now?.() ?? new Date();
+  config: Config,
+  existingReport?: QuotaReport,
+  now: Date = options.now?.() ?? new Date(),
+  signal?: AbortSignal,
+): Promise<ProviderSuggestion> {
   const needsQuota =
     config.reserveProviders.length > 0 && !options.ignoreQuota && config.minQuotaPercent > 0;
-  const quotas = needsQuota ? await planQuotas(options, config.providers, now) : [];
+  const report =
+    existingReport ??
+    (needsQuota
+      ? await readChoiceQuotas(config.providers, now, options.readQuota, signal ?? options.signal)
+      : undefined);
   return resolveProviderSuggestion({
     cwd: options.cwd,
     config,
-    quotas,
+    quotas: report?.quotas ?? [],
     now,
     rolesDir: options.rolesDir,
     ignoreQuota: options.ignoreQuota,
@@ -191,12 +191,37 @@ async function suggestedPlanProvider(options: PlanOptions, config: Config): Prom
   return suggested.reason !== undefined ? { provider, reason: suggested.reason } : { provider };
 }
 
+async function askPlanProvider(
+  options: PlanOptions,
+  config: Config,
+  ticket: Ticket,
+  terminal: Terminal,
+): Promise<PlanProviderChoice | undefined> {
+  return runStoppableChoice(options, async (signal) => {
+    const now = options.now?.() ?? new Date();
+    const report = await readChoiceQuotas(config.providers, now, options.readQuota, signal);
+    if (signal?.aborted) return undefined;
+    const suggested = await suggestForPlan(options, config, report, now, signal);
+    const primary = config.providers.at(0) ?? "claude-code";
+    const initial = suggested.providers.at(0) ?? primary;
+    const chosen = await askProviders(
+      terminal,
+      config.providers,
+      [ticket],
+      [initial],
+      formatQuotas(report),
+      { reason: suggested.reason, subject: "plan" },
+    );
+    return { provider: chosen.at(0) ?? initial };
+  });
+}
+
 async function planProvider(
   options: PlanOptions,
   config: Config,
   ticket: Ticket,
   log: (line: string) => void,
-): Promise<PlanProviderChoice> {
+): Promise<PlanProviderChoice | undefined> {
   const resumeSource = ticket.pause ?? ticket.resume;
   if (resumeSource) {
     const { provider } = resumeProvider(config.providers, resumeSource);
@@ -211,7 +236,10 @@ async function planProvider(
     const listed = config.providers.find((p) => p === options.provider);
     if (listed !== undefined) return { provider: listed };
   }
-  return suggestedPlanProvider(options, config);
+  if (options.provider === "alternate" || !options.terminal) {
+    return suggestedPlanProvider(options, config);
+  }
+  return askPlanProvider(options, config, ticket, options.terminal);
 }
 
 async function checkPlanQuota(options: PlanOptions, config: Config, ticket: Ticket, provider: ProviderName): Promise<void> {
@@ -249,6 +277,10 @@ async function planClaimed(options: PlanOptions, config: Config): Promise<PlanRe
   const ticket = await resolvePlanTicket(options, config);
   if (options.checkout === undefined) preflight(options.cwd, config.baseBranch);
   const choice = await planProvider(options, config, ticket, log);
+  if (choice === undefined) {
+    log("Stopped before the plan started.");
+    return { feature: options.feature, outcome: "stopped" };
+  }
   checkProvider(options, choice.provider);
   // Codex is held from before the quota check until the planner, the reviewer and their retros are done.
   const hold = await holdCodexForWork({
@@ -279,7 +311,7 @@ async function planHeld(options: PlanOptions, config: Config, ticket: Ticket, ch
   const session = randomUUID();
   const status = new StatusWriter(cwd, session, [ticket], [], options.statusRefreshMs);
   const setupIssues: RunResult["setupIssues"] = [];
-  let result: PlanResult;
+  let result: PlanResult & { outcome: Outcome };
   try {
     if (config.providers.length >= 2) {
       log(
