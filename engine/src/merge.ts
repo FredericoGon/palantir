@@ -677,6 +677,11 @@ interface ReadyMerger {
   provider: ProviderName;
 }
 
+/** The provider chosen for this merge's merger: chosen once, when a merger first starts, and kept for the merge. */
+interface ChosenMerger {
+  mergerProvider: ProviderName | undefined;
+}
+
 /** What the merger needs to fix a failed check on a committed merge. */
 interface LateMerger {
   options: MergeOptions;
@@ -686,8 +691,8 @@ interface LateMerger {
   originHead: string;
   /** The fetched base commit that was merged. */
   baseCommit: string;
-  /** The provider the merger was given when the merge started it; the primary runs a merger that starts later. */
-  provider: ProviderName | undefined;
+  /** Where this merge keeps the merger's provider once it is chosen. */
+  chosen: ChosenMerger;
   fixUp?: { agentSession: string | undefined };
   signal: AbortSignal | undefined;
   log: (line: string) => void;
@@ -699,10 +704,11 @@ interface LateMerger {
 /**
  * Checks what the merger needs, only now that it is about to start after a failed check: its provider, the glossary,
  * Docker with that provider, the Codex hold and the quota. Throws why it can't start; returns the hold to release.
- * The provider is the one the merger was given, or else the primary.
+ * The provider is the one already chosen in this merge, or else it is chosen now, logged with why, and kept.
  */
-async function readyLateMerger(options: MergeOptions, config: Config, ticket: Ticket, given: ProviderName | undefined): Promise<ReadyMerger> {
-  const provider = given ?? primaryOf(config);
+async function readyLateMerger(options: MergeOptions, config: Config, ticket: Ticket, chosen: ChosenMerger, log: (line: string) => void): Promise<ReadyMerger> {
+  const provider = chosen.mergerProvider ?? (await chooseProvider(options, config, log));
+  chosen.mergerProvider = provider;
   checkProvider(options, provider);
   const glossary = checkGlossary(options.cwd, config.glossary);
   await checkDocker(options, config, [provider]);
@@ -733,7 +739,7 @@ async function fixCheckWithMerger(late: LateMerger, section: string, failed: Che
   if (stopped()) return { failure: MERGE_CHECK_STOPPED, ran: false };
   let ready: Awaited<ReturnType<typeof readyLateMerger>>;
   try {
-    ready = await readyLateMerger(options, config, ticket, late.provider);
+    ready = await readyLateMerger(options, config, ticket, late.chosen, late.log);
   } catch (error) {
     return { failure: mergerCannotStartReason(failed, (error as Error).message), ran: false };
   }
@@ -789,8 +795,8 @@ interface MergeFlow {
   readonly baseChecker: ReturnType<typeof createBaseChecker>;
   readonly log: (line: string) => void;
   readonly warn: (line: string) => void;
-  /** The provider chosen for the merger when the merge started it. */
-  readonly mergerProvider: ProviderName | undefined;
+  /** The provider chosen for the merger, when the merge started it or when a merger first started later. */
+  mergerProvider: ProviderName | undefined;
   role: "merge" | "merger";
   originHead: string;
   restoreTo: string;
@@ -856,7 +862,7 @@ function lateFor(flow: MergeFlow, baseCommit: string): LateMerger {
     session: flow.session,
     originHead: flow.originHead,
     baseCommit,
-    provider: flow.mergerProvider,
+    chosen: flow,
     signal: flow.signal,
     log: flow.log,
     warn: flow.warn,
@@ -1034,7 +1040,7 @@ async function prepareMergerRound(
     flow.suggestedCheck = true;
   }
   try {
-    return await readyLateMerger(flow.options, flow.config, flow.ticket, flow.mergerProvider);
+    return await readyLateMerger(flow.options, flow.config, flow.ticket, flow, flow.log);
   } catch (error) {
     flow.outcome = "not-merged";
     flow.reason = (error as Error).message;

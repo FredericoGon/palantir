@@ -12,10 +12,16 @@ Covers stories 1, 2, 3, 5 and 6 for a merger started after a failed check, and t
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] With a reserve primary, a clean Git merge whose check fails then runs the merger on another provider that can run, with the line
-- [ ] A low provider is passed over there too, and when none can run the merge ends `not-merged` with each reason and the first known reset time, nothing pushed
-- [ ] The merge reads no quota before the check fails (a `readQuota` that counts its calls)
-- [ ] After the base moves and the merge starts over, a merger needed again stays on the provider chosen before
-- [ ] Tests through `merge()` in `engine/test/merge.test.ts`, following `describe("isengard merge with check, when the merger fixes a check that the merge broke")`, `describe("isengard merge with check, when the merger can't start after a failed check")` and the start-over tests: a reserve primary, a low provider passed over, none that can run, `--ignore-quota`, and a start-over on the same provider. Start new `describe` blocks
+- [x] With a reserve primary, a clean Git merge whose check fails then runs the merger on another provider that can run, with the line
+- [x] A low provider is passed over there too, and when none can run the merge ends `not-merged` with each reason and the first known reset time, nothing pushed
+- [x] The merge reads no quota before the check fails (a `readQuota` that counts its calls)
+- [x] After the base moves and the merge starts over, a merger needed again stays on the provider chosen before
+- [x] Tests through `merge()` in `engine/test/merge.test.ts`, following `describe("isengard merge with check, when the merger fixes a check that the merge broke")`, `describe("isengard merge with check, when the merger can't start after a failed check")` and the start-over tests: a reserve primary, a low provider passed over, none that can run, `--ignore-quota`, and a start-over on the same provider. Start new `describe` blocks
+
+## Comments
+
+- The chosen provider lives on `MergeFlow.mergerProvider`, now writable; a late merger gets the flow itself as its `chosen` slot, so a provider chosen in round 1 (up front or by a late merger) is the one round 2 uses. The slot is set as soon as the choice is made, before that provider's Docker, hold and quota checks: if those refuse, the merge ends anyway.
+- "Reads no quota before the check fails" is tested by a check that touches a flag file and a `readQuota` that records, on each call, whether the flag exists: every read happens after the check ran.
+- As in ticket 02, the chosen provider's quota is read twice (by the choice, then by `checkMergerQuota`).
