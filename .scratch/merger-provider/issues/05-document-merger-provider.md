@@ -12,11 +12,19 @@ Covers the documents the spec asks for.
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** small
 
-- [ ] "Merge" gives the new usage, the choice, `--provider`, the line, the refusals and `--ignore-quota`
-- [ ] The provider sections say that the merger's model can be set for each provider and that only the watch always uses the primary
-- [ ] No sentence in `engine/README.md` still says the merger always runs on the primary
-- [ ] `npx prettier --check .` and `npm run check` pass in `engine/`
+- [x] "Merge" gives the new usage, the choice, `--provider`, the line, the refusals and `--ignore-quota`
+- [x] The provider sections say that the merger's model can be set for each provider and that only the watch always uses the primary
+- [x] No sentence in `engine/README.md` still says the merger always runs on the primary
+- [x] `npx prettier --check .` and `npm run check` pass in `engine/`
+
+## Comments
+
+- The choice is described in a new `### Choosing the merger's provider` subsection under "Merge", with the refusals of step 2 and the usage lines pointing to it. The wording follows `engine/src/merge.ts` and `engine/src/adapters/merger-provider.ts` (the `--provider` line, the `No provider can run the merger` refusal, the one-line choice).
+- An unlisted `--provider` name is refused with exit code 2 whether or not the merge needs the merger, so the README says that apart from "a merge that needs no agent ignores it".
+- A non-primary provider with no merger model is passed over, not a configuration error; the primary still needs a merger model when it is the primary, as before.
+- The watch keeps the primary; the planner's and fixer's text is unchanged except for the merger's settings sentence.
+- Docs only. `npm run check` (engine) and `npm test` (root) both pass. No real merge was run against a throwaway project; the trial in the spec is a separate step.
