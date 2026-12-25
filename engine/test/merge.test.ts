@@ -933,7 +933,7 @@ describe("isengard merge with --checked", () => {
     pushBranch("ready-for-human");
     const { merges, readies, publisher, clock, lookup } = githubChecks(() => ({}), { draft: true, checks: [passedBuild] });
     const inspecting = beforeMerge(publisher, () => {
-      expect(git(remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+      expect(git(remote, "--git-dir", remote, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
     });
     expect((await go(inspecting, { ...clock, checked: true })).outcome).toBe("merged");
     expect(lookup).toHaveBeenCalledTimes(2);
