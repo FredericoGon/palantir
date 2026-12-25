@@ -1,6 +1,6 @@
 # Spec: Choose the provider a plan runs on
 
-**Status:** draft
+**Status:** ready-for-planner
 
 Set the status to `ready-for-planner` once ticket 11 of `.scratch/codex-provider/` is merged. This feature builds on the code of its tickets 07, 10 and 11, and the planner must read that code to split this spec.
 
