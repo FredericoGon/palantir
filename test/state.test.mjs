@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
+const INDEX = fileURLToPath(new URL("../index.html", import.meta.url));
 
 let tmp, projects, port, child;
 
@@ -388,4 +389,60 @@ test("each run's roleHash from real version 6 records; older records have none",
 test("records before version 6 have no roleHash", async () => {
   const all = [...(await beta()).tickets, await ticketOf("feat/01")];
   assert.ok(all.flatMap((t) => t.runs).every((r) => r.roleHash === null));
+});
+
+// ---------- merge steps in live status ----------
+test("/state passes current.mergeStep through and sessionHeadline puts each of the five steps in words", async () => {
+  const html = await readFile(INDEX, "utf8");
+  const src = html.match(/const MERGE_STEP_WORDS = [\s\S]*?\nconst sessionHeadline = [\s\S]*?\n};\n/)[0];
+  const sessionHeadline = new Function(`${src}return sessionHeadline;`)();
+
+  const expected = [
+    ["updating", "merge", "updating with Git"],
+    ["checking", "check", "running the check"],
+    ["checking-base", "check", "checking the base"],
+    ["resolving", "merger", "the merger is resolving"],
+    ["waiting-for-github", "merge", "waiting for GitHub's checks"],
+  ];
+
+  for (const [step, role, words] of expected) {
+    await writeStatus("merge-step", {
+      schemaVersion: 2,
+      queue: [],
+      skipped: [],
+      finished: [],
+      current: {
+        ...ref(1),
+        role,
+        startedAt: "2026-03-01T10:05:00Z",
+        pipeline: [{ role, state: "working" }],
+        mergeStep: step,
+      },
+    });
+    const se = await sessionOf("merge-step");
+    assert.equal(se.state, "running");
+    assert.equal(se.current.mergeStep, step);
+    assert.equal(sessionHeadline(se), `Ticket 1 of 1 · ${words} · Ticket 1`);
+  }
+
+  // A status without mergeStep shows what it shows today
+  await writeStatus("merge-step", {
+    schemaVersion: 2,
+    current: {
+      ...ref(2),
+      role: "reviewer",
+      startedAt: "2026-03-01T10:05:00Z",
+      pipeline: [{ role: "implementer", state: "done" }, { role: "reviewer", state: "working" }],
+    },
+  });
+  const withoutStep = await sessionOf("merge-step");
+  assert.equal(withoutStep.current.mergeStep, undefined);
+  assert.equal(sessionHeadline(withoutStep), "Ticket 2 of 3 · reviewer · Ticket 2");
+
+  // Unknown or prototype-named mergeStep values fall back safely
+  assert.equal(
+    sessionHeadline({ total: 1, current: { position: 1, role: "merge", title: "Ticket 1", mergeStep: "toString" } }),
+    "Ticket 1 of 1 · toString · Ticket 1",
+  );
+  assert.equal(sessionHeadline({ state: "ended", done: 1, total: 1, current: null }), "Session ended · 1/1 tickets done");
 });

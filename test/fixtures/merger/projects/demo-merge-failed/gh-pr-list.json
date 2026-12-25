@@ -1,0 +1,18 @@
+[
+  {
+    "headRefName": "sandcastle/cart/02-failing-after-merger",
+    "headRefOid": "6ae86ce306c7d34883e405b70a2d054aaa9135c4",
+    "isDraft": false,
+    "mergeable": "MERGEABLE",
+    "number": 2,
+    "url": "https://github.com/example/demo/pull/2"
+  },
+  {
+    "headRefName": "sandcastle/cart/01-broken-base",
+    "headRefOid": "85dc85fd0006008feddcd3384e07c3b36b0eefae",
+    "isDraft": false,
+    "mergeable": "MERGEABLE",
+    "number": 1,
+    "url": "https://github.com/example/demo/pull/1"
+  }
+]

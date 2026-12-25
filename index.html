@@ -86,7 +86,7 @@
 
   .tickets { margin-top: 10px; }
   .tickets > b { font: 9px var(--pixel); }
-  .ticket { border: 2px solid var(--ink); padding: 6px; margin-top: 6px; background: #fff; }
+  .ticket { border: 2px solid var(--ink); padding: 6px; margin-top: 6px; background: #fff; overflow-wrap: anywhere; }
   .ticket .row { display: flex; gap: 8px; justify-content: space-between; align-items: baseline; flex-wrap: wrap; }
   .ticket .run { display: flex; gap: 6px; justify-content: space-between; font-size: 12px; }
   .ticket .retro { margin-top: 4px; font-size: 12px; }
@@ -133,6 +133,7 @@
   .dialog { border: 3px solid var(--ink); border-radius: 4px; box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 4px var(--ink); padding: 10px 12px; min-height: 64px; position: relative; background: #fff; }
   .dialog .line { display: flex; gap: 8px; align-items: center; min-width: 0; }
   .dialog .line b { font: 9px var(--pixel); flex: none; }
+  .dialog .line.headline b { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
   .dialog .more { position: absolute; right: 10px; bottom: 6px; font: 10px var(--pixel); }
   .bench { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
   .bench .lbl { font: 8px var(--pixel); color: var(--muted); margin-right: 4px; }
@@ -853,7 +854,7 @@ function confirmText(p, action, ticket, d, feature) {
     const n = keptCount(t);
     return `Start over: the branch's ${n === null ? "commits are" : n === 1 ? "1 commit is" : `${n} commits are`} kept in a failed-branch ref.`;
   }
-  if (action === "merge") return `Merge ${ticket} in ${p.name}?\n\nThis accepts the pull request. If the branch is behind the base, an agent may start and spend tokens to bring it up to date. If it has to resolve conflicts, Isengard stops for another look first; click Merge again to finish.`;
+  if (action === "merge") return `Merge ${ticket} in ${p.name}?\n\nThis accepts the pull request. If the branch is behind the base, Isengard updates it with Git and runs the check; an agent starts, and spends tokens, only on a conflict or a failed check. If the merger changes code, Isengard stops for another look first. A merge can take as long as the check plus up to 20 minutes for GitHub's checks.`;
   if (action === "run-ticket") {
     const t = all.find((x) => x.id === ticket);
     const onProvider = twoProviders && keepsProvider(t) && t?.provider ? ` (continues on ${t.provider})` : "";
@@ -1165,10 +1166,18 @@ const isLive = (r) => r.status === "running";
 const SESSION_WORDS = { running: "running", ended: "ended", lost: "lost" };
 const sessionChip = (st) => `<span class="chip c-${st === "running" ? "running" : st === "ended" ? "done" : "stalled"}" title="session ${st}">${SESSION_WORDS[st] ?? st}</span>`;
 const sessionSummary = (se) => !se ? "" : `<div class="session row"><b>SESSION</b>${sessionChip(se.state)}<span class="muted">${se.done}/${se.total} tickets done${se.isengardVersion ? ` · isengard ${esc(se.isengardVersion)}` : ""}</span></div>`;
+const MERGE_STEP_WORDS = {
+  updating: "updating with Git",
+  checking: "running the check",
+  "checking-base": "checking the base",
+  resolving: "the merger is resolving",
+  "waiting-for-github": "waiting for GitHub's checks",
+};
 const sessionHeadline = (se) => {
   const c = se?.current;
   if (!c) return se ? `Session ${se.state} · ${se.done}/${se.total} tickets done` : "";
-  return `Ticket ${c.position} of ${se.total} · ${c.role ?? "waiting"} · ${c.title ?? c.ticket}`;
+  const step = c.mergeStep ? (Object.hasOwn(MERGE_STEP_WORDS, c.mergeStep) ? MERGE_STEP_WORDS[c.mergeStep] : c.mergeStep) : (c.role ?? "waiting");
+  return `Ticket ${c.position} of ${se.total} · ${step} · ${c.title ?? c.ticket}`;
 };
 const sessionActions = (se) => (se?.current?.actions ?? []).slice(-4).map((a) => `<div class="line"><span class="ellipsis">${a.kind === "tool" ? `${esc(a.tool)}: ${esc(a.text)}` : esc(a.text)}</span></div>`).join("");
 const watchLine = (w) => {
@@ -1249,7 +1258,7 @@ const VARIANTS = {
           + ((p.tickets ?? []).some((t) => t.answered) ? `<div class="queue win"><b>ANSWERED</b> ${p.tickets.filter((t) => t.answered).map((t) => `<div><b>${esc(t.id)}</b> ${answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`))}</div>`).join("")}</div>` : "")
           + (issues.length ? `<div class="queue win"><b>SETUP ISSUES</b> ${issues.map((i) => `<div title="${esc(i.detail)}">${esc(i.summary)}</div>`).join("")}</div>` : "")
           + ticketsHtml(p) + ideasHtml(p);
-        const se = p.session, headline = se ? `<div class="line"><b>${esc(sessionHeadline(se))}</b>${sessionChip(se.state)}</div>` : "";
+        const se = p.session, headline = se ? `<div class="line headline"><b>${esc(sessionHeadline(se))}</b>${sessionChip(se.state)}</div>` : "";
         el.querySelector("[data-dialog]").innerHTML = headline + (live.length
           ? (se?.current ? sessionActions(se) : "") + (se?.current ? "" : live.map((r) => `<div class="line">${spr(r, "sm", p.name)}<b>${esc(character(r.role).name.toUpperCase())}:</b><span class="ellipsis">${r.error ? esc(r.error) : lastAction(r)}</span></div>`).join("")) + `<span class="more blink">▼</span>`
           : (se ? "" : p.runs.length ? `<div>${esc(places[p.name].quiet)}</div>` : noRunsHtml(p)) + `<span class="more blink">▼</span>`);
