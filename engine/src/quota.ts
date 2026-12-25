@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { codexQuota } from "./adapters/codex-quota.ts";
+import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
+import type { ProviderSuggestion } from "./choice.ts";
 import { loadConfig } from "./config.ts";
 import { antigravityEnv, antigravityHome, antigravityTokenFile, isengardHome } from "./home.ts";
 
@@ -30,6 +32,7 @@ export interface ProviderQuota {
 export interface QuotaReport {
   schemaVersion: 1;
   quotas: ProviderQuota[];
+  suggestion?: ProviderSuggestion;
 }
 
 const CLAUDE_CODE = "claude-code";
@@ -163,9 +166,14 @@ export async function readProviderQuota(provider: string, now: Date, signal?: Ab
   }
 }
 
-/** The quotas of the project's listed providers (the one provider when there is no list). */
-export function projectQuotas(cwd: string, now: Date = new Date()): Promise<QuotaReport> {
-  return readQuotas(loadConfig(cwd).providers, now);
+/** The quotas of the project's listed providers (the one provider when there is no list), with the shared suggestion. */
+export async function projectQuotas(cwd: string, now: Date = new Date()): Promise<QuotaReport> {
+  const config = loadConfig(cwd);
+  const report = await readQuotas(config.providers, now);
+  return {
+    ...report,
+    suggestion: resolveProviderSuggestion({ cwd, config, quotas: report.quotas, now }),
+  };
 }
 
 /** A short text form, small enough to print above a question. */

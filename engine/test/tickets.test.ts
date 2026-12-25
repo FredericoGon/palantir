@@ -12,7 +12,9 @@ import { appendRecord, RECORD_SCHEMA_VERSION } from "../src/records.ts";
 import { run } from "../src/session.ts";
 import { setWatchSection } from "../src/status.ts";
 import { prepareBaseWorktree } from "../src/watch.ts";
+import { holdCodex } from "../src/adapters/codex-hold.ts";
 import { holdClaim } from "./hold-claim.ts";
+import { restoreIsengardHome } from "./codex-hold-fixture.ts";
 
 let dir: string;
 let remote: string;
@@ -268,6 +270,91 @@ describe("isengard tickets: providers", () => {
     expect(providerOf(overview)).toMatchObject({ "f/06": "antigravity", "f/03": "claude-code" });
     list("claude-code");
     expect(providerOf(tickets({ cwd: dir }))).toMatchObject({ "f/06": "claude-code" });
+  });
+});
+
+describe("isengard tickets: reserve providers", () => {
+  const providerOf = (overview: ReturnType<typeof tickets>) =>
+    Object.fromEntries(overview.features.flatMap((f) => f.tickets.map((t) => [t.id, t.provider])));
+
+  it("omits reserves from new-ticket turns without reading quota or live availability", () => {
+    const savedHome = process.env.ISENGARD_HOME;
+    const tempHome = mkdtempSync(join(tmpdir(), "isengard-tickets-home-"));
+    process.env.ISENGARD_HOME = tempHome;
+    try {
+      mkdirSync(join(dir, ".isengard"), { recursive: true });
+      writeFileSync(
+        join(dir, ".isengard/config.json"),
+        JSON.stringify({
+          sandbox: "bwrap",
+          providers: [
+            { name: "claude-code", reserve: true },
+            { name: "antigravity" },
+            { name: "codex" },
+          ],
+        }),
+      );
+      // Even with a competing Codex hold, no Antigravity sign-in, and no quota files, listing stays offline and omits reserves.
+      const held = holdCodex({ kind: "work", project: "project-a", ticket: "f/01" });
+      try {
+        const first = tickets({ cwd: dir });
+        expect(first.providers).toEqual(["claude-code", "antigravity", "codex"]);
+        expect(providerOf(first)).toMatchObject({
+          "f/03": "antigravity",
+          "f/09": "codex",
+          "g/01": "antigravity",
+        });
+
+        rec({ kind: "run", session: "s", ticket: "f/01", role: "implementer", provider: "antigravity", outcome: "committed" });
+        expect(providerOf(tickets({ cwd: dir }))).toMatchObject({
+          "f/03": "codex",
+          "f/09": "antigravity",
+          "g/01": "codex",
+        });
+
+        rec({ kind: "run", session: "s", ticket: "f/02", role: "implementer", provider: "claude-code", outcome: "committed" });
+        expect(providerOf(tickets({ cwd: dir }))).toMatchObject({
+          "f/03": "antigravity",
+          "f/09": "codex",
+          "g/01": "antigravity",
+        });
+      } finally {
+        held.release();
+      }
+    } finally {
+      restoreIsengardHome(savedHome);
+      rmSync(tempHome, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps recorded providers on answered and paused tickets, including reserve and Codex", () => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(
+      join(dir, ".isengard/config.json"),
+      JSON.stringify({
+        sandbox: "bwrap",
+        providers: [
+          { name: "claude-code", reserve: true },
+          { name: "antigravity" },
+          { name: "codex" },
+        ],
+      }),
+    );
+    rec({ kind: "run", session: "s", ticket: "f/06", role: "implementer", provider: "claude-code", outcome: "asked", question: 1 });
+    rec({
+      kind: "ticket",
+      session: "s",
+      ticket: "f/07",
+      outcome: "paused",
+      pause: { role: "reviewer", provider: "codex" },
+      failure: { kind: "limit-reached", message: "rate limited", limit: "5-hour" },
+      ticketBlob: null,
+    });
+    expect(providerOf(tickets({ cwd: dir }))).toMatchObject({
+      "f/06": "claude-code",
+      "f/07": "codex",
+      "f/03": "antigravity",
+    });
   });
 });
 

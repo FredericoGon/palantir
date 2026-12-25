@@ -12,8 +12,10 @@ import { formatLocalDateTime } from "../src/core/quota.ts";
 import { merge } from "../src/merge.ts";
 import { plan } from "../src/plan.ts";
 import type { OpenPullRequest, Publisher, PullRequestRequest } from "../src/publisher.ts";
-import type { ProviderQuota } from "../src/quota.ts";
+import type { ProviderQuota, QuotaReport } from "../src/quota.ts";
 import {
+  appendRecord,
+  RECORD_SCHEMA_VERSION,
   RECORDS_DIR,
   RECORDS_FILE,
   type AnswerRecord,
@@ -348,6 +350,7 @@ it("prints live Codex quota and gives its saved percentages, reset times and rea
             ],
           },
         ],
+        suggestion: { providers: ["codex"] },
       });
       expect(readFileSync(trace, "utf8")).toBe(
         "initialize\ninitialized\naccount/rateLimits/read\n",
@@ -1233,5 +1236,125 @@ describe("CLI options and usage texts for --ignore-quota", () => {
     });
     expect(answerBad.status).toBe(1);
     expect(answerBad.stderr).toContain("No ticket f/01");
+  });
+});
+
+function runQuotaJson(env: NodeJS.ProcessEnv = process.env): QuotaReport {
+  const res = spawnSync(process.execPath, [CLI, "quota", "--json"], {
+    cwd: dir,
+    env,
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  expect(res.status).toBe(0);
+  return JSON.parse(res.stdout) as QuotaReport;
+}
+
+function recordTicketRun(ticket: string, provider: string): void {
+  appendRecord(dir, {
+    schemaVersion: RECORD_SCHEMA_VERSION,
+    kind: "run",
+    session: "s-quota",
+    project: "p",
+    ticket,
+    ticketPath: T1,
+    branch: B1,
+    role: "implementer",
+    roleHash: "000000000000",
+    provider,
+    model: "m",
+    startedAt: NOW.toISOString(),
+    endedAt: NOW.toISOString(),
+    outcome: "committed",
+    tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+    start: "new",
+    commits: [],
+    retro: {
+      outcome: "skipped",
+      tokens: { input: null, output: null, cacheRead: null, cacheWrite: null },
+      commits: [],
+      findings: [],
+    },
+  });
+}
+
+describe("isengard quota --json: shared provider suggestion", () => {
+  it("rotates listed providers after the last ticket without reserves and omits reason", () => {
+    writeConfig({
+      sandbox: "bwrap",
+      providers: [{ name: "claude-code" }, { name: "antigravity" }, { name: "codex" }],
+    });
+    recordTicketRun("f/01", "antigravity");
+    const report = runQuotaJson({ ...process.env, ISENGARD_HOME: home });
+    expect(report.suggestion).toEqual({ providers: ["codex", "claude-code", "antigravity"] });
+  });
+
+  it("omits reserve providers while non-reserves are available and rotates after the last ticket", () => {
+    writeConfig({
+      sandbox: "bwrap",
+      providers: [
+        { name: "claude-code", reserve: true },
+        { name: "antigravity" },
+        { name: "codex" },
+      ],
+    });
+    recordTicketRun("f/01", "antigravity");
+    const savedHome = process.env.ISENGARD_HOME;
+    process.env.ISENGARD_HOME = home;
+    signInCodexForTest();
+    try {
+      const reset = Math.floor(Date.now() / 1000) + 3600;
+      const reply = trialReply
+        .replaceAll("1798138232", String(reset))
+        .replaceAll("1798725032", String(reset + 604800));
+      fakeCodexAppServer(reply);
+      const tokenFile = join(
+        home,
+        "antigravity",
+        ".gemini",
+        "antigravity-cli",
+        "antigravity-oauth-token",
+      );
+      mkdirSync(join(home, "antigravity", ".gemini", "antigravity-cli"), { recursive: true });
+      writeFileSync(tokenFile, "dummy");
+      const report = runQuotaJson();
+      expect(report.suggestion).toEqual({ providers: ["codex", "antigravity"] });
+    } finally {
+      restoreIsengardHome(savedHome);
+    }
+  });
+
+  it("suggests the reserve provider with a reason when non-reserves cannot run, and notes when none can", () => {
+    writeConfig({
+      sandbox: "bwrap",
+      providers: [
+        { name: "claude-code", reserve: true },
+        { name: "antigravity" },
+        { name: "codex" },
+      ],
+    });
+    const savedHome = process.env.ISENGARD_HOME;
+    process.env.ISENGARD_HOME = home;
+    signInCodexForTest();
+    try {
+      const held = holdCodex({ kind: "work", project: "project-a", ticket: "f/02" });
+      try {
+        const reserve = runQuotaJson();
+        expect(reserve.suggestion?.providers).toEqual(["claude-code"]);
+        expect(reserve.suggestion?.reason).toContain("Suggesting reserve:");
+        expect(reserve.suggestion?.reason).toContain("antigravity");
+        expect(reserve.suggestion?.reason).toContain("project-a");
+
+        const futureSec = Math.floor(Date.now() / 1000) + 3600;
+        writeClaudeQuotaFile(0.95, futureSec);
+        const none = runQuotaJson();
+        expect(none.suggestion?.providers).toEqual(["antigravity", "codex"]);
+        expect(none.suggestion?.reason).toContain("No provider is available:");
+      } finally {
+        held.release();
+      }
+    } finally {
+      restoreIsengardHome(savedHome);
+    }
   });
 });

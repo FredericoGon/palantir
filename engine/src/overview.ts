@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { resumeProvider, suggest, ticketsNeedingChoice } from "./choice.ts";
+import { assignFromCycle, resumeProvider, suggestProviders, ticketsNeedingChoice } from "./choice.ts";
 import { formatLocalDateTime } from "./core/quota.ts";
 import {
   lastTicketRecords,
@@ -259,6 +259,22 @@ function featureBranchOverview(
   };
 }
 
+function suggestedTicketProviders(config: Config, cwd: string, ready: readonly Ticket[]): Map<string, string> {
+  const unresumed = ticketsNeedingChoice(ready);
+  const cycle = suggestProviders({
+    providers: config.providers,
+    reserveProviders: config.reserveProviders,
+    lastUsed: latestTicketProvider(cwd),
+  }).providers;
+  const assigned = assignFromCycle(cycle, unresumed.length);
+  const map = new Map<string, string>();
+  for (const [index, ticket] of unresumed.entries()) {
+    const provider = assigned.at(index);
+    if (provider !== undefined) map.set(ticket.id, provider);
+  }
+  return map;
+}
+
 /**
  * Every feature and ticket of the project with its readiness, worked out as the next session would: from
  * `.isengard/base/` and `origin/<base>` while a watch is alive (with the watch's skips), otherwise from the project
@@ -281,9 +297,7 @@ export function tickets(options: { cwd: string }): TicketsOverview {
   });
 
   const providers = config.providers;
-  const suggestions = new Map<string, string>();
-  const unresumed = ticketsNeedingChoice(found.ready);
-  suggest(providers, latestTicketProvider(cwd), unresumed.length).forEach((p, i) => suggestions.set(unresumed[i]!.id, p));
+  const suggestions = suggestedTicketProviders(config, cwd, found.ready);
   const entry = (t: Ticket, state: TicketState, reason: string | null, ready = false, commitsAhead: number | null = null): TicketEntry => ({
     id: t.id,
     path: t.path,
