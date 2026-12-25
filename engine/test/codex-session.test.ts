@@ -39,7 +39,7 @@ function fakeSandbox(initial: Record<string, string>, failOut = false): FakeSand
   const handle = {
     sandboxHomedir: "/home/dev",
     exec(command: string) {
-      const match = /Rollout|rollout-\*-([^\s"']+)/.exec(command);
+      const match = /rollout-\*-([^\s"']+)/.exec(command);
       const suffix = match?.at(1);
       const found = [...files.keys()].find(
         (path) => suffix !== undefined && path.endsWith(`-${suffix}`),

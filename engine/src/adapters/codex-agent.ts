@@ -179,8 +179,8 @@ function wrapSessionStorage(
         .readHostSession(args.hostCwd, args.sessionId)
         .catch(() => undefined);
       const prior = content === undefined ? undefined : parseCodexSessionUsage(content);
-      tracker.prepareResumeFromDisk(args.sessionId, prior);
       await inner.resumeIntoSandbox(args);
+      tracker.prepareResumeFromDisk(args.sessionId, prior);
     },
   };
 }
