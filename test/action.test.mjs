@@ -461,18 +461,26 @@ test("/quota forwards suggestion and saved Codex figures, and /action starts Cod
   }
 });
 
-// The Run dialog's own code, with the page around it stubbed.
-async function openRunDialog({ action, ticket = null, list, quotaBody, providers = list.providers }) {
-  const html = await readFile(INDEX, "utf8");
-  const src = html.match(/const providersOfList = [\s\S]*?\nasync function askProvider\([\s\S]*?\n}\n/)[0];
-  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const esc = (s) =>
+  String(s ?? "").replace(
+    /[&<>"]/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
+  );
+
+function providerDialog() {
   const on = {};
+  let show;
+  const shown = new Promise((resolve) => {
+    show = resolve;
+  });
   let checkedValue = null;
   let forSpans = [];
   const parseDialog = (markup) => {
     const checked = markup.match(/<input type="radio" name="provider" value="([^"]+)" checked>/);
     checkedValue = checked ? checked[1] : null;
-    forSpans = [...markup.matchAll(/<span data-for="([^"]+)" data-suggested="([^"]+)">([^<]*)<\/span>/g)].map((m) => ({
+    forSpans = [
+      ...markup.matchAll(/<span data-for="([^"]+)" data-suggested="([^"]+)">([^<]*)<\/span>/g),
+    ].map((m) => ({
       ticket: m[1],
       dataset: { suggested: m[2] },
       textContent: m[3],
@@ -482,26 +490,69 @@ async function openRunDialog({ action, ticket = null, list, quotaBody, providers
   const dlg = {
     className: "",
     returnValue: "",
-    get innerHTML() { return markup; },
-    set innerHTML(v) { markup = v; parseDialog(v); },
-    addEventListener: (k, f) => { on[k] = f; },
-    querySelector: (q) => (q === "input[name=provider]:checked" && checkedValue !== null ? { value: checkedValue } : null),
+    get innerHTML() {
+      return markup;
+    },
+    set innerHTML(v) {
+      markup = v;
+      parseDialog(v);
+    },
+    addEventListener: (k, f) => {
+      on[k] = f;
+    },
+    querySelector: (q) =>
+      q === "input[name=provider]:checked" && checkedValue !== null
+        ? { value: checkedValue }
+        : null,
     querySelectorAll: (q) => (q === "[data-for]" ? forSpans : []),
-    showModal() {},
+    showModal: show,
     remove() {},
   };
   const document = { createElement: () => dlg, body: { append() {} } };
-  const urls = [];
-  const fetchStub = async (url) => { urls.push(url); return { json: async () => quotaBody }; };
-  const askProvider = new Function("document", "fetch", "esc", `${src}\nreturn askProvider;`)(document, fetchStub, esc);
-  const promise = askProvider({ name: "demo" }, action, ticket, list, providers);
-  await new Promise((r) => setTimeout(r, 10));
   return {
     dlg,
+    document,
+    shown,
+    get spans() {
+      return forSpans;
+    },
+    choose(val) {
+      checkedValue = val;
+      on.change?.();
+    },
+    finish(returnValue) {
+      dlg.returnValue = returnValue;
+      on.close();
+    },
+  };
+}
+
+// The Run dialog's own code, with the page around it stubbed.
+async function openRunDialog({ action, ticket = null, list, quotaBody }) {
+  const html = await readFile(INDEX, "utf8");
+  const src = html.match(
+    /const providersOfList = [\s\S]*?\nasync function askProvider\([\s\S]*?\n}\n/,
+  )[0];
+  const dialog = providerDialog();
+  const urls = [];
+  const fetchStub = async (url) => {
+    urls.push(url);
+    return { json: async () => quotaBody };
+  };
+  const askProvider = new Function("document", "fetch", "esc", `${src}\nreturn askProvider;`)(
+    dialog.document,
+    fetchStub,
+    esc,
+  );
+  const promise = askProvider({ name: "demo" }, action, ticket, list, list.providers);
+  await Promise.race([dialog.shown, promise]);
+  return {
+    ...dialog,
     urls,
-    get spans() { return forSpans; },
-    choose(val) { checkedValue = val; on.change?.(); },
-    finish(returnValue) { dlg.returnValue = returnValue; on.close(); return promise; },
+    finish(value) {
+      dialog.finish(value);
+      return promise;
+    },
   };
 }
 
@@ -621,6 +672,196 @@ test("Run dialog preserves older ticket-list behaviour when /quota omits suggest
     ["feat/02", "Claude Code"],
   ]);
   assert.equal(await batch.finish("run"), "alternate");
+});
+
+const planProviders = ["antigravity", "claude-code"];
+// From `isengard quota --json` in a project with Claude Code in reserve. The sign-in path is redacted.
+const planQuota = {
+  schemaVersion: 1,
+  quotas: [
+    {
+      provider: "antigravity",
+      limits: [],
+      unknown: "not signed in: run `isengard login antigravity`",
+    },
+    {
+      provider: "claude-code",
+      limits: [],
+      unknown:
+        "no Claude Code limit event has been seen yet; one is recorded during any Claude Code run",
+    },
+  ],
+  suggestion: {
+    providers: ["claude-code"],
+    reason:
+      "Suggesting reserve: Antigravity has no sign-in for Isengard (/home/dev/isengard-home/antigravity/.gemini/antigravity-cli/antigravity-oauth-token is missing). Run `isengard login antigravity`.",
+  },
+};
+
+async function clickPlan({
+  quotaBody,
+  plan = "ready",
+  providers = planProviders,
+  version,
+  demo = false,
+} = {}) {
+  const html = await readFile(INDEX, "utf8");
+  const src = html.slice(html.indexOf("const ACTION_NEEDS ="), html.indexOf("const ticketsHtml ="));
+  const minVersion = src.match(/const PLAN_PROVIDER_NEEDS = "([^"]+)";/)[1];
+  const project = { name: "demo", isengardVersion: version ?? minVersion };
+  const feature = demo ? "demo-next" : "feat";
+  const list = {
+    listVersion: 8,
+    providers,
+    features: [{ slug: feature, plan, planPaused: { role: "reviewer" }, tickets: [] }],
+  };
+  const dialog = providerDialog();
+  const requests = [],
+    confirmations = [];
+  let click;
+  const globals = {
+    document: dialog.document,
+    esc,
+    demo,
+    state: { projects: [project] },
+    draw: () => undefined,
+    demoProjects: () => [{ name: project.name, demoPlace: "demo", tickets: [] }],
+    ticketLists: new Map([[project.name, { data: list }]]),
+    addEventListener(type, listener) {
+      assert.equal(type, "click");
+      click = listener;
+    },
+    confirm(message) {
+      confirmations.push(message);
+      return true;
+    },
+    async fetch(url, options) {
+      requests.push([url, options]);
+      if (url !== "/action" && quotaBody instanceof Error) throw quotaBody;
+      return {
+        ok: true,
+        json: async () => (url === "/action" ? { started: true } : quotaBody),
+      };
+    },
+  };
+  const demoSrc = html.match(/function demoTicketList\([\s\S]*?\n}\n/)[0];
+  new Function(...Object.keys(globals), `${src}\n${demoSrc}`)(...Object.values(globals));
+  const button = { dataset: { act: "plan", project: project.name, feature } };
+  const promise = click({ target: { closest: () => button } });
+  await Promise.race([dialog.shown, promise]);
+  return {
+    ...dialog,
+    requests,
+    confirmations,
+    submit(label) {
+      const buttons = [
+        ...dialog.dlg.innerHTML.matchAll(/<button value="([^"]+)"[^>]*>([^<]+)<\/button>/g),
+      ];
+      const button = buttons.find(([, , text]) => text === label);
+      assert.ok(button, `Expected a ${label} button`);
+      dialog.finish(button[1]);
+      return promise;
+    },
+  };
+}
+
+test("Plan opens with Isengard's suggestion and sends the chosen provider", async () => {
+  const dialog = await clickPlan({
+    quotaBody: { project: "demo", quota: planQuota, reason: null },
+  });
+  assert.deepEqual(dialog.requests, [["/quota?project=demo", undefined]]);
+  assert.deepEqual(dialog.confirmations, []);
+  assert.match(dialog.dlg.innerHTML, /<h3>Plan feat in demo<\/h3>/);
+  assert.match(dialog.dlg.innerHTML, /<b>Antigravity<\/b> · unknown: not signed in/);
+  assert.match(dialog.dlg.innerHTML, /<b>Claude Code<\/b> · unknown: no Claude Code limit event/);
+  assert.match(
+    dialog.dlg.innerHTML,
+    /<p data-suggestion-reason>Suggesting reserve: Antigravity has no sign-in/,
+  );
+  assert.match(dialog.dlg.innerHTML, /value="claude-code" checked> Claude Code \(suggested\)/);
+  assert.match(dialog.dlg.innerHTML, /value="antigravity"> Antigravity<\/label>/);
+  dialog.choose("antigravity");
+  await dialog.submit("Plan");
+  const [url, options] = dialog.requests.at(-1);
+  assert.equal(url, "/action");
+  assert.equal(options.method, "POST");
+  assert.deepEqual(JSON.parse(options.body), {
+    project: "demo",
+    action: "plan",
+    feature: "feat",
+    provider: "antigravity",
+  });
+});
+
+test("Plan selects alternate when quotas or the suggestion are missing", async () => {
+  for (const [quotaBody, unknown] of [
+    [
+      {
+        quota: {
+          schemaVersion: planQuota.schemaVersion,
+          quotas: planQuota.quotas,
+        },
+      },
+      null,
+    ],
+    [{ quota: null, reason: "too old" }, /Quotas unknown: too old/],
+    [new Error("quota request failed"), /Quotas unknown: Error: quota request failed/],
+  ]) {
+    const dialog = await clickPlan({ quotaBody });
+    if (unknown) assert.match(dialog.dlg.innerHTML, unknown);
+    assert.doesNotMatch(dialog.dlg.innerHTML, /data-suggestion-reason/);
+    assert.match(dialog.dlg.innerHTML, /value="alternate" checked> suggested by Isengard<\/label>/);
+    assert.match(dialog.dlg.innerHTML, /value="antigravity"> Antigravity<\/label>/);
+    assert.match(dialog.dlg.innerHTML, /value="claude-code"> Claude Code<\/label>/);
+    await dialog.submit("Plan");
+    const [url, options] = dialog.requests.at(-1);
+    assert.equal(url, "/action");
+    assert.deepEqual(JSON.parse(options.body), {
+      project: "demo",
+      action: "plan",
+      feature: "feat",
+      provider: "alternate",
+    });
+  }
+});
+
+test("Cancelling the Plan dialog sends no action", async () => {
+  const dialog = await clickPlan({
+    quotaBody: { project: "demo", quota: planQuota, reason: null },
+  });
+  assert.ok(dialog.dlg.innerHTML);
+  await dialog.submit("Cancel");
+  assert.deepEqual(dialog.requests, [["/quota?project=demo", undefined]]);
+});
+
+test("Plan confirms with no provider for paused and answered plans, one provider or older Isengard", async () => {
+  for (const [options, confirmation] of [
+    [{ plan: "paused" }, /^Continue planning feat in demo from reviewer\?/],
+    [{ plan: "answered" }, /^Plan feat in demo\?/],
+    [{ providers: ["claude-code"] }, /^Plan feat in demo\?/],
+    [{ version: "0.24.0" }, /^Plan feat in demo\?/],
+  ]) {
+    const dialog = await clickPlan(options);
+    assert.equal(dialog.dlg.innerHTML, "");
+    assert.equal(dialog.confirmations.length, 1);
+    assert.match(dialog.confirmations[0], confirmation);
+    assert.equal(dialog.requests.length, 1);
+    const [url, request] = dialog.requests[0];
+    assert.equal(url, "/action");
+    assert.deepEqual(JSON.parse(request.body), {
+      project: "demo",
+      action: "plan",
+      feature: "feat",
+    });
+  }
+});
+
+test("Demo Plan uses its sample quotas and starts nothing", async () => {
+  const dialog = await clickPlan({ demo: true });
+  assert.match(dialog.dlg.innerHTML, /<h3>Plan demo-next in demo<\/h3>/);
+  assert.match(dialog.dlg.innerHTML, /5-hour window: 18% left/);
+  await dialog.submit("Plan");
+  assert.deepEqual(dialog.requests, []);
 });
 
 const notes = async (name) => (await readFile(join(projects, name, "notes.jsonl"), "utf8").catch(() => "")).split("\n").filter(Boolean).map((l) => JSON.parse(l));

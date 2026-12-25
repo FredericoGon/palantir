@@ -869,7 +869,7 @@ function confirmText(p, action, ticket, d, feature) {
   if (action === "watch") { const l = limitsOf(p); return `Start a watch in ${p.name}?\n\nIt checks every ${l.intervalMinutes} minutes and starts at most ${l.maxTicketsPerDay} tickets a day.\n\nAgents will start and spend tokens.`; }
   return null;
 }
-// ---- the provider choice: with two or more providers, Run and Run ready tickets ask in a dialog (quotas, tickets, suggested split) ----
+// ---- the provider choice for Run, Run ready tickets and new plans ----
 const providersOfList = (d) => (Array.isArray(d?.providers) && d.providers.length >= 2 && (d.listVersion ?? 0) >= 3 ? d.providers : null);
 const keepsProvider = (t) => t?.state === "answered" || t?.state === "paused";
 const PROVIDER_LABELS = { "claude-code": "Claude Code", antigravity: "Antigravity", codex: "Codex (ChatGPT)" };
@@ -894,9 +894,10 @@ const quotaHtml = ({ quota, reason }) => {
   return `<ul>${quota.quotas.map((q) => `<li><b>${esc(providerLabel(q.provider))}</b>${q.unknown !== undefined ? ` · unknown: ${esc(q.unknown)}${q.lastSeenAt ? ` (last seen ${esc(q.lastSeenAt)})` : ""}` : (q.limits ?? []).map((l) => `<br>${esc(l.label)}: ${l.remaining === null ? `unknown${l.note ? ` (${esc(l.note)})` : ""}` : `${Math.round(l.remaining * 100)}% left`}, ${l.resetsAt ? `resets ${esc(l.resetsAt)}` : "reset unknown"}${l.readAt ? `, read ${esc(l.readAt)}` : ""}`).join("")}</li>`).join("")}</ul>`;
 };
 // Resolves to the provider chosen, or null when cancelled.
-async function askProvider(p, action, ticket, d, providers) {
+async function askProvider(p, action, ticket, d, providers, feature) {
   const quota = await fetchQuota(p);
-  const all = (d?.features ?? []).flatMap((f) => f.tickets);
+  const planning = action === "plan";
+  const all = planning ? [] : (d?.features ?? []).flatMap((f) => f.tickets);
   const listed = action === "run-ticket" ? all.filter((t) => t.id === ticket) : all.filter((t) => t.ready);
   const resuming = listed.filter((t) => t.state === "answered");
   const continuing = listed.filter((t) => t.state === "paused");
@@ -905,21 +906,24 @@ async function askProvider(p, action, ticket, d, providers) {
   // Prefer Isengard's shared quota suggestion; when an older Isengard omits it, fall back to the ticket list's turn order.
   const start = sug ? sug.providers[0] : (all.find((t) => t.ready && !keepsProvider(t))?.provider ?? providers[0]);
   const suggested = (t, i) => (action === "run-ticket" ? start : sug ? sug.providers[i % sug.providers.length] : t.provider ?? providers[0]);
-  const firstSuggested = suggested(choosing[0] ?? {}, 0);
+  const firstSuggested = planning ? sug?.providers[0] : suggested(choosing[0] ?? {}, 0);
   const dlg = document.createElement("dialog");
   dlg.className = "choice";
-  const options = action === "run-ticket"
-    ? providers.map((n) => `<label><input type="radio" name="provider" value="${esc(n)}"${n === firstSuggested ? " checked" : ""}> ${esc(providerLabel(n))}${n === firstSuggested ? " (suggested)" : ""}</label>`).join("")
+  const alternate = planning && !sug ? `<label><input type="radio" name="provider" value="alternate" checked> suggested by Isengard</label>` : "";
+  const options = planning || action === "run-ticket"
+    ? alternate + providers.map((n) => `<label><input type="radio" name="provider" value="${esc(n)}"${n === firstSuggested ? " checked" : ""}> ${esc(providerLabel(n))}${n === firstSuggested ? " (suggested)" : ""}</label>`).join("")
     : `<label><input type="radio" name="provider" value="alternate" checked> alternate (the suggested split)</label>` + providers.map((n) => `<label><input type="radio" name="provider" value="${esc(n)}"> every ticket on ${esc(providerLabel(n))}</label>`).join("");
   const rows = (t, who) => `<li>${esc(t.id)} · <span data-for="${esc(t.id)}" data-suggested="${esc(who)}">${esc(providerLabel(who))}</span></li>`;
-  dlg.innerHTML = `<form method="dialog"><h3>${action === "run-ticket" ? `Run ${esc(ticket)} in ${esc(p.name)}` : `Run the ready tickets in ${esc(p.name)}`}</h3>
-    ${quotaHtml(quota)}
-    ${choosing.length ? `<b>Tickets</b><ul>${choosing.map((t, i) => rows(t, suggested(t, i))).join("")}</ul>` : `<p class="muted">(the ready tickets are worked out by Isengard when it starts)</p>`}
+  const tickets = planning ? "" : `${choosing.length ? `<b>Tickets</b><ul>${choosing.map((t, i) => rows(t, suggested(t, i))).join("")}</ul>` : `<p class="muted">(the ready tickets are worked out by Isengard when it starts)</p>`}
     ${resuming.length ? `<b>Resuming after a Question</b> <span class="muted">(stay on the provider that asked)</span><ul>${resuming.map((t) => `<li>${esc(t.id)} · ${esc(providerLabel(t.provider ?? providers[0]))}</li>`).join("")}</ul>` : ""}
-    ${continuing.length ? `<b>Continuing paused tickets</b> <span class="muted">(stay on their provider)</span><ul>${continuing.map((t) => `<li>${esc(t.id)} · ${esc(providerLabel(t.provider ?? providers[0]))}</li>`).join("")}</ul>` : ""}
+    ${continuing.length ? `<b>Continuing paused tickets</b> <span class="muted">(stay on their provider)</span><ul>${continuing.map((t) => `<li>${esc(t.id)} · ${esc(providerLabel(t.provider ?? providers[0]))}</li>`).join("")}</ul>` : ""}`;
+  const title = planning ? `Plan ${esc(feature)}` : action === "run-ticket" ? `Run ${esc(ticket)}` : "Run the ready tickets";
+  dlg.innerHTML = `<form method="dialog"><h3>${title} in ${esc(p.name)}</h3>
+    ${quotaHtml(quota)}
+    ${tickets}
     <b>Provider</b>${sug?.reason ? `<p data-suggestion-reason>${esc(sug.reason)}</p>` : ""}${options}
-    <p class="muted">Agents will start and spend tokens.</p>
-    <div class="buttons"><button value="cancel">Cancel</button><button value="run" data-run>Run</button></div></form>`;
+    <p class="muted">${planning ? "The planner will split its spec into tickets and spend tokens." : "Agents will start and spend tokens."}</p>
+    <div class="buttons"><button value="cancel">Cancel</button><button value="run" data-run>${planning ? "Plan" : "Run"}</button></div></form>`;
   document.body.append(dlg);
   dlg.addEventListener("change", () => {
     const v = dlg.querySelector("input[name=provider]:checked")?.value;
@@ -1020,14 +1024,17 @@ addEventListener("click", async (e) => {
   const list = p.demoPlace ? demoTicketList(p) : ticketLists.get(name)?.data;
   const all = (list?.features ?? []).flatMap((f) => f.tickets);
   const taken = action === "run-ticket" ? all.filter((t) => t.id === ticket) : action === "run" ? all.filter((t) => t.ready) : [];
+  const choosePlanProvider = action === "plan" && (p.demoPlace || versionAtLeast(p.isengardVersion, PLAN_PROVIDER_NEEDS))
+    && list?.features?.find((f) => f.slug === feature)?.plan === "ready";
   // A ticket resuming after a Question or continuing from a pause is not offered a choice: when every ticket to run is one, the buttons ask as before.
-  const providers = (action === "run" || action === "run-ticket") && !(taken.length && taken.every(keepsProvider)) ? providersOfList(list) : null;
+  const chooseRunProvider = (action === "run" || action === "run-ticket") && !(taken.length && taken.every(keepsProvider));
+  const providers = choosePlanProvider || chooseRunProvider ? providersOfList(list) : null;
   let provider = null;
   if (providers) {
     pendingActions.add(name);
     actionReplies.set(name, { ok: true, text: "Checking quotas…" });
     draw();
-    try { provider = await askProvider(p, action, ticket, list, providers); } finally { pendingActions.delete(name); }
+    try { provider = await askProvider(p, action, ticket, list, providers, feature); } finally { pendingActions.delete(name); }
     if (!provider) { actionReplies.delete(name); draw(); return; }
   } else {
     const sure = confirmText(p, action, ticket, list, feature);
