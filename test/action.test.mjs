@@ -724,7 +724,7 @@ async function clickPlan({
     esc,
     demo,
     state: { projects: [project] },
-    draw() {},
+    draw: () => undefined,
     demoProjects: () => [{ name: project.name, demoPlace: "demo", tickets: [] }],
     ticketLists: new Map([[project.name, { data: list }]]),
     addEventListener(type, listener) {
@@ -737,6 +737,7 @@ async function clickPlan({
     },
     async fetch(url, options) {
       requests.push([url, options]);
+      if (url !== "/action" && quotaBody instanceof Error) throw quotaBody;
       return {
         ok: true,
         json: async () => (url === "/action" ? { started: true } : quotaBody),
@@ -752,8 +753,13 @@ async function clickPlan({
     ...dialog,
     requests,
     confirmations,
-    finish(value) {
-      dialog.finish(value);
+    submit(label) {
+      const buttons = [
+        ...dialog.dlg.innerHTML.matchAll(/<button value="([^"]+)"[^>]*>([^<]+)<\/button>/g),
+      ];
+      const button = buttons.find(([, , text]) => text === label);
+      assert.ok(button, `Expected a ${label} button`);
+      dialog.finish(button[1]);
       return promise;
     },
   };
@@ -774,9 +780,8 @@ test("Plan opens with Isengard's suggestion and sends the chosen provider", asyn
   );
   assert.match(dialog.dlg.innerHTML, /value="claude-code" checked> Claude Code \(suggested\)/);
   assert.match(dialog.dlg.innerHTML, /value="antigravity"> Antigravity<\/label>/);
-  assert.match(dialog.dlg.innerHTML, /<button[^>]*>Plan<\/button>/);
   dialog.choose("antigravity");
-  await dialog.finish("run");
+  await dialog.submit("Plan");
   const [url, options] = dialog.requests.at(-1);
   assert.equal(url, "/action");
   assert.equal(options.method, "POST");
@@ -789,19 +794,26 @@ test("Plan opens with Isengard's suggestion and sends the chosen provider", asyn
 });
 
 test("Plan selects alternate when quotas or the suggestion are missing", async () => {
-  for (const [quota, reason] of [
-    [{ schemaVersion: planQuota.schemaVersion, quotas: planQuota.quotas }, null],
-    [null, "too old"],
+  for (const [quotaBody, unknown] of [
+    [
+      {
+        quota: {
+          schemaVersion: planQuota.schemaVersion,
+          quotas: planQuota.quotas,
+        },
+      },
+      null,
+    ],
+    [{ quota: null, reason: "too old" }, /Quotas unknown: too old/],
+    [new Error("quota request failed"), /Quotas unknown: Error: quota request failed/],
   ]) {
-    const dialog = await clickPlan({
-      quotaBody: { project: "demo", quota, reason },
-    });
-    if (!quota) assert.match(dialog.dlg.innerHTML, /Quotas unknown: too old/);
+    const dialog = await clickPlan({ quotaBody });
+    if (unknown) assert.match(dialog.dlg.innerHTML, unknown);
     assert.doesNotMatch(dialog.dlg.innerHTML, /data-suggestion-reason/);
     assert.match(dialog.dlg.innerHTML, /value="alternate" checked> suggested by Isengard<\/label>/);
     assert.match(dialog.dlg.innerHTML, /value="antigravity"> Antigravity<\/label>/);
     assert.match(dialog.dlg.innerHTML, /value="claude-code"> Claude Code<\/label>/);
-    await dialog.finish("run");
+    await dialog.submit("Plan");
     const [url, options] = dialog.requests.at(-1);
     assert.equal(url, "/action");
     assert.deepEqual(JSON.parse(options.body), {
@@ -818,7 +830,7 @@ test("Cancelling the Plan dialog sends no action", async () => {
     quotaBody: { project: "demo", quota: planQuota, reason: null },
   });
   assert.ok(dialog.dlg.innerHTML);
-  await dialog.finish("cancel");
+  await dialog.submit("Cancel");
   assert.deepEqual(dialog.requests, [["/quota?project=demo", undefined]]);
 });
 
@@ -848,7 +860,7 @@ test("Demo Plan uses its sample quotas and starts nothing", async () => {
   const dialog = await clickPlan({ demo: true });
   assert.match(dialog.dlg.innerHTML, /<h3>Plan demo-next in demo<\/h3>/);
   assert.match(dialog.dlg.innerHTML, /5-hour window: 18% left/);
-  await dialog.finish("run");
+  await dialog.submit("Plan");
   assert.deepEqual(dialog.requests, []);
 });
 
