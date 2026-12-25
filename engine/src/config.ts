@@ -28,7 +28,7 @@ export interface Config {
   providers: ProviderName[];
   /** The listed providers marked as reserve, in configured order. */
   reserveProviders: ProviderName[];
-  /** Every listed provider's merged agent settings by role, for the pipeline's roles, the planner, the merger and the fixer. A provider with no model for the fixer has no `fixer` entry. */
+  /** Every listed provider's merged agent settings by role, for the pipeline's roles, the planner, the fixer, and (for the primary) the merger. A provider with no model for the fixer, or a non-primary provider with no model for the planner, has no entry for that role. */
   providerAgents: Record<string, Record<string, AgentSettings>>;
   sandbox: SandboxName;
   /** Commands run inside the sandbox once it is ready, before any role runs. */
@@ -210,20 +210,34 @@ function providerSettings(roles: Record<string, Role>, entry: ProviderEntry, ind
   return merged;
 }
 
-/** Whether the fixer has no model for this provider: no default and no setting. That leaves the project valid and only refuses a fix on this provider. */
-function fixerHasNoModel(entry: ProviderEntry, index: number, agentChanges: Record<string, unknown>): boolean {
-  const hasDefault = entry.name === "claude-code" || entry.name === "codex" || (entry.name === "antigravity" && "fixer" in ANTIGRAVITY_DEFAULT_MODELS);
-  const configured = entry.agents.fixer !== undefined || (index === 0 && agentChanges.fixer !== undefined);
-  return !hasDefault && !configured;
+function hasDefaultModel(provider: ProviderName, role: string): boolean {
+  if (provider === "claude-code") return true;
+  if (provider === "codex") return codexDefaults(role) !== undefined;
+  if (provider === "antigravity") return role in ANTIGRAVITY_DEFAULT_MODELS;
+  return false;
 }
 
-/** One listed provider's settings for the given roles and the fixer, which any listed provider may need. */
-function entrySettings(roles: Record<string, Role>, entry: ProviderEntry, index: number, names: Set<string>, agentChanges: Record<string, unknown>): Record<string, AgentSettings> {
+/** Whether an optional role has no model for this provider: no default and no setting. That leaves the project valid and only refuses that role on this provider. */
+function roleHasNoModel(entry: ProviderEntry, index: number, role: string, agentChanges: Record<string, unknown>): boolean {
+  if (hasDefaultModel(entry.name, role)) return false;
+  const own = new Map(Object.entries(entry.agents)).get(role);
+  const top = index === 0 ? new Map(Object.entries(agentChanges)).get(role) : undefined;
+  return own === undefined && top === undefined;
+}
+
+/** One listed provider's settings for the given roles, leaving out optional roles that have no default or configured model. */
+function entrySettings(
+  roles: Record<string, Role>,
+  entry: ProviderEntry,
+  index: number,
+  names: Set<string>,
+  agentChanges: Record<string, unknown>,
+  optional: ReadonlySet<string>,
+): Record<string, AgentSettings> {
   const settings: Record<string, AgentSettings> = {};
   for (const role of Object.keys(entry.agents)) names.add(role);
-  if ("fixer" in roles) names.add("fixer");
   for (const role of names) {
-    if (role === "fixer" && fixerHasNoModel(entry, index, agentChanges)) continue;
+    if (optional.has(role) && roleHasNoModel(entry, index, role, agentChanges)) continue;
     settings[role] = providerSettings(roles, entry, index, role, agentChanges[role]);
   }
   return settings;
@@ -357,14 +371,16 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
     return config;
   }
   for (const role of Object.keys(agentChanges)) mergeTop(role, agentChanges[role]);
-  // The planner and the merger run on the primary only, so only the primary needs settings for them.
-  const primaryOnly = ["planner", "merger"].filter((r) => r in roles && !config.pipeline.includes(r));
+  // The merger runs on the primary only, so only the primary needs settings for it.
+  const primaryOnly = ["merger"].filter((r) => r in roles && !config.pipeline.includes(r));
+  const extraRoles = ["planner", "fixer"].filter((r) => r in roles && !config.pipeline.includes(r));
   config.providers = entries.map((e) => e.name);
   config.reserveProviders = entries.filter((e) => e.reserve).map((e) => e.name);
   entries.forEach((entry, index) => {
-    const names = new Set([...config.pipeline, ...(index === 0 ? primaryOnly : [])]);
+    const names = new Set([...config.pipeline, ...extraRoles, ...(index === 0 ? primaryOnly : [])]);
     if (index === 0) for (const role of Object.keys(agentChanges)) names.add(role);
-    config.providerAgents[entry.name] = entrySettings(roles, entry, index, names, agentChanges);
+    const optional = new Set(extraRoles.filter((r) => r === "fixer" || index > 0));
+    config.providerAgents[entry.name] = entrySettings(roles, entry, index, names, agentChanges, optional);
   });
   const primary = config.providerAgents[config.providers[0]!]!;
   for (const role of config.pipeline) config.agents[role] = primary[role]!;

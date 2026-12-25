@@ -268,7 +268,7 @@ describe("project config: providers", () => {
     const agy = config.providerAgents["antigravity"]!;
     expect(agy.reviewer).toEqual({ provider: "antigravity", model: "gemini-4-carbon-high" });
     expect(agy.implementer).toEqual({ provider: "antigravity", model: "claude-sonnet-5-5-medium" });
-    expect(agy.planner).toBeUndefined();
+    expect(agy.planner).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
     const primary = load({ providers: [{ name: "antigravity" }] }).providerAgents["antigravity"]!;
     expect(primary.planner!.model).toBe("claude-opus-5-5-medium");
     expect(primary.merger!.model).toBe("claude-opus-5-5-medium");
@@ -503,9 +503,9 @@ describe("project config: Codex's defaults", () => {
     expect(settingsForTicket(implementer, true).model).toBe("gpt-6.2-sol");
   });
 
-  it("gives a second Codex entry the defaults for the ticket's roles and the fixer, not the planner or merger", () => {
+  it("gives a second Codex entry the defaults for the ticket's roles, the planner and the fixer, not the merger", () => {
     const settings = codexSettingsOf({ providers: [{ name: "claude-code" }, { name: "codex" }] });
-    expect([...settings.keys()].sort()).toEqual(["fixer", "implementer", "reviewer"]);
+    expect([...settings.keys()].sort()).toEqual(["fixer", "implementer", "planner", "reviewer"]);
     for (const value of settings.values()) expect(value).toEqual(CODEX_DEFAULT);
   });
 });
@@ -560,7 +560,8 @@ describe("project config: reserve providers", () => {
     const agy = new Map(Object.entries(new Map(Object.entries(config.providerAgents)).get("antigravity") ?? {}));
     expect(claude.get("planner")).toMatchObject({ provider: "claude-code", effort: "high" });
     expect(claude.get("merger")?.provider).toBe("claude-code");
-    expect(agy.get("planner")).toBeUndefined();
+    expect(agy.get("planner")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
+    expect(agy.get("merger")).toBeUndefined();
     expect(new Map(Object.entries(config.agents)).get("implementer")?.provider).toBe("claude-code");
   });
 
@@ -587,5 +588,76 @@ describe("project config: reserve providers", () => {
   it("does not keep reserveProviders from an earlier load", () => {
     loadProvidersConfig({ providers: [{ name: "claude-code", reserve: true }, { name: "antigravity" }] });
     expect(loadProvidersConfig({ providers: [{ name: "claude-code" }, { name: "antigravity" }] }).reserveProviders).toEqual([]);
+  });
+});
+
+const roleOf = (config: Config, provider: string, role: string): AgentSettings | undefined =>
+  new Map(Object.entries(new Map(Object.entries(config.providerAgents)).get(provider) ?? {})).get(role);
+
+describe("project config: planner settings on every provider", () => {
+  it("builds planner defaults for every listed provider and keeps the merger on the primary only", () => {
+    const config = loadProvidersConfig({
+      providers: [{ name: "claude-code" }, { name: "antigravity" }, { name: "codex" }],
+    });
+    expect(roleOf(config, "claude-code", "planner")).toEqual({ provider: "claude-code", model: "opus", effort: "medium" });
+    expect(roleOf(config, "antigravity", "planner")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
+    expect(roleOf(config, "codex", "planner")).toEqual(CODEX_DEFAULT);
+    expect(roleOf(config, "claude-code", "merger")).toEqual({ provider: "claude-code", model: "opus", effort: "medium" });
+    expect(roleOf(config, "antigravity", "merger")).toBeUndefined();
+    expect(roleOf(config, "codex", "merger")).toBeUndefined();
+
+    const agyFirst = loadProvidersConfig({ providers: [{ name: "antigravity" }, { name: "claude-code" }] });
+    expect(roleOf(agyFirst, "claude-code", "planner")).toEqual({ provider: "claude-code", model: "opus", effort: "medium" });
+    expect(roleOf(agyFirst, "claude-code", "merger")).toBeUndefined();
+    expect(roleOf(agyFirst, "antigravity", "merger")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
+  });
+
+  it("overrides planner settings per provider and limits top-level agents.planner to the primary", () => {
+    const overridden = loadProvidersConfig({
+      agents: { planner: { model: "sonnet", effort: "high" } },
+      providers: [
+        { name: "claude-code" },
+        { name: "antigravity", agents: { planner: { model: "gemini-plan" } } },
+        { name: "codex", agents: { planner: { model: "gpt-plan", effort: "high" } } },
+      ],
+    });
+    expect(roleOf(overridden, "claude-code", "planner")).toEqual({ provider: "claude-code", model: "sonnet", effort: "high" });
+    expect(roleOf(overridden, "antigravity", "planner")).toEqual({ provider: "antigravity", model: "gemini-plan" });
+    expect(roleOf(overridden, "codex", "planner")).toEqual({ provider: "codex", model: "gpt-plan", effort: "high" });
+
+    const topOnly = loadProvidersConfig({
+      agents: { planner: { model: "sonnet", effort: "low" } },
+      providers: [{ name: "claude-code" }, { name: "antigravity" }, { name: "codex" }],
+    });
+    expect(roleOf(topOnly, "claude-code", "planner")).toEqual({ provider: "claude-code", model: "sonnet", effort: "low" });
+    expect(roleOf(topOnly, "antigravity", "planner")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
+    expect(roleOf(topOnly, "codex", "planner")).toEqual(CODEX_DEFAULT);
+  });
+
+  it("leaves planner absent for a non-primary copilot without one, honours one when set, and still requires one on a copilot primary", () => {
+    const withoutPlanner = loadProvidersConfig({
+      providers: [
+        { name: "claude-code" },
+        { name: "copilot", agents: { implementer: { model: "m" }, reviewer: { model: "m" } } },
+      ],
+    });
+    expect(roleOf(withoutPlanner, "copilot", "planner")).toBeUndefined();
+    expect(roleOf(withoutPlanner, "copilot", "merger")).toBeUndefined();
+    expect(roleOf(withoutPlanner, "claude-code", "planner")).toEqual({ provider: "claude-code", model: "opus", effort: "medium" });
+
+    const withPlanner = loadProvidersConfig({
+      providers: [
+        { name: "claude-code" },
+        { name: "copilot", agents: { implementer: { model: "m" }, reviewer: { model: "m" }, planner: { model: "gpt-5", effort: "high" } } },
+      ],
+    });
+    expect(roleOf(withPlanner, "copilot", "planner")).toEqual({ provider: "copilot", model: "gpt-5", effort: "high" });
+    expect(roleOf(withPlanner, "copilot", "merger")).toBeUndefined();
+
+    expect(() =>
+      loadProvidersConfig({
+        providers: [{ name: "copilot", agents: { implementer: { model: "m" }, reviewer: { model: "m" } } }],
+      }),
+    ).toThrow(/role "planner"/);
   });
 });
