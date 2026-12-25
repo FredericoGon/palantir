@@ -63,6 +63,7 @@ function fakePublisher(events: string[], visibility: Visibility): Publisher {
     commentOnPullRequest: () => Promise.resolve(undefined),
     readPullRequestBody: () => Promise.resolve(""),
     updatePullRequestBody: () => Promise.resolve(),
+    readEarlierChecks: () => Promise.resolve([]),
     readVisibility: ({ cwd }) => {
       events.push(`visibility in ${cwd}`);
       return Promise.resolve(visibility);

@@ -206,6 +206,7 @@ function fakeGitHub(review?: ReviewComments) {
     convertToDraft: () => Promise.resolve(),
     readPullRequestBody: () => Promise.resolve(""),
     updatePullRequestBody: () => Promise.resolve(),
+    readEarlierChecks: () => Promise.resolve([]),
     readVisibility: () => Promise.resolve("public"),
     commentOnPullRequest({ number, body }) {
       comments.push({ number, body });

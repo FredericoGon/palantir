@@ -79,6 +79,7 @@ function fakePublisher(overrides: Partial<OpenPullRequest> | null = {}, refuse?:
       bodyUpdates.push(number);
       return Promise.resolve();
     },
+    readEarlierChecks: () => Promise.resolve([]),
     readVisibility: () => Promise.resolve("public"),
     async mergePullRequest({ number, head }) {
       if (refuse) throw new Error(refuse);
@@ -229,6 +230,62 @@ describe("isengard merge waits for GitHub checks", () => {
     expect(merges).toEqual([]);
     expect(remoteHead()).not.toBe(before);
     expect(claimHolder(dir)).toBeUndefined();
+  });
+});
+
+describe("isengard merge when GitHub lists no checks yet", () => {
+  const PENDING_BUILD = { name: "build", state: "pending" } as const;
+
+  function noChecksYet(poll: Parameters<typeof githubChecks>[0]) {
+    const fake = githubChecks(poll, { checks: [] });
+    const readEarlierChecks = vi.fn<Publisher["readEarlierChecks"]>(() => Promise.resolve([{ name: "build" }]));
+    return { ...fake, readEarlierChecks, publisher: { ...fake.publisher, readEarlierChecks } };
+  }
+
+  it("waits for an earlier commit's checks on a branch that is up to date", async () => {
+    pushBranch();
+    const reports = [[], [PENDING_BUILD], [passedBuild]];
+    const { merges, publisher, clock, elapsed, readEarlierChecks } = noChecksYet(() => ({ checks: reports.shift() ?? [] }));
+    expect((await go(publisher, clock)).outcome).toBe("merged");
+    expect(readEarlierChecks).toHaveBeenCalledWith({ cwd: dir, number: 7, head: merges[0]?.head });
+    expect(elapsed()).toBe(45_000);
+  });
+
+  it("does not merge when the check then fails", async () => {
+    pushBranch();
+    const { merges, publisher, clock } = noChecksYet(() => ({ checks: [{ name: "build", state: "failed" }] }));
+    const result = await go(publisher, clock);
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toMatch(/build.*failed/);
+    expect(merges).toEqual([]);
+  });
+
+  it("merges after 2 minutes when GitHub runs no check on a commit that was already there", async () => {
+    pushBranch();
+    const { merges, publisher, clock, elapsed } = noChecksYet(() => ({ checks: [] }));
+    expect((await go(publisher, clock)).outcome).toBe("merged");
+    expect(elapsed()).toBe(2 * 60_000);
+    expect(merges).toHaveLength(1);
+  });
+
+  it("waits the full 20 minutes for the checks of a commit it pushed", async () => {
+    pushBranch("ready-for-human");
+    const { merges, publisher, clock, elapsed } = noChecksYet(() => ({ checks: [] }));
+    const result = await go(publisher, { ...clock, checked: true });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toContain("build");
+    expect(elapsed()).toBe(20 * 60_000);
+    expect(merges).toEqual([]);
+  });
+
+  it("does not merge when the earlier checks can't be read", async () => {
+    pushBranch();
+    const { merges, publisher, clock, readEarlierChecks } = noChecksYet(() => ({ checks: [] }));
+    readEarlierChecks.mockRejectedValueOnce(new Error("HTTP 502"));
+    const result = await go(publisher, clock);
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toMatch(/merge again to retry: HTTP 502/);
+    expect(merges).toEqual([]);
   });
 });
 

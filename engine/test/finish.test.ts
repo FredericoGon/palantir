@@ -98,6 +98,7 @@ function fakePublisher(initial: RecordedPr[] = []): FakePublisherState {
       return Promise.resolve();
     },
     mergePullRequest: () => Promise.resolve(),
+    readEarlierChecks: () => Promise.resolve([]),
     readVisibility: () => Promise.resolve("public"),
     markPullRequestReady: () => {
       draftChanges += 1;
