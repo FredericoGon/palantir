@@ -410,10 +410,6 @@ interface MergerStep {
   fail?: boolean;
 }
 
-/** A resumed session is the retro, unless it carries on after an answer. */
-const isRetroStep = (prompt: string, resumeSession: string | undefined): boolean =>
-  resumeSession !== undefined && !prompt.startsWith("A human answered");
-
 /** A fake merger: one scripted work step, then one retro step when the session is resumed. */
 function fakeMerger(work: MergerStep, retro: { shell?: string; text: string } | null, prompts: string[] = []): (role: string) => AgentProvider {
   let dirCount = 0;
@@ -431,10 +427,10 @@ function fakeMerger(work: MergerStep, retro: { shell?: string; text: string } | 
       hostSessionFilePath: () => undefined,
       findByIdOnHost: async () => ({ path: "/fake", searchedRoot: "/fake" }),
     },
-    buildPrintCommand: ({ prompt, resumeSession }) => {
+    buildPrintCommand: ({ prompt }) => {
       prompts.push(prompt);
       const base = prompt.match(/Merge the commit `([0-9a-f]{40})`/)?.[1] ?? "";
-      const isRetro = isRetroStep(prompt, resumeSession);
+      const isRetro = prompt.includes("<retro>");
       const step = isRetro ? { shell: retro?.shell ?? "true" } : { shell: work.shell.replaceAll("$BASE", base), fail: work.fail };
       const file = join(scratch, `stream-${dirCount++}`);
       const lines = streamLines(isRetro ? "s-retro" : "s-merge", isRetro ? (retro?.text ?? "") : "merged");
@@ -786,6 +782,7 @@ describe("isengard merge of a plan", () => {
   it("runs the merger on a plan branch that conflicts with the base", async () => {
     pushPlan();
     moveBase(SPEC, "# Base spec\n");
+    writeConfig({ check: [FAILING] });
     const home = mkdtempSync(join(tmpdir(), "isengard-merge-home-"));
     process.env.ISENGARD_HOME = home;
     try {
@@ -797,6 +794,7 @@ describe("isengard merge of a plan", () => {
       expect(prompts[0]).toContain("# Role: merger");
       expect(merges).toEqual([]);
       expect(records().find((r) => r.kind === "run")).toMatchObject({ role: "merger", ticket: "f/plan" });
+      expect(lastTicketRecord().merge?.check).toBeUndefined();
     } finally {
       delete process.env.ISENGARD_HOME;
       rmSync(home, { recursive: true, force: true });
@@ -1679,6 +1677,183 @@ const baseCheckBranches = () => git(dir, "for-each-ref", "--format=%(refname)", 
 const goFixing = (publisher: Publisher, shell: string, prompts: string[] = [], extra: Partial<Parameters<typeof merge>[0]> = {}) =>
   go(publisher, { agent: fakeMerger({ shell }, NO_FINDINGS, prompts), sandbox: noSandbox(), log: quiet, warn: quiet, ...extra });
 const mergerRuns = () => loggedRecords().filter((r) => r.kind === "run");
+
+const RESOLVE_CONFLICT = `${MERGE}; echo resolved > work.txt; git add work.txt; git commit -qm 'Resolve work.txt'`;
+const FAILS_ON_RESOLUTION = "test \"$(cat work.txt)\" != resolved || test -f fixed.txt || { printf 'resolution%s' -failed; exit 1; }";
+
+function conflictMerger(shell: string, { missing = false, prompts = [] }: { missing?: boolean; prompts?: string[] } = {}) {
+  const first = fakeMerger({ shell: RESOLVE_CONFLICT }, NO_FINDINGS, prompts);
+  const fixUp = fakeMerger({ shell }, NO_FINDINGS, prompts);
+  let firstRun = true;
+  return (role: string): AgentProvider => {
+    if (firstRun) {
+      firstRun = false;
+      return first(role);
+    }
+    const agent = fixUp(role);
+    if (missing && agent.sessionStorage) {
+      agent.sessionStorage.findByIdOnHost = () => {
+        const path = missing ? undefined : "/fake";
+        missing = false;
+        return Promise.resolve({ path, searchedRoot: "/fake" });
+      };
+    }
+    return agent;
+  };
+}
+
+describe("isengard merge checks a resolved conflict", () => {
+  let restoreHome: () => void;
+  let before: string;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+    before = remoteHead();
+    moveBase("work.txt", "base version\n");
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("pushes the passing resolution, comments and ends look-again", async () => {
+    writeConfig({ check: ["grep -qx resolved work.txt", ...CHECK_WRITES] });
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, RESOLVE_CONFLICT);
+    expect(result.outcome).toBe("look-again");
+    expect(merges).toEqual([]);
+    expect(comments.at(0)?.body).toContain("Resolve work.txt");
+    const pushed = remoteHead();
+    expect(pushed).not.toBe(before);
+    expect(localHead()).toBe(pushed);
+    expect(git(dir, "ls-tree", "-r", "--name-only", pushed)).not.toMatch(/check-(wrote|committed)/);
+    expect(lastTicketRecord()).toMatchObject({ merge: { agent: true, check: { outcome: "passed" } } });
+    expect(mergerRuns()).toHaveLength(1);
+  });
+
+  it("stops on a broken base without a check fix-up", async () => {
+    writeConfig({ check: [FAILING] });
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, RESOLVE_CONFLICT);
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toMatch(/base itself is broken.*no check fix-up/);
+    expect(result.reason).toContain(FAILING);
+    expect(result.reason).not.toContain("fail-secret");
+    expect(merges).toEqual([]);
+    expect(comments).toEqual([]);
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    expect(mergerRuns()).toHaveLength(1);
+    expect(lastTicketRecord()).toMatchObject({ merge: { agent: true, baseCheck: { outcome: "failed" } } });
+  });
+
+  it("restores the branch when setup fails in the resolution's check sandbox", async () => {
+    writeConfig({ check: ["true"], setup: ["test \"$(cat work.txt)\" != resolved"] });
+    const { publisher } = fakePublisher();
+    const result = await goFixing(publisher, RESOLVE_CONFLICT);
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toContain("The check's sandbox could not start");
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    expect(mergerRuns()).toHaveLength(1);
+    expect(sandcastleWorktrees()).toEqual([]);
+  });
+
+  it("restores the branch when the resumed agent fails during the check fix-up", async () => {
+    writeConfig({ check: [FAILS_ON_RESOLUTION] });
+    const { publisher } = fakePublisher();
+    const result = await goFixing(publisher, RESOLVE_CONFLICT, [], { agent: conflictMerger("exit 1") });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toContain("The merger failed");
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    expect(mergerRuns().at(1)).toMatchObject({ checkFixUp: true, start: "resumed", outcome: "failed" });
+    expect(lastTicketRecord().merge?.check?.attempts).toHaveLength(1);
+    expect(sandcastleWorktrees()).toEqual([]);
+  });
+});
+
+describe("isengard merge gives a resolved conflict one check fix-up", () => {
+  let restoreHome: () => void;
+  let before: string;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+    before = remoteHead();
+    moveBase("work.txt", "base version\n");
+    writeConfig({ check: [FAILS_ON_RESOLUTION] });
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it.each([false, true])("fixes the check and ends look-again with a separate run and retro (session missing: %s)", async (missing) => {
+    const prompts: string[] = [];
+    const log = vi.fn<(line: string) => void>();
+    const { comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, RESOLVE_CONFLICT, [], { agent: conflictMerger(FIX_CHECK, { missing, prompts }), log });
+    expect(result.outcome).toBe("look-again");
+    expect(git(dir, "log", "-1", "--format=%s", remoteHead())).toBe("Fix the check");
+    expect(comments.at(0)?.body).not.toContain("resolution-failed");
+    expect(mergerRuns()).toHaveLength(2);
+    expect(mergerRuns().at(0)).toMatchObject({ agentSession: "s-merge", retro: { outcome: "done" } });
+    expect(mergerRuns().at(1)).toMatchObject({ checkFixUp: true, start: missing ? "fresh" : "resumed", retro: { outcome: "done" } });
+    if (missing) expect(mergerRuns().at(1)).toHaveProperty("startReason", 'resumeSession "s-merge" not found under /fake');
+    expect(prompts.at(2)).toContain(`### \`${FAILS_ON_RESOLUTION}\``);
+    expect(prompts.at(2)).toContain("resolution-failed");
+    expect(log.mock.calls.filter(([line]) => line.startsWith("Running check for the base commit"))).toHaveLength(1);
+    expect(lastTicketRecord()).toMatchObject({ merge: { agent: true, check: { outcome: "fixed" }, baseCheck: { outcome: "passed" } } });
+  });
+
+  it("restores the branch and keeps both check failures local when the fix-up fails the check", async () => {
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, RESOLVE_CONFLICT, [], { agent: conflictMerger("true") });
+    expect(result.outcome).toBe("not-merged");
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    expect(merges).toEqual([]);
+    expect(comments).toEqual([]);
+    const record = lastTicketRecord();
+    expect(record.merge?.check?.attempts.map((attempt) => attempt.commands.at(0))).toEqual([
+      expect.objectContaining({ command: FAILS_ON_RESOLUTION, output: "resolution-failed" }),
+      expect.objectContaining({ command: FAILS_ON_RESOLUTION, output: "resolution-failed" }),
+    ]);
+    expect(result.reason).toContain(FAILS_ON_RESOLUTION);
+    expect(record.reason).not.toContain("resolution-failed");
+    expect(mergerRuns()).toHaveLength(2);
+    expect(baseCheckBranches()).toBe("");
+    expect(sandcastleWorktrees()).toEqual([]);
+  });
+
+  it("checks quota again before the fix-up and restores the branch when it cannot start", async () => {
+    const readQuota = vi.fn<(provider: string) => ProviderQuota | undefined>().mockReturnValueOnce(undefined).mockImplementation(LOW_QUOTA);
+    const { publisher } = fakePublisher();
+    const result = await goFixing(publisher, RESOLVE_CONFLICT, [], { readQuota, now: QUOTA_NOW });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toMatch(/at 1% \(minimum 10%\), resets /);
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    expect(mergerRuns()).toHaveLength(1);
+  });
+
+  it.each([1, 2, 3])("restores the branch when stopped during check invocation %s", async (stopAt) => {
+    const controller = new AbortController();
+    let checks = 0;
+    const log = (line: string): void => {
+      if (line.startsWith("Running check for") && ++checks === stopAt) controller.abort();
+    };
+    const { comments, merges, publisher } = fakePublisher();
+    const result = await goFixing(publisher, RESOLVE_CONFLICT, [], { agent: conflictMerger(FIX_CHECK), log, signal: controller.signal });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toContain("The merge was stopped during the check");
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    expect(comments).toEqual([]);
+    expect(merges).toEqual([]);
+    expect(mergerRuns()).toHaveLength(stopAt === 3 ? 2 : 1);
+    expect(baseCheckBranches()).toBe("");
+    expect(sandcastleWorktrees()).toEqual([]);
+  });
+});
 
 describe("isengard merge with check, after a check that the base fails too", () => {
   let restoreHome: () => void;

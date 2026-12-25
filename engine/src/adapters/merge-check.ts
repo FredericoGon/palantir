@@ -1,11 +1,6 @@
 import type { Sandbox } from "@ai-hero/sandcastle";
 import { brokenBaseReason, judgeBase, mergeCheckFixSection } from "../core/base-check.ts";
-import {
-  attemptPassed,
-  buildCheckRecord,
-  type CheckAttempt,
-  type CheckRecord,
-} from "../core/check.ts";
+import { attemptPassed, buildCheckRecord, type CheckAttempt } from "../core/check.ts";
 import {
   failedAfterMergerReason,
   MERGE_CHECK_STOPPED,
@@ -13,6 +8,7 @@ import {
   mergeCheckStartReason,
   type MergeRecord,
 } from "../core/merge-check.ts";
+import { git } from "../git.ts";
 import type { BaseChecker } from "./base-check.ts";
 import { runProjectCheck, type CheckLive } from "./check-fixup.ts";
 import { closeDiscarding, openCheckSandbox, type CheckSandboxParams } from "./check-sandbox.ts";
@@ -24,7 +20,7 @@ export type MergerAttempt =
   | { readonly after: string }
   | { readonly failure: string; /** Whether the merger started. */ readonly ran: boolean };
 
-/** What a check that a clean merge broke needs: the base check, and a way to start the merger. */
+/** What a failed merge check needs: the base check, and a way to start the merger. */
 export interface CheckFix {
   readonly baseBranch: string;
   /** Kept for the whole merge, so that each base commit is tested at most once. */
@@ -41,8 +37,8 @@ export interface CheckFix {
 }
 
 export interface MergeCheckParams extends CheckSandboxParams {
-  /** The Git update to check; its branch is not checked out anywhere. */
-  readonly update: GitUpdate;
+  /** The branch and the two commits it started from. */
+  readonly update: MergeHeads;
   /** The project's check commands. */
   readonly commands: readonly string[];
   readonly ticketPath: string;
@@ -53,15 +49,17 @@ export interface MergeCheckParams extends CheckSandboxParams {
   readonly warn: (line: string) => void;
 }
 
+type MergeHeads = Pick<GitUpdate, "branch" | "head" | "baseCommit">;
+
 /**
- * How a checked Git update ended: pushed by its id, or not, with why. `record` is set once the check ran.
+ * How the update ended: pushed by its id, or not, with why. `record` is set when the check ran.
  * `lookAgain` says that the pushed commit holds more than Git's own merge, so the developer must look again.
  */
 export type CheckedUpdate =
   | {
       readonly pushed: true;
       readonly commit: string;
-      readonly record: MergeRecord;
+      readonly record?: MergeRecord;
       readonly lookAgain: boolean;
     }
   | { readonly pushed: false; readonly reason: string; readonly record?: MergeRecord };
@@ -128,10 +126,9 @@ async function fixWithMerger(
   params: MergeCheckParams,
   commit: string,
   failed: CheckAttempt,
-  baseCheck: CheckRecord,
+  prior: MergeRecord,
 ): Promise<CheckedUpdate> {
   const { cwd, update, fix } = params;
-  const check = buildCheckRecord([failed]);
   const section = mergeCheckFixSection(
     {
       branch: update.branch,
@@ -140,20 +137,26 @@ async function fixWithMerger(
       mergeCommit: commit,
     },
     failed,
+    prior.agent,
   );
-  const merger = await fix.startMerger(section, failed, commit);
-  if ("failure" in merger) {
+  let merger: MergerAttempt;
+  try {
+    merger = await fix.startMerger(section, failed, commit);
+  } finally {
     restoreBranch(cwd, update.branch, update.head);
+  }
+  if ("failure" in merger) {
     return {
       pushed: false,
       reason: merger.failure,
-      record: { check, baseCheck, agent: merger.ran },
+      record: { ...prior, agent: prior.agent || merger.ran },
     };
   }
   const again = await checkOnBranch(params, merger.after);
   if (!("attempt" in again))
-    return { pushed: false, reason: again.reason, record: { check, baseCheck, agent: true } };
-  const record = { check: buildCheckRecord([failed, again.attempt]), baseCheck, agent: true };
+    return { pushed: false, reason: again.reason, record: { ...prior, agent: true } };
+  const record = { ...prior, check: buildCheckRecord([failed, again.attempt]), agent: true };
+  if (stopped(params)) return { pushed: false, reason: MERGE_CHECK_STOPPED, record };
   if (!attemptPassed(again.attempt))
     return { pushed: false, reason: failedAfterMergerReason(again.attempt), record };
   const plain = isPlainMerge(cwd, update.head, update.baseCommit, merger.after);
@@ -168,32 +171,76 @@ async function afterFailedCheck(
   params: MergeCheckParams,
   commit: string,
   failed: CheckAttempt,
+  first: MergeRecord,
 ): Promise<CheckedUpdate> {
-  const check = buildCheckRecord([failed]);
   const base = await params.fix.baseChecker.check(params.update.baseCommit);
-  if (!("attempt" in base))
-    return { pushed: false, reason: base.reason, record: { check, agent: false } };
-  const baseCheck = buildCheckRecord([base.attempt]);
+  if (!("attempt" in base)) return { pushed: false, reason: base.reason, record: first };
+  const record = { ...first, baseCheck: buildCheckRecord([base.attempt]) };
   const verdict = judgeBase(failed, base.attempt);
   if (verdict.broken) {
-    const reason = brokenBaseReason(params.fix.baseBranch, verdict.commands);
-    return { pushed: false, reason, record: { check, baseCheck, agent: false } };
+    const reason = brokenBaseReason(params.fix.baseBranch, verdict.commands, first.agent);
+    return { pushed: false, reason, record };
   }
-  return fixWithMerger(params, commit, failed, baseCheck);
+  return fixWithMerger(params, commit, failed, record);
 }
+
+const stopped = (params: { readonly signal?: AbortSignal | undefined }): boolean =>
+  params.signal?.aborted === true;
 
 /**
  * Makes Git's merge commit, runs the project's check on it in a sandbox with no agent and, when it passes, pushes
  * that exact commit by its id, so nothing the check committed or changed is pushed. When it fails, the base is checked
  * alone and the merger may fix it. Whatever is not pushed leaves the local branch where it was.
  */
-export async function checkAndPushGitUpdate(params: MergeCheckParams): Promise<CheckedUpdate> {
+export function checkAndPushGitUpdate(
+  params: MergeCheckParams & { readonly update: GitUpdate },
+): Promise<CheckedUpdate> {
   const commit = makeMergeCommit(params.cwd, params.update);
+  return checkAndPushUpdate(params, commit, false);
+}
+
+/** Checks a committed resolution, allowing one check fix-up before it can be pushed. */
+export function checkAndPushMergerUpdate(
+  params: MergeCheckParams,
+  commit: string,
+): Promise<CheckedUpdate> {
+  return checkAndPushUpdate(params, commit, true);
+}
+
+async function checkAndPushUpdate(
+  params: MergeCheckParams,
+  commit: string,
+  resolvedConflict: boolean,
+): Promise<CheckedUpdate> {
   const ran = await checkOnBranch(params, commit);
-  if (!("attempt" in ran)) return { pushed: false, reason: ran.reason };
-  if (attemptPassed(ran.attempt))
-    return pushChecked(params, commit, mergeCheckRecord(ran.attempt), false);
-  if (params.signal?.aborted === true)
-    return { pushed: false, reason: MERGE_CHECK_STOPPED, record: mergeCheckRecord(ran.attempt) };
-  return afterFailedCheck(params, commit, ran.attempt);
+  if (!("attempt" in ran)) {
+    const recorded = resolvedConflict ? { record: { agent: true } } : {};
+    return { pushed: false, reason: ran.reason, ...recorded };
+  }
+  const record = mergeCheckRecord(ran.attempt, resolvedConflict);
+  if (stopped(params)) return { pushed: false, reason: MERGE_CHECK_STOPPED, record };
+  if (attemptPassed(ran.attempt)) {
+    const { head, baseCommit } = params.update;
+    const lookAgain = resolvedConflict && !isPlainMerge(params.cwd, head, baseCommit, commit);
+    return pushChecked(params, commit, record, lookAgain);
+  }
+  return afterFailedCheck(params, commit, ran.attempt, record);
+}
+
+/** Pushes a merger result that does not need a check, restoring the branch on a rejected push. */
+export function pushUncheckedMergerUpdate(
+  cwd: string,
+  update: MergeHeads,
+  commit: string,
+  resuming: boolean,
+): CheckedUpdate {
+  const { branch, head, baseCommit } = update;
+  const lookAgain = resuming || !isPlainMerge(cwd, head, baseCommit, commit);
+  try {
+    git(cwd, "push", "--quiet", "origin", `${commit}:refs/heads/${branch}`);
+  } catch (error) {
+    restoreBranch(cwd, branch, head);
+    return { pushed: false, reason: `Pushing ${branch} was rejected: ${(error as Error).message}` };
+  }
+  return { pushed: true, commit, lookAgain };
 }
