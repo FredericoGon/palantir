@@ -3368,3 +3368,161 @@ describe("isengard merge with one provider or no agent", () => {
     expect(result.outcome).toBe("merged");
   });
 });
+
+/**
+ * A ticket whose clean Git merge fails `check` until the merger fixes it, in a project with these providers; the
+ * merger runs `shells` in turn. Returns the providers given to the merger, the log and the quota reads, each noting
+ * whether the check had run by then.
+ */
+function lateMergerOn(providers: object[], check: string, shells: string[] = [FIX_CHECK]) {
+  pushBranch();
+  moveBase("base.txt", "base moved\n");
+  const flags = mkdtempSync(join(tmpdir(), "isengard-merge-late-"));
+  const checked = join(flags, "checked");
+  writeConfig({ sandbox: "bwrap", providers, check: [`touch '${checked}'; ${check}`] });
+  const seen: string[] = [];
+  const lines: string[] = [];
+  const reads: boolean[] = [];
+  const quota =
+    (read: (provider: string) => ProviderQuota | undefined) =>
+    (provider: string): ProviderQuota | undefined => {
+      reads.push(existsSync(checked));
+      return read(provider);
+    };
+  const extra = {
+    sandbox: noSandbox(),
+    providerRefusal: (): undefined => undefined,
+    agent: onGivenProvider(seen, shells),
+    log: (line: string) => {
+      lines.push(line);
+    },
+    warn: quiet,
+    now: QUOTA_NOW,
+    readQuota: quota(UNKNOWN_QUOTA),
+  };
+  return { seen, lines, reads, quota, extra, flags };
+}
+
+describe("isengard merge chooses the provider of a merger that starts after a failed check", () => {
+  let restoreHome: () => void;
+  let flags = "";
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+  });
+  afterEach(() => {
+    restoreHome();
+    rmSync(flags, { recursive: true, force: true });
+  });
+
+  it("leaves a reserve primary alone, says why, and reads no quota before the check fails", async () => {
+    const late = lateMergerOn(RESERVE_PRIMARY, BROKEN_BY_MERGE);
+    flags = late.flags;
+    const result = await go(fakePublisher().publisher, late.extra);
+    expect(result.outcome).toBe("look-again");
+    expect(late.seen).toEqual(["antigravity"]);
+    expect(mergerRunProviders()).toEqual(["antigravity"]);
+    expect(choiceLines(late.lines)).toEqual(["The merger runs on antigravity: next in turn."]);
+    expect(late.reads.length).toBeGreaterThan(0);
+    expect(late.reads.every(Boolean)).toBe(true);
+  });
+
+  it("passes over a low provider", async () => {
+    const late = lateMergerOn(CODEX_FIRST, BROKEN_BY_MERGE);
+    flags = late.flags;
+    const result = await go(fakePublisher().publisher, { ...late.extra, readQuota: late.quota(CODEX_LOW) });
+    expect(result.outcome).toBe("look-again");
+    expect(late.seen).toEqual(["claude-code"]);
+    expect(choiceLines(late.lines).at(0)).toMatch(/^The merger runs on claude-code: codex's 5-hour is at 1% \(minimum 10%\), resets /);
+  });
+
+  it("starts with --ignore-quota on the first provider whose only obstacle is a low quota", async () => {
+    const late = lateMergerOn(CODEX_FIRST, BROKEN_BY_MERGE);
+    flags = late.flags;
+    const providerRefusal = (provider: string) => (provider === "codex" ? "Codex is not signed in" : undefined);
+    const result = await go(fakePublisher().publisher, { ...late.extra, providerRefusal, readQuota: late.quota(LOW_QUOTA), ignoreQuota: true });
+    expect(result.outcome).toBe("look-again");
+    expect(late.seen).toEqual(["claude-code"]);
+    expect(choiceLines(late.lines)).toEqual(["The merger runs on claude-code: Codex is not signed in."]);
+  });
+});
+
+describe("isengard merge after a failed check, when no provider can run the merger", () => {
+  let restoreHome: () => void;
+  let flags = "";
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+  });
+  afterEach(() => {
+    restoreHome();
+    rmSync(flags, { recursive: true, force: true });
+  });
+
+  it("ends not-merged with each provider's reason and the first reset, pushing nothing and starting no agent", async () => {
+    const late = lateMergerOn(CODEX_FIRST, BROKEN_BY_MERGE);
+    flags = late.flags;
+    const before = remoteHead();
+    const { merges, publisher } = fakePublisher();
+    const result = await go(publisher, { ...late.extra, readQuota: late.quota(LOW_QUOTA) });
+    const reset = formatLocalDateTime("2026-12-24T18:00:00.000Z");
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toContain(`\`touch '${join(late.flags, "checked")}'; ${BROKEN_BY_MERGE}\``);
+    expect(result.reason).toContain(
+      `the merger could not start: No provider can run the merger: codex's 5-hour is at 1% (minimum 10%), resets ${reset}; claude-code's 5-hour is at 1% (minimum 10%), resets ${reset}. The first reset is ${reset}.`,
+    );
+    expect(merges).toEqual([]);
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    expect(late.seen).toEqual([]);
+    expect(mergerRuns()).toEqual([]);
+    expect(late.reads.every(Boolean)).toBe(true);
+  });
+});
+
+/** A sandbox that moves the base on origin so that it conflicts with the branch when the `n`th sandbox closes. */
+const conflictOnClose = (n: number) => {
+  let closes = 0;
+  return sandboxWithClose(() => {
+    closes++;
+    if (closes === n) moveBaseOnRemote("work.txt", "conflicting base\n");
+  });
+};
+
+describe("isengard merge keeps the merger's provider when it starts over", () => {
+  let restoreHome: () => void;
+  let flags = "";
+  let flaky = "";
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    flaky = mkdtempSync(join(tmpdir(), "isengard-merge-flaky-late-"));
+  });
+  afterEach(() => {
+    restoreHome();
+    rmSync(flags, { recursive: true, force: true });
+    rmSync(flaky, { recursive: true, force: true });
+  });
+
+  it("runs a merger needed again after the base moved on the provider chosen before", async () => {
+    const late = lateMergerOn(RESERVE_PRIMARY, `test -f '${flaky}/ran' || { touch '${flaky}/ran'; exit 1; }`, ["true", RESOLVE_CONFLICT]);
+    flags = late.flags;
+    const result = await go(fakePublisher().publisher, { ...late.extra, sandbox: conflictOnClose(4) });
+    expect(result.outcome).toBe("look-again");
+    expect(late.seen).toEqual(["antigravity", "antigravity"]);
+    expect(mergerRunProviders()).toEqual(["antigravity", "antigravity"]);
+    expect(choiceLines(late.lines)).toEqual(["The merger runs on antigravity: next in turn."]);
+  });
+
+  it("ends not-merged when that provider can no longer run, moving to no other", async () => {
+    const late = lateMergerOn(RESERVE_PRIMARY, `test -f '${flaky}/ran' || { touch '${flaky}/ran'; exit 1; }`, ["true", RESOLVE_CONFLICT]);
+    flags = late.flags;
+    const before = remoteHead();
+    const providerRefusal = (provider: string) => (late.seen.length > 0 && provider === "antigravity" ? "antigravity can't run here" : undefined);
+    const { merges, publisher } = fakePublisher();
+    const result = await go(publisher, { ...late.extra, providerRefusal, sandbox: conflictOnClose(4) });
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toContain("antigravity can't run here");
+    expect(late.seen).toEqual(["antigravity"]);
+    expect(merges).toEqual([]);
+    expect(remoteHead()).toBe(before);
+    expect(choiceLines(late.lines)).toHaveLength(1);
+  });
+});
