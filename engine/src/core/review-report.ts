@@ -26,6 +26,13 @@ interface ReviewReportGaps {
 export const NO_REVIEW_REPORT =
   "**The reviewer gave no report.** Nothing below says what was checked.";
 
+const REVIEW_REPORT_LINE = /^\*Written by the reviewer at `[0-9a-f]{4,64}`\.\*\r?$/m;
+
+/** Whether a pull request description holds a rendered reviewer's report. */
+export function hasReviewReport(body: string): boolean {
+  return REVIEW_REPORT_LINE.test(body);
+}
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 

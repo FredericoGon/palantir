@@ -1,4 +1,7 @@
 import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
+import { MERGE_CHECK_SANDBOX_NOTE } from "../src/core/check.ts";
+import { STALE_REVIEW_REPORT_NOTE } from "../src/core/merge-check.ts";
+import { NO_REVIEW_REPORT, renderReviewReport } from "../src/core/review-report.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -2496,5 +2499,119 @@ describe("isengard merge with check, when the merger can't start after a failed 
     const result = await goFixing(fakePublisher().publisher, FIX_CHECK, [], { readQuota: LOW_QUOTA, now: QUOTA_NOW, ignoreQuota: true });
     expect(result.outcome).toBe("look-again");
     expect(mergerRuns()).toEqual([expect.objectContaining({ role: "merger" })]);
+  });
+});
+
+const SAMPLE_REPORT_BODY = `${renderReviewReport({
+  report: {
+    verdict: "ready",
+    requirements: [{ criterion: 1, text: "First", checked: true, how: "ran tests" }],
+    triedOn: "unit tests",
+    fixed: [],
+    privateDetails: "none",
+  },
+  commit: "1a2b3c4",
+}).markdown}\n\nImplements \`${TICKET}\`.`;
+
+function publisherWithBody(readPullRequestBody: () => Promise<string>) {
+  const fake = fakePublisher();
+  return { ...fake, publisher: { ...fake.publisher, readPullRequestBody } };
+}
+
+describe("the look-again comment", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("lists each check command as passed and notes Isengard's sandbox in a project with check", async () => {
+    moveBase("work.txt", "base version\n");
+    writeConfig({ check: ["grep -qx resolved work.txt", "test -f work.txt"] });
+    const { comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, RESOLVE_CONFLICT);
+    expect(result.outcome).toBe("look-again");
+    const body = comments.at(0)?.body ?? "";
+    expect(body).toContain("Check commands:\n- `grep -qx resolved work.txt`: passed\n- `test -f work.txt`: passed");
+    expect(body).toContain(MERGE_CHECK_SANDBOX_NOTE);
+    expect(body).not.toContain("before this pull request opened");
+    expect(body).not.toContain(STALE_REVIEW_REPORT_NOTE);
+  });
+
+  it("never includes check output after a failed first check, while the ticket record keeps it", async () => {
+    moveBase("base.txt", "base moved\n");
+    writeConfig({ check: [BROKEN_BY_MERGE, "test -f work.txt"] });
+    const { comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, FIX_CHECK);
+    expect(result.outcome).toBe("look-again");
+    const body = comments.at(0)?.body ?? "";
+    expect(body).toContain(`- \`${BROKEN_BY_MERGE}\`: passed`);
+    expect(body).toContain("- `test -f work.txt`: passed");
+    expect(body).toContain(MERGE_CHECK_SANDBOX_NOTE);
+    expect(body).not.toContain("broke-here");
+    expect(lastTicketRecord().merge?.check?.attempts.at(0)?.commands.at(0)?.output).toContain("broke-here");
+  });
+
+  it("never includes check output after a conflict check fix-up, while the ticket record keeps it", async () => {
+    moveBase("work.txt", "base version\n");
+    writeConfig({ check: [FAILS_ON_RESOLUTION] });
+    const { comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, RESOLVE_CONFLICT, [], { agent: conflictMerger(FIX_CHECK) });
+    expect(result.outcome).toBe("look-again");
+    const body = comments.at(0)?.body ?? "";
+    expect(body).toContain(`- \`${FAILS_ON_RESOLUTION}\`: passed`);
+    expect(body).toContain(MERGE_CHECK_SANDBOX_NOTE);
+    expect(body).not.toContain("resolution-failed");
+    expect(lastTicketRecord().merge?.check?.attempts.at(0)?.commands.at(0)?.output).toContain("resolution-failed");
+  });
+
+  it("says Isengard didn't check the update when the project has no check", async () => {
+    moveBase("work.txt", "base version\n");
+    const { comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, RESOLVE_CONFLICT);
+    expect(result.outcome).toBe("look-again");
+    const body = comments.at(0)?.body ?? "";
+    expect(body).toMatch(/no `check`.*didn't check this update/);
+    expect(body).not.toContain("Check commands:");
+  });
+});
+
+describe("the look-again comment and the reviewer's report", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("notes the report is from before this update when the pull request description holds one", async () => {
+    const { comments, publisher } = publisherWithBody(() => Promise.resolve(SAMPLE_REPORT_BODY));
+    const result = await goFixing(publisher, RESOLVE_CONFLICT);
+    expect(result.outcome).toBe("look-again");
+    expect(comments.at(0)?.body).toContain(STALE_REVIEW_REPORT_NOTE);
+  });
+
+  it("omits the report line when the description says the reviewer gave no report", async () => {
+    const noReport = `${NO_REVIEW_REPORT}\n\nImplements \`${TICKET}\`.`;
+    const { comments, publisher } = publisherWithBody(() => Promise.resolve(noReport));
+    const result = await goFixing(publisher, RESOLVE_CONFLICT);
+    expect(result.outcome).toBe("look-again");
+    expect(comments.at(0)?.body).not.toContain(STALE_REVIEW_REPORT_NOTE);
+  });
+
+  it("warns and still posts the comment when reading the pull request description fails", async () => {
+    const warnings: string[] = [];
+    const { comments, publisher } = publisherWithBody(() => Promise.reject(new Error("gh view failed")));
+    const result = await goFixing(publisher, RESOLVE_CONFLICT, [], { warn: (line) => warnings.push(line) });
+    expect(result.outcome).toBe("look-again");
+    expect(comments).toHaveLength(1);
+    expect(comments.at(0)?.body).not.toContain(STALE_REVIEW_REPORT_NOTE);
+    expect(warnings.some((line) => line.includes("gh view failed"))).toBe(true);
   });
 });

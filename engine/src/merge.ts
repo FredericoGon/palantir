@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
 import { commitStatus, hasOnlyMergerQuestionCommits, isSandcastleWorktree, noPullRequestRefusal, notOnOriginRefusal, originNotAtHeadRefusal, restoreBranch, runAfterAnswer, unpushedCommitsRefusal, updateLocalBranch, worktreeRefusal, worktrees } from "./adapters/pull-request-branch.ts";
-import { withMarker } from "./core/pull-request-marker.ts";
+import { hasReviewReport } from "./core/review-report.ts";
 import { withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { createReadySandbox } from "./adapters/ready-sandbox.ts";
@@ -14,8 +14,8 @@ import { checkAndPushGitUpdate, checkAndPushMergerUpdate, pushUncheckedMergerUpd
 import { createBaseChecker } from "./adapters/base-check.ts";
 import { waitForGitHubChecks } from "./adapters/github-checks.ts";
 import { mergerCannotStartReason } from "./core/base-check.ts";
-import { MERGE_CHECK_STOPPED } from "./core/merge-check.ts";
-import { failingCommands, type CheckAttempt } from "./core/check.ts";
+import { formatLookAgainComment, MERGE_CHECK_STOPPED } from "./core/merge-check.ts";
+import { failingCommands, type CheckAttempt, type CheckRecord } from "./core/check.ts";
 import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
 import { glossarySandboxPath, withGlossaryContext } from "./core/glossary.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
@@ -502,23 +502,49 @@ async function runMerger(params: {
   return { after, agentSession };
 }
 
-/** The merge commit's message, then the commits after it, as the comment on the pull request. */
-function lookAgainComment(cwd: string, ticketId: string, before: string, baseCommit: string, after: string): string {
+/** Whether the pull request description currently holds a reviewer's report; a lookup failure is only a warning. */
+async function pullRequestHasReviewReport(
+  publisher: Publisher,
+  cwd: string,
+  number: number,
+  plan: boolean,
+  warn: (line: string) => void,
+): Promise<boolean> {
+  if (plan) return false;
+  try {
+    return hasReviewReport(await publisher.readPullRequestBody({ cwd, number }));
+  } catch (error) {
+    warn(`Warning: could not read the pull request description: ${(error as Error).message}`);
+    return false;
+  }
+}
+
+/** The merge commit's message, commits after it, check result and report note as the comment on the pull request. */
+function lookAgainComment(params: {
+  cwd: string;
+  ticket: Ticket;
+  before: string;
+  baseCommit: string;
+  after: string;
+  check?: CheckRecord | undefined;
+  hasReviewReport: boolean;
+}): string {
+  const { cwd, ticket, before, baseCommit, after } = params;
   const range = [after, `^${before}`, `^${baseCommit}`];
   const mergeCommit = git(cwd, "rev-list", "--merges", "--max-count=1", ...range);
   const message = mergeCommit ? git(cwd, "log", "-1", "--format=%B", mergeCommit) : "";
-  const later = git(cwd, "log", "--reverse", "--format=%H %h %s", ...range)
+  const laterCommits = git(cwd, "log", "--reverse", "--format=%H %h %s", ...range)
     .split("\n")
-    .filter((line) => line && !(mergeCommit && line.startsWith(mergeCommit)))
+    .filter((line) => line !== "" && !(mergeCommit !== "" && line.startsWith(mergeCommit)))
     .map((line) => line.slice(line.indexOf(" ") + 1));
-  return withMarker(
-    [
-      message || `The base was merged into the branch of ${ticketId}.`,
-      ...(later.length ? ["", "Other commits in this update:", ...later.map((line) => `- ${line}`)] : []),
-      "",
-      `This update holds code you haven't seen. Look again, then merge once more with \`isengard merge ${ticketId}\`.`,
-    ].join("\n"),
-  );
+  return formatLookAgainComment({
+    ticketId: ticket.id,
+    message,
+    laterCommits,
+    check: params.check,
+    plan: ticket.plan === true,
+    hasReviewReport: params.hasReviewReport,
+  });
 }
 
 /** Why the pull request can't be merged when it goes into another branch than the feature branch. */
@@ -901,7 +927,8 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
         else if (!checked.lookAgain) await finishMerge(checked.commit, true);
         else {
           outcome = "look-again";
-          const body = lookAgainComment(cwd, ticket.id, pr.head, checkedBase, checked.commit);
+          const hasReport = await pullRequestHasReviewReport(publisher, cwd, pr.number, ticket.plan === true, warn);
+          const body = lookAgainComment({ cwd, ticket, before: pr.head, baseCommit: checkedBase, after: checked.commit, check: checked.record?.check, hasReviewReport: hasReport });
           await commentOnPullRequest(publisher, { cwd, number: pr.number, body }, warn);
         }
       }

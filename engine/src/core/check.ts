@@ -96,6 +96,10 @@ export function formatCheckTimeoutOutput(
 export const CHECK_SANDBOX_NOTE =
   "These commands ran in Isengard's sandbox before this pull request opened, and are not the project's CI.";
 
+/** The sentence that tells a reviewer where a merge update's listed check commands ran. */
+export const MERGE_CHECK_SANDBOX_NOTE =
+  "These commands ran in Isengard's sandbox on this update, and are not the project's CI.";
+
 /** A check command's result in words: `passed`, `failed` or `timed out`. */
 export function commandResultWord(result: CheckCommandResult): string {
   if (result.timedOut) return "timed out";

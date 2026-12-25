@@ -3,6 +3,7 @@ import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
 import {
   NO_REVIEW_REPORT,
   countChecklist,
+  hasReviewReport,
   mergeReviewRequirements,
   missingReviewReport,
   parseReviewReport,
@@ -275,4 +276,30 @@ it("uses a code span delimiter longer than any run of backticks in a field", () 
     commit: "1a2b3c4",
   });
   expect(markdown).toContain("**Tried on:** ```` ` ``` @someone ````\n");
+});
+
+describe("hasReviewReport", () => {
+  it("recognises a rendered report with LF, CRLF, or later commits", () => {
+    const plain = renderReviewReport({ report, commit: "1a2b3c4" }).markdown;
+    const body = `${plain}\n\nImplements \`.scratch/f/issues/01.md\`.`;
+    expect(hasReviewReport(body)).toBe(true);
+    expect(hasReviewReport(body.replaceAll("\n", "\r\n"))).toBe(true);
+    const withLater = renderReviewReport({
+      report,
+      commit: "1a2b3c4",
+      laterCommits: [{ shortHash: "5d6e7f8", subject: "A lesson" }],
+    }).markdown;
+    expect(hasReviewReport(`${withLater}\n\nImplements \`.scratch/f/issues/01.md\`.`)).toBe(true);
+  });
+
+  it("returns false for no-report, empty, or plain pull request bodies", () => {
+    expect(hasReviewReport("")).toBe(false);
+    expect(hasReviewReport("Implements `.scratch/f/issues/01.md`.")).toBe(false);
+    expect(hasReviewReport(`${NO_REVIEW_REPORT}\n\nImplements \`.scratch/f/issues/01.md\`.`)).toBe(
+      false,
+    );
+    expect(hasReviewReport("Quoted `*Written by the reviewer at `1a2b3c4`.*` in prose.")).toBe(
+      false,
+    );
+  });
 });
