@@ -10,12 +10,12 @@ Covers story 9.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** small
 
-- [ ] A plan's planner or reviewer run is the latest provider when it is the most recent run record, so the next ticket is suggested the provider after it
-- [ ] A ticket's run moves the turn on for the next plan
-- [ ] A merge of a plan's pull request and a fix do not move the turn
-- [ ] `latestTicketProvider(dir, "<feature>/plan")` and `latestTicketProvider(dir, "<feature>/NN")` answer as before
-- [ ] Tests in `engine/test/choice.test.ts`: change "the latest ticket's provider" test (it now expects plans to count) and add cases for the three rules above, through `latestTicketProvider` and through `suggestProviders`/`resolveProviderSuggestion` with run records written to `.isengard/runs.jsonl`
+- [x] A plan's planner or reviewer run is the latest provider when it is the most recent run record, so the next ticket is suggested the provider after it
+- [x] A ticket's run moves the turn on for the next plan
+- [x] A merge of a plan's pull request and a fix do not move the turn
+- [x] `latestTicketProvider(dir, "<feature>/plan")` and `latestTicketProvider(dir, "<feature>/NN")` answer as before
+- [x] Tests in `engine/test/choice.test.ts`: change "the latest ticket's provider" test (it now expects plans to count) and add cases for the three rules above, through `latestTicketProvider` and through `suggestProviders`/`resolveProviderSuggestion` with run records written to `.isengard/runs.jsonl`
