@@ -27,6 +27,7 @@ import {
 } from "./codex-hold-fixture.ts";
 import { claimHolder } from "../src/adapters/project-claim.ts";
 import { INBOX_RETRO_EXTRA } from "../src/core/project-lessons.ts";
+import type { ProviderQuota } from "../src/quota.ts";
 
 let dir: string;
 let remote: string;
@@ -782,18 +783,19 @@ describe("isengard merge of a plan", () => {
     expect(hasRecords()).toBe(false);
   });
 
-  it("runs the merger on a plan branch that is behind", async () => {
+  it("runs the merger on a plan branch that conflicts with the base", async () => {
     pushPlan();
-    moveBase("base.txt", "base moved\n");
+    moveBase(SPEC, "# Base spec\n");
     const home = mkdtempSync(join(tmpdir(), "isengard-merge-home-"));
     process.env.ISENGARD_HOME = home;
     try {
       const prompts: string[] = [];
       const { merges, publisher } = fakePublisher();
-      const result = await goPlan(publisher, { agent: fakeMerger({ shell: MERGE }, NO_FINDINGS, prompts), sandbox: noSandbox() });
-      expect(result.outcome).toBe("merged");
+      const resolve = `git merge --no-edit $BASE >/dev/null; printf '# Spec\\n\\n**Status:** planned\\n' > ${SPEC}; git add ${SPEC}; git commit -qm 'Merge base'`;
+      const result = await goPlan(publisher, { agent: fakeMerger({ shell: resolve }, NO_FINDINGS, prompts), sandbox: noSandbox() });
+      expect(result.outcome).toBe("look-again");
       expect(prompts[0]).toContain("# Role: merger");
-      expect(merges).toHaveLength(1);
+      expect(merges).toEqual([]);
       expect(records().find((r) => r.kind === "run")).toMatchObject({ role: "merger", ticket: "f/plan" });
     } finally {
       delete process.env.ISENGARD_HOME;
@@ -1002,11 +1004,11 @@ Conflicted files:
   it("is resumed for a plan whose merger asked on the spec, restoring the spec's status", async () => {
     moveBase(SPEC, "# Spec\n\n**Status:** ready-for-planner\n");
     pushPlan();
-    moveBase("base.txt", "base moved\n");
+    moveBase(".scratch/f/issues/02-second.md", "the base's own second ticket\n");
     const first = await goPlanWith(fakePublisher().publisher, { agent: merger(SPEC), sandbox: noSandbox() });
     expect(first).toMatchObject({ outcome: "asked", question: { number: 1, role: "merger" } });
     const second = fakePublisher();
-    const resumeShell = "git merge --no-edit $BASE >/dev/null";
+    const resumeShell = "git merge --no-edit $BASE >/dev/null; git checkout --ours .scratch/f/issues/02-second.md; git add -A; git commit -qm 'Merge base'";
     const result = await answer({ cwd: dir, ticket: "f", text: "Go on.", ...options(scripted(() => resumeShell), second.publisher) });
     expect(result.resumed).toBe(true);
     expect(second.merges).toEqual([]);
@@ -1299,5 +1301,225 @@ describe("resuming a merger's Question on Codex: the hold", () => {
     expect(firstCheck.join("\n")).not.toContain("daily cap");
     expect(seen).toEqual([own(), own()]);
     expect(records().at(-1)).toMatchObject({ kind: "ticket", ticket: "f/01", startedBy: "watch" });
+  });
+});
+
+interface LoggedRecord {
+  kind?: string;
+}
+const loggedRecords = (): LoggedRecord[] =>
+  readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l) as LoggedRecord);
+const NO_AGENT = (): AgentProvider => {
+  throw new Error("no agent expected");
+};
+const REFUSING = (): string => "the provider can't run here";
+const QUOTA_NOW = (): Date => new Date("2026-12-24T12:00:00.000Z");
+const LOW_QUOTA = (provider: string): ProviderQuota => ({
+  provider,
+  limits: [{ label: "5-hour", remaining: 0.01, resetsAt: "2026-12-24T18:00:00.000Z", readAt: "2026-12-24T11:59:00.000Z" }],
+});
+const goPlanGit = (publisher: Publisher, extra: Partial<Parameters<typeof merge>[0]> = {}) =>
+  merge({ cwd: dir, ticket: "f/plan", publisher, log: quiet, warn: quiet, agent: NO_AGENT, ...extra });
+const remotePlanHead = () => git(remote, "--git-dir", remote, "rev-parse", PLAN_BRANCH);
+const writeConfig = (config: object) => {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify(config));
+};
+const useScratchHome = () => {
+  const home = mkdtempSync(join(tmpdir(), "isengard-merge-home-"));
+  process.env.ISENGARD_HOME = home;
+  return () => {
+    delete process.env.ISENGARD_HOME;
+    rmSync(home, { recursive: true, force: true });
+  };
+};
+
+describe("isengard merge of a behind plan, with Git", () => {
+  let restoreHome: () => void;
+  let baseCommit: string;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    pushPlan();
+    baseCommit = moveBase("base.txt", "base moved\n");
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+
+  it("pushes Git's own merge, with both parents and its message, and merges it with no agent", async () => {
+    const before = remotePlanHead();
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await goPlanGit(publisher);
+    expect(result.outcome).toBe("merged");
+    const pushed = merges.at(0)?.head ?? "";
+    expect(git(dir, "log", "-1", "--format=%P", pushed)).toBe(`${before} ${baseCommit}`);
+    expect(git(dir, "rev-parse", `${pushed}^{tree}`)).toBe(git(dir, "merge-tree", "--write-tree", before, baseCommit));
+    expect(git(dir, "log", "-1", "--format=%B", pushed)).toBe(`Merge main into ${PLAN_BRANCH}`);
+    expect(comments).toEqual([]);
+    expect(loggedRecords().filter((r) => r.kind === "run")).toEqual([]);
+    expect(loggedRecords().at(-1)).toMatchObject({ kind: "ticket", ticket: "f/plan", outcome: "merged" });
+  });
+
+  it("starts the merge commit's message with the ticket key when the project sets one", async () => {
+    writeConfig({ ticketKey: "f" });
+    const { merges, publisher } = fakePublisher();
+    expect((await goPlanGit(publisher)).outcome).toBe("merged");
+    expect(git(dir, "log", "-1", "--format=%B", merges.at(0)?.head ?? "")).toBe(`F: Merge main into ${PLAN_BRANCH}`);
+  });
+
+  it("merges when the primary provider can't run and the quota is low, writing no run record", async () => {
+    const { merges, publisher } = fakePublisher();
+    const result = await goPlanGit(publisher, { providerRefusal: REFUSING, readQuota: LOW_QUOTA, now: QUOTA_NOW });
+    expect(result.outcome).toBe("merged");
+    expect(merges).toHaveLength(1);
+    expect(loggedRecords().filter((r) => r.kind === "run")).toEqual([]);
+  });
+
+  it("ends not-merged when the push is rejected, with the local branch where it was", async () => {
+    const before = remotePlanHead();
+    writeFileSync(join(remote, "hooks/pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const { merges, publisher } = fakePublisher();
+    const result = await goPlanGit(publisher);
+    expect(result).toMatchObject({ outcome: "not-merged" });
+    expect(result.reason).toMatch(/Pushing sandcastle\/f\/plan was rejected/);
+    expect(merges).toEqual([]);
+    expect(remotePlanHead()).toBe(before);
+    expect(git(dir, "rev-parse", `refs/heads/${PLAN_BRANCH}`)).toBe(before);
+    expect(loggedRecords().at(-1)).toMatchObject({ kind: "ticket", outcome: "not-merged" });
+  });
+
+  it("does not print the line about check", async () => {
+    const lines: string[] = [];
+    await goPlanGit(fakePublisher().publisher, { log: (line) => lines.push(line) });
+    expect(lines.join("\n")).not.toContain("`check`");
+  });
+});
+
+describe("isengard merge of an up-to-date branch", () => {
+  it("merges with no agent even when the provider can't run and the quota is low", async () => {
+    pushBranch();
+    const { merges, publisher } = fakePublisher();
+    const result = await go(publisher, { agent: NO_AGENT, providerRefusal: REFUSING, readQuota: LOW_QUOTA, now: QUOTA_NOW });
+    expect(result.outcome).toBe("merged");
+    expect(merges).toHaveLength(1);
+    expect(loggedRecords().filter((r) => r.kind === "run")).toEqual([]);
+  });
+});
+
+/** Each way into the merger: a conflicting ticket, a behind ticket, and a plan that conflicts. */
+const MERGER_ROUTES: [string, () => void, string][] = [
+  ["a conflicting ticket", () => (pushBranch(), moveBase("work.txt", "base version\n")), "f/01"],
+  ["a behind ticket with no check", () => (pushBranch(), moveBase("base.txt", "base moved\n")), "f/01"],
+  ["a plan that conflicts", () => (pushPlan(), moveBase(SPEC, "# Base spec\n")), "f/plan"],
+];
+
+describe("isengard merge refuses up front a merge that needs the merger", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+  const goRefused = (ticket: string, extra: Partial<Parameters<typeof merge>[0]>) =>
+    merge({ cwd: dir, ticket, publisher: fakePublisher().publisher, log: quiet, warn: quiet, agent: NO_AGENT, ...extra });
+
+  it.each(MERGER_ROUTES)("refuses %s when the provider can't run, with no record", async (_, setUp, ticket) => {
+    setUp();
+    await expect(goRefused(ticket, { providerRefusal: REFUSING })).rejects.toThrow(/can't run here/);
+    expect(hasRecords()).toBe(false);
+  });
+
+  it.each(MERGER_ROUTES)("refuses %s when the quota is low, with no record", async (_, setUp, ticket) => {
+    setUp();
+    await expect(goRefused(ticket, { readQuota: LOW_QUOTA, now: QUOTA_NOW })).rejects.toThrow(/at 1% \(minimum 10%\)/);
+    expect(hasRecords()).toBe(false);
+  });
+
+  it("runs the merger with a low quota and --ignore-quota", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const result = await go(fakePublisher().publisher, {
+      agent: fakeMerger({ shell: MERGE }, NO_FINDINGS),
+      sandbox: noSandbox(),
+      readQuota: LOW_QUOTA,
+      now: QUOTA_NOW,
+      ignoreQuota: true,
+    });
+    expect(result.outcome).toBe("merged");
+    expect(loggedRecords().find((r) => r.kind === "run")).toMatchObject({ role: "merger" });
+  });
+});
+
+describe("isengard merge refuses up front an answered Question of the merger", () => {
+  let restoreHome: () => void;
+  beforeEach(async () => {
+    restoreHome = useScratchHome();
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const options = { agent: fakeMerger({ shell: MERGER_ASKS }, NO_FINDINGS), sandbox: noSandbox() };
+    expect((await go(fakePublisher().publisher, options)).outcome).toBe("asked");
+    await answer({ cwd: dir, ticket: "f/01", text: "Go on.", noResume: true, log: quiet });
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+  const recordCount = () => loggedRecords().length;
+
+  it("when the provider can't run, adding no record", async () => {
+    const count = recordCount();
+    await expect(go(fakePublisher().publisher, { agent: NO_AGENT, providerRefusal: REFUSING })).rejects.toThrow(/can't run here/);
+    expect(recordCount()).toBe(count);
+  });
+
+  it("when the quota is low, adding no record", async () => {
+    const count = recordCount();
+    const extra = { agent: NO_AGENT, readQuota: LOW_QUOTA, now: QUOTA_NOW };
+    await expect(go(fakePublisher().publisher, extra)).rejects.toThrow(/at 1% \(minimum 10%\)/);
+    expect(recordCount()).toBe(count);
+  });
+});
+
+describe("the line about check", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+  });
+  afterEach(() => {
+    restoreHome();
+  });
+  const linesOf = async () => {
+    const lines: string[] = [];
+    const result = await go(fakePublisher().publisher, {
+      agent: fakeMerger({ shell: MERGE }, NO_FINDINGS),
+      sandbox: noSandbox(),
+      log: (line) => lines.push(line),
+    });
+    expect(result.outcome).toBe("merged");
+    return lines;
+  };
+  const CHECK_LINE = "Setting `check` in `.isengard/config.json` lets Isengard merge a branch that is behind without an agent.";
+
+  it("is printed for a behind ticket in a project with no check, which still runs the merger", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    expect(await linesOf()).toContain(CHECK_LINE);
+    expect(loggedRecords().find((r) => r.kind === "run")).toMatchObject({ role: "merger" });
+  });
+
+  it("is not printed when the project sets check, and the merger still runs for now", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    writeConfig({ check: ["true"] });
+    expect(await linesOf()).not.toContain(CHECK_LINE);
+    expect(loggedRecords().find((r) => r.kind === "run")).toMatchObject({ role: "merger" });
+  });
+
+  it("is not printed for an up-to-date ticket", async () => {
+    pushBranch();
+    expect(await linesOf()).not.toContain(CHECK_LINE);
   });
 });

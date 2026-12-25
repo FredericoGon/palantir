@@ -39,6 +39,8 @@ import { runRetro } from "./retro.ts";
 import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "./core/project-lessons.ts";
 import { warnOnUnkeyedCommits } from "./adapters/commit-subjects.ts";
 import { ticketKey } from "./core/ticket-key.ts";
+import { gitMergeMessage, mergeRoute, SUGGEST_CHECK_LINE, type MergeDecision } from "./core/merge-route.ts";
+import { mergeTreeOf, updateWithGit, type GitUpdate } from "./adapters/git-update.ts";
 import { buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { resumeProvider } from "./choice.ts";
 import { checkProvider, modelForRole, ownInterrupts } from "./session.ts";
@@ -540,12 +542,29 @@ function checkMergerQuota(options: MergeOptions, config: Config, resuming: Ticke
   if (!quotaCheck.ok) throw new Error(quotaCheck.low.reason);
 }
 
+/** The checks the merger's providers must pass before anything starts: the primary, and the one that asked when resuming. */
+function checkMergerProviders(options: MergeOptions, config: Config, resuming: Ticket["resume"]): void {
+  checkProvider(options, config.providers.at(0) ?? "claude-code");
+  if (resuming) checkProvider(options, resumeProvider(config.providers, resuming).provider);
+}
+
+/** The merge's route, decided from the fetched branches alone, with the Git update to make when Git updates the branch. */
+function routeOf(cwd: string, config: Config, ticket: Ticket, resuming: boolean): MergeDecision & { gitUpdate?: GitUpdate } {
+  const head = git(cwd, "rev-parse", `origin/${ticket.branch}`);
+  const baseCommit = git(cwd, "rev-parse", `origin/${config.baseBranch}`);
+  const behind = !gitOk(cwd, "merge-base", "--is-ancestor", baseCommit, head);
+  const tree = behind && !resuming ? mergeTreeOf(cwd, head, baseCommit) : undefined;
+  const decision = mergeRoute({ behind, resuming, conflict: tree === undefined, plan: ticket.plan === true, hasCheck: config.check !== undefined });
+  if (decision.route !== "git" || tree === undefined) return decision;
+  const message = gitMergeMessage(config.baseBranch, ticket.branch, ticketKey(config.ticketKey, ticket.feature));
+  return { ...decision, gitUpdate: { branch: ticket.branch, head, baseCommit, tree, message } };
+}
+
 async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticket, feature: Feature | undefined): Promise<MergeResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
   const { cwd } = options;
   const publisher = options.publisher ?? ghPublisher;
-  checkProvider(options, config.providers[0]!);
   checkGitVersion(cwd);
 
   const base = config.baseBranch;
@@ -563,7 +582,6 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
   }
   const asker = resumeFor(cwd, cwd, ticket);
   const resuming = asker?.role === "merger" ? asker : undefined;
-  if (resuming) checkProvider(options, resumeProvider(config.providers, resuming).provider);
   const why =
     pullRequestBaseRefusal(config, pr) ??
     refusal(cwd, ticket, pr, options.head, options.checked === true, resuming !== undefined);
@@ -578,22 +596,25 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
       return null;
     }
   })();
-  const behind = resuming !== undefined || !gitOk(cwd, "merge-base", "--is-ancestor", `origin/${base}`, `origin/${ticket.branch}`);
-  const glossary = checkGlossary(cwd, config.glossary, behind);
-  await checkDocker(options, config, behind ? [mergerProvider(config, resuming)] : []);
+  const { route, gitUpdate, suggestCheck } = routeOf(cwd, config, ticket, resuming !== undefined);
+  const needsAgent = route === "merger";
+  if (needsAgent) checkMergerProviders(options, config, resuming);
+  const glossary = checkGlossary(cwd, config.glossary, needsAgent);
+  await checkDocker(options, config, needsAgent ? [mergerProvider(config, resuming)] : []);
   await checkDockerGlossary(options, config, glossary);
   // Only the merger runs an agent: Codex is held from before its quota check until it and its retro are done.
-  const codexHold = behind
+  const codexHold = needsAgent
     ? holdCodexForWork({ cwd, ticket: ticket.id, provider: mergerProvider(config, resuming), held: options.codexHold, now: options.now })
     : undefined;
   const { interrupts, status } = await releaseIfThrows(codexHold, () => {
-    if (behind && !options.quotaChecked) checkMergerQuota(options, config, resuming);
+    if (needsAgent && !options.quotaChecked) checkMergerQuota(options, config, resuming);
     return {
       interrupts: ownInterrupts({ cwd, dryRun: false, signal: options.signal }, log, true),
       status: new StatusWriter(cwd, session, [ticket], [], options.statusRefreshMs, options.watch),
     };
   });
-  const role = behind ? "merger" : "merge";
+  if (suggestCheck) log(SUGGEST_CHECK_LINE);
+  const role = needsAgent ? "merger" : "merge";
   let question: MergeResult["question"];
   let outcome = "not-merged" as MergeResult["outcome"];
   let reason: string | undefined;
@@ -650,7 +671,8 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
     try {
       // A resume keeps the local branch: the merger's Question and the answer are on it, and only there.
       if (!resuming) updateLocalBranch(cwd, ticket.branch);
-      if (!behind) await finishMerge(pr.head, false);
+      if (route === "up-to-date") await finishMerge(pr.head, false);
+      else if (gitUpdate) await finishMerge(updateWithGit(cwd, gitUpdate), true);
       else {
         const before = git(cwd, "rev-parse", `refs/heads/${ticket.branch}`);
         const baseCommit = git(cwd, "rev-parse", `origin/${base}`);
