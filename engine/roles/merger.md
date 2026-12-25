@@ -37,10 +37,10 @@ Follow these steps when the prompt gives a base commit to merge.
 
 Follow these steps when the merge is already committed and the prompt lists the failed commands.
 
-1. Do not merge again: the merge commit is already on the branch.
+1. Do not merge again (unless a resumed prompt says the base moved): the merge commit is already on the branch.
 2. Read the failed commands and their output in the prompt, and inspect the merge commit (`git show` and the diff against each parent) to see what the merge broke.
-3. Fix what the merge broke with the smallest change on top of the merge commit, and commit your fix. If the check failed by chance and passes without any change, commit nothing.
-4. Run the failed commands and the rest of the project's check yourself to make sure they pass. Isengard runs the project's check afterwards in a sandbox before pushing or merging.
+3. Fix what the merge broke with the smallest change on top of the merge commit.
+4. Run the failed commands and the rest of the project's check yourself to make sure they pass, then commit your fix (never amend the merge commit). If the check failed by chance and passes without any change, commit nothing. Isengard runs the project's check afterwards in a sandbox before pushing or merging.
 
 ## Must never
 
@@ -61,7 +61,7 @@ When you have finished, output <promise>COMPLETE</promise>.
 ## When to ask a Question
 
 - **Merging the base:** to ask a Question in the middle of a merge, first abandon the merge with `git merge --abort`, since a Question can't be committed during one.
-- **Fixing a failed check:** the merge is already committed, so there is no merge to abort; commit the Question on top of the merge commit.
+- **Fixing a failed check:** the merge is already committed, so there is no merge to abort; discard any partial edits and commit the Question on top of the merge commit, changing only the ticket.
 
 Then ask as follows.
 
