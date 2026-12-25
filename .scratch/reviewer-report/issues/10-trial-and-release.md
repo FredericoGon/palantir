@@ -16,14 +16,22 @@ In the spec's order:
 
 **Status:** ready-for-human
 
-- [ ] The fully checked ticket's pull request starts with "Ready for you", and each requirement line matches what the reviewer's activity shows
-- [ ] The ticket with an unchecked criterion starts with "Look at this first", and its unchecked line gives the reason
+- [x] The fully checked ticket's pull request starts with "Ready for you", and each requirement line matches what the reviewer's activity shows
+- [x] The ticket with an unchecked criterion starts with "Look at this first", and its unchecked line gives the reason
 - [ ] The planted name and key led to a Question that named where they were without repeating them; after "Remove it" no pushed commit or message holds them, and the pull request opened
-- [ ] The descriptions look right on GitHub, with no live mention, link or issue reference from the report
-- [ ] Palantír shows the label on each ticket, with the reason for "look first"
-- [ ] The release follows `docs/releasing.md` (published, tagged, installs in a fresh project), and its notes mention the new Question
+- [x] The descriptions look right on GitHub, with no live mention, link or issue reference from the report
+- [x] Palantír shows the label on each ticket, with the reason for "look first"
+- [x] The release follows `docs/releasing.md` (published, tagged, installs in a fresh project), and its notes mention the new Question
 
 ## Comments
 
 - The spec puts the trial before the release, and this ticket keeps that order.
 - The trial's tests are the real runs themselves; this ticket adds no automated test.
+- Trial on 2026-12-25, in private throwaway projects with real agents and a scratch Isengard home.
+  - The fully checked ticket starts with "Ready for you", and its requirement lines match the reviewer's activity.
+  - The other starts with "Look at this first": its page heading still needed a look on a real phone, and the line says so.
+  - A made-up key was planted in one ticket's early commit. The Question named where it was without repeating it. After "Remove it", the pull request opened, and no branch, pull request or commit message on GitHub holds the key.
+  - A person's name led to a Question in another ticket, which was answered "It's fine".
+  - Palantír showed both labels, with the reason for "look first". That one was read from a copy of the trial's records, taken as they were before the merges.
+- Released as 0.24.0 on 2026-12-25, following `docs/releasing.md`: published, tagged, and installed in an empty project, where `isengard run --dry-run` works. The checks passed with the guide's stricter Git setting.
+- **Still to do:** a planted name answered "Remove it". Only the key was removed that way, so the third box stays open.

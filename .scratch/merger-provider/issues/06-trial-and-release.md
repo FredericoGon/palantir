@@ -8,6 +8,14 @@ Then release Isengard in a minor release after the ones that bring Codex and the
 
 **Status:** ready-for-human
 
-- [ ] In a throwaway project with the primary in reserve, a conflicting merge ran the merger on the other provider, with the line and the run record to show it
-- [ ] The release followed `docs/releasing.md`, as a minor release after the Codex and merge-flow releases, with the release notes above
+- [x] In a throwaway project with the primary in reserve, a conflicting merge ran the merger on the other provider, with the line and the run record to show it
+- [x] The release followed `docs/releasing.md`, as a minor release after the Codex and merge-flow releases, with the release notes above
 - [ ] The release guide's git test command passed, and the published package installs and merges in a scratch project
+
+## Comments
+
+- Trial on 2026-12-25, in private throwaway projects with real agents and a scratch Isengard home.
+  - With the primary in reserve, conflicting merges printed "The merger runs on codex: next in turn.", and their run records say Codex.
+  - When Codex was busy in another project, the merger ran on the reserve primary instead.
+- Released as 0.24.0 on 2026-12-25, following `docs/releasing.md`: published, tagged, and installed in an empty project, where `isengard run --dry-run` works. The checks passed with the guide's stricter Git setting. Codex, the merge flow and this went out together in that one release, not in separate ones as planned.
+- **Still to do:** a merge with the published package in a scratch project. The trial's merges used the repository build.

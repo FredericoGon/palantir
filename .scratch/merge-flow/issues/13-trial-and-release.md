@@ -17,14 +17,22 @@ In the spec's order:
 
 **Status:** ready-for-human
 
-- [ ] The clean merge merged with no run record and no agent
-- [ ] The conflict ended `look-again`, with a comment giving each check command's result and no output
-- [ ] The broken check led to a base check, one merger run and a second check, and the record holds `merge.check`, `merge.baseCheck` and `merge.agent`
-- [ ] The repository with GitHub checks merged after the checks passed, with no second click
+- [x] The clean merge merged with no run record and no agent
+- [x] The conflict ended `look-again`, with a comment giving each check command's result and no output
+- [x] The broken check led to a base check, one merger run and a second check, and the record holds `merge.check`, `merge.baseCheck` and `merge.agent`
+- [x] The repository with GitHub checks merged after the checks passed, with no second click
 - [ ] Palantír showed each step in words
-- [ ] The release follows `docs/releasing.md` (published, tagged, installs in a fresh project), and its notes say what the spec asks
+- [x] The release follows `docs/releasing.md` (published, tagged, installs in a fresh project), and its notes say what the spec asks
 
 ## Comments
 
 - The spec puts the trial before the release, and this ticket keeps that order.
 - The trial's tests are the real runs themselves; this ticket adds no automated test.
+- Trial on 2026-12-25, in private throwaway projects with real agents and a scratch Isengard home.
+  - Clean merge: the check passed and no agent ran. The ticket's own record says `agent: false`, and there is no merger run.
+  - Conflict: the merger resolved it, the check passed, and the merge ended `look-again`. The comment lists `npm test: passed`, without output.
+  - Broken check: the check failed, the base's check passed, one merger run fixed it, and the second check passed.
+  - GitHub checks: a failing check was refused. With a passing one, Isengard waited and merged with no second click. Where GitHub ran no checks, it merged after about two minutes.
+  - Also seen: a base whose own check fails stopped the merge without starting the merger, and the merger asked a Question when two changes disagreed.
+- Released as 0.24.0 on 2026-12-25, following `docs/releasing.md`: published, tagged, and installed in an empty project, where `isengard run --dry-run` works. The checks passed with the guide's stricter Git setting.
+- **Still to do:** see Palantír's step line for the other steps during a real merge. Only the one for the merger resolving was seen live. Palantír's Merge button wasn't tried either: the merges ran from the terminal.

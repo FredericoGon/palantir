@@ -14,11 +14,18 @@ Then release Isengard as a minor release after the one that brings Codex (0.25.0
 
 **Status:** ready-for-human
 
-- [ ] A plan ran on each listed provider, one started from Palantír and one without a terminal, each with both roles on its provider in the run records
+- [x] A plan ran on each listed provider, one started from Palantír and one without a terminal, each with both roles on its provider in the run records
 - [ ] The terminal question and the Plan dialog were checked by eye
-- [ ] The version constant matches the release, and the release followed `docs/releasing.md`, with the release notes above
+- [x] The version constant matches the release, and the release followed `docs/releasing.md`, with the release notes above
 - [ ] The release guide's stricter git test command passed, and the published package installs and plans in a scratch project
 
 ## Comments
 
 - Codex, the reviewer's report, the merge flow and both provider choices now ship together, in one release: 0.24.0. The version constant in `server.mjs` and `index.html` says 0.24.0, not the 0.25.0 that ticket 05 set.
+- Trial on 2026-12-25, in private throwaway projects with real agents and a scratch Isengard home.
+  - One plan ran on Codex, started without a terminal. Another ran on Claude Code, started from Palantír's Plan button. In the run records, the planner and the reviewer of each are on that plan's provider.
+  - An agent drove the terminal question (the quotas, the suggestion, a wrong answer, `1`) and the Plan dialog (the quotas, and the reason when it suggested the reserve provider). The developer hasn't looked at them yet.
+- Released as 0.24.0 on 2026-12-25, following `docs/releasing.md`: published, tagged, and installed in an empty project, where `isengard run --dry-run` works. The checks passed with the guide's stricter Git setting.
+- **Still to do:**
+  - By eye, for the developer: the terminal question and the Plan dialog.
+  - A plan with the published package in a scratch project. The trial's plans used the repository build.
