@@ -516,6 +516,7 @@ async function fixesCheckAfterConflictResolution(missing: boolean) {
   });
   expect(result.outcome).toBe("look-again");
   expect(git(dir, "log", "-1", "--format=%s", remoteHead())).toBe("Fix the check");
+  expect(comments).toHaveLength(1);
   expect(comments.at(0)?.body).not.toContain("resolution-failed");
   expect(mergerRuns()).toHaveLength(2);
   expect(mergerRuns().at(0)).toMatchObject({

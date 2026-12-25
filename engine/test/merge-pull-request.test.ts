@@ -991,6 +991,7 @@ describe("the look-again comment and the reviewer's report", () => {
     const { comments, publisher } = publisherWithBody(() => Promise.resolve(noReport));
     const result = await goFixing(publisher, RESOLVE_CONFLICT);
     expect(result.outcome).toBe("look-again");
+    expect(comments).toHaveLength(1);
     expect(comments.at(0)?.body).not.toContain(STALE_REVIEW_REPORT_NOTE);
   });
 

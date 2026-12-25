@@ -199,14 +199,14 @@ export interface MergerStep {
   fail?: boolean;
 }
 
-export const sessionStorage = {
+export const makeSessionStorage = () => ({
   captureToHost: () => Promise.resolve(),
   resumeIntoSandbox: () => Promise.resolve(),
   readHostSession: () => Promise.resolve(undefined),
   existsOnHost: () => Promise.resolve(true),
   hostSessionFilePath: () => undefined,
   findByIdOnHost: () => Promise.resolve({ path: "/fake", searchedRoot: "/fake" }),
-};
+});
 
 const agentFolders: string[] = [];
 
@@ -229,7 +229,7 @@ export function fakeMerger(
     name: "claude-code",
     env: {},
     captureSessions: false,
-    sessionStorage,
+    sessionStorage: makeSessionStorage(),
     buildPrintCommand: ({ prompt }) => {
       prompts.push(prompt);
       const base = /Merge the commit `([0-9a-f]{40})`/.exec(prompt)?.[1] ?? "";
@@ -255,7 +255,7 @@ export const NO_FINDINGS = {
 
 export const MERGE = "git merge -q --no-edit $BASE";
 
-/** The base gains a commit on origin (and, unless `onlyRemote`, locally); returns its sha. */
+/** The base gains a commit locally and on origin; returns its sha. */
 export function moveBase(file: string, content: string, message = "base moves") {
   writeFileSync(join(dir, file), content);
   git(dir, "add", "-A");

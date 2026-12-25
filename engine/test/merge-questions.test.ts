@@ -42,7 +42,7 @@ import {
   records,
   remote,
   remoteHead,
-  sessionStorage,
+  makeSessionStorage,
   streamLines,
   ticketText,
   useScratchHome,
@@ -67,7 +67,7 @@ function scripted(
     name: "claude-code",
     env: {},
     captureSessions: false,
-    sessionStorage,
+    sessionStorage: makeSessionStorage(),
     buildPrintCommand: ({ prompt, resumeSession }) => {
       prompts.push(prompt);
       const retro = prompt.includes("<retro>");
