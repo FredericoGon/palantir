@@ -411,7 +411,7 @@ describe("the reviewer's Question about a private detail", () => {
 
     expect(result.results.map((r) => r.outcome)).toEqual(["asked"]);
     expect(requests).toEqual([]);
-    expect(git(origin, "branch", "--list")).not.toContain(BRANCH);
+    expect(git(origin, "--git-dir", origin, "branch", "--list")).not.toContain(BRANCH);
     expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "asked", pullRequest: null, question: { number: 1, role: "reviewer" } });
     const ticketFile = git(dir, "show", `${BRANCH}:${TICKET}`);
     expect(ticketFile).toContain("### Question 1");
@@ -442,10 +442,10 @@ describe("the reviewer's Question about a private detail", () => {
     expect(requests).toHaveLength(1);
     expect(requests.at(0)?.body).toContain("**Private details:** settled with the developer");
     expect(requests.at(0)?.body).not.toContain(DETAIL);
-    expect(git(origin, "rev-list", "--count", `main..${BRANCH}`)).toBe("1");
-    expect(git(origin, "log", "-p", "--format=%B", BRANCH)).not.toContain(DETAIL);
-    expect(() => git(origin, "cat-file", "-e", oldTip)).toThrow();
-    expect(git(origin, "show", `${BRANCH}:${TICKET}`)).toContain("Remove it.");
+    expect(git(origin, "--git-dir", origin, "rev-list", "--count", `main..${BRANCH}`)).toBe("1");
+    expect(git(origin, "--git-dir", origin, "log", "-p", "--format=%B", BRANCH)).not.toContain(DETAIL);
+    expect(() => git(origin, "--git-dir", origin, "cat-file", "-e", oldTip)).toThrow();
+    expect(git(origin, "--git-dir", origin, "show", `${BRANCH}:${TICKET}`)).toContain("Remove it.");
     expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "done", pullRequest: PULL_URL });
   });
 });
