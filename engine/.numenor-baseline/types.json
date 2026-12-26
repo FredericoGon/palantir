@@ -37,9 +37,6 @@
     "test/antigravity-sandbox.test.ts": {
       "TS18048": 3
     },
-    "test/merge.test.ts": {
-      "TS2532": 9
-    },
     "test/plan.test.ts": {
       "TS2532": 4
     },
