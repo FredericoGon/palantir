@@ -1,4 +1,9 @@
-import { createSandbox, type CreateSandboxOptions, type Sandbox } from "@ai-hero/sandcastle";
+import {
+  createSandbox,
+  type CreateSandboxOptions,
+  type Sandbox,
+  type SandboxProvider,
+} from "@ai-hero/sandcastle";
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
@@ -41,15 +46,32 @@ function failedCommandMessage(
 }
 
 /**
- * Creates a sandbox and runs `commands` in it, in order, before anything else does. It rejects at the first command
+ * Sandcastle's `bwrap` runs each command in a new sandbox and keeps only `$HOME` between them. Java ignores `$HOME`: it
+ * takes its home from the user database, a folder that is empty again for each command, so Maven would download
+ * everything every time. Maven's launcher reads this start-up file, which points Java at `$HOME`. The project's own
+ * `MAVEN_OPTS` comes after it, so it wins.
+ */
+const KEEP_MAVEN_HOME = `echo 'MAVEN_OPTS="-Duser.home=$HOME $MAVEN_OPTS"' > ~/.mavenrc`;
+
+/**
+ * The commands a sandbox runs before anything else. Only `bwrap` gets the start-up file: its home is always one of its
+ * own, while a sandbox on the host (`noSandbox()`) would write it to the developer's.
+ */
+function withMavenHome(provider: SandboxProvider, commands: readonly string[]): readonly string[] {
+  return provider.name === "bwrap" ? [KEEP_MAVEN_HOME, ...commands] : commands;
+}
+
+/**
+ * Creates a sandbox and runs `setup` in it, in order, before anything else does. It rejects at the first command
  * that fails, naming it, and the sandbox is then gone.
  *
  * Sandcastle runs the `onSandboxReady` hooks it is given all at the same time, so several commands go in as one hook.
  */
 export async function createReadySandbox(
   options: Omit<CreateSandboxOptions, "hooks">,
-  commands: readonly string[],
+  setup: readonly string[],
 ): Promise<Sandbox> {
+  const commands = withMavenHome(options.sandbox, setup);
   if (commands.length === 0) return createSandbox(options);
   // A single command needs no script, and stays usable where there is no `sh` (Windows without a sandbox).
   const script = commands.length === 1 ? commands.join("") : inOrder(commands);
