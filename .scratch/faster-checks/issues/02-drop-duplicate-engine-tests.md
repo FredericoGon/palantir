@@ -10,11 +10,16 @@ Only this document changes. The check itself, `engine/package.json` and `.isenga
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** small
 
-- [ ] Step 2 no longer asks for `npm test` in `engine/`, and says why it isn't needed
-- [ ] Step 2 still asks for the root `npm test`, and for `npm run check` and `npm run typecheck` in `engine/`
-- [ ] The output of `npm run check` in `engine/` lists `npm test` among its steps
-- [ ] No other document in the repo asks for both `npm run check` and `npm test` in `engine/`
+- [x] Step 2 no longer asks for `npm test` in `engine/`, and says why it isn't needed
+- [x] Step 2 still asks for the root `npm test`, and for `npm run check` and `npm run typecheck` in `engine/`
+- [x] The output of `npm run check` in `engine/` lists `npm test` among its steps
+- [x] No other document in the repo asks for both `npm run check` and `npm test` in `engine/`
+
+## Comments
+
+- The engine check passed all 11 steps and listed `npm test` as passed. The engine typecheck and all 266 root tests passed.
+- The repository search found references to both engine commands in completed tickets that record earlier verification. Current guidance assigns the two test suites to separate commands.
