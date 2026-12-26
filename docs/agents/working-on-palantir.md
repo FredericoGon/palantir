@@ -28,7 +28,7 @@ Isengard's reviewer also looks for private details before a ticket's branch is p
 Passing tests are not enough: agents' pull requests have passed every test and still broken on real data, because their fixtures were made by hand.
 
 1. Check the branch out in a separate git worktree. The developer may be running Palantír from the main checkout.
-2. Run `npm test` at the root, and `npm run check`, `npm run typecheck` and `npm test` in `engine/`. Look at the exit codes, not only the output.
+2. Run `npm test` at the root and `npm run check` and `npm run typecheck` in `engine/`. `npm run check` includes the engine test suite. Check the exit code of each command.
 3. Check that every criterion in the ticket is really met.
 4. Try it on real data:
    - Palantír: start it from the worktree with `PORT=4399 npm start` and look at the page. The default port, 4321, may be in use by the developer.
