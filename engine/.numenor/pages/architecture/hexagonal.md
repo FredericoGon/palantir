@@ -1,13 +1,13 @@
 # Hexagonal pattern
 
-Three layers (the top-level package `myapp` in Python, `src/` in TypeScript), recorded in the project's adoption ADR. The layer rules (import-linter, dependency-cruiser) enforce the direction `entrypoints` → `adapters` → `core`. This page says what belongs where. Reasons: [docs/research/clean-code-architecture-principles.md](https://github.com/FredericoGon/numenor/blob/main/docs/research/clean-code-architecture-principles.md) §4.3.
+Three layers (the top-level package `myapp` in Python, `src/` in TypeScript, `com.myapp.{core,adapters.<system>,entrypoints}` in Java), recorded in the project's adoption ADR. The layer rules (import-linter, dependency-cruiser, ArchUnit) enforce the direction `entrypoints` → `adapters` → `core`. This page says what belongs where. Reasons: [docs/research/clean-code-architecture-principles.md](https://github.com/FredericoGon/numenor/blob/main/docs/research/clean-code-architecture-principles.md) §4.3.
 
 ## Layers
 
 **`core`**: the domain and its use cases, plus the ports.
 
 - Plain data types, business rules, use cases written as functions or small classes.
-- A **port** is a `Protocol` (Python) or an `interface` (TypeScript) the core defines for something it needs from outside: storage, a clock, a payment service, the filesystem.
+- A **port** is a `Protocol` (Python) or an `interface` (TypeScript, Java) the core defines for something it needs from outside: storage, a clock, a payment service, the filesystem.
 - No I/O, no framework, no environment variables. Time, randomness and files arrive through a port.
 - Imports only the standard library and other core modules.
 
