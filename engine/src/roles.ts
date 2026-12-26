@@ -164,11 +164,15 @@ export function retroPrompt(rolesDir: string = ROLES_DIR): string {
 }
 
 /** The Context line that tells a ticket role which commands Isengard runs before it opens the pull request. */
-function checkLine(commands: string[]): string {
+function checkLine(commands: string[], role: string): string {
   return [
     "Before it opens the pull request, Isengard runs these check commands, in order, from the repository root:",
     ...commands.map((c) => `- \`${c}\``),
-    "Run them yourself and make them pass before you finish.",
+    role === "reviewer"
+      ? "If you changed any file other than the ticket's own file, including documentation, run every command after your last change and make them pass before you finish. " +
+        "If you changed nothing or only the ticket's own file, skip the full check. Isengard runs it after your review. If it fails, Isengard gives the last role, usually you, a check fix-up. " +
+        "Either way, run the tests that cover the change and try the changed behaviour against real data where you can."
+      : "Run them yourself and make them pass before you finish.",
   ].join("\n");
 }
 
@@ -216,7 +220,7 @@ export function buildPrompt(role: string, details: RunDetails, rolesDir: string 
     `You are working on ticket \`${ticket.path}\`, on branch \`${ticket.branch}\` (cut from \`${baseBranch}\`).`,
     "This branch becomes a pull request that a human reviews. Everything you commit here lands in that pull request.",
     ...keyLines(details.ticketKey),
-    ...(details.check ? [checkLine(details.check)] : []),
+    ...(details.check ? [checkLine(details.check, role)] : []),
     ...privateDetailLines(role, details.visibility),
     ...glossaryLines(details.glossary),
     `## The ticket (\`${ticket.path}\`)`,

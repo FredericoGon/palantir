@@ -36,7 +36,7 @@ Also:
 
 Fix what you find: small, targeted refinements only. Do not change the ticket's status unless it is wrong: a ticket marked done whose criteria are not actually met should not be marked done. When only a check a human must do is left, set it to `ready-for-human` and say what to check under `## Comments`.
 
-Run the project's checks and tests and fix any failures before you commit.
+Follow the Context's rule for the project's check when it gives one. If the Context gives no rule, run the project's checks and tests and fix any failures before you commit.
 
 ### Private details
 

@@ -18,12 +18,18 @@ The review report must stay truthful: a reviewer that skipped the full check doe
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] With `check` set, the reviewer's prompt lists the commands and states the rule above, including that Isengard runs them next
-- [ ] With `check` set, the implementer's prompt is unchanged
-- [ ] Without `check`, the reviewer's prompt still tells it to run the project's checks and tests before it commits, and mentions no exception
-- [ ] The reviewer's prompt has no two instructions that contradict each other about the check
-- [ ] The prompt says that skipping the full check doesn't replace running the related tests or trying the changed behaviour
-- [ ] Tests in `engine/test/role-files.test.ts` cover the reviewer and the implementer, each with and without `check`
-- [ ] ADR 0016 has a short note on the reviewer's exception and why it is safe, and `engine/README.md` describes it where it explains `check`
+- [x] With `check` set, the reviewer's prompt lists the commands and states the rule above, including that Isengard runs them next
+- [x] With `check` set, the implementer's prompt is unchanged
+- [x] Without `check`, the reviewer's prompt still tells it to run the project's checks and tests before it commits, and mentions no exception
+- [x] The reviewer's prompt has no two instructions that contradict each other about the check
+- [x] The prompt says that skipping the full check doesn't replace running the related tests or trying the changed behaviour
+- [x] Tests in `engine/test/role-files.test.ts` cover the reviewer and the implementer, each with and without `check`
+- [x] ADR 0016 has a short note on the reviewer's exception and why it is safe, and `engine/README.md` describes it where it explains `check`
+
+## Comments
+
+The reviewer's report already tells it to claim only checks it ran. The prompt test now verifies that this instruction still appears alongside the configured check rule.
+
+The Context names the last role as the recipient of a check fix-up. This is the reviewer in the default pipeline, and a project can configure a different role order.
