@@ -12,13 +12,17 @@ Ensure Isengard's `.isengard/.gitignore` exists before creating the first fill d
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] One npm fill publishes usable state and archives, the next call reuses it and a base lockfile change publishes a fresh fill and removes the old one. A removed package disappears and an empty fill is reusable. Invalid or missing state and missing archives cause a fresh fill when there is no matching recorded failure.
-- [ ] A first fill before any ticket record leaves its files ignored by Git. An interrupted or failed state replacement leaves the old fill usable. Failure removing an obsolete directory after publication leaves the newly published fill usable.
-- [ ] Startup, setup failure and timeout, size, packing and moving failures preserve the previous fill and record a reason. The same fingerprint is skipped, a changed fingerprint can try again and deleting the folder allows a retry. A failing or timed-out check still reaches later commands and can publish. Failed and stopped fills clean up staging and preserve the previous fill. Stop during setup and during check leaves no temporary branch, worktree or fill directory, and no new failure record.
-- [ ] Exercise the adapter with a throwaway repo, an isolated sandbox test double and small `setup` and `check` scripts that write files under its private home. Use an injected short timeout or a controlled clock for timeout tests. Verify actual archive contents, state and logs without network access. Run `npm run check` in `engine/`.
+- [x] One npm fill publishes usable state and archives, the next call reuses it and a base lockfile change publishes a fresh fill and removes the old one. A removed package disappears and an empty fill is reusable. Invalid or missing state and missing archives cause a fresh fill when there is no matching recorded failure.
+- [x] A first fill before any ticket record leaves its files ignored by Git. An interrupted or failed state replacement leaves the old fill usable. Failure removing an obsolete directory after publication leaves the newly published fill usable.
+- [x] Startup, setup failure and timeout, size, packing and moving failures preserve the previous fill and record a reason. The same fingerprint is skipped, a changed fingerprint can try again and deleting the folder allows a retry. A failing or timed-out check still reaches later commands and can publish. Failed and stopped fills clean up staging and preserve the previous fill. Stop during setup and during check leaves no temporary branch, worktree or fill directory, and no new failure record.
+- [x] Exercise the adapter with a throwaway repo, an isolated sandbox test double and small `setup` and `check` scripts that write files under its private home. Use an injected short timeout or a controlled clock for timeout tests. Verify actual archive contents, state and logs without network access. Run `npm run check` in `engine/`.
 
 ## Comments
 
 Command wiring starts in 06, after all four tools' retention rules and read-only copies are ready.
+
+The 2 GB limit uses apparent bytes so a sparse download cannot expand past the limit when packed. A transfer across filesystems uses a cancellable copy and discards the source with the worktree.
+
+Sandcastle's startup API has no stop signal. If a stop arrives during startup, the fill waits for startup to settle and closes any sandbox that opened before project commands run. The offline tests archive npm's real content and index files and verify that npm can read the extracted cache. A separate smoke test covered publication and cancellation in real `bwrap`.

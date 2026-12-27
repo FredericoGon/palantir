@@ -1,13 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { runCheckAttempt, type CheckSandbox } from "../src/adapters/run-check.ts";
 
-function fakeSandbox(
-  handler: (
-    command: string,
-    options?: { readonly onLine?: (line: string) => void },
-  ) => Promise<{ readonly stdout: string; readonly stderr: string; readonly exitCode: number }>,
-): CheckSandbox {
+function fakeSandbox(handler: CheckSandbox["exec"]): CheckSandbox {
   return { exec: handler };
+}
+
+function waitForCancellation(signal: AbortSignal | undefined): Promise<never> {
+  if (signal === undefined) throw new Error("Expected a cancellation signal");
+  return new Promise((_, reject) => {
+    signal.addEventListener(
+      "abort",
+      () => {
+        reject(new Error("Command cancelled"));
+      },
+      { once: true },
+    );
+  });
 }
 
 describe("runCheckAttempt", () => {
@@ -48,9 +56,7 @@ describe("runCheckAttempt", () => {
     const sandbox = fakeSandbox(async (cmd, options) => {
       if (cmd.includes("hang")) {
         options?.onLine?.("progress line");
-        return await new Promise(() => {
-          // Never resolves: simulates a hanging command.
-        });
+        return await waitForCancellation(options?.signal);
       }
       return { stdout: "after", stderr: "", exitCode: 0 };
     });
@@ -73,12 +79,7 @@ describe("runCheckAttempt", () => {
 
   it("aborts immediately when the signal is aborted", async () => {
     const controller = new AbortController();
-    const sandbox = fakeSandbox(
-      async () =>
-        await new Promise(() => {
-          // Never resolves.
-        }),
-    );
+    const sandbox = fakeSandbox((_cmd, options) => waitForCancellation(options?.signal));
     setTimeout(() => {
       controller.abort(new Error("The session was stopped at once."));
     }, 30);

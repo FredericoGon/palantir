@@ -2,6 +2,7 @@ import type { Sandbox, SandboxProvider } from "@ai-hero/sandcastle";
 import { buildSandboxWithoutAgent } from "../agents.ts";
 import type { Config } from "../config.ts";
 import { gitOk } from "../git.ts";
+import { removeBranchWorktrees } from "./branches.ts";
 import { createReadySandbox } from "./ready-sandbox.ts";
 
 /** What a sandbox for the project's check with no agent needs. */
@@ -48,5 +49,15 @@ export async function closeDiscarding(
     await sandbox.close();
   } catch (error) {
     warn(`Warning: could not close the check's sandbox: ${(error as Error).message}`);
+  }
+}
+
+/** Deletes a temporary branch after its check sandbox closes. */
+export function deleteCheckBranch(cwd: string, branch: string, warn: (line: string) => void): void {
+  if (!gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)) return;
+  if (gitOk(cwd, "branch", "--delete", "--force", branch)) return;
+  removeBranchWorktrees(cwd, branch);
+  if (!gitOk(cwd, "branch", "--delete", "--force", branch)) {
+    warn(`Warning: could not delete the temporary branch ${branch}.`);
   }
 }

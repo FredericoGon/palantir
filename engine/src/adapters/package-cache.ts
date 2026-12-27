@@ -3,6 +3,8 @@ import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_PATH, readPackageCacheCommands } from "../config.ts";
 import {
+  PACKAGE_CACHE_PATH,
+  PACKAGE_CACHE_STATE_FILE,
   packageCacheAvailability,
   packageCacheEligibility,
   packageCacheFingerprint,
@@ -16,9 +18,6 @@ import {
 } from "../core/package-cache.ts";
 import { git } from "../git.ts";
 
-export const PACKAGE_CACHE_PATH = ".isengard/package-cache";
-export const PACKAGE_CACHE_STATE_FILE = "state.json";
-
 interface PackageCacheInputOptions extends PackageCacheSettings {
   readonly gitDir: string;
   readonly projectDir: string;
@@ -26,7 +25,7 @@ interface PackageCacheInputOptions extends PackageCacheSettings {
   readonly baseBranch: string;
 }
 
-interface PackageCacheInputs extends PackageCacheCommands {
+export interface PackageCacheInputs extends PackageCacheCommands {
   readonly kind: "eligible";
   readonly baseCommit: string;
   readonly fingerprint: string;
