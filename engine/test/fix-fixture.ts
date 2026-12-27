@@ -10,6 +10,7 @@ import { listFix } from "../src/adapters/fix-list.ts";
 import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
 import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
 import type { ReviewComments } from "../src/core/fix-comments.ts";
+import { declareClaudeToken } from "./claude-token-fixture.ts";
 import { restoreCodexPath, signInCodexForTest } from "./codex-hold-fixture.ts";
 
 export let dir: string;
@@ -427,6 +428,7 @@ export function useFixFixture(): void {
     signInCodexForTest();
     git(remote, "init", "-q", "--bare", "-b", "main");
     git(dir, "init", "-q", "-b", "main");
+    declareClaudeToken(dir);
     git(dir, "config", "user.email", "t@example.com");
     git(dir, "config", "user.name", "Test");
     git(dir, "remote", "add", "origin", remote);

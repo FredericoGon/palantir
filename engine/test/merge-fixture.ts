@@ -11,6 +11,7 @@ import type { ProviderQuota } from "../src/quota.ts";
 import type { AnswerRecord, RetryRecord, RunRecord, TicketRecord } from "../src/records.ts";
 import { answer } from "../src/answer.ts";
 import type { AgentSettings } from "../src/roles.ts";
+import { declareClaudeToken } from "./claude-token-fixture.ts";
 import { CODEX_ENTRY } from "./codex-hold-fixture.ts";
 
 export let dir: string;
@@ -606,6 +607,7 @@ export function useMergeFixture(): void {
     remote = mkdtempSync(join(tmpdir(), "isengard-merge-remote-"));
     git(remote, "init", "-q", "--bare", "-b", "main");
     git(dir, "init", "-q", "-b", "main");
+    declareClaudeToken(dir);
     git(dir, "config", "user.email", "t@example.com");
     git(dir, "config", "user.name", "Test");
     git(dir, "remote", "add", "origin", remote);

@@ -1,4 +1,4 @@
-import { signInRefusal } from "../agents.ts";
+import { refusalCheck } from "../agents.ts";
 import { describeProviderUnavailable, suggestProviders } from "../choice.ts";
 import type { Config } from "../config.ts";
 import { checkQuota, formatLocalDateTime, type HitLimit } from "../core/quota.ts";
@@ -99,7 +99,7 @@ class Availability {
     }
     const reason = signInOrHoldReason(
       provider,
-      params.providerRefusal ?? signInRefusal,
+      refusalCheck(params, params.config),
       params.codexHold ?? codexHoldHolder,
     );
     if (reason !== undefined) return { provider, reason, resetsAt: null };

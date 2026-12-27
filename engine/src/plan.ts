@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { refusalCheck } from "./agents.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { holdCodexForWork } from "./adapters/codex-hold.ts";
 import { checkDocker } from "./adapters/docker-ready.ts";
@@ -180,7 +181,7 @@ async function suggestForPlan(
     now,
     rolesDir: options.rolesDir,
     ignoreQuota: options.ignoreQuota,
-    providerRefusal: options.providerRefusal,
+    providerRefusal: refusalCheck(options, config),
   });
 }
 
@@ -283,7 +284,7 @@ async function planClaimed(options: PlanOptions, config: Config): Promise<PlanRe
     log("Stopped before the plan started.");
     return { feature: options.feature, outcome: "stopped" };
   }
-  checkProvider(options, choice.provider);
+  checkProvider(options, config, choice.provider);
   // Codex is held from before the quota check until the planner, the reviewer and their retros are done.
   const hold = await holdCodexForWork({
     cwd: options.cwd,

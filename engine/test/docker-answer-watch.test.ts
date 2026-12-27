@@ -141,7 +141,12 @@ async function askThenUse(sandbox: string): Promise<void> {
   useSandbox(sandbox);
 }
 
-const answerWith = (started: string[], lines: string[], runner: DockerRunner) =>
+const answerWith = (
+  started: string[],
+  lines: string[],
+  runner: DockerRunner,
+  sandbox: { sandbox?: ReturnType<typeof noSandbox> } = { sandbox: noSandbox() },
+) =>
   answer({
     cwd: dir,
     ticket: "f/01",
@@ -149,10 +154,26 @@ const answerWith = (started: string[], lines: string[], runner: DockerRunner) =>
     log: (line) => lines.push(line),
     warn: quiet,
     agent: (role) => fakeAgent(started, role, role === "implementer" ? DONE : "true"),
-    sandbox: noSandbox(),
+    ...sandbox,
     publisher,
     dockerRunner: runner,
   });
+
+describe("answer without a Claude Code token", () => {
+  it("records the answer, starts no agent and says why nothing started", async () => {
+    await askThenUse("bwrap");
+    rmSync(join(dir, ".sandcastle/.env"));
+    const before = records().length;
+    const started: string[] = [];
+    const lines: string[] = [];
+    const result = await answerWith(started, lines, changingDocker().runner, {});
+    expect(result.resumed).toBe(false);
+    expect(records().slice(before)).toMatchObject([{ kind: "answer", resumed: false }]);
+    expect(started).toEqual([]);
+    const hold = lines.find((l) => l.startsWith("The answer is recorded but nothing was started"));
+    expect(hold).toMatch(/No Claude Code token .*\.sandcastle\/\.env/);
+  });
+});
 
 describe("answer when Docker is not ready", () => {
   it("records the answer, starts no agent and says why nothing started", async () => {

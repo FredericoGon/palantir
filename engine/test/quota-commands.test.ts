@@ -26,6 +26,7 @@ import { run } from "../src/session.ts";
 import { watch } from "../src/watch.ts";
 import { restoreIsengardHome, signInCodexForTest } from "./codex-hold-fixture.ts";
 import { fakeCodexAppServer, trialReply } from "./codex-quota-fixture.ts";
+import { declareClaudeToken } from "./claude-token-fixture.ts";
 
 let dir: string;
 let remote: string;
@@ -255,6 +256,7 @@ beforeEach(() => {
   process.env.ISENGARD_HOME = home;
   git(remote, "init", "--bare", "-b", "main");
   git(dir, "init", "-b", "main");
+  declareClaudeToken(dir);
   git(dir, "config", "user.email", "t@example.com");
   git(dir, "config", "user.name", "Test");
   git(dir, "remote", "add", "origin", remote);

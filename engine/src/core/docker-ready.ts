@@ -4,6 +4,14 @@ export const DOCKER_TIMEOUT_SECONDS = 10;
 /** The two variables Claude Code signs in with, either of which is enough. */
 export const CLAUDE_TOKEN_NAMES = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] as const;
 
+/** Claude Code's other ways to sign in: a gateway's token, or a cloud provider that has credentials of its own. */
+const OTHER_CLAUDE_SIGN_INS = [
+  "ANTHROPIC_AUTH_TOKEN",
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_FOUNDRY",
+] as const;
+
 /** The build command of `docs/agents/docker-sandbox.md`, with the image's real name. */
 export function buildCommand(image: string): string {
   return `docker build --build-arg AGENT_UID=$(id -u) --build-arg AGENT_GID=$(id -g) -t ${image} .sandcastle`;
@@ -21,9 +29,10 @@ export function otherUserMessage(image: string, imageUid: number, uid: number): 
   return `The Docker image ${image} was built for user ID ${String(imageUid)}, not yours (${String(uid)}). Rebuild it from the project's root directory, then run Isengard again:\n  ${buildCommand(image)}`;
 }
 
-export function missingTokenMessage(): string {
+/** Names the file and the two variables, never a value; `sandbox` is the one the token is missing for. */
+export function missingTokenMessage(sandbox: string): string {
   const [oauth, apiKey] = CLAUDE_TOKEN_NAMES;
-  return `No Claude Code token is set for the Docker sandbox. Put ${oauth} (from \`claude setup-token\`) or ${apiKey} in the project's .sandcastle/.env, with its value there or, left empty there, in the environment. Then run Isengard again.`;
+  return `No Claude Code token is set for the ${sandbox} sandbox. Put ${oauth} (from \`claude setup-token\`) or ${apiKey} in the project's .sandcastle/.env, with its value there or, left empty there, in the environment. Then run Isengard again.`;
 }
 
 /**
@@ -62,18 +71,35 @@ export function parseEnvFile(text: string): Map<string, string> {
 }
 
 /**
- * Whether Sandcastle would pass a Claude Code token into the sandbox: one of the names is in `.sandcastle/.env`
- * (`fileText`, undefined when there is no file) with a value there or, when empty there, in `env`.
+ * Whether Sandcastle would pass one of these variables into the sandbox: it is in `.sandcastle/.env` (`fileText`,
+ * undefined when there is no file) with a value there or, when empty there, in `env`.
  */
-export function hasClaudeToken(
+function passesAny(
+  names: readonly string[],
   fileText: string | undefined,
   env: Readonly<Record<string, string | undefined>>,
 ): boolean {
   if (fileText === undefined) return false;
   const declared = parseEnvFile(fileText);
   const environment = new Map(Object.entries(env));
-  return CLAUDE_TOKEN_NAMES.some((name) => {
+  return names.some((name) => {
     const value = declared.get(name);
     return value !== undefined && (value !== "" || (environment.get(name) ?? "") !== "");
   });
+}
+
+/** Whether Sandcastle would pass a Claude Code token into the sandbox. */
+export function hasClaudeToken(
+  fileText: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  return passesAny(CLAUDE_TOKEN_NAMES, fileText, env);
+}
+
+/** Whether Sandcastle would pass a Claude Code token, or a variable of its other sign-ins, into the sandbox. */
+export function hasClaudeSignIn(
+  fileText: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  return hasClaudeToken(fileText, env) || passesAny(OTHER_CLAUDE_SIGN_INS, fileText, env);
 }

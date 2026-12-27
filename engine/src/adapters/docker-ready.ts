@@ -1,6 +1,4 @@
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { defaultImageName } from "@ai-hero/sandcastle/sandboxes/docker";
 import type { SandboxName } from "../config.ts";
 import {
@@ -13,6 +11,7 @@ import {
   otherUserMessage,
 } from "../core/docker-ready.ts";
 import type { ProviderName } from "../roles.ts";
+import { readSandcastleEnv } from "./claude-sign-in.ts";
 
 /** What a Docker command did: `ok` when it exited 0, `timedOut` when it took longer than its timeout. */
 export interface DockerResult {
@@ -53,14 +52,6 @@ export interface DockerCheck {
   uid?: number;
 }
 
-function readEnvFile(cwd: string): string | undefined {
-  try {
-    return readFileSync(join(cwd, ".sandcastle", ".env"), "utf8");
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * The first reason Docker is not ready to start an agent, with how to fix it, or undefined when it is. It looks only
  * at what is there: the engine, the image, the image's user and a declared token; it never tries the token.
@@ -77,9 +68,9 @@ export async function dockerProblem(check: DockerCheck): Promise<string | undefi
   if (imageUid !== undefined) return otherUserMessage(image, imageUid, uid);
   if (
     check.providers.includes("claude-code") &&
-    !hasClaudeToken(readEnvFile(check.cwd), check.env ?? process.env)
+    !hasClaudeToken(readSandcastleEnv(check.cwd), check.env ?? process.env)
   ) {
-    return missingTokenMessage();
+    return missingTokenMessage("Docker");
   }
   return undefined;
 }

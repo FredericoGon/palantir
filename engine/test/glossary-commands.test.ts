@@ -26,6 +26,7 @@ import { buildAnswerPrompt, buildPrompt } from "../src/roles.ts";
 import { run } from "../src/session.ts";
 import type { Ticket } from "../src/tickets.ts";
 import { watch } from "../src/watch.ts";
+import { declareClaudeToken } from "./claude-token-fixture.ts";
 
 vi.mock(import("../src/agents.ts"), { spy: true });
 
@@ -121,6 +122,7 @@ function fakePublisher(pr: OpenPullRequest | null = null) {
 function setUpGitProject(config: Record<string, unknown>, specStatus = "ready-for-planner"): void {
   git(remote, "init", "-q", "--bare", "-b", "main");
   git(project, "init", "-q", "-b", "main");
+  declareClaudeToken(project);
   git(project, "config", "user.email", "t@example.com");
   git(project, "config", "user.name", "Test");
   git(project, "remote", "add", "origin", remote);

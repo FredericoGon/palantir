@@ -15,6 +15,7 @@ import { CLAIM_SCHEMA_VERSION, type Claim } from "../src/core/claim.ts";
 import type { Terminal } from "../src/choice.ts";
 import { stop } from "../src/stop.ts";
 import { run, type RunOptions } from "../src/session.ts";
+import { declareClaudeToken } from "./claude-token-fixture.ts";
 
 let dir: string;
 const noop = (): void => undefined;
@@ -198,6 +199,7 @@ function projectWithTwoTickets(): void {
   const remote = mkdtempSync(join(tmpdir(), "isengard-claim-remote-"));
   git(remote, "init", "--bare", "-b", "main");
   git(dir, "init", "-b", "main");
+  declareClaudeToken(dir);
   git(dir, "config", "user.email", "t@example.com");
   git(dir, "config", "user.name", "Test");
   git(dir, "remote", "add", "origin", remote);
