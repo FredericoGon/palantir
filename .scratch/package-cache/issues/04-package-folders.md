@@ -4,8 +4,14 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The four archives contain only the listed home-relative download locations and the allowed contents. Settings and sign-in files beside them, including `.m2/settings.xml`, `.gradle/gradle.properties` and `.npmrc`, are absent. Missing and symlinked download roots and alternate folders do not contribute files.
-- [ ] Gradle locks and `gc.properties` are absent. Maven's installed-only version folders are absent, while downloaded versions and wrapper files are retained. The limit and reported size account for all retained tools together.
-- [ ] Extend the fill adapter tests with setup and check scripts that populate the allowed folders and put settings and sign-in files beside them. Inspect the tar members. Use scrubbed `_remote.repositories` fixtures from real Maven output for one downloaded and one installed artifact. Keep automated tests offline. Run `npm run check` in `engine/`.
+- [x] The four archives contain only the listed home-relative download locations and the allowed contents. Settings and sign-in files beside them, including `.m2/settings.xml`, `.gradle/gradle.properties` and `.npmrc`, are absent. Missing and symlinked download roots and alternate folders do not contribute files.
+- [x] Gradle locks and `gc.properties` are absent. Maven's installed-only version folders are absent, while downloaded versions and wrapper files are retained. The limit and reported size account for all retained tools together.
+- [x] Extend the fill adapter tests with setup and check scripts that populate the allowed folders and put settings and sign-in files beside them. Inspect the tar members. Use scrubbed `_remote.repositories` fixtures from real Maven output for one downloaded and one installed artifact. Keep automated tests offline. Run `npm run check` in `engine/`.
+
+## Comments
+
+The package cache format version changed so an earlier npm-only fill is refreshed. The limit and reported size use the logical byte lengths of the retained regular files. Each archive uses the member list produced during measurement.
+
+The fixtures came from Maven Resolver output for a plugin downloaded while running `install-file` and for the artifact installed by that command. A separate fill in a real `bwrap` sandbox verified that the original downloaded artifact was retained and the original installed artifact was excluded.

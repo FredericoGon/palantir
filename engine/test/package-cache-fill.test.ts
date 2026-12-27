@@ -268,6 +268,95 @@ function localCommands(setup: readonly string[], check?: readonly string[]): voi
   writeFileSync(join(project, LOCAL_CONFIG_PATH), JSON.stringify({ setup, check }));
 }
 
+const mavenFixtures = new URL("./fixtures/package-cache/", import.meta.url);
+
+it("keeps only the download folders and measures the retained files across all tools", async () => {
+  const downloaded = readFileSync(new URL("downloaded.remote.repositories", mavenFixtures));
+  const installed = readFileSync(new URL("installed.remote.repositories", mavenFixtures));
+  writeFileSync(join(project, "downloaded"), downloaded);
+  writeFileSync(join(project, "installed"), installed);
+  commit();
+  localCommands(
+    [
+      `set -e
+mkdir -p ~/.cache/uv ~/.npm/_cacache ~/.m2/wrapper ~/.m2/repository/example/sample/1.0 ~/.m2/repository/example/sample/2.0
+printf u > ~/.cache/uv/package
+printf n > ~/.npm/_cacache/package
+printf w > ~/.m2/wrapper/dist
+cp installed ~/.m2/repository/example/sample/1.0/_remote.repositories
+cp downloaded ~/.m2/repository/example/sample/2.0/_remote.repositories
+truncate -s 2000000001 ~/.m2/repository/example/sample/1.0/sample-1.0.jar
+printf m > ~/.m2/repository/example/sample/2.0/sample-2.0.jar
+printf settings > ~/.m2/settings.xml
+printf login > ~/.npmrc
+printf login > ~/.cache/sign-in
+mkdir -p ~/alternate-downloads
+printf package > ~/alternate-downloads/package`,
+    ],
+    [
+      `set -e
+mkdir -p ~/.gradle/caches/modules-2/nested ~/.gradle/wrapper/dists/nested
+printf g > ~/.gradle/caches/modules-2/nested/module
+printf d > ~/.gradle/wrapper/dists/nested/dist
+truncate -s 2000000001 ~/.gradle/caches/modules-2/nested/module.lock
+printf lock > ~/.gradle/wrapper/dists/nested/dist.lock
+printf gc > ~/.gradle/caches/modules-2/gc.properties
+printf gc > ~/.gradle/wrapper/dists/nested/gc.properties
+printf settings > ~/.gradle/gradle.properties`,
+    ],
+  );
+  expect((await fill()).kind).toBe("ready");
+  const directory = join(root(), activeDirectory());
+  expect(readdirSync(directory).sort()).toEqual(["gradle.tar", "maven.tar", "npm.tar", "uv.tar"]);
+  expect(archiveMembers(join(directory, "uv.tar"))).toEqual([".cache/uv/", ".cache/uv/package"]);
+  expect(archiveMembers(join(directory, "maven.tar"))).toEqual([
+    ".m2/repository/",
+    ".m2/repository/example/",
+    ".m2/repository/example/sample/",
+    ".m2/repository/example/sample/2.0/",
+    ".m2/repository/example/sample/2.0/_remote.repositories",
+    ".m2/repository/example/sample/2.0/sample-2.0.jar",
+    ".m2/wrapper/",
+    ".m2/wrapper/dist",
+  ]);
+  expect(archiveMembers(join(directory, "gradle.tar"))).toEqual([
+    ".gradle/caches/modules-2/",
+    ".gradle/caches/modules-2/nested/",
+    ".gradle/caches/modules-2/nested/module",
+    ".gradle/wrapper/dists/",
+    ".gradle/wrapper/dists/nested/",
+    ".gradle/wrapper/dists/nested/dist",
+  ]);
+  expect(archiveMembers(join(directory, "npm.tar"))).toEqual([
+    ".npm/_cacache/",
+    ".npm/_cacache/package",
+  ]);
+  expect(state().active?.size).toBe(downloaded.length + 6);
+  expect(logs.join("\n")).toContain(
+    `${String(downloaded.length + 6)} bytes, tools: uv, maven, gradle, npm`,
+  );
+});
+
+it("skips missing roots and links at any level while keeping an independent tool folder", async () => {
+  localCommands(
+    [
+      `set -e
+mkdir -p ~/alternate/dists ~/.cache ~/.m2/wrapper ~/.gradle
+printf package > ~/alternate/dists/package
+ln -s ~/alternate/dists ~/.cache/uv
+ln -s ~/alternate ~/.gradle/wrapper
+printf wrapper > ~/.m2/wrapper/dist`,
+    ],
+    ["true"],
+  );
+  expect((await fill()).kind).toBe("ready");
+  expect(readdirSync(join(root(), activeDirectory()))).toEqual(["maven.tar"]);
+  expect(archiveMembers(join(root(), activeDirectory(), "maven.tar"))).toEqual([
+    ".m2/wrapper/",
+    ".m2/wrapper/dist",
+  ]);
+});
+
 function expectClean(directories: readonly string[]): void {
   const entries = readdirSync(root()).sort();
   expect(entries).toEqual(
@@ -504,29 +593,55 @@ it("removes a detached worktree after sandbox close fails and keeps the fill", a
   expectClean([activeDirectory()]);
 });
 
-it("measures a sparse download before packing and rejects it above the limit", async () => {
+it("rejects sparse downloads that together exceed the limit before packing any tool", async () => {
   const first = await fill();
   localCommands(
-    ["mkdir -p ~/.npm/_cacache; truncate -s 2000000001 ~/.npm/_cacache/large"],
+    [
+      "mkdir -p ~/.npm/_cacache ~/.cache/uv; truncate -s 1000000000 ~/.npm/_cacache/large; truncate -s 1000000001 ~/.cache/uv/large",
+    ],
     ["true"],
   );
   commands = [];
   expect(await fill()).toEqual(first);
-  expect(state().failed?.reason).toMatch(/measured 2000\d+ bytes and exceeds the 2 GB limit/);
+  expect(state().failed?.reason).toBe(
+    "The package cache measured 2000000001 bytes and exceeds the 2 GB limit",
+  );
   expect(commands.join("\n")).not.toContain("tar -cf");
   expectClean([activeDirectory()]);
 });
 
 const putDownload = "mkdir -p ~/.npm/_cacache; echo new > ~/.npm/_cacache/new";
 
-it("preserves the previous fill when tar fails", async () => {
+it("preserves the previous fill when measuring a later tool fails", async () => {
   const first = await fill();
-  localCommands([putDownload], ["true"]);
+  localCommands(["mkdir -p ~/.cache/uv", putDownload], ["true"]);
   const sandbox = isolatedSandbox({
-    script: (command) => (command.startsWith("tar -cf") ? "echo tar-error >&2; exit 1" : command),
+    script: (command) =>
+      command.startsWith('members="') && command.includes("/npm.members")
+        ? "echo measure-error >&2; exit 1"
+        : command,
+  });
+  commands = [];
+  expect(await fill({ sandbox })).toEqual(first);
+  expect(state().failed?.reason).toBe("Could not measure the npm package cache: measure-error");
+  expect(commands.some((command) => command.startsWith("tar -cf"))).toBe(false);
+  expectClean([activeDirectory()]);
+});
+
+it("preserves the previous fill when packing a later archive fails", async () => {
+  const first = await fill();
+  localCommands(["mkdir -p ~/.cache/uv", putDownload], ["true"]);
+  const sandbox = isolatedSandbox({
+    script: (command) =>
+      command.startsWith("tar -cf") && command.includes("/npm.tar")
+        ? "echo tar-error >&2; exit 1"
+        : command,
   });
   expect(await fill({ sandbox })).toEqual(first);
   expect(state().failed?.reason).toContain("Could not pack the npm package cache: tar-error");
+  expect(
+    commands.some((command) => command.startsWith("tar -cf") && command.includes("/uv.tar")),
+  ).toBe(true);
   expectClean([activeDirectory()]);
 });
 
@@ -564,7 +679,7 @@ it("transfers a regular archive across filesystems", async () => {
   expectClean([activeDirectory()]);
 });
 
-it.each(["startup", "setup", "check", "packing", "transfer"])(
+it.each(["startup", "setup", "check", "measurement", "packing", "transfer"])(
   "discards only the unfinished fill on a stop during %s",
   async (phase) => {
     await fill();
@@ -580,8 +695,11 @@ it.each(["startup", "setup", "check", "packing", "transfer"])(
       start() {
         if (phase === "startup") controller.abort();
       },
-      script: (command) =>
-        phase === "packing" && command.startsWith("tar -cf") ? stopCommand : command,
+      script(command) {
+        if (phase === "measurement" && command.startsWith('members="')) return stopCommand;
+        if (phase === "packing" && command.startsWith("tar -cf")) return stopCommand;
+        return command;
+      },
       output(line) {
         if (line.includes("stop-ready")) controller.abort();
       },

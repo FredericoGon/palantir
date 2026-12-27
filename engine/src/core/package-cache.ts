@@ -4,12 +4,18 @@ import { commandResultWord, type CheckCommandResult } from "./check.ts";
 export const PACKAGE_CACHE_PATH = ".isengard/package-cache";
 export const PACKAGE_CACHE_STATE_FILE = "state.json";
 export const PACKAGE_CACHE_SIZE_LIMIT = 2_000_000_000;
-export const NPM_CACHE = {
-  tool: "npm",
-  parent: ".npm",
-  folder: ".npm/_cacache",
-  archive: "npm.tar",
-};
+export const PACKAGE_CACHE_TOOLS = [
+  { tool: "uv", archive: "uv.tar", folders: [".cache/uv"] },
+  { tool: "maven", archive: "maven.tar", folders: [".m2/repository", ".m2/wrapper"] },
+  {
+    tool: "gradle",
+    archive: "gradle.tar",
+    folders: [".gradle/caches/modules-2", ".gradle/wrapper/dists"],
+  },
+  { tool: "npm", archive: "npm.tar", folders: [".npm/_cacache"] },
+] as const;
+
+export type PackageCacheTool = (typeof PACKAGE_CACHE_TOOLS)[number];
 
 export interface PackageCacheSettings {
   readonly packageCache: boolean;
@@ -53,7 +59,7 @@ export function packageCacheEligibility(
   return availability;
 }
 
-const PACKAGE_CACHE_FORMAT_VERSION = 1;
+const PACKAGE_CACHE_FORMAT_VERSION = 2;
 const PACKAGE_FILES = new Set([
   "uv.lock",
   "uv.toml",
