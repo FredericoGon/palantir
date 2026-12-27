@@ -1,7 +1,7 @@
 {
   "baseBranch": "main",
   "providers": [
-    { "name": "claude-code" },
+    { "name": "claude-code", "reserve": true },
     {
       "name": "antigravity",
       "agents": {

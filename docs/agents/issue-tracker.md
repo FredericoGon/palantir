@@ -10,6 +10,35 @@ Issues and specs for this repo live as markdown files in `.scratch/`.
 - Triage state is recorded as a `Status:` line near the top of each issue file (see `triage-labels.md` for the role strings)
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading
 
+## Bug tickets
+
+A bug too big to fix on the spot gets a ticket, usually with no spec: `.scratch/<bug-slug>/issues/01-<slug>.md`. Write a short `spec.md` first only when the bug needs several tickets or a design decision. The agent sees only the ticket, so it must stand on its own.
+
+```markdown
+# 01: <the right behaviour, in one line>
+
+**Type:** bug
+
+**What to fix:** <what goes wrong, and for whom>
+
+- **Reproduce:** <the steps or command, and the input>
+- **Expected:** <what should happen>
+- **Actual:** <what happens, with the exact message or output>
+- **Where:** <the suspected file or function, or "unknown: find the cause first">
+- **Unchanged:** <what the fix must not touch>
+
+**Blocked by:** None (can start immediately)
+
+**Status:** ready-for-agent
+
+- [ ] A test covers the bug and fails on the old code
+- [ ] <the expected behaviour, as something that can be checked>
+- [ ] The cause is written under `## Comments`
+- [ ] The project's checks pass
+```
+
+The `Type:` line is for readers and searches: Isengard ignores it. Scrub real output before pasting it, as `working-on-palantir.md` says.
+
 ## When a skill says "publish to the issue tracker"
 
 Create a new file under `.scratch/<feature-slug>/` (creating the directory if needed).
