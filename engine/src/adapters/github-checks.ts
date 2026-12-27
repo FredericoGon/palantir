@@ -17,20 +17,22 @@ interface GitHubCheckWait {
   readonly cwd: string;
   readonly branch: string;
   readonly expected: ExpectedPullRequest;
-  /** Whether this merge pushed the commit. If not, GitHub may rightly run no checks on it. */
   readonly pushed: boolean;
+  /** GitHub listed no checks when this merge started. */
+  readonly initiallyEmpty: boolean;
   readonly signal?: AbortSignal | undefined;
   readonly now?: (() => Date) | undefined;
   readonly sleep?: ((ms: number, signal?: AbortSignal) => Promise<void>) | undefined;
 }
 
 function decide(
-  { expected, pushed }: GitHubCheckWait,
+  { expected, pushed, initiallyEmpty }: GitHubCheckWait,
   current: OpenPullRequest | null,
   waitedMs: number,
 ): CheckDecision {
-  const decision = decideGitHubChecks(expected, current);
-  const hasNoChecks = !pushed && current?.checks.length === 0 && waitedMs >= FIRST_REPORT_LIMIT_MS;
+  const decision = decideGitHubChecks(expected, current, pushed);
+  const hasNoChecks =
+    initiallyEmpty && !pushed && current?.checks.length === 0 && waitedMs >= FIRST_REPORT_LIMIT_MS;
   return decision.kind === "wait" && hasNoChecks ? { kind: "passed" } : decision;
 }
 

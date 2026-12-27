@@ -36,7 +36,7 @@ const args = process.argv.slice(2);
 require("fs").appendFileSync(${JSON.stringify(join(dir, "calls.jsonl"))}, JSON.stringify({ args, cwd: process.cwd() }) + "\\n");
 if (args[0] === "tickets") { process.stdout.write(require("fs").readFileSync(${JSON.stringify(PLANNER_TICKETS)}, "utf8")); process.exit(0); }
 if (args.includes("feat/13")) { console.error("feat/13 is blocked by feat/12."); process.exit(1); }
-if (args[0] === "merge" && args.includes("feat/14")) { setTimeout(() => { console.error("The check slow-check on the pull request is still running."); process.exit(1); }, 1200); return; }
+if (args[0] === "merge" && args.includes("feat/14")) { setTimeout(() => { console.error("The check slow-check on the pull request failed."); process.exit(1); }, 1200); return; }
 if (args[0] === "merge" && args.includes("feat/15")) { setTimeout(() => { console.log("Merged https://github.com/example/demo/pull/15."); process.exit(0); }, 1200); return; }
 if (args[0] === "merge" && args.includes("feat/16")) { console.log("Merging feat/16; the merger is bringing it up to date."); setTimeout(() => {}, 4000); return; }
 if (args[0] === "fix") {
@@ -271,7 +271,7 @@ test("Isengard's refusal of a merge comes back", async () => {
 test("a merge refused after a few seconds still comes back, and one with no agent says it merged", async () => {
   const refused = await post({ project: "slow", action: "merge", ticket: "feat/14" });
   assert.equal(refused.status, 409, "slower than the 600 ms other actions wait, quicker than a merge's wait");
-  assert.equal(refused.body.error, "The check slow-check on the pull request is still running.");
+  assert.equal(refused.body.error, "The check slow-check on the pull request failed.");
   const merged = await post({ project: "slow", action: "merge", ticket: "feat/15" });
   assert.equal(merged.status, 200);
   assert.equal(merged.body.started, false);

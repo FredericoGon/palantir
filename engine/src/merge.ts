@@ -160,8 +160,8 @@ function refusal(
       return `${ticket.id} is ready-for-human: a check only a human can do remains. Do it, then merge with \`isengard merge ${ticket.id} --checked\`.`;
     }
   } else if (status !== "done") return `${ticket.id} has status ${status || "missing"} on ${branch}, not done.`;
-  const bad = pr.checks.find((c) => c.state === "failed") ?? pr.checks.find((c) => c.state === "pending");
-  if (bad) return `The check ${bad.name} on the pull request ${bad.state === "failed" ? "failed" : "is still running"}.`;
+  const failed = pr.checks.find((check) => check.state === "failed");
+  if (failed) return `The check ${failed.name} on the pull request failed.`;
   return undefined;
 }
 
@@ -966,7 +966,9 @@ function checkBaseAfterWait(flow: MergeFlow, baseCommit: string): "unchanged" | 
 /** The checks to wait for before merging: the ones the pull request had, or, when GitHub lists none yet, an earlier commit's. */
 async function checksToWaitFor(flow: MergeFlow, pushed: boolean): Promise<readonly CheckName[]> {
   const { options, pr, publisher } = flow;
-  if (pr.checks.length > 0) return pushed ? pr.checks : [];
+  if (pr.checks.length > 0) {
+    return pushed || pr.checks.some((check) => check.state === "pending") ? pr.checks : [];
+  }
   return publisher.readEarlierChecks({ cwd: options.cwd, number: pr.number, head: pr.head });
 }
 
@@ -985,7 +987,9 @@ async function waitForChecksOn(flow: MergeFlow, head: string, pushed: boolean): 
     return stop(`Could not read the pull request's GitHub checks; merge again to retry: ${(error as Error).message}`);
   }
   if (checks.length === 0) return "nothing-to-wait-for";
-  log(pushed ? "Waiting for GitHub checks on the pushed commit." : "GitHub lists no checks on the latest commit yet. Waiting for them.");
+  if (pushed) log("Waiting for GitHub checks on the pushed commit.");
+  else if (pr.checks.length > 0) log("Waiting for GitHub checks that are still running.");
+  else log("GitHub lists no checks on the latest commit yet. Waiting for them.");
   flow.live.setMergeStep("waiting-for-github");
   try {
     const reason = await waitForGitHubChecks({
@@ -994,6 +998,7 @@ async function waitForChecksOn(flow: MergeFlow, head: string, pushed: boolean): 
       branch: ticket.branch,
       expected: { number: pr.number, head, checks },
       pushed,
+      initiallyEmpty: pr.checks.length === 0,
       signal,
       now: options.now,
       sleep: options.sleep,
