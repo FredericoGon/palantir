@@ -10,12 +10,16 @@ Today the dialogs print the times as Isengard sends them, in UTC with millisecon
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Both dialogs show "resets", "read" and "last seen" as `HH:MM` for today and `YYYY-MM-DD HH:MM` for another day, in local time
-- [ ] Tests cover the three times, for today and for another day, and pass in any time zone. At least one runs in a time zone other than UTC and fails on the old code
-- [ ] Tests cover a missing and an unreadable value for each of the three, and no "Invalid Date" or empty "read" or "last seen" is shown
-- [ ] A test covers that a "no sign-in" reason shown under the suggestion isn't repeated in full in the provider's quota line, unless an existing test already does
-- [ ] `npm test` passes at the root
+- [x] Both dialogs show "resets", "read" and "last seen" as `HH:MM` for today and `YYYY-MM-DD HH:MM` for another day, in local time
+- [x] Tests cover the three times, for today and for another day, and pass in any time zone. At least one runs in a time zone other than UTC and fails on the old code
+- [x] Tests cover a missing and an unreadable value for each of the three, and no "Invalid Date" or empty "read" or "last seen" is shown
+- [x] A test covers that a "no sign-in" reason shown under the suggestion isn't repeated in full in the provider's quota line, unless an existing test already does
+- [x] `npm test` passes at the root
 
 ## Comments
+
+The dialogs use one clock reading per quota list so all three fields agree on which local day is today. The regression test fixes the clock near a UTC date boundary in Asia/Kolkata. The existing Run dialog test covers the sign-in reason.
+
+The renderer also passed against `isengard quota --json` output produced from saved limit events. All 11 engine checks and 268 root tests passed.

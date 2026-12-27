@@ -528,8 +528,9 @@ function providerDialog() {
 }
 
 // The Run dialog's own code, with the page around it stubbed.
-async function openRunDialog({ action, ticket = null, list, quotaBody }) {
+async function openRunDialog({ action, ticket = null, list, quotaBody, DateType = Date }) {
   const html = await readFile(INDEX, "utf8");
+  const timeSrc = html.match(/const fmtResetTime = [\s\S]*?\n};\n/)[0];
   const src = html.match(
     /const providersOfList = [\s\S]*?\nasync function askProvider\([\s\S]*?\n}\n/,
   )[0];
@@ -539,10 +540,11 @@ async function openRunDialog({ action, ticket = null, list, quotaBody }) {
     urls.push(url);
     return { json: async () => quotaBody };
   };
-  const askProvider = new Function("document", "fetch", "esc", `${src}\nreturn askProvider;`)(
+  const askProvider = new Function("document", "fetch", "esc", "Date", `${timeSrc}\n${src}\nreturn askProvider;`)(
     dialog.document,
     fetchStub,
     esc,
+    DateType,
   );
   const promise = askProvider({ name: "demo" }, action, ticket, list, list.providers);
   await Promise.race([dialog.shown, promise]);
@@ -556,7 +558,7 @@ async function openRunDialog({ action, ticket = null, list, quotaBody }) {
   };
 }
 
-test("Run dialog uses shared suggestion order and reason, shows display names and saved Codex read times, and passes provider IDs", async () => {
+test("Run dialog uses shared suggestion order and reason, shows display names and saved Codex figures, and passes provider IDs", async () => {
   const providers = ["claude-code", "antigravity", "codex"];
   const list = {
     listVersion: 8,
@@ -601,8 +603,8 @@ test("Run dialog uses shared suggestion order and reason, shows display names an
   assert.match(single.dlg.innerHTML, /<b>Claude Code<\/b>/);
   assert.match(single.dlg.innerHTML, /<b>Antigravity<\/b>/);
   assert.match(single.dlg.innerHTML, /<b>Codex \(ChatGPT\)<\/b>/);
-  assert.match(single.dlg.innerHTML, /5-hour: unknown \(reset since this figure was seen\), resets 2026-12-25T08:00:00\.000Z, read 2026-12-25T07:30:00\.000Z/);
-  assert.match(single.dlg.innerHTML, /7-day: 97% left, resets 2027-01-01T08:00:00\.000Z, read 2026-12-25T07:30:00\.000Z/);
+  assert.match(single.dlg.innerHTML, /5-hour: unknown \(reset since this figure was seen\), resets [^<]+, read [^<]+/);
+  assert.match(single.dlg.innerHTML, /7-day: 97% left, resets [^<]+, read [^<]+/);
   assert.match(single.dlg.innerHTML, /<b>Antigravity<\/b> · unknown: see the reason below</, "the reason is not repeated in the quota line");
   const reasonIdx = single.dlg.innerHTML.indexOf("data-suggestion-reason");
   const firstChoiceIdx = single.dlg.innerHTML.indexOf('<input type="radio" name="provider"');
@@ -706,8 +708,10 @@ async function clickPlan({
   providers = planProviders,
   version,
   demo = false,
+  DateType = Date,
 } = {}) {
   const html = await readFile(INDEX, "utf8");
+  const timeSrc = html.match(/const fmtResetTime = [\s\S]*?\n};\n/)[0];
   const src = html.slice(html.indexOf("const ACTION_NEEDS ="), html.indexOf("const ticketsHtml ="));
   const minVersion = src.match(/const PLAN_PROVIDER_NEEDS = "([^"]+)";/)[1];
   const project = { name: "demo", isengardVersion: version ?? minVersion };
@@ -722,6 +726,7 @@ async function clickPlan({
     confirmations = [];
   let click;
   const globals = {
+    Date: DateType,
     document: dialog.document,
     esc,
     demo,
@@ -747,7 +752,7 @@ async function clickPlan({
     },
   };
   const demoSrc = html.match(/function demoTicketList\([\s\S]*?\n}\n/)[0];
-  new Function(...Object.keys(globals), `${src}\n${demoSrc}`)(...Object.values(globals));
+  new Function(...Object.keys(globals), `${timeSrc}\n${src}\n${demoSrc}`)(...Object.values(globals));
   const button = { dataset: { act: "plan", project: project.name, feature } };
   const promise = click({ target: { closest: () => button } });
   await Promise.race([dialog.shown, promise]);
@@ -766,6 +771,126 @@ async function clickPlan({
     },
   };
 }
+
+async function checkDialogQuota(quotaBody, check, DateType) {
+  const run = await openRunDialog({
+    action: "run",
+    list: { providers: planProviders, features: [] },
+    quotaBody,
+    DateType,
+  });
+  check(run.dlg.innerHTML);
+  await run.finish("cancel");
+
+  const plan = await clickPlan({ quotaBody, DateType });
+  check(plan.dlg.innerHTML);
+  await plan.submit("Cancel");
+}
+
+test("Run and Plan show quota times on the local calendar", async (t) => {
+  const previousZone = process.env.TZ;
+  process.env.TZ = "Asia/Kolkata";
+  t.after(() => {
+    if (previousZone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousZone;
+  });
+  class FixedDate extends Date {
+    constructor(value = "2026-12-27T23:00:00.000Z") {
+      super(value);
+    }
+  }
+  const quotaBody = {
+    quota: {
+      schemaVersion: 1,
+      quotas: [
+        {
+          provider: "codex",
+          limits: [
+            {
+              label: "5-hour",
+              remaining: 0.65,
+              resetsAt: "2026-12-27T23:52:36.000Z",
+              readAt: "2026-12-27T22:07:00.000Z",
+            },
+            {
+              label: "7-day",
+              remaining: 0.97,
+              resetsAt: "2026-12-28T22:35:00.000Z",
+              readAt: "2026-12-27T15:07:00.000Z",
+            },
+          ],
+        },
+        {
+          provider: "claude-code",
+          limits: [],
+          unknown: "quota unavailable",
+          lastSeenAt: "2026-12-27T22:05:00.000Z",
+        },
+        {
+          provider: "antigravity",
+          limits: [],
+          unknown: "quota unavailable",
+          lastSeenAt: "2026-12-27T16:05:00.000Z",
+        },
+      ],
+    },
+  };
+  await checkDialogQuota(
+    quotaBody,
+    (markup) => {
+      assert.match(markup, /5-hour: 65% left, resets 05:22, read 03:37</);
+      assert.match(
+        markup,
+        /7-day: 97% left, resets 2026-12-29 04:05, read 2026-12-27 20:37</,
+      );
+      assert.match(
+        markup,
+        /Claude Code<\/b> · unknown: quota unavailable \(last seen 03:35\)<\/li>/,
+      );
+      assert.match(
+        markup,
+        /Antigravity<\/b> · unknown: quota unavailable \(last seen 2026-12-27 21:35\)<\/li>/,
+      );
+    },
+    FixedDate,
+  );
+});
+
+test("Run and Plan handle missing and unreadable quota times", async () => {
+  const quotaBody = {
+    quota: {
+      schemaVersion: 1,
+      quotas: [
+        {
+          provider: "codex",
+          limits: [
+            { label: "5-hour", remaining: 0.65, resetsAt: null, readAt: null },
+            {
+              label: "7-day",
+              remaining: 0.97,
+              resetsAt: "bad date",
+              readAt: "bad date",
+            },
+          ],
+        },
+        { provider: "claude-code", limits: [], unknown: "quota unavailable" },
+        {
+          provider: "antigravity",
+          limits: [],
+          unknown: "quota unavailable",
+          lastSeenAt: "bad date",
+        },
+      ],
+    },
+  };
+  await checkDialogQuota(quotaBody, (markup) => {
+    assert.match(markup, /5-hour: 65% left, reset unknown<br>/);
+    assert.match(markup, /7-day: 97% left, reset unknown<\/li>/);
+    assert.match(markup, /Claude Code<\/b> · unknown: quota unavailable<\/li>/);
+    assert.match(markup, /Antigravity<\/b> · unknown: quota unavailable<\/li>/);
+    assert.doesNotMatch(markup, /Invalid Date|, read|last seen/);
+  });
+});
 
 test("Plan opens with Isengard's suggestion and sends the chosen provider", async () => {
   const dialog = await clickPlan({
