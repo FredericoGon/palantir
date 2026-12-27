@@ -1,8 +1,8 @@
-# 03: Retain the uv, Maven and Gradle download folders
+# 04: Retain the uv, Maven and Gradle download folders
 
-**What to build:** Extend the fill adapter and package cache core folder list from 02. Under the sandbox home keep `.cache/uv`, `.m2/repository` and `.m2/wrapper`, `.gradle/caches/modules-2` and `.gradle/wrapper/dists`, and the existing `.npm/_cacache`. Skip absent or symlinked folders and leave alternate download locations alone. Skip Gradle's `*.lock` files and `gc.properties`. In `.m2/repository` omit a version folder when its `_remote.repositories` names no repository for any artifact, so Maven's local `install` output cannot mask a later build problem. Measure the retained files across all tools against the single 2 GB limit before packing and keep one uncompressed home-relative archive per tool. Covers stories 2, 8 and 11.
+**What to build:** Extend the fill adapter and package cache core folder list from 03. Under the sandbox home keep `.cache/uv`, `.m2/repository` and `.m2/wrapper`, `.gradle/caches/modules-2` and `.gradle/wrapper/dists`, and the existing `.npm/_cacache`. Skip absent or symlinked folders and leave alternate download locations alone. Skip Gradle's `*.lock` files and `gc.properties`. In `.m2/repository` omit a version folder when its `_remote.repositories` names no repository for any artifact, so Maven's local `install` output cannot mask a later build problem. Measure the retained files across all tools against the single 2 GB limit before packing and keep one uncompressed home-relative archive per tool. Covers stories 2, 8 and 11.
 
-**Blocked by:** 02
+**Blocked by:** 03
 
 **Status:** ready-for-agent
 

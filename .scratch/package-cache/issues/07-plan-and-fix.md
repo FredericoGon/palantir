@@ -1,8 +1,8 @@
-# 05: Use the package cache in planning and fixing sessions
+# 07: Use the package cache in planning and fixing sessions
 
 **What to build:** Extend the session integration to `engine/src/plan.ts` and `engine/src/adapters/fix.ts`. Keep the `Feature` from `loadFeatureConfig` for the shared base rule. Use the project's own `Feature.into` when set and otherwise its configured base branch. Read the last fetched `origin/<base>` or the local branch if there is no `origin`. Use the original project folder even for a fix carried on under a watch. In `planHeld` and `fixReady`, ask for the package cache with the claim held, after the provider, quota, shared glossary and Docker checks and after live status and Ctrl-C handling start. Do it before starting ticket activity, making a branch or writing records. Pass the usable fill and session warning scope down to `runTicket` for planning and to `runFixer` and its `openSandbox` in `adapters/fix-run.ts`. Unpack before project `setup`, using the same read-only mount and private copy as `run`. A stopped fill ends the session before the planner or fixer. A failed fill warns and the plan or fix goes ahead with the previous fill or without one. Apply the same eligibility and once-per-session logging. When `run` or `answer` carries on a fix, let the fix ask through the same path. It must reuse a current fill or skip the recorded failure for that fingerprint. Covers stories 1–7 and 10–12 for these sessions.
 
-**Blocked by:** 04
+**Blocked by:** 06
 
 **Status:** ready-for-agent
 
