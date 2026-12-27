@@ -10,12 +10,16 @@ Read `.isengard/package-cache/state.json` in the project folder. State records t
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Unit tests cover every file pattern, nested paths, list order, changed `setup`, `check` or sandbox, and an unrelated file. Reordering the same Git entries leaves the fingerprint unchanged.
-- [ ] An offline Git test uses the last fetched base commit when `origin` exists and the local base without `origin`. Changes to a lockfile or committed fill commands only on a ticket or feature branch leave the inputs unchanged. A local command override affects the fingerprint and the commands returned for the fill.
-- [ ] Tests distinguish a current fill, a matching failed fingerprint with or without a usable previous fill, and a fill that needs to run. Cover missing, unreadable and invalid state, missing archives, an empty complete fill and paths outside the package cache. Reading state does not create the package cache directory. Run `npm run check` in `engine/`.
+- [x] Unit tests cover every file pattern, nested paths, list order, changed `setup`, `check` or sandbox, and an unrelated file. Reordering the same Git entries leaves the fingerprint unchanged.
+- [x] An offline Git test uses the last fetched base commit when `origin` exists and the local base without `origin`. Changes to a lockfile or committed fill commands only on a ticket or feature branch leave the inputs unchanged. A local command override affects the fingerprint and the commands returned for the fill.
+- [x] Tests distinguish a current fill, a matching failed fingerprint with or without a usable previous fill, and a fill that needs to run. Cover missing, unreadable and invalid state, missing archives, an empty complete fill and paths outside the package cache. Reading state does not create the package cache directory. Run `npm run check` in `engine/`.
 
 ## Comments
 
 ADR 0027 places tracked fill inputs on the base branch. The developer's local config still overrides the committed commands.
+
+An `origin` without a fetched base ref raises an input error for 03's warning and fallback. An unset committed config supplies no commands until the local config is applied.
+
+Fill directory and archive names are single path components. The reader requires a real directory and regular archive files. The state fixtures are written directly because 03 implements the state writer. Its fill tests should read back the published state through this adapter.

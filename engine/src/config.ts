@@ -1,7 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ANTIGRAVITY_DEFAULT_MODELS } from "./antigravity.ts";
 import { codexDefaults } from "./core/codex.ts";
+import type { PackageCacheCommands } from "./core/package-cache.ts";
 import { PROJECT_LESSONS, type ProjectLessons } from "./core/project-lessons.ts";
 import { featureBranchProblem } from "./core/feature-branch.ts";
 import { ticketKeyProblem } from "./core/ticket-key.ts";
@@ -248,16 +249,43 @@ function entrySettings(
   return settings;
 }
 
-function readConfigFile(file: string, label: string): Record<string, unknown> {
-  if (!existsSync(file)) return {};
+function parseConfigFile(text: string, label: string): Record<string, unknown> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(file, "utf8"));
+    parsed = JSON.parse(text);
   } catch (error) {
-    throw new ConfigError(`${label}: not valid JSON (${(error as Error).message})`);
+    throw new ConfigError(`${label}: not valid JSON (${(error as Error).message})`, { cause: error });
   }
   if (!isObject(parsed)) throw new ConfigError(`${label}: expected a JSON object`);
   return parsed;
+}
+
+function readConfigFile(file: string, label: string): Record<string, unknown> {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return {};
+    throw new ConfigError(`${label}: could not read config`, { cause: error });
+  }
+  return parseConfigFile(text, label);
+}
+
+function checkCommands(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length === 0 || value.some((c) => typeof c !== "string" || c === "")) {
+    fail(`"check" must be a non-empty list of non-empty command strings`);
+  }
+  return value as string[];
+}
+
+/** A fill uses only the commands from the selected commit and the project's local overrides. */
+export function readPackageCacheCommands(projectDir: string, committed?: string): PackageCacheCommands {
+  const raw = {
+    ...(committed === undefined ? {} : parseConfigFile(committed, CONFIG_PATH)),
+    ...readConfigFile(join(projectDir, LOCAL_CONFIG_PATH), LOCAL_CONFIG_PATH),
+  };
+  const setup = raw.setup === undefined ? [] : stringList("setup", raw.setup);
+  return raw.check === undefined ? { setup } : { setup, check: checkCommands(raw.check) };
 }
 
 export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: string[]): Config {
@@ -298,10 +326,7 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
         config[key] = stringList(key, value);
         break;
       case "check":
-        if (!Array.isArray(value) || value.length === 0 || value.some((c) => typeof c !== "string" || c === "")) {
-          fail(`"check" must be a non-empty list of non-empty command strings`);
-        }
-        config.check = value as string[];
+        config.check = checkCommands(value);
         break;
       case "packageCache":
         if (typeof value !== "boolean") return fail(`"packageCache" must be a boolean`);
