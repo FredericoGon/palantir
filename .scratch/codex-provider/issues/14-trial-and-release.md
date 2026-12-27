@@ -9,10 +9,10 @@ After the trial, release the next minor after 0.23.0, following `docs/releasing.
 
 **Blocked by:** 12, 13
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] A developer checks the sign-in, removal, terminal question and Palantír dialog by eye
-- [ ] The small ticket resumes both the retro and the answered Question on Codex, the second project is refused while the first holds Codex, and the real ticket follows the throwaway trial
+- [x] The small ticket resumes both the retro and the answered Question on Codex, the second project is refused while the first holds Codex, and the real ticket follows the throwaway trial
 - [x] The release follows `docs/releasing.md` for version 0.24.0 and records the upgrade requirement for projects that use reserve
 - [x] Run the release guide's stricter Git test command, verify the published package in a scratch project and verify a configuration with neither new setting still works
 
@@ -29,4 +29,7 @@ After the trial, release the next minor after 0.23.0, following `docs/releasing.
 - Found in that check:
   - During `isengard login codex`, Codex's own text suggests `codex login --device-auth` for a remote machine. Run as written, that signs in the developer's own Codex, not Isengard's, and `isengard login codex` has no option for it.
   - The quota lines in the terminal show times in UTC with milliseconds, while the pause messages use local date and time.
-- **Still to do:** one real ticket on Codex as part of this trial. None was ready.
+- One real ticket ran on Codex on 2026-12-27, with the 0.26.1 build: `local-quota-times/01`, in this repository.
+  - The run records name Codex for both the implementer and the reviewer. The implementer committed after 5 minutes, and the reviewer changed nothing. Both retros resumed their agent sessions, and Isengard's check passed.
+  - Closer review of the pull request, as the spec asks: no problem found. The tests were run again in three time zones, the two new tests fail on the old page, and both dialogs showed the right times with real quotas.
+  - No run reached a limit, and no sign-in renewal was noticed.

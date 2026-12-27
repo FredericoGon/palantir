@@ -19,3 +19,9 @@ Covers the checks by eye of stories 1 to 17.
 ## Comments
 
 - 2026-12-24, Linux terminal: tried with Xfce's terminal, from a Palantír running as a systemd user service. The terminal followed a real run's log and kept running after the service stopped. This was checked from the running programs, not by eye. The other checks are still open.
+- 2026-12-27, a real run on Codex: checked by an agent driving the page, with scripted mouse events. The developer hasn't judged it by eye, so the boxes stay open.
+  - Hovering showed the label and stopped the walking agent, and clicking opened the panel, at about 850 and 375 pixels wide. Palantír has no separate dark theme, so light and dark look the same.
+  - The panel followed the implementer live into its retro, then offered the reviewer as the next agent. That link opened the reviewer, followed to its retro too.
+  - Long commands stay on one line until expanded, then wrap inside the panel. No text of the wrong kind was seen in the panel.
+  - Found: the hover label and the panel's header can show the last line of a multi-line command as if it were the agent's text. They read the log through `parseRun`, which only skips indented lines, while the panel's list uses `parseActivity`.
+  - Found: with the agent at the right edge, the hover label's border goes under the page's scrollbar, because `placeHoverLabel` measures `window.innerWidth`.
