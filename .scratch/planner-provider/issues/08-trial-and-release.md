@@ -12,10 +12,10 @@ Then release Isengard as a minor release after the one that brings Codex (0.25.0
 
 **Blocked by:** 07
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] A plan ran on each listed provider, one started from Palantír and one without a terminal, each with both roles on its provider in the run records
-- [ ] The terminal question and the Plan dialog were checked by eye
+- [x] The terminal question and the Plan dialog were checked by eye
 - [x] The version constant matches the release, and the release followed `docs/releasing.md`, with the release notes above
 - [x] The release guide's stricter git test command passed, and the published package installs and plans in a scratch project
 
@@ -27,4 +27,9 @@ Then release Isengard as a minor release after the one that brings Codex (0.25.0
   - An agent drove the terminal question (the quotas, the suggestion, a wrong answer, `1`) and the Plan dialog (the quotas, and the reason when it suggested the reserve provider). The developer hasn't looked at them yet.
 - Released as 0.24.0 on 2026-12-25, following `docs/releasing.md`: published, tagged, and installed in an empty project, where `isengard run --dry-run` works. The checks passed with the guide's stricter Git setting.
 - Second trial on 2026-12-25, with the published 0.24.0 in a scratch project: a plan ran on Codex, with both roles on Codex in the run records, and opened its pull request.
-- **Still to do**, by eye, for the developer: the terminal question and the Plan dialog.
+- Checked by eye by the developer on 2026-12-27, with the 0.26.0 build in a throwaway project:
+  - The terminal question suggested the reserve provider with its reason, explained a wrong answer, moved the plan with `1` and back, and Ctrl-C left nothing behind.
+  - The Plan dialog showed the quotas and the suggestion, and the reason when it suggested the reserve provider. Enter was not pressed at the terminal question.
+- Found in that check:
+  - With `bwrap`, nothing checks for a Claude Code token before a run. Claude Code was suggested without one, and the plan started and failed with "Not logged in · Please run /login", which isn't the fix: the token belongs in `.sandcastle/.env`. The Docker sandbox does check first.
+  - When a provider has no sign-in, the same sentence with a full path shows twice, as its quota and as the reason.
