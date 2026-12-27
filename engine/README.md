@@ -163,9 +163,13 @@ It takes the Codex hold (see "The Codex sandbox"), checks that `codex` is on you
 
 `bwrap` starts with an empty environment, where Claude Code would pick zsh if the machine has it. Isengard sets `CLAUDE_CODE_SHELL=/bin/bash` in a Claude Code agent's `bwrap` sandbox, so its commands run in bash. This wins over a `CLAUDE_CODE_SHELL` in `.sandcastle/.env`. The other sandboxes are left as they are.
 
-### Maven's downloads in `bwrap`
+### Maven and Gradle downloads in `bwrap`
 
-`bwrap` runs each command in a new sandbox and keeps only the sandbox's home (`$HOME`) between them. Java doesn't use `$HOME`, so Maven would lose its downloads (`~/.m2/repository`) after every command. In every `bwrap` sandbox, before the project's `setup` commands, Isengard writes a `~/.mavenrc` that adds `-Duser.home=$HOME` to `MAVEN_OPTS`, so the downloads last until the sandbox closes. Each new sandbox still starts with none. Your own `MAVEN_OPTS` is kept and wins over it, and `MAVEN_SKIP_RC=1` in `.sandcastle/.env` turns it off. Your own home is never touched, and the other sandboxes are left as they are. Gradle isn't covered.
+`bwrap` runs each command in a new sandbox and keeps only the sandbox's home (`$HOME`) between them. Java takes its home from the user database, so Isengard directs both tools to the sandbox's persistent home. Downloads last until the sandbox closes, and each new sandbox starts with an empty cache.
+
+Before the project's `setup` commands, Isengard writes a `~/.mavenrc` that adds `-Duser.home=$HOME` to `MAVEN_OPTS`, keeping Maven's downloads in `~/.m2/repository`. Your own `MAVEN_OPTS` is kept and takes precedence, and `MAVEN_SKIP_RC=1` in `.sandcastle/.env` turns off the startup file.
+
+Isengard sets `GRADLE_USER_HOME=/home/agent/.gradle` in every `bwrap` sandbox, including those that run checks without an agent. The Gradle wrapper saves its distribution there, and Gradle saves project dependencies there. The setting is available during `setup` and takes precedence over `GRADLE_USER_HOME` in `.sandcastle/.env`.
 
 ### The Antigravity sandbox
 
