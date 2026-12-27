@@ -658,6 +658,9 @@ const runAttached = (bin, args, cwd, timeoutMs = 30_000) => new Promise((resolve
 });
 // The project's providers from a tickets list (schema 3 or newer), or [] when the list is older: no choice is offered then.
 const providersOf = (list) => (list?.schemaVersion >= 3 && Array.isArray(list.providers) ? list.providers.filter((x) => typeof x === "string") : []);
+// The tickets only the developer can unblock, most-holding first (schema 9): Isengard decides which they are. Older lists have none.
+const waitingOf = (list) => (Array.isArray(list?.waitingForYou) ? list.waitingForYou : []).filter((w) => typeof w?.id === "string")
+  .map((w) => ({ id: w.id, holdsUp: Array.isArray(w.holdsUp) ? w.holdsUp.filter((x) => typeof x === "string") : [] }));
 const knownProject = async (name) => typeof name === "string" && name !== "" && (await safeReaddir(ROOT)).includes(name);
 
 async function ticketList(url, res) {
@@ -697,7 +700,7 @@ async function ticketList(url, res) {
     if (!f) features.push((f = { ...newFeature(slug), planRun: records.get(`${slug}/plan`) ?? null }));
     f.tickets.push(mergeTicket(null, t));
   }
-  reply(res, 200, { project: name, source: "isengard", isengardVersion: version, listVersion: list.schemaVersion ?? 1, providers: providersOf(list), needs: TICKETS_NEEDS, note: null, base: list.base ?? null, ticketsSource: list.source ?? null, features });
+  reply(res, 200, { project: name, source: "isengard", isengardVersion: version, listVersion: list.schemaVersion ?? 1, providers: providersOf(list), needs: TICKETS_NEEDS, note: null, base: list.base ?? null, ticketsSource: list.source ?? null, waitingForYou: waitingOf(list), features });
 }
 // GET /quota: the project's own `isengard quota --json`, or the reason it can't be had (no Isengard, one too old, a failure).
 async function quotaReport(url, res) {

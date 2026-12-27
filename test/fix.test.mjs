@@ -233,7 +233,7 @@ test("the demo has a fixed ticket", async () => {
   assert.ok(t.pullRequest);
   assert.ok(!("note" in t.fix));
   const html = await readFile(INDEX, "utf8");
-  assert.match(html, /listVersion: 7/);
+  assert.match(html, /listVersion: 9/);
 });
 
 // The Fix button, from the page's own source.
