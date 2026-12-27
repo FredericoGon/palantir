@@ -221,6 +221,52 @@ test("the current run's latest actions come from the log matched by run name", a
   assert.deepEqual(tools, ["Read", "Edit", "Bash"]);
 });
 
+const CODEX_SCRIPT = `Bash(/bin/bash -lc "set -e
+cd engine
+engine/node_modules/.bin/prettier --check test/action.test.mjs")
+`;
+const actionsOf = async (tail) => {
+  await writeLog("alpha", "actions-feat-09.log", log("actions-feat-09", tail));
+  return run(await state(), "actions-feat-09.log");
+};
+const kindsAndTexts = (r) => r.actions.filter((a) => a.kind !== "phase").map((a) => [a.kind, a.text]);
+
+test("an unindented line of a multi-line command is part of the command, not the agent's text", async () => {
+  const r = await actionsOf(CODEX_SCRIPT);
+  assert.deepEqual(kindsAndTexts(r), [
+    ["tool", "file.txt"],
+    ["tool", '/bin/bash -lc "set -e cd engine engine/node_modules/.bin/prettier --check test/action.test.mjs"'],
+  ]);
+  assert.equal(r.toolCalls, 2);
+});
+
+test("a here-document's lines are neither text, tool calls nor failures of the run", async () => {
+  const r = await actionsOf("Bash(cat > notes.md <<'EOF'\nRun failed: sample\nRead(sample.txt)\nEOF)\nAll written.\n");
+  assert.equal(r.status, "running");
+  assert.equal(r.error, null);
+  assert.equal(r.toolCalls, 2);
+  assert.deepEqual(kindsAndTexts(r).at(-1), ["text", "All written."]);
+});
+
+test("a one-line command is shown without the log's closing bracket", async () => {
+  assert.deepEqual(kindsAndTexts(await actionsOf("Bash(echo $(date))\n")).at(-1), ["tool", "echo $(date)"]);
+});
+
+test("each line of the agent's text is an action, and the completion signal is a phase", async () => {
+  const r = await actionsOf("First line.\n\nSecond line.\n<promise>COMPLETE</promise>\nAgent stopped\n");
+  assert.deepEqual(r.actions.slice(-4), [
+    { kind: "text", text: "First line." }, { kind: "text", text: "Second line." },
+    { kind: "phase", text: "signalled COMPLETE" }, { kind: "phase", text: "Agent stopped" },
+  ]);
+  assert.equal(r.phase, "wrapping up");
+});
+
+test("an agent's sentence about a timeout does not fail its run", async () => {
+  const r = await actionsOf("The test timed out after 5000ms\n");
+  assert.equal(r.status, "running");
+  assert.deepEqual(kindsAndTexts(r).at(-1), ["text", "The test timed out after 5000ms"]);
+});
+
 test("a running status with no log yet has no actions", async () => {
   await writeStatus("delta");
   const se = await sessionOf("delta");

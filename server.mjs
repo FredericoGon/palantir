@@ -64,56 +64,76 @@ const PHASES = [
 
 const roleOf = (agent) => (agent ?? "agent").toLowerCase().split(/[-:_/ ]/)[0] || "agent";
 
+const oneLine = (text, max) => text.slice(0, max).replace(/\s+/g, " ").trim();
+
+// A run's summary for /state. parseActivity decides what each line of the log is, so both show a multi-line command the same way.
 function parseRun(text) {
-  // A log file may hold several appended runs; keep the last one.
-  const sections = text.split(/^--- Run started: /m);
-  const last = sections.at(-1);
-  const lines = last.split("\n");
+  const { entries, startedAt } = parseActivity(text);
   const run = {
-    startedAt: lines[0].replace(/ ---\s*$/, "").trim() || null,
+    startedAt,
     agent: null, sandbox: null, branch: null, maxIter: null,
     iteration: 0, phase: "starting", ended: null, error: null,
     toolCalls: 0, contextWindow: null, provider: null, conversation: null, actions: [],
   };
   let agentTalking = false;
-  for (const raw of lines.slice(1)) {
-    const line = raw.trimEnd();
-    if (!line) continue;
+  for (const { kind, tool, text } of entries) {
+    if (kind === "tool") {
+      run.toolCalls++;
+      run.actions.push({ kind, tool, text: oneLine(text, 140) });
+      continue;
+    }
+    if (kind === "message") {
+      for (const line of text.split("\n")) {
+        if (!line.trim()) continue;
+        if (/<promise>COMPLETE<\/promise>/.test(line)) run.actions.push({ kind: "phase", text: "signalled COMPLETE" });
+        else run.actions.push({ kind: "text", text: line.trim().slice(0, 200) });
+      }
+      continue;
+    }
+    if (kind === "error") {
+      // Sandcastle's own failure markers count anywhere; a bare "error" line only outside agent chatter.
+      if (/^(Agent invocation failed|Git sync failed|Run failed)/.test(text) || (!agentTalking && /^error\b/i.test(text))) {
+        run.ended = "failed"; run.error = text; run.phase = "failed";
+      } else if (agentTalking) run.actions.push({ kind: "text", text: text.slice(0, 200) });
+      continue;
+    }
     let m;
-    if ((m = line.match(/^\s+Agent: (.+)/))) { run.agent = m[1]; continue; }
-    if ((m = line.match(/^\s+Sandbox: (.+)/))) { run.sandbox = m[1]; continue; }
-    if ((m = line.match(/^\s+Branch: (.+)/))) { run.branch = m[1]; continue; }
-    if ((m = line.match(/^\s+Max iterations: (\d+)/))) { run.maxIter = +m[1]; continue; }
-    if ((m = line.match(/^Iteration (\d+)\/(\d+)/))) {
+    if ((m = text.match(/^\s+Agent: (.+)/))) { run.agent = m[1]; continue; }
+    if ((m = text.match(/^\s+Sandbox: (.+)/))) { run.sandbox = m[1]; continue; }
+    if ((m = text.match(/^\s+Branch: (.+)/))) { run.branch = m[1]; continue; }
+    if ((m = text.match(/^\s+Max iterations: (\d+)/))) { run.maxIter = +m[1]; continue; }
+    if ((m = text.match(/^Context window: (.+)/))) { run.contextWindow = m[1]; continue; }
+    if ((m = text.match(/^Iteration (\d+)\/(\d+)/))) {
       run.iteration = +m[1]; run.maxIter = +m[2]; run.phase = "preparing";
-      run.actions.push({ kind: "phase", text: line }); continue;
-    }
-    if ((m = line.match(/^Context window: (.+)/))) { run.contextWindow = m[1]; continue; }
-    if (/^Run complete/.test(line)) { run.ended = "done"; run.phase = "done"; run.actions.push({ kind: "phase", text: line }); continue; }
-    // Sandcastle's own failure markers count anywhere; a bare "error" line only outside agent chatter.
-    if (/^(Agent invocation failed|Git sync failed|Run failed)/.test(line) || (!agentTalking && /^error\b/i.test(line))) {
-      run.ended = "failed"; run.error = line; run.phase = "failed"; continue;
-    }
-    const phase = PHASES.find((p) => line.startsWith(p));
-    if (phase) {
+    } else if (/^Run complete/.test(text)) {
+      run.ended = "done"; run.phase = "done";
+    } else {
+      const phase = PHASES.find((p) => text.startsWith(p));
+      if (!phase) continue;
       if (phase === "Agent started") { agentTalking = true; run.phase = "working"; }
       else if (phase === "Agent stopped") { agentTalking = false; run.phase = "wrapping up"; }
-      else if (!/done/.test(line)) run.phase = phase.toLowerCase();
-      run.actions.push({ kind: "phase", text: line });
-      continue;
+      else if (!/done/.test(text)) run.phase = phase.toLowerCase();
     }
-    if (!agentTalking) continue;
-    if ((m = line.match(/^([A-Z][A-Za-z_]+)\((.*)/))) {
-      run.toolCalls++;
-      run.actions.push({ kind: "tool", tool: m[1], text: m[2].slice(0, 140) });
-      continue;
-    }
-    if (/^\s/.test(line)) continue; // continuation of a multi-line tool arg
-    if (/<promise>COMPLETE<\/promise>/.test(line)) { run.actions.push({ kind: "phase", text: "signalled COMPLETE" }); continue; }
-    run.actions.push({ kind: "text", text: line.slice(0, 200) });
+    run.actions.push({ kind: "phase", text });
   }
   run.actions = run.actions.slice(-8);
   return run;
+}
+
+// /state reads every log on each poll, so a log is parsed again only when its file changes. Kept as JSON: callers change the
+// run they get, and its short texts must not keep the whole log in memory.
+const runCache = new Map(); // path -> { mtimeMs, size, json }
+async function readRun(path) {
+  try {
+    const st = await stat(path);
+    if (!st.isFile()) return null;
+    let hit = runCache.get(path);
+    if (!hit || hit.mtimeMs !== st.mtimeMs || hit.size !== st.size) {
+      hit = { mtimeMs: st.mtimeMs, size: st.size, json: JSON.stringify(parseRun(await readFile(path, "utf8"))) };
+      runCache.set(path, hit);
+    }
+    return { run: JSON.parse(hit.json), mtime: st.mtime };
+  } catch { runCache.delete(path); return null; } // unreadable, or deleted since it was listed
 }
 
 // ---------- Isengard's records (.isengard/runs.jsonl), re-read only when the file changes ----------
@@ -413,7 +433,7 @@ async function readSession(projectPath, logDir, { withActions = true } = {}) {
   let actions = [];
   if (withActions && current?.role && state === "running") {
     const newest = await findSessionLog(logDir, current);
-    if (newest) try { actions = parseRun(await readFile(join(logDir, newest), "utf8")).actions; } catch {}
+    if (newest) actions = (await readRun(join(logDir, newest)))?.run.actions ?? [];
   }
   const total = finished.length + queue.length + (current ? 1 : 0);
   return {
@@ -499,20 +519,18 @@ async function scan() {
     const worktrees = await safeReaddir(join(sc, "worktrees"));
     const runs = [];
     for (const file of logs) {
-      const path = join(logDir, file);
-      const st = await stat(path).catch(() => null);
-      if (!st?.isFile()) continue;
-      const text = await readFile(path, "utf8").catch(() => null);
-      if (text === null) continue; // unreadable, or deleted since it was listed
-      const run = parseRun(text);
-      const age = Date.now() - st.mtimeMs;
+      const read = await readRun(join(logDir, file));
+      if (!read) continue;
+      const { run, mtime } = read;
+      const age = Date.now() - mtime;
       const isSessionActive = Boolean(currentLog && file === currentLog && sessionRoleWorking(session));
       run.status = run.ended ?? (age < LIVE_WINDOW_MS || isSessionActive ? "running" : "stalled");
       run.role = roleOf(run.agent);
       run.file = file;
-      run.updatedAt = st.mtime.toISOString();
+      run.updatedAt = mtime.toISOString();
       const retroLog = retroLogs.find((f) => f === file.replace(/\.log$/, "-retro.log"));
-      if (retroLog) try { run.actions = [...run.actions, ...parseRun(await readFile(join(logDir, retroLog), "utf8")).actions].slice(-8); } catch {}
+      const retro = retroLog && await readRun(join(logDir, retroLog));
+      if (retro) run.actions = [...run.actions, ...retro.run.actions].slice(-8);
       const rec = applyRecord(run, records);
       if (rec) {
         run.title = await titleOf(rec.ticketPath);
@@ -985,11 +1003,12 @@ function heredocClosers(lines) {
   };
   const closerOf = (hd, from) => nextOf((hd.stripTabs ? untabbed : plain).get(hd.delim), from);
   const reopened = new Map();
+  // The delimiter may have several quote marks before it: a command inside `bash -lc` can write <<'"'EOF'.
   // A closing line past a run header belongs to a later attempt when that attempt opens the same here-document again.
   const closesLaterAttempt = (hd, header, closer) => {
     const key = `${header}|${closer}|${hd.delim}`;
     if (!reopened.has(key)) {
-      const opener = new RegExp(`<<-?\\s*['"\\\\]?${escapeRe(hd.delim)}(?![A-Za-z0-9_.-])`);
+      const opener = new RegExp(`<<-?\\s*['"\\\\]*${escapeRe(hd.delim)}(?![A-Za-z0-9_.-])`);
       let found = false;
       for (let i = header + 1; i < closer && !found; i++) found = opener.test(lines[i]);
       reopened.set(key, found);
@@ -1020,7 +1039,8 @@ function hasQuoteCloser(lines, from, quote) {
 // `cut` is null for a whole log. For the end of a longer one, it holds the start times of the attempts that begin before that end.
 function parseActivity(text, cut = null) {
   const lines = text.split("\n");
-  const closers = heredocClosers(lines);
+  let index = null; // built at the first here-document: most logs have none
+  const closers = () => index ??= heredocClosers(lines);
   const startTimes = [...(cut ?? [])];
   const entries = [];
   if (cut) entries.push({ kind: "phase", text: "Start of this attempt omitted (log exceeds 2 MB)" });
@@ -1038,7 +1058,7 @@ function parseActivity(text, cut = null) {
     entries.push({ kind: "tool", tool: inTool.tool, text: inTool.lines.join("\n") });
     inTool = null;
   };
-  const nextHeredocs = (raw, from) => raw.filter((hd) => closers.opens(hd, from));
+  const nextHeredocs = (raw, from) => raw.filter((hd) => closers().opens(hd, from));
 
   for (let i = 0; i < lines.length; i++) {
     const line = lineAt(lines, i);
@@ -1061,7 +1081,7 @@ function parseActivity(text, cut = null) {
           flushTool();
           continue;
         }
-        if (!closers.closes(top, i + 1) && (isSandcastleError(line, agentTalking) || isSandcastlePhase(line) || TOOL_START_RE.test(line))) {
+        if (!closers().closes(top, i + 1) && (isSandcastleError(line, agentTalking) || isSandcastlePhase(line) || TOOL_START_RE.test(line))) {
           flushTool();
         } else {
           inTool.lines.push(line);

@@ -2121,7 +2121,8 @@ function mapAnchorRect(cv, w) {
 }
 function placeHoverLabel(el, anchor) {
   if (!anchor) return;
-  const vw = window.innerWidth || 1024, vh = window.innerHeight || 768;
+  // The client width leaves out the page's scrollbar, which would cover the label's right border.
+  const vw = document.documentElement?.clientWidth || window.innerWidth || 1024, vh = window.innerHeight || 768;
   el.style.left = "8px";
   el.style.top = "0px";
   const w = el.offsetWidth || 200, h = el.offsetHeight || 44;
