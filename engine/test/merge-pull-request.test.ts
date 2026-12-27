@@ -422,17 +422,25 @@ describe("isengard merge starts with a pending GitHub check", () => {
   });
 });
 
-it("stops when a GitHub lookup is interrupted after the push", async () => {
-  pushBranch("ready-for-human");
-  const { merges, publisher, clock, lookup } = githubChecks(() => {
-    process.emit("SIGINT");
-    return { checks: [passedBuild] };
-  });
-  const result = await go(publisher, { ...clock, checked: true });
+it.each([
+  ["without a push", "done", false],
+  ["after the push", "ready-for-human", true],
+] as const)("stops when a GitHub lookup is interrupted %s", async (_scenario, status, checked) => {
+  pushBranch(status);
+  const { merges, publisher, clock, lookup } = githubChecks(
+    () => {
+      process.emit("SIGINT");
+      return { checks: [passedBuild] };
+    },
+    { checks: [pendingBuild] },
+  );
+  const result = await go(publisher, { ...clock, checked });
   expect(result.outcome).toBe("not-merged");
   expect(result.reason).toContain("stopped");
   expect(lookup).toHaveBeenCalledTimes(2);
   expect(merges).toEqual([]);
+  expect(claimHolder(dir)).toBeUndefined();
+  expect(readStatus(dir)?.state).toBe("ended");
 });
 
 it("waits for the original workflow when another workflow reports a job with the same name", async () => {
@@ -840,22 +848,25 @@ describe("isengard merge with --checked", () => {
 
   it("waits for checks after pushing the ticket's done status", async () => {
     pushBranch("ready-for-human");
+    const before = remoteHead();
+    let ticketAtFirstPoll = "";
     const { merges, readies, publisher, clock, lookup } = githubChecks(
-      () => ({ checks: [passedBuild] }),
+      () => {
+        const head = remoteHead();
+        ticketAtFirstPoll = git(remote, "--git-dir", remote, "show", `${head}:${TICKET}`);
+        return { head, checks: [passedBuild] };
+      },
       {
         draft: true,
         checks: [pendingBuild],
       },
     );
-    const inspecting = beforeMerge(publisher, () => {
-      expect(git(remote, "--git-dir", remote, "show", `${BRANCH}:${TICKET}`)).toContain(
-        "**Status:** done",
-      );
-    });
-    expect((await go(inspecting, { ...clock, checked: true })).outcome).toBe("merged");
+    expect((await go(publisher, { ...clock, checked: true })).outcome).toBe("merged");
+    expect(ticketAtFirstPoll).toContain("**Status:** done");
     expect(lookup).toHaveBeenCalledTimes(2);
     expect(readies).toEqual([7]);
     expect(merges).toHaveLength(1);
+    expect(merges.at(0)?.head).not.toBe(before);
   });
 
   it(
