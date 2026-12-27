@@ -42,4 +42,4 @@ Stop only the servers you started, by their process id, never with a `pkill` pat
 
 ## Releasing
 
-Follow `docs/releasing.md`. A release needs the developer, for npm's two-factor step.
+Follow `docs/releasing.md`. After merging an engine change, check its "When to release" table, and propose a release when a rule is met. The developer decides, and approves the version on npm. Never push an `isengard-v*` tag without their yes: it starts a release.
