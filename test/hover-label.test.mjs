@@ -484,6 +484,17 @@ test("hover label lives outside #app and survives page refreshes on a map and on
   assert.equal(labelEl.hidden, true);
 });
 
+test("the label stays clear of the page's scrollbar when the agent is at the right edge", async () => {
+  const html = await readFile(INDEX, "utf8");
+  const src = html.match(/function placeHoverLabel[\s\S]*?\n}\n/)[0];
+  const place = new Function("window", "document", `${src} return placeHoverLabel;`)(
+    { innerWidth: 1024, innerHeight: 768 }, { documentElement: { clientWidth: 1009 } },
+  );
+  const el = { style: {}, offsetWidth: 200, offsetHeight: 40 };
+  place(el, { left: 990, right: 1006, top: 300, bottom: 316 });
+  assert.equal(parseInt(el.style.left) + el.offsetWidth, 1009 - 8);
+});
+
 test("demo runs have made-up titles, and at least one has a ticketKey", async () => {
   const html = await readFile(INDEX, "utf8");
   const rangeSrc = html.match(/const range = .*\n/)[0];

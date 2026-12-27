@@ -108,6 +108,15 @@ test("a run header inside a command is part of the command, but a retry after a 
   assert.deepEqual(textsOf(retried, "message"), ["Second try.", "Done."]);
 });
 
+test("a cut here-document does not swallow a retry that opens the same one inside a quoted shell command", async () => {
+  const text = attempt("2026-12-10T10:00:00.000Z", "First try.\nBash(git commit -F - <<'EOF'\nCut mess…\n")
+    + attempt("2026-12-10T11:00:00.000Z", `Second try.\nBash(/bin/bash -lc "cat > a.txt <<'\"'EOF'\none\nEOF\n"')\nDone.\n${FINISHED}`);
+  const retried = await activityOf("cut-then-nested.log", text);
+  assert.equal(retried.earlierAttempts, 1);
+  const { json } = await get("/state");
+  assert.equal(json.projects[0].runs.find((r) => r.file === "cut-then-nested.log").startedAt, "2026-12-10T11:00:00.000Z");
+});
+
 test("the 2 MB cut keeps the end of one huge last line, and a first line that is whole", async () => {
   for (const [file, ending] of [["huge-line.log", ""], ["huge-line-ended.log", "\n"]]) {
     const json = await activityOf(file, attempt("2026-12-10T10:00:00.000Z", `${"é".repeat(LIMIT)}THE END${ending}`));
