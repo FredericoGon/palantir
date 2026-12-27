@@ -17,10 +17,10 @@ import type { Sandbox } from "@ai-hero/sandcastle";
 import type { Config } from "../config.ts";
 import { failingCommands, isCommandFailed } from "../core/check.ts";
 import {
-  NPM_CACHE,
   PACKAGE_CACHE_PATH,
   PACKAGE_CACHE_SIZE_LIMIT,
   PACKAGE_CACHE_STATE_FILE,
+  PACKAGE_CACHE_TOOLS,
   decidePackageCacheFill,
   packageCacheCheckWarning,
   packageCacheCleanupWarning,
@@ -32,6 +32,7 @@ import {
   packageCacheStateWarning,
   type PackageCacheFill,
   type PackageCacheState,
+  type PackageCacheTool,
 } from "../core/package-cache.ts";
 import { git } from "../git.ts";
 import { ensureRecordsDir } from "../records.ts";
@@ -125,30 +126,63 @@ async function runFillCommands(
   for (const failure of failingCommands(attempt)) log(packageCacheCheckWarning(failure));
 }
 
-/** A missing folder, or a link anywhere below HOME leading to it, contributes no archive. */
-async function npmCacheSize(sandbox: Sandbox, signal?: AbortSignal): Promise<number | undefined> {
-  const { parent, folder } = NPM_CACHE;
-  const result = await sandbox.exec(
-    `if [ ! -L "$HOME/${parent}" ] && [ ! -L "$HOME/${folder}" ] && [ -d "$HOME/${folder}" ]; then du -sb -- "$HOME/${folder}"; fi`,
-    signal === undefined ? {} : { signal },
-  );
+const mavenPrune = String.raw`-path '.m2/repository/*' -type d -exec sh -c '
+  marker=$1/_remote.repositories
+  [ -f "$marker" ] && [ ! -L "$marker" ] || exit 1
+  grep -E "^[^#![:space:]>][^>]*>[^=]+=" "$marker" >/dev/null
+  case $? in
+    0) exit 1 ;;
+    1) exit 0 ;;
+    *) touch "$2"; exit 0 ;;
+  esac
+' sh {} "$sizes.error" \; -prune -o`;
+const gradleExclude = String.raw`\( -name '*.lock' -o -name gc.properties \) ! -type d -o`;
+
+function selectRoot(folder: string): string {
+  const checks = folder.split("/").map((_, index, parts) => {
+    return `[ ! -L '${parts.slice(0, index + 1).join("/")}' ]`;
+  });
+  return `if ${checks.join(" && ")} && [ -d '${folder}' ]; then set -- "$@" '${folder}'; fi`;
+}
+
+/** The same NUL-delimited list drives both measurement and packing, even for unusual file names. */
+async function measureTool(
+  sandbox: Sandbox,
+  cache: PackageCacheTool,
+  staging: string,
+  signal?: AbortSignal,
+): Promise<number | undefined> {
+  const { tool, folders } = cache;
+  const filter = tool === "maven" ? mavenPrune : tool === "gradle" ? gradleExclude : "";
+  const command = String.raw`members="$PWD/${staging}/${tool}.members"
+sizes="$PWD/${staging}/${tool}.sizes"
+cd "$HOME" || exit 1
+set --
+${folders.map(selectRoot).join("\n")}
+[ "$#" -gt 0 ] || exit 0
+find "$@" ${filter} \( -type d -o -type f -o -type l \) -fprint0 "$members" -type f -fprintf "$sizes" '%s\n' || exit 1
+[ ! -e "$sizes.error" ] || exit 1
+awk '{ total += $1 } END { printf "%.0f\n", total }' "$sizes"`;
+  const result = await sandbox.exec(command, signal === undefined ? {} : { signal });
   if (result.exitCode !== 0)
-    throw new Error(`Could not measure the npm package cache: ${result.stderr.trim()}`);
-  if (result.stdout === "") return undefined;
-  const size = Number(/^(\d+)\s/.exec(result.stdout)?.at(1));
+    throw new Error(`Could not measure the ${tool} package cache: ${result.stderr.trim()}`);
+  const output = result.stdout.trim();
+  if (output === "") return undefined;
+  const size = /^\d+$/.test(output) ? Number(output) : NaN;
   if (!Number.isSafeInteger(size))
-    throw new Error("Could not read the measured npm package cache size");
-  if (size > PACKAGE_CACHE_SIZE_LIMIT) throw new Error(packageCacheSizeFailure(size));
+    throw new Error(`Could not read the measured ${tool} package cache size`);
   return size;
 }
 
 async function moveArchive(
   source: string,
   destination: string,
+  tool: string,
   signal?: AbortSignal,
 ): Promise<void> {
   signal?.throwIfAborted();
-  if (!lstatSync(source).isFile()) throw new Error("The staged npm archive is not a regular file");
+  if (!lstatSync(source).isFile())
+    throw new Error(`The staged ${tool} archive is not a regular file`);
   try {
     await rename(source, destination);
   } catch (error) {
@@ -161,27 +195,51 @@ async function moveArchive(
   }
   signal?.throwIfAborted();
   if (!lstatSync(destination).isFile())
-    throw new Error("The moved npm archive is not a regular file");
+    throw new Error(`The moved ${tool} archive is not a regular file`);
 }
 
-async function packNpm(
+async function packTool(
+  sandbox: Sandbox,
+  cache: PackageCacheTool,
+  staging: string,
+  directory: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const { tool, archive } = cache;
+  const result = await sandbox.exec(
+    `tar -cf './${staging}/${archive}' -C "$HOME" --no-recursion --null --files-from="$PWD/${staging}/${tool}.members"`,
+    signal === undefined ? {} : { signal },
+  );
+  if (result.exitCode !== 0)
+    throw new Error(`Could not pack the ${tool} package cache: ${result.stderr.trim()}`);
+  await moveArchive(
+    join(sandbox.worktreePath, staging, archive),
+    join(directory, archive),
+    tool,
+    signal,
+  );
+}
+
+async function packDownloads(
   sandbox: Sandbox,
   directory: string,
   signal?: AbortSignal,
 ): Promise<Pick<PackageCacheFill, "archives" | "size">> {
-  const size = await npmCacheSize(sandbox, signal);
-  if (size === undefined) return { size: 0, archives: [] };
   signal?.throwIfAborted();
-  const staging = mkdtempSync(join(sandbox.worktreePath, ".isengard-package-cache-"));
-  const archive = NPM_CACHE.archive;
-  const result = await sandbox.exec(
-    `tar -cf './${basename(staging)}/${archive}' -C "$HOME" '${NPM_CACHE.folder}'`,
-    signal === undefined ? {} : { signal },
-  );
-  if (result.exitCode !== 0)
-    throw new Error(`Could not pack the npm package cache: ${result.stderr.trim()}`);
-  await moveArchive(join(staging, archive), join(directory, archive), signal);
-  return { size, archives: [archive] };
+  const staging = basename(mkdtempSync(join(sandbox.worktreePath, ".isengard-package-cache-")));
+  const retained: PackageCacheTool[] = [];
+  let size = 0;
+  for (const cache of PACKAGE_CACHE_TOOLS) {
+    const bytes = await measureTool(sandbox, cache, staging, signal);
+    if (bytes === undefined) continue;
+    size += bytes;
+    retained.push(cache);
+  }
+  if (size > PACKAGE_CACHE_SIZE_LIMIT) throw new Error(packageCacheSizeFailure(size));
+  for (const cache of retained) {
+    await packTool(sandbox, cache, staging, directory, signal);
+  }
+  return { size, archives: retained.map(({ archive }) => archive) };
 }
 
 async function fillFromBase(
@@ -201,7 +259,7 @@ async function fillFromBase(
       // Sandcastle startup has no signal. Wait for the handle so a stop can still close it.
       signal?.throwIfAborted();
       await runFillCommands(sandbox, inputs, options);
-      const packed = await packNpm(sandbox, directory, signal);
+      const packed = await packDownloads(sandbox, directory, signal);
       return {
         ...packed,
         directory: basename(directory),
@@ -279,7 +337,9 @@ async function attemptFill(
     packageCacheCompleteMessage(
       Date.now() - started,
       active.size,
-      active.archives.length === 0 ? [] : [NPM_CACHE.tool],
+      PACKAGE_CACHE_TOOLS.filter(({ archive }) => active.archives.includes(archive)).map(
+        ({ tool }) => tool,
+      ),
     ),
   );
   return usable(root, active);

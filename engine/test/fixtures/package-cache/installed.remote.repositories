@@ -1,0 +1,4 @@
+#NOTE: This is a Maven Resolver internal implementation file, its format can be changed without prior notice.
+#Thu Jan 01 00:00:00 UTC 1970
+sample-1.0.jar>=
+sample-1.0.pom>=
