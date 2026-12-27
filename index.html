@@ -900,7 +900,22 @@ async function fetchQuota(p) {
 const quotaHtml = ({ quota, reason }, shownReason) => {
   if (!quota) return `<p class="muted">Quotas unknown: ${esc(reason ?? "not available")}</p>`;
   const unknownText = (text) => (shownReason?.includes(String(text).trim().replace(/\.+$/, "")) ? "see the reason below" : text);
-  return `<ul>${quota.quotas.map((q) => `<li><b>${esc(providerLabel(q.provider))}</b>${q.unknown !== undefined ? ` · unknown: ${esc(unknownText(q.unknown))}${q.lastSeenAt ? ` (last seen ${esc(q.lastSeenAt)})` : ""}` : (q.limits ?? []).map((l) => `<br>${esc(l.label)}: ${l.remaining === null ? `unknown${l.note ? ` (${esc(l.note)})` : ""}` : `${Math.round(l.remaining * 100)}% left`}, ${l.resetsAt ? `resets ${esc(l.resetsAt)}` : "reset unknown"}${l.readAt ? `, read ${esc(l.readAt)}` : ""}`).join("")}</li>`).join("")}</ul>`;
+  const now = new Date();
+  const rows = quota.quotas.map((q) => {
+    const name = `<li><b>${esc(providerLabel(q.provider))}</b>`;
+    if (q.unknown !== undefined) {
+      const lastSeen = fmtResetTime(q.lastSeenAt, now);
+      return `${name} · unknown: ${esc(unknownText(q.unknown))}${lastSeen ? ` (last seen ${esc(lastSeen)})` : ""}</li>`;
+    }
+    const limits = (q.limits ?? []).map((l) => {
+      const left = l.remaining === null ? `unknown${l.note ? ` (${esc(l.note)})` : ""}` : `${Math.round(l.remaining * 100)}% left`;
+      const resets = fmtResetTime(l.resetsAt, now);
+      const read = fmtResetTime(l.readAt, now);
+      return `<br>${esc(l.label)}: ${left}, ${resets ? `resets ${esc(resets)}` : "reset unknown"}${read ? `, read ${esc(read)}` : ""}`;
+    });
+    return `${name}${limits.join("")}</li>`;
+  });
+  return `<ul>${rows.join("")}</ul>`;
 };
 // Resolves to the provider chosen, or null when cancelled.
 async function askProvider(p, action, ticket, d, providers, feature) {
