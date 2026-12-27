@@ -1,4 +1,4 @@
-import { signInRefusal } from "../agents.ts";
+import { refusalCheck } from "../agents.ts";
 import { suggestProviders, type ProviderSuggestion } from "../choice.ts";
 import type { Config } from "../config.ts";
 import { checkQuota, type HitLimit } from "../core/quota.ts";
@@ -98,7 +98,7 @@ export function resolveProviderSuggestion(params: ResolveSuggestionParams): Prov
     hitLimits: ignoreQuota || config.minQuotaPercent <= 0 ? [] : readLimitHits(params.cwd),
     ignoreQuota,
     rolesDir: params.rolesDir,
-    providerRefusal: params.providerRefusal ?? signInRefusal,
+    providerRefusal: refusalCheck(params, config),
     codexHold: params.codexHold ?? codexHoldHolder,
   };
   const unavailable = new Map<ProviderName, string>();

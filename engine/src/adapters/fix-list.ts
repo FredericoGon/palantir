@@ -59,7 +59,10 @@ export interface FixList {
   refusal: string | null;
 }
 
-export type ListOptions = Pick<FixOptions, "cwd" | "ticket" | "publisher" | "providerRefusal">;
+export type ListOptions = Pick<
+  FixOptions,
+  "cwd" | "ticket" | "publisher" | "providerRefusal" | "sandbox"
+>;
 
 /** Refusal 3, which leaves no list to show: the pull request, and origin's branch at its head. */
 function noListRefusal(
@@ -71,10 +74,10 @@ function noListRefusal(
   return notOnOriginRefusal(cwd, ticket) ?? originNotAtHeadRefusal(cwd, ticket, pr);
 }
 
-/** Why the provider can't run now (Antigravity without `agy` or a sign-in), as the fix would say it, or null. */
-function cannotRun(options: ListOptions, provider: ProviderName): string | null {
+/** Why the provider can't run now (a missing program or sign-in), as the fix would say it, or null. */
+function cannotRun(options: ListOptions, config: Config, provider: ProviderName): string | null {
   try {
-    checkProvider(options, provider);
+    checkProvider(options, config, provider);
     return null;
   } catch (error) {
     return (error as Error).message;
@@ -98,7 +101,7 @@ function refusalOf(
   if (!resume && nothingToFixRefusal(cwd, ticket, null, commentCount)) return "nothing-to-fix";
   const { provider } = providerFor(cwd, config, ticket, resume);
   const settings = fixerSettings(config, provider);
-  return typeof settings === "string" ? settings : cannotRun(options, provider);
+  return typeof settings === "string" ? settings : cannotRun(options, config, provider);
 }
 
 /** The comments already handled in an open thread, as skipped ones: they are sent to no one. */

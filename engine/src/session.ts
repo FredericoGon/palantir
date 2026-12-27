@@ -12,7 +12,7 @@ import { readChoiceQuotas, runStoppableChoice } from "./adapters/provider-choice
 import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
 import { formatQuotas, withQuotaRecording, type QuotaReport } from "./quota.ts";
 import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
-import { signInRefusal, buildAgent, hasAttributionPreference, buildSandbox, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
+import { refusalCheck, type RefusalOptions, buildAgent, hasAttributionPreference, buildSandbox, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import type { Config } from "./config.ts";
@@ -68,18 +68,9 @@ export type Outcome =
   | "asked"
   | "paused";
 
-interface ProviderRefusalOptions {
-  providerRefusal?: ((provider: ProviderName) => string | undefined) | undefined;
-}
-
-/** Why a provider cannot run now (a missing program or sign-in, with the command that fixes it), or undefined. */
-function providerRefusalOf(options: ProviderRefusalOptions, provider: ProviderName): string | undefined {
-  return (options.providerRefusal ?? signInRefusal)(provider);
-}
-
 /** Throws why a provider cannot run now, before any sandbox starts or run record is written. */
-export function checkProvider(options: ProviderRefusalOptions, provider: ProviderName): void {
-  const why = providerRefusalOf(options, provider);
+export function checkProvider(options: RefusalOptions, config: Config, provider: ProviderName): void {
+  const why = refusalCheck(options, config)(provider);
   if (why) throw new Error(why);
 }
 
@@ -87,8 +78,8 @@ export function checkProvider(options: ProviderRefusalOptions, provider: Provide
  * Checks, before a session takes any ticket, a provider whose refusal stops the whole session. Codex is checked for each
  * ticket instead, with its hold, so that a named ticket is refused while a session skips only the tickets on Codex.
  */
-function checkProviderUpFront(options: ProviderRefusalOptions, provider: ProviderName): void {
-  if (provider !== "codex") checkProvider(options, provider);
+function checkProviderUpFront(options: RefusalOptions, config: Config, provider: ProviderName): void {
+  if (provider !== "codex") checkProvider(options, config, provider);
 }
 
 export interface RunOptions {
@@ -331,7 +322,7 @@ async function runClaimed(
         ? resumeProvider(config.providers, ticket.resume)
         : { provider: chosen.get(ticket.id) ?? config.providers[0]! };
   const providers = [...new Set(taken.map((t) => providerOf(t).provider))];
-  for (const provider of providers) checkProviderUpFront(options, provider);
+  for (const provider of providers) checkProviderUpFront(options, config, provider);
   const glossary = checkGlossary(options.cwd, config.glossary, providers.length > 0);
   await checkDocker(options, config, providers);
   await checkDockerGlossary(options, config, glossary);
@@ -482,9 +473,9 @@ type TicketHoldAttempt =
   | { readonly taken: true; readonly handle: CodexHoldHandle | undefined }
   | { readonly taken: false; readonly refusal: string };
 
-async function tryHoldForTicket(options: RunOptions, ticket: Ticket, provider: ProviderName): Promise<TicketHoldAttempt> {
+async function tryHoldForTicket(options: RunOptions, config: Config, ticket: Ticket, provider: ProviderName): Promise<TicketHoldAttempt> {
   if (provider !== "codex") return { taken: true, handle: undefined };
-  const refusal = providerRefusalOf(options, provider);
+  const refusal = refusalCheck(options, config)(provider);
   if (refusal) return { taken: false, refusal };
   if (options.codexHold !== undefined) return { taken: true, handle: undefined };
   const { cwd, now } = options;
@@ -497,7 +488,7 @@ async function prepareNamedTicket(
   ticket: Ticket,
   provider: ProviderName,
 ): Promise<CodexHoldHandle | undefined> {
-  const held = await tryHoldForTicket(options, ticket, provider);
+  const held = await tryHoldForTicket(options, config, ticket, provider);
   if (!held.taken) throw new Error(held.refusal);
   try {
     const lowReason = options.firstRoleQuotaChecked ? undefined : await quotaSkipReason(options, config, ticket, provider);
@@ -520,7 +511,7 @@ async function takeResumeHold(
   ticket: Ticket,
   provider: ProviderName,
 ): Promise<AcquireTicketOutcome> {
-  const held = await tryHoldForTicket(options, ticket, provider);
+  const held = await tryHoldForTicket(options, config, ticket, provider);
   if (!held.taken) return { ok: false, reason: held.refusal };
   if (options.firstRoleQuotaChecked) return { ok: true, hold: held.handle };
   let ready = false;
@@ -545,7 +536,7 @@ async function takeTicketHold(
 ): Promise<AcquireTicketOutcome> {
   let hold = preheld;
   if (hold === undefined) {
-    const held = await tryHoldForTicket(options, ticket, provider);
+    const held = await tryHoldForTicket(options, config, ticket, provider);
     if (!held.taken) return { ok: false, reason: held.refusal };
     hold = held.handle;
   }
@@ -784,7 +775,7 @@ async function suggestForSession(
     lastUsed,
     rolesDir: options.rolesDir,
     ignoreQuota: options.ignoreQuota,
-    providerRefusal: options.providerRefusal,
+    providerRefusal: refusalCheck(options, config),
   });
 }
 

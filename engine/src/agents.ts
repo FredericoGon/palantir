@@ -10,6 +10,7 @@ import {
 } from "@ai-hero/sandcastle";
 import { accessSync, constants, existsSync, realpathSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { claudeCodeRefusal } from "./adapters/claude-sign-in.ts";
 import { buildCodexAgent } from "./adapters/codex-agent.ts";
 import { withCodexSignIn } from "./adapters/codex-hold.ts";
 import { codexProgram } from "./adapters/executable.ts";
@@ -116,11 +117,36 @@ export function codexRefusal(pathVariable: string | undefined = process.env.PATH
   return "refusal" in result ? result.refusal : undefined;
 }
 
-/** Why a provider that needs a sign-in of Isengard's own cannot run now, or undefined when it can or needs none. */
-export function signInRefusal(provider: ProviderName): string | undefined {
+/**
+ * Why a provider has no sign-in to run with in a project, or undefined when it has one or Isengard knows of none it
+ * needs. `cwd` is the project's root directory and `sandbox` the one its agents run in.
+ */
+export function signInRefusal(provider: ProviderName, project: { cwd: string; sandbox: SandboxName }): string | undefined {
   if (provider === "antigravity") return antigravityRefusal();
   if (provider === "codex") return codexRefusal();
+  if (provider === "claude-code") return claudeCodeRefusal(project.cwd, project.sandbox);
   return undefined;
+}
+
+/** Why a provider cannot run now (a missing program or sign-in, with what fixes it), or undefined when it can. */
+export type ProviderRefusal = (provider: ProviderName) => string | undefined;
+
+export interface RefusalOptions {
+  /** The project's root directory. */
+  cwd: string;
+  /** A stand-in sandbox, passed in by a test or a script. */
+  sandbox?: SandboxProvider | undefined;
+  /** Replaces the real check, for tests. */
+  providerRefusal?: ProviderRefusal | undefined;
+}
+
+/**
+ * The check of a provider's sign-in for a command. A stand-in sandbox counts as `no-sandbox`: it runs with an
+ * environment of its own, so the project's `.sandcastle/.env` says nothing about it.
+ */
+export function refusalCheck(options: RefusalOptions, config: { sandbox: SandboxName }): ProviderRefusal {
+  const sandbox = options.sandbox === undefined ? config.sandbox : "no-sandbox";
+  return options.providerRefusal ?? ((provider) => signInRefusal(provider, { cwd: options.cwd, sandbox }));
 }
 
 /** Where `agy` looks for its token, inside the sandbox. */

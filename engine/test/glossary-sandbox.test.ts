@@ -10,6 +10,7 @@ import { buildSandbox } from "../src/agents.ts";
 import { merge } from "../src/merge.ts";
 import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
 import { run } from "../src/session.ts";
+import { declareClaudeToken } from "./claude-token-fixture.ts";
 
 const hasBwrap = spawnSync("bwrap", ["--version"], { stdio: "ignore" }).status === 0;
 const quiet = (): void => undefined;
@@ -47,6 +48,7 @@ function initTwoRepos(root: string): {
   mkdirSync(otherRepo, { recursive: true });
 
   git(repo, "init", "-b", "main");
+  declareClaudeToken(repo);
   git(repo, "config", "user.email", "t@example.com");
   git(repo, "config", "user.name", "Test");
   writeFileSync(join(repo, "README.md"), "project\n");

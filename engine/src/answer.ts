@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { basename, join } from "node:path";
+import { refusalCheck } from "./agents.ts";
 import { dockerProblem, type DockerRunner } from "./adapters/docker-ready.ts";
 import { dockerGlossaryProblem, resolveGlossary } from "./adapters/glossary.ts";
 import { claimHolder, tryClaimProject } from "./adapters/project-claim.ts";
@@ -67,7 +68,7 @@ function resumePullRequest(role: string, options: MergeOptions & FixOptions): Pr
   return role === "fixer" ? fix(options) : merge(options);
 }
 
-/** Whether the shared glossary and Docker let the resume start; checks the host file first, then Docker, then container visibility. */
+/** Whether the shared glossary, Docker and Claude Code's sign-in let the resume start; checks the host file first, then Docker, then container visibility. */
 async function environmentResumable(
   options: AnswerOptions,
   config: Config,
@@ -81,7 +82,11 @@ async function environmentResumable(
     }
     glossaryPath = resolved.path;
   }
-  if (config.sandbox !== "docker") return { resume: true };
+  if (config.sandbox !== "docker") {
+    const refusal = provider === "claude-code" ? refusalCheck(options, config)(provider) : undefined;
+    if (refusal === undefined) return { resume: true };
+    return { resume: false, hold: `The answer is recorded but nothing was started: ${refusal}` };
+  }
   const why = await dockerProblem({ cwd: options.cwd, providers: [provider], run: options.dockerRunner });
   if (why !== undefined) {
     // The message ends by saying to run Isengard again: `isengard run` then picks the ticket up, `isengard plan` the spec.

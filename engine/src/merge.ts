@@ -3,7 +3,7 @@ import type { AgentProvider, Sandbox, SandboxProvider } from "@ai-hero/sandcastl
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
-import { buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
+import { refusalCheck, buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
 import { commitStatus, hasOnlyMergerQuestionCommits, isSandcastleWorktree, noPullRequestRefusal, notOnOriginRefusal, originNotAtHeadRefusal, restoreBranch, runAfterAnswer, unpushedCommitsRefusal, updateLocalBranch, worktreeRefusal, worktrees } from "./adapters/pull-request-branch.ts";
 import { hasReviewReport } from "./core/review-report.ts";
 import { withOwnCommitList } from "./adapters/commits.ts";
@@ -609,7 +609,7 @@ function mergerSettingsOn(config: Config, provider: ProviderName): AgentSettings
  */
 async function mergerProvider(options: MergeOptions, config: Config, resuming: Ticket["resume"], log: (line: string) => void): Promise<ProviderName> {
   const provider = resuming ? resumedProvider(options, config, resuming, log) : await chooseProvider(options, config, log);
-  checkProvider(options, provider);
+  checkProvider(options, config, provider);
   mergerSettingsOn(config, provider);
   return provider;
 }
@@ -629,7 +629,7 @@ async function chooseProvider(options: MergeOptions, config: Config, log: (line:
   if (config.providers.length < 2) return primaryOf(config);
   const named = config.providers.find((p) => p === options.provider);
   if (named !== undefined) {
-    checkProvider(options, named);
+    checkProvider(options, config, named);
     mergerSettingsOn(config, named);
     log(`The merger runs on ${named}, as --provider names.`);
     return named;
@@ -639,7 +639,7 @@ async function chooseProvider(options: MergeOptions, config: Config, log: (line:
     config,
     now: options.now ? options.now() : new Date(),
     ignoreQuota: options.ignoreQuota,
-    providerRefusal: options.providerRefusal,
+    providerRefusal: refusalCheck(options, config),
     readQuota: options.readQuota,
     signal: options.signal,
   });
@@ -738,7 +738,7 @@ interface LateMerger {
 async function readyLateMerger(options: MergeOptions, config: Config, ticket: Ticket, chosen: ChosenMerger, log: (line: string) => void): Promise<ReadyMerger> {
   const provider = chosen.mergerProvider ?? (await chooseProvider(options, config, log));
   chosen.mergerProvider = provider;
-  checkProvider(options, provider);
+  checkProvider(options, config, provider);
   const glossary = checkGlossary(options.cwd, config.glossary);
   await checkDocker(options, config, [provider]);
   await checkDockerGlossary(options, config, glossary);

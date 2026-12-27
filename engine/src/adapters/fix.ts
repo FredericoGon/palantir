@@ -309,7 +309,7 @@ function refuseProvider(
   const { provider, staleReason } = providerFor(options.cwd, config, ticket, resume);
   const settings = fixerSettings(config, provider);
   if (typeof settings === "string") throw new Error(settings);
-  checkProvider(options, provider);
+  checkProvider(options, config, provider);
   return { provider, settings, staleReason };
 }
 
