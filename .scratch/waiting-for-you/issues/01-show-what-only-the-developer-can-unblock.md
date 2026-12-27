@@ -31,13 +31,17 @@ The part after the title is the ticket's state, or its status when the state is 
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A test covers a `ready-for-human` ticket that blocks a second ticket, which blocks a third: it holds up both
-- [ ] Tests cover that a ticket reached through two chains counts once, that `done` and `wontfix` tickets aren't counted, and that a cycle ends
-- [ ] Tests cover each listed state, and that `wontfix`, unknown-status and `skipped` tickets aren't listed
-- [ ] A test covers that a `ready-for-human` ticket with an unfinished or missing blocker isn't listed
-- [ ] A test covers the order, the text format, and the output without the group when nothing waits
-- [ ] A test covers `waitingForYou` in the JSON, including the empty list, and `schemaVersion` 9
-- [ ] `engine/README.md` describes the group, the field and the new version
-- [ ] The project's checks pass
+- [x] A test covers a `ready-for-human` ticket that blocks a second ticket, which blocks a third: it holds up both
+- [x] Tests cover that a ticket reached through two chains counts once, that `done` and `wontfix` tickets aren't counted, and that a cycle ends
+- [x] Tests cover each listed state, and that `wontfix`, unknown-status and `skipped` tickets aren't listed
+- [x] A test covers that a `ready-for-human` ticket with an unfinished or missing blocker isn't listed
+- [x] A test covers the order, the text format, and the output without the group when nothing waits
+- [x] A test covers `waitingForYou` in the JSON, including the empty list, and `schemaVersion` 9
+- [x] `engine/README.md` describes the group, the field and the new version
+- [x] The project's checks pass
+
+## Comments
+
+The overview uses the same base-ref blocker lookup as readiness, including the watch's local tracking ref. It passes the resulting eligibility information into the pure dependency traversal. The CLI JSON tests ran against a temporary Git repository. The engine check and root test suite both passed.

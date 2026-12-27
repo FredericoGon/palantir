@@ -167,10 +167,9 @@ afterEach(() => {
 });
 
 describe("tickets: commits behind the base branch", () => {
-  it("reports schemaVersion 8, featureBranch object, and commits behind in text and JSON without fetching", () => {
+  it("reports the schema version, featureBranch object, and commits behind without fetching", () => {
     const zero = tickets({ cwd: dir });
     expect(zero.schemaVersion).toBe(TICKETS_SCHEMA_VERSION);
-    expect(zero.schemaVersion).toBe(8);
     expect(zero.base).toBe("feature/csv");
     expect(zero.featureBranch).toEqual({
       feature: "csv",
@@ -223,7 +222,7 @@ describe("tickets: commits behind the base branch", () => {
     git(dir, "switch", "-q", "main");
     write(".isengard/config.json", JSON.stringify({}));
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(8);
+    expect(overview.schemaVersion).toBe(TICKETS_SCHEMA_VERSION);
     expect(overview.base).toBe("main");
     expect(overview.featureBranch).toBeNull();
     expect(formatTickets(overview, ".scratch").split("\n").at(0)).toBe("Base main (local)");
