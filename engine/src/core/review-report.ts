@@ -1,3 +1,5 @@
+import type { CheckOutcome } from "./check.ts";
+
 export type ReviewVerdict = "ready" | "look-first";
 
 export interface ReviewRequirement {
@@ -5,6 +7,7 @@ export interface ReviewRequirement {
   readonly text: string;
   readonly checked: boolean;
   readonly how: string;
+  readonly waitsForCheck?: true;
 }
 
 export interface ReviewReport {
@@ -49,7 +52,16 @@ function requirementOf(value: unknown): ReviewRequirement[] {
   if (typeof checked !== "boolean") return [];
   const text = nonBlank(value.text);
   const how = nonBlank(value.how);
-  return text !== undefined && how !== undefined ? [{ criterion, text, checked, how }] : [];
+  if (text === undefined || how === undefined) return [];
+  return [
+    {
+      criterion,
+      text,
+      checked,
+      how,
+      ...(!checked && value.waitsForCheck === true ? { waitsForCheck: true } : {}),
+    },
+  ];
 }
 
 /** The last valid entry for a criterion takes precedence. */
@@ -143,7 +155,7 @@ export function reviewReportRequest(
 }
 
 interface ReviewContext {
-  readonly checkFailed?: boolean;
+  readonly checkOutcome?: CheckOutcome | undefined;
   readonly ticketStatus?: string;
 }
 
@@ -180,16 +192,24 @@ function lookFirst(reason: string | undefined): ReviewFirstLine {
   };
 }
 
+function settledByCheck(entry: ReviewRequirement, outcome: CheckOutcome | undefined): boolean {
+  return (
+    !entry.checked && entry.waitsForCheck === true && (outcome === "passed" || outcome === "fixed")
+  );
+}
+
 /** The Markdown first line and its verdict and plain-text reason for records. */
 export function reviewFirstLine(
   report: Pick<ReviewReport, "verdict" | "reason" | "requirements">,
   context: ReviewContext = {},
 ): ReviewFirstLine {
-  if (context.checkFailed) return lookFirst("the project's check failed");
+  if (context.checkOutcome === "failed") return lookFirst("the project's check failed");
   const reason = nonBlank(oneLine(report.reason ?? ""));
   if (context.ticketStatus === "ready-for-human")
     return lookFirst(reason ?? "a check is left for you");
-  const unchecked = report.requirements.filter((entry) => !entry.checked).length;
+  const unchecked = report.requirements.filter(
+    (entry) => !entry.checked && !settledByCheck(entry, context.checkOutcome),
+  ).length;
   if (unchecked === 1) return lookFirst(reason ?? "1 unchecked criterion");
   if (unchecked > 1) return lookFirst(reason ?? `${String(unchecked)} unchecked criteria`);
   if (report.verdict === "look-first") return lookFirst(reason);
@@ -209,10 +229,12 @@ export function renderReviewReport(params: {
 }) {
   const { report, commit, context, laterCommits = [] } = params;
   const { line, ...review } = reviewFirstLine(report, context);
-  const requirements = report.requirements.map(
-    (entry) =>
-      `- ${entry.checked ? "✅" : "⚠️"} ${markdownText(entry.text)}: *${markdownText(entry.how)}*`,
-  );
+  const requirements = report.requirements.map((entry) => {
+    const settled = settledByCheck(entry, context?.checkOutcome);
+    const icon = entry.checked || settled ? "✅" : "⚠️";
+    const note = settled ? " (Isengard's check passed)" : "";
+    return `- ${icon} ${markdownText(entry.text)}: *${markdownText(entry.how)}*${note}`;
+  });
   const fixed = report.fixed.map(markdownText).join(", ");
   const privateDetails =
     report.privateDetails === "settled" ? "settled with the developer" : "none found";

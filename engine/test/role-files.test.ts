@@ -170,6 +170,7 @@ describe("role prompts and the project check", () => {
     expect(prompt).toContain("run every command after your last change and make them pass");
     expect(prompt).toContain("If you changed nothing or only the ticket's own file, skip the full check");
     expect(prompt).toContain("Isengard runs it after your review.");
+    expect(prompt).toContain('mark it with `"checked": false` and `"waitsForCheck": true`');
     expect(prompt).toContain("If it fails, Isengard gives the last role, usually you, a check fix-up.");
     expect(prompt).toContain(
       "Either way, run the tests that cover the change and try the changed behaviour against real data where you can.",

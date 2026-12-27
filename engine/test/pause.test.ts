@@ -524,10 +524,20 @@ describe("continuing a paused ticket", () => {
   });
 });
 
-function reviewerWithReport(provider = "claude-code"): AgentProvider {
+function reviewerWithReport(provider = "claude-code", waitsForCheck = false): AgentProvider {
   const report: ReviewReport = {
     verdict: "ready",
-    requirements: [{ criterion: 1, text: "First", checked: true, how: "read the code" }],
+    requirements: [
+      waitsForCheck
+        ? {
+            criterion: 1,
+            text: "Project checks pass",
+            checked: false,
+            waitsForCheck: true,
+            how: "left for the configured check",
+          }
+        : { criterion: 1, text: "First", checked: true, how: "read the code" },
+    ],
     triedOn: "a throwaway project",
     fixed: [],
     privateDetails: "none",
@@ -578,22 +588,36 @@ async function continueCheckFixUp(publisher: Publisher) {
 }
 
 describe("the reviewer's report across a pause before the check fix-up", () => {
-  it("uses the report from the earlier session when the check fix-up gives none", async () => {
-    writeConfig({ check: ["test -f checked.txt"], retro: false });
-    const { requests, publisher } = fakePublisher();
-    await pauseBeforeCheckFixUp(publisher, reviewerWithReport());
-    expect(requests).toEqual([]);
-    const reviewed = git(dir, "rev-parse", B1);
-    const shortReviewed = git(dir, "rev-parse", "--short", reviewed);
-    expect(runRecords().at(-1)?.report?.commit).toBe(reviewed);
+  it.each([
+    {
+      waitsForCheck: true,
+      requirement:
+        "- ✅ Project checks pass: *left for the configured check* (Isengard's check passed)",
+    },
+    { waitsForCheck: false, requirement: "- ✅ First: *read the code*" },
+  ])(
+    "uses the stored report when the check fix-up gives none (waitsForCheck: $waitsForCheck)",
+    async ({ waitsForCheck, requirement }) => {
+      writeConfig({ check: ["test -f checked.txt"], retro: false });
+      const { requests, publisher } = fakePublisher();
+      await pauseBeforeCheckFixUp(publisher, reviewerWithReport("claude-code", waitsForCheck));
+      expect(requests).toEqual([]);
+      const reviewed = git(dir, "rev-parse", B1);
+      const shortReviewed = git(dir, "rev-parse", "--short", reviewed);
+      expect(runRecords().at(-1)?.report?.commit).toBe(reviewed);
+      expect(runRecords().at(-1)?.report?.requirements.at(0)?.waitsForCheck).toBe(
+        waitsForCheck ? true : undefined,
+      );
 
-    await continueCheckFixUp(publisher);
-    const fixed = git(dir, "rev-parse", "--short", B1);
-    const body = requests.at(0)?.body;
-    expect(body).toMatch(/^\*\*Ready for you\*\*/);
-    expect(body).toContain(`*Written by the reviewer at \`${shortReviewed}\`.*`);
-    expect(body).toContain(`Commits after the review: \`${fixed}\` fix the check.`);
-  });
+      await continueCheckFixUp(publisher);
+      const fixed = git(dir, "rev-parse", "--short", B1);
+      const body = requests.at(0)?.body;
+      expect(body).toMatch(/^\*\*Ready for you\*\*/);
+      expect(body).toContain(requirement);
+      expect(body).toContain(`*Written by the reviewer at \`${shortReviewed}\`.*`);
+      expect(body).toContain(`Commits after the review: \`${fixed}\` fix the check.`);
+    },
+  );
 
   it.each(["finished pipeline", "retry of a kept branch"])(
     "ignores an earlier report after a %s",

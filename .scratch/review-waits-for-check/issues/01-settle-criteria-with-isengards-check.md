@@ -21,14 +21,18 @@ The fix, already decided:
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A test covers a `ready` report whose only unchecked criterion waits for the check, with a passed check: the first line is "Ready for you", the criterion shows ✅ and says that Isengard's check passed. It fails on the old code
-- [ ] A test covers the same report when the check passed after a fix-up
-- [ ] Tests cover that the first line is still "Look at this first" with: a second unchecked criterion, a `look-first` verdict, a `ready-for-human` ticket, a failed check, and no check record
-- [ ] A test covers that an unchecked criterion without the field still asks for attention when the check passed
-- [ ] A test covers that a report read back from the run records keeps the field, and that one without it still reads
-- [ ] The reviewer's role text and its Context line explain the field, and the example report shows it
-- [ ] `engine/README.md` describes the field and how Isengard settles it
-- [ ] The cause is written under `## Comments`
-- [ ] The project's checks pass
+- [x] A test covers a `ready` report whose only unchecked criterion waits for the check, with a passed check: the first line is "Ready for you", the criterion shows ✅ and says that Isengard's check passed. It fails on the old code
+- [x] A test covers the same report when the check passed after a fix-up
+- [x] Tests cover that the first line is still "Look at this first" with: a second unchecked criterion, a `look-first` verdict, a `ready-for-human` ticket, a failed check, and no check record
+- [x] A test covers that an unchecked criterion without the field still asks for attention when the check passed
+- [x] A test covers that a report read back from the run records keeps the field, and that one without it still reads
+- [x] The reviewer's role text and its Context line explain the field, and the example report shows it
+- [x] `engine/README.md` describes the field and how Isengard settles it
+- [x] The cause is written under `## Comments`
+- [x] The project's checks pass
+
+## Comments
+
+The report treated every `checked: false` entry as open, and the pull request description received only a flag for check failure. A passing check therefore left the criterion open when the reviewer had skipped the configured commands. The report now records where only Isengard's check result is needed, and the description uses the check outcome to settle those criteria.

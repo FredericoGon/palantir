@@ -173,6 +173,7 @@ function checkLine(commands: string[], role: string): string {
     role === "reviewer"
       ? "If you changed any file other than the ticket's own file, including documentation, run every command after your last change and make them pass before you finish. " +
         "If you changed nothing or only the ticket's own file, skip the full check. Isengard runs it after your review. If it fails, Isengard gives the last role, usually you, a check fix-up. " +
+        'If you skipped these commands by that rule and their result is all a criterion still needs, mark it with `"checked": false` and `"waitsForCheck": true`. ' +
         "Either way, run the tests that cover the change and try the changed behaviour against real data where you can."
       : "Run them yourself and make them pass before you finish.",
   ].join("\n");
