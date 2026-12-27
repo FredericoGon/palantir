@@ -24,6 +24,7 @@ import {
   FOLLOW_UP_CHAT_NOTE,
   type ChatList,
 } from "../src/core/chat.ts";
+import { PACKAGE_CACHE_PATH } from "../src/core/package-cache.ts";
 import { holdClaim } from "./hold-claim.ts";
 
 const cli = join(import.meta.dirname, "../src/cli.ts");
@@ -725,6 +726,26 @@ function seedTwoTicketRuns(): void {
 }
 
 describe("openChat: Claude Code arguments and folder", () => {
+  it("opens a follow-up chat without using the project's package cache", async () => {
+    seedSharedAndFailedRuns();
+    writeFileSync(
+      join(project, ".isengard", "config.json"),
+      JSON.stringify({ sandbox: "bwrap", packageCache: true, check: ["true"] }),
+    );
+    const { printed, terminal } = fakeTerminal();
+    const code = await openChat({
+      cwd: project,
+      ticket: "services/01",
+      role: "implementer",
+      terminal,
+      pathEnv: bin,
+      env: chatEnv(),
+    });
+    expect(code).toBe(0);
+    expect(existsSync(join(project, PACKAGE_CACHE_PATH))).toBe(false);
+    expect(printed.join("\n")).not.toContain("package cache");
+  });
+
   it("passes the complete read-only and note arguments to claude in the project's main folder", async () => {
     seedSharedAndFailedRuns();
     const { printed, asked, terminal } = fakeTerminal();

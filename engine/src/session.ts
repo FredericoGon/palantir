@@ -12,7 +12,7 @@ import { readChoiceQuotas, runStoppableChoice } from "./adapters/provider-choice
 import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
 import { formatQuotas, withQuotaRecording, type QuotaReport } from "./quota.ts";
 import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
-import { refusalCheck, type RefusalOptions, buildAgent, hasAttributionPreference, buildSandbox, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
+import { refusalCheck, type RefusalOptions, buildAgent, hasAttributionPreference, buildSandbox, buildSandboxWithoutAgent, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import type { Config } from "./config.ts";
@@ -21,7 +21,8 @@ import { fetchBaseBranch, logIfReadyToFinish } from "./adapters/feature-state.ts
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { checkFixUpPrompt, runProjectCheck } from "./adapters/check-fixup.ts";
-import { createReadySandbox } from "./adapters/ready-sandbox.ts";
+import { fillPackageCache, type PackageCacheResult } from "./adapters/package-cache-fill.ts";
+import { createReadySandbox, packageCacheWarningScope, type PackageCacheCopy } from "./adapters/ready-sandbox.ts";
 import { checkDocker, type DockerRunner } from "./adapters/docker-ready.ts";
 import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
 import { glossarySandboxPath } from "./core/glossary.ts";
@@ -36,6 +37,7 @@ import {
   type CheckRecord,
 } from "./core/check.ts";
 import { questionLine } from "./core/question-line.ts";
+import { packageCacheAvailability } from "./core/package-cache.ts";
 import { formatLocalDateTime, type LowLimit } from "./core/quota.ts";
 import { decideWatchSkip } from "./core/watch.ts";
 import { dropBranch, removeBranchWorktrees } from "./adapters/branches.ts";
@@ -134,6 +136,8 @@ export interface RunOptions {
   shouldStop?: () => boolean;
   /** Aborted to end the ticket at work as a failed one. */
   signal?: AbortSignal;
+  /** Aborted on the first stop request, to cancel work before a ticket starts. */
+  stopBeforeTicketSignal?: AbortSignal;
   /** How often the live status is refreshed when nothing changes; for tests. */
   statusRefreshMs?: number;
   log?: (line: string) => void;
@@ -146,6 +150,8 @@ export interface RunOptions {
   publisher?: PullRequestOpener;
   /** Internal: the repository's visibility, read once per session before the first reviewer run; unknown counts as public. */
   visibility?: Visibility | undefined;
+  /** Internal: the session's active fill and its shared unpack warning sink. */
+  packageCache?: { copy: PackageCacheCopy; warn: (line: string) => void };
 }
 
 export interface RunResult {
@@ -412,7 +418,9 @@ async function runClaimed(
   const results: RunResult["results"] = [];
   const skippedInLoop: { ticket: Ticket; reason: string }[] = [];
   const setupIssues: RunResult["setupIssues"] = [];
+  const warnAboutUnpack = packageCacheWarningScope(warn);
   let status: StatusWriter | undefined;
+  let cache: PackageCacheResult | undefined;
   try {
     status = new StatusWriter(
       options.cwd,
@@ -423,7 +431,7 @@ async function runClaimed(
       options.watch,
     );
     for (const ticket of taken) {
-      if (options.shouldStop?.()) break;
+      if (stoppingBeforeTicket(options)) break;
       if (options.cap && capRemaining !== undefined && capRemaining <= 0) {
         const reason = options.cap.reason;
         log(`Skipping ${ticket.path}: ${reason}`);
@@ -441,23 +449,19 @@ async function runClaimed(
         status.skipTicket(ticket, acquired.reason);
         continue;
       }
-      if (capRemaining !== undefined) capRemaining--;
-      if (options.watch) options.watch.startedToday++;
-      const result = await executeTicketWithHold({
-        options,
-        ticket,
-        config,
-        session,
-        status,
-        setupIssues,
-        provider,
-        baseRef,
-        log,
-        warn,
-        hold: acquired.hold,
-      });
-      results.push(result);
-      status.finishTicket(ticket, result.outcome, result.pullRequest ?? null);
+      try {
+        if (stoppingBeforeTicket(options)) break;
+        cache ??= await prepareRunPackageCache(options, loaded, log);
+        if (cache.kind === "stopped" || stoppingBeforeTicket(options)) break;
+        const ticketOptions = cache.kind === "ready" ? { ...options, packageCache: { copy: cache, warn: warnAboutUnpack } } : options;
+        if (capRemaining !== undefined) capRemaining--;
+        if (options.watch) options.watch.startedToday++;
+        const result = await executeTicket({ options: ticketOptions, ticket, config, session, status, setupIssues, provider, baseRef, log, warn });
+        results.push(result);
+        status.finishTicket(ticket, result.outcome, result.pullRequest ?? null);
+      } finally {
+        acquired.hold?.release();
+      }
     }
   } finally {
     singleHold?.release();
@@ -467,6 +471,47 @@ async function runClaimed(
   const allSkipped = [...skipped, ...skippedForLimit, ...skippedInLoop];
   log(summary(results, allSkipped, setupIssues, config.check !== undefined));
   return { ready, results, skipped: allSkipped, setupIssues };
+}
+
+function stoppingBeforeTicket(options: RunOptions): boolean {
+  return options.shouldStop?.() === true || options.signal?.aborted === true || options.stopBeforeTicketSignal?.aborted === true;
+}
+
+function buildTicketSandbox(
+  name: Config["sandbox"],
+  provider: ProviderName,
+  glossary: string | undefined,
+  cache: PackageCacheCopy | undefined,
+): Promise<SandboxProvider> {
+  return cache === undefined
+    ? buildSandbox(name, provider, glossary)
+    : buildSandbox(name, provider, glossary, undefined, cache);
+}
+
+async function prepareRunPackageCache(
+  options: RunOptions,
+  { config, feature }: FeatureConfig,
+  log: (line: string) => void,
+): Promise<PackageCacheResult> {
+  if (!config.packageCache || config.sandbox === "docker") return { kind: "unavailable" };
+  const { cwd } = options;
+  // The bwrap factory checks host readiness before a failed attempt could be recorded.
+  const sandbox = options.sandbox ?? (config.sandbox === "bwrap" ? await buildSandboxWithoutAgent("bwrap") : undefined);
+  if (config.sandbox === "bwrap" && sandbox !== undefined && sandbox.name !== "bwrap") {
+    const eligibility = packageCacheAvailability({ packageCache: true, sandbox: sandbox.name });
+    if (eligibility.kind === "unsupported-sandbox") log(eligibility.message);
+    return { kind: "unavailable" };
+  }
+  const signals = [options.stopBeforeTicketSignal, options.signal].filter((signal) => signal !== undefined);
+  return fillPackageCache({
+    cwd,
+    projectDir: cwd,
+    baseBranch: feature?.into ?? config.baseBranch,
+    config,
+    sandbox,
+    signal: AbortSignal.any(signals),
+    log,
+  });
 }
 
 type TicketHoldAttempt =
@@ -565,34 +610,29 @@ interface RunLoopTicketInput {
   readonly baseRef: string;
   readonly log: (line: string) => void;
   readonly warn: (line: string) => void;
-  readonly hold: CodexHoldHandle | undefined;
 }
 
-async function executeTicketWithHold(input: RunLoopTicketInput): Promise<RunResult["results"][number]> {
+async function executeTicket(input: RunLoopTicketInput): Promise<RunResult["results"][number]> {
+  input.log(`\n=== ${input.ticket.path} on ${input.ticket.branch}`);
+  input.status.startTicket(input.ticket, rolesFor(input.config, input.ticket));
   try {
-    input.log(`\n=== ${input.ticket.path} on ${input.ticket.branch}`);
-    input.status.startTicket(input.ticket, rolesFor(input.config, input.ticket));
-    try {
-      return {
-        ticket: input.ticket,
-        ...(await runTicket(
-          input.options,
-          input.ticket,
-          input.config,
-          input.session,
-          input.status,
-          input.setupIssues,
-          input.provider,
-        )),
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      input.warn(`Ticket ${input.ticket.path} failed: ${message}`);
-      removeIfEmpty(input.options.cwd, input.ticket.branch, input.baseRef);
-      return { ticket: input.ticket, outcome: "failed", error: message };
-    }
-  } finally {
-    input.hold?.release();
+    return {
+      ticket: input.ticket,
+      ...(await runTicket(
+        input.options,
+        input.ticket,
+        input.config,
+        input.session,
+        input.status,
+        input.setupIssues,
+        input.provider,
+      )),
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    input.warn(`Ticket ${input.ticket.path} failed: ${message}`);
+    removeIfEmpty(input.options.cwd, input.ticket.branch, input.baseRef);
+    return { ticket: input.ticket, outcome: "failed", error: message };
   }
 }
 
@@ -874,6 +914,7 @@ function choiceQuotas(options: RunOptions, providers: readonly ProviderName[], n
 export function ownInterrupts(options: RunOptions, log: (line: string) => void, atOnce = false): { options: RunOptions; release: () => void } {
   if (options.signal !== undefined || options.shouldStop !== undefined) return { options, release: () => {} };
   const abort = new AbortController();
+  const stopBeforeTicket = new AbortController();
   let stopping = false;
   const stopNow = () => {
     if (!abort.signal.aborted) {
@@ -885,12 +926,13 @@ export function ownInterrupts(options: RunOptions, log: (line: string) => void, 
     if (atOnce) stopNow();
     else if (!stopping) {
       stopping = true;
+      stopBeforeTicket.abort();
       log("Stopping after the current ticket. Press Ctrl-C again to stop at once.");
     } else stopNow();
   };
   process.on("SIGINT", onSigint);
   return {
-    options: { ...options, signal: abort.signal, shouldStop: () => stopping },
+    options: { ...options, signal: abort.signal, stopBeforeTicketSignal: stopBeforeTicket.signal, shouldStop: () => stopping },
     release: () => void process.off("SIGINT", onSigint),
   };
 }
@@ -1140,23 +1182,16 @@ export async function runTicket(
   const lastSessions = sessionsForContinuedFixUp(cwd, ticket, provider);
   const idle = options.idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds: options.idleTimeoutSeconds } : {};
   try {
-    const sigintBefore = new Set(process.listeners("SIGINT"));
     const builtByIsengard = options.sandbox === undefined;
     const created = await createReadySandbox({
       branch: ticket.branch,
       baseBranch,
-      sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider, glossary)),
+      sandbox: options.sandbox ?? (await buildTicketSandbox(config.sandbox, provider, glossary, options.packageCache?.copy)),
       cwd,
+      keepInterrupts: options.signal !== undefined,
       copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
-    }, readyCommands(provider, config.setup, builtByIsengard));
+    }, readyCommands(provider, config.setup, builtByIsengard), options.packageCache?.warn);
     const sandbox = withSignInReady(withOwnCommitList(created, warn), provider, builtByIsengard);
-    // A watch owns Ctrl-C (the first stops after the ticket, the second aborts it), but Sandcastle's own handler
-    // exits the process at once; the sandbox is closed below as the abort unwinds.
-    if (options.signal) {
-      for (const listener of process.listeners("SIGINT")) {
-        if (!sigintBefore.has(listener)) process.off("SIGINT", listener);
-      }
-    }
     try {
       const checkStep = async (): Promise<PipelineStep[]> => {
         if (pausedAt || question || !anyCommits || ticket.plan) return [];

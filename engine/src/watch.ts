@@ -265,6 +265,7 @@ async function watchHeld(options: WatchOptions, config: Config, feature: Feature
         ...(options.dockerRunner ? { dockerRunner: options.dockerRunner } : {}),
         cap: { remaining: Math.max(0, maxTicketsPerDay - section.startedToday), reason: `daily cap of ${maxTicketsPerDay} reached` },
         shouldStop: () => stopping,
+        stopBeforeTicketSignal: wake.signal,
         signal: abort.signal,
         statusRefreshMs: options.statusRefreshMs,
         log,
