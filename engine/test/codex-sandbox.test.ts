@@ -171,6 +171,7 @@ describe("the Codex sandbox's options", () => {
           CODEX_API_KEY: "",
           OPENAI_API_KEY: "",
           CODEX_HOME: folder,
+          GRADLE_USER_HOME: "/home/agent/.gradle",
         },
         mounts: [{ hostPath: folder, sandboxPath: folder, readonly: false }],
       },

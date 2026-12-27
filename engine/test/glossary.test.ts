@@ -222,10 +222,17 @@ function recordingFactories() {
   return { seen, factories };
 }
 
-const BASH_ENV = { CLAUDE_CODE_SHELL: "/bin/bash" };
+const GRADLE_ENV = { GRADLE_USER_HOME: "/home/agent/.gradle" };
+const CLAUDE_BWRAP_ENV = { CLAUDE_CODE_SHELL: "/bin/bash", ...GRADLE_ENV };
 
 describe("buildSandboxWithoutAgent", () => {
-  it.each(["bwrap", "docker", "podman", "seatbelt", "no-sandbox"] as const)(
+  it("gives bwrap only the Gradle home", async () => {
+    const { seen, factories } = recordingFactories();
+    await buildSandboxWithoutAgent("bwrap", factories);
+    expect([...seen]).toEqual([["bwrap", { env: GRADLE_ENV }]]);
+  });
+
+  it.each(["docker", "podman", "seatbelt", "no-sandbox"] as const)(
     "gives %s no sign-in, no environment and no glossary",
     async (name) => {
       const { seen, factories } = recordingFactories();
@@ -237,7 +244,7 @@ describe("buildSandboxWithoutAgent", () => {
 
 describe("buildSandbox glossary mounts", () => {
   it.each([
-    { name: "bwrap", base: { env: BASH_ENV }, bare: { env: BASH_ENV, mounts: [] } },
+    { name: "bwrap", base: { env: CLAUDE_BWRAP_ENV }, bare: { env: CLAUDE_BWRAP_ENV, mounts: [] } },
     { name: "seatbelt", base: {}, bare: undefined },
   ] as const)(
     "adds one read-only mount at the resolved host path for $name, and none without a glossary",
@@ -300,9 +307,9 @@ describe("buildSandbox shell", () => {
   it("names bash only for Claude Code in bwrap", async () => {
     const { seen, factories } = recordingFactories();
     await buildSandbox("bwrap", "copilot", undefined, factories);
-    expect(seen.get("bwrap")).toBeUndefined();
+    expect(seen.get("bwrap")).toEqual({ env: GRADLE_ENV });
     await buildSandbox("bwrap", "claude-code", undefined, factories);
-    expect(seen.get("bwrap")?.env).toEqual(BASH_ENV);
+    expect(seen.get("bwrap")?.env).toEqual(CLAUDE_BWRAP_ENV);
   });
 });
 
@@ -330,7 +337,7 @@ describe("buildSandbox glossary mounts: Antigravity and no-sandbox", () => {
 
     await buildSandbox("bwrap", "antigravity", file, factories);
     expect(seen.get("bwrap")).toEqual({
-      env: { CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: "" },
+      env: { CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: "", ...GRADLE_ENV },
       mounts: [
         { hostPath: token, sandboxPath: token, readonly: true },
         { hostPath: realAgy, sandboxPath: realAgy, readonly: true },

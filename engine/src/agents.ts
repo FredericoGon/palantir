@@ -223,7 +223,7 @@ function codexBwrapOptions(glossary: readonly GlossaryMount[]): SandboxOptions {
   };
 }
 
-function bwrapOptions(provider: ProviderName, glossary: readonly GlossaryMount[]): SandboxOptions | undefined {
+function agentBwrapOptions(provider: ProviderName, glossary: readonly GlossaryMount[]): SandboxOptions | undefined {
   if (provider === "claude-code") return { env: CLAUDE_CODE_BWRAP_ENV, mounts: glossary };
   if (provider === "codex") return codexBwrapOptions(glossary);
   if (provider !== "antigravity") return glossary.length > 0 ? { mounts: glossary } : undefined;
@@ -231,6 +231,11 @@ function bwrapOptions(provider: ProviderName, glossary: readonly GlossaryMount[]
     env: { CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: "" },
     mounts: [...glossaryMount(antigravityTokenFile()), ...glossaryMount(findAgy()), ...glossary],
   };
+}
+
+/** Gradle's wrapper and Gradle itself can keep downloads only under the home that bwrap preserves. */
+function bwrapOptions(options?: SandboxOptions): SandboxOptions {
+  return { ...options, env: { ...options?.env, GRADLE_USER_HOME: "/home/agent/.gradle" } };
 }
 
 function resolveMountPath(path: string | undefined): string | undefined {
@@ -264,6 +269,7 @@ async function loadSandboxFactory(
  * sandbox gets bash as its shell. When `glossary` is set, every sandbox except `no-sandbox` mounts that resolved host
  * file read-only: at its host path for `bwrap` and `seatbelt`, and at `/home/agent/shared-glossary.md` for `docker`
  * and `podman`.
+ * Every `bwrap` sandbox gets `GRADLE_USER_HOME` so Gradle downloads persist between commands.
  */
 export async function buildSandbox(
   name: SandboxName,
@@ -279,17 +285,18 @@ export async function buildSandbox(
   }
   const hostPath = resolveMountPath(glossary);
   const extra = glossaryMount(hostPath, glossarySandboxPath(name, hostPath));
-  const opts = name === "bwrap" ? bwrapOptions(provider, extra) : extra.length > 0 ? { mounts: extra } : undefined;
+  const opts = name === "bwrap" ? bwrapOptions(agentBwrapOptions(provider, extra)) : extra.length > 0 ? { mounts: extra } : undefined;
   const create = await loadSandboxFactory(name, factories);
   return create(opts);
 }
 
 /**
- * Builds the sandbox for commands that run with no agent, such as a merge's check: it gets no provider's sign-in, no
- * credentials, no shell setting and no glossary.
+ * Builds the sandbox for commands that run with no agent, such as a merge's check. For `bwrap`, the Gradle home is
+ * the only option.
  */
 export async function buildSandboxWithoutAgent(name: SandboxName, factories?: SandboxFactories): Promise<SandboxProvider> {
   if (name === "no-sandbox") return buildSandbox(name, undefined, undefined, factories);
+  if (name === "bwrap") return (await loadSandboxFactory(name, factories))(bwrapOptions());
   return (await loadSandboxFactory(name, factories))();
 }
 

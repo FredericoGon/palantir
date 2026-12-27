@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { join } from "node:path";
 import type { SandboxProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createReadySandbox } from "../src/adapters/ready-sandbox.ts";
 import { buildSandbox, buildSandboxWithoutAgent } from "../src/agents.ts";
 
@@ -94,5 +94,32 @@ describe("Maven's home without a bwrap sandbox", () => {
       process.env.HOME = saved;
     }
     expect(existsSync(join(home, ".mavenrc"))).toBe(false);
+  });
+});
+
+describe.skipIf(!hasBwrap)("Gradle's home in a real bwrap sandbox", () => {
+  it("keeps setup's files between commands until the sandbox closes", async () => {
+    const home = join(dir, "home");
+    mkdirSync(home);
+    vi.stubEnv("HOME", home);
+    try {
+      mkdirSync(join(repo, ".sandcastle"));
+      writeFileSync(
+        join(repo, ".sandcastle", ".env"),
+        "GRADLE_USER_HOME=/tmp/gradle\nCACHE_MARKER=cached\n",
+      );
+      const setup = [
+        'test "$GRADLE_USER_HOME" = "$HOME/.gradle" && mkdir -p "$GRADLE_USER_HOME" && echo "$CACHE_MARKER" > "$GRADLE_USER_HOME/marker"',
+        'test "$(cat "$GRADLE_USER_HOME/marker")" = cached',
+      ];
+      const provider = await buildSandboxWithoutAgent("bwrap");
+      expect(await outputOf(provider, setup, 'cat "$GRADLE_USER_HOME/marker"')).toBe("cached");
+      expect(await outputOf(provider, [], 'test ! -e "$GRADLE_USER_HOME" && echo empty')).toBe(
+        "empty",
+      );
+      expect(existsSync(join(home, ".gradle"))).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
