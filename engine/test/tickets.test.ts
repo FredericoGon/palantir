@@ -207,6 +207,9 @@ describe("isengard tickets", () => {
   });
 
   it("reads .isengard/base and origin/<base>, with the watch's skips, while a watch is alive, and fetches nothing", () => {
+    writeFileSync(join(dir, file("04", "human")), ticket("For a human", "01", "ready-for-human"));
+    git(dir, "commit", "-qam", "give the human ticket a blocker");
+    git(dir, "push", "-q", "origin", "main");
     prepareBaseWorktree(dir, "origin/main");
     holdClaim(dir, "watch");
     setWatchSection(dir, {
@@ -229,6 +232,7 @@ describe("isengard tickets", () => {
     git(clone, "push", "-q", "origin", "main");
     rmSync(clone, { recursive: true, force: true });
     const originBefore = git(dir, "rev-parse", "origin/main");
+    writeFileSync(join(dir, file("01", "done")), ticket("Done one", "None"));
     writeFileSync(join(dir, file("03", "ready")), ticket("Ready one", "01", "wontfix"));
     git(dir, "commit", "-qam", "local only");
 
@@ -282,6 +286,14 @@ describe("isengard tickets: Waiting for you", () => {
         { id: "f/08", holdsUp: [] },
       ],
     });
+    expect(formatTickets(tickets({ cwd: dir }), ".scratch").split("\n").slice(2, 8)).toEqual([
+      "Waiting for you",
+      "  f/04  holds up 5 (f/02, f/05, f/10, f/11, g/01)  For a human - ready-for-human",
+      "  f/05  holds up 2 (f/10, f/11)  Asked one - waiting-for-answer",
+      "  f/01  holds up 1 (f/03)  Awaiting triage - needs-triage",
+      "  f/07  holds up none  In review - awaiting-review",
+      "  f/08  holds up none  Stuck one - branch-kept",
+    ]);
   });
 
   it("lists human work only when its blockers are done on the base", () => {
