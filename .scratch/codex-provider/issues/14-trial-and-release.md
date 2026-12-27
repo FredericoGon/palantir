@@ -11,7 +11,7 @@ After the trial, release the next minor after 0.23.0, following `docs/releasing.
 
 **Status:** ready-for-human
 
-- [ ] A developer checks the sign-in, removal, terminal question and Palantír dialog by eye
+- [x] A developer checks the sign-in, removal, terminal question and Palantír dialog by eye
 - [ ] The small ticket resumes both the retro and the answered Question on Codex, the second project is refused while the first holds Codex, and the real ticket follows the throwaway trial
 - [x] The release follows `docs/releasing.md` for version 0.24.0 and records the upgrade requirement for projects that use reserve
 - [x] Run the release guide's stricter Git test command, verify the published package in a scratch project and verify a configuration with neither new setting still works
@@ -25,6 +25,8 @@ After the trial, release the next minor after 0.23.0, following `docs/releasing.
   - Commits made on Codex carry only the developer's name, as ticket 05 left it.
   - No run reached a limit, and no sign-in renewal was noticed during one.
 - Released as 0.24.0 on 2026-12-25, following `docs/releasing.md`: published, tagged, and installed in an empty project, where `isengard run --dry-run` works. The checks passed with the guide's stricter Git setting. The release notes say to upgrade every computer before committing `reserve`. The empty project had neither Codex nor `reserve`.
-- **Still to do:**
-  - By eye, for the developer: `isengard login codex`, removing the sign-in and signing in again, the terminal question, Palantír's dialog and the disabled follow-up chat message.
-  - One real ticket on Codex as part of this trial. None was ready.
+- Checked by eye by the developer on 2026-12-27, with the 0.26.0 build in a throwaway project with its own Isengard home: signing in, removing the sign-in and signing in again, the terminal question with real Codex limits, Palantír's Run dialog, and the disabled follow-up chat message. The developer's other Codex sign-ins were not touched.
+- Found in that check:
+  - During `isengard login codex`, Codex's own text suggests `codex login --device-auth` for a remote machine. Run as written, that signs in the developer's own Codex, not Isengard's, and `isengard login codex` has no option for it.
+  - The quota lines in the terminal show times in UTC with milliseconds, while the pause messages use local date and time.
+- **Still to do:** one real ticket on Codex as part of this trial. None was ready.
