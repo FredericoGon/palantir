@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkQuota } from "../src/core/quota.ts";
-import { readQuotas, withQuotaRecording, type ProviderQuota, type QuotaReport } from "../src/quota.ts";
+import { checkQuota, formatLocalDateTime } from "../src/core/quota.ts";
+import { formatQuotas, readQuotas, withQuotaRecording, type ProviderQuota, type QuotaReport } from "../src/quota.ts";
 
 const cli = join(import.meta.dirname, "../src/cli.ts");
 const FIXTURES = join(import.meta.dirname, "fixtures/antigravity");
@@ -90,7 +90,7 @@ describe("isengard quota: Antigravity", () => {
     fakeAgy(`cat "${FIXTURES}/usage.json"`);
     const out = quota();
     expect(out.status).toBe(0);
-    expect(out.stdout).toContain("Gemini Models: Weekly Limit Remaining: 94% left, resets 2026-12-13T11:19:22Z");
+    expect(out.stdout).toContain("Gemini Models: Weekly Limit Remaining: 94% left, resets " + formatLocalDateTime("2026-12-13T11:19:22Z"));
     expect(out.stdout).toMatch(/Five Hour Limit Remaining: 100% left, reset unknown/);
   });
 
@@ -168,7 +168,7 @@ describe("isengard quota: Claude Code", () => {
     const [cc] = (await readQuotas(["claude-code"], new Date("2026-12-11T20:00:00Z"))).quotas;
     expect(cc.limits).toEqual([{ label: "5-hour", remaining: null, resetsAt: new Date(1797031800 * 1000).toISOString(), readAt: "2026-12-12T09:00:00.000Z" }]);
     expect(quota().stdout).toContain("5-hour: unknown");
-    expect(quota().stdout).toContain("read 2026-12-12T09:00:00.000Z");
+    expect(quota().stdout).toContain(`read ${formatLocalDateTime("2026-12-12T09:00:00.000Z")}`);
   });
 
   it("shows a limit whose reset has passed as unknown, saying it reset since it was seen", async () => {
@@ -209,5 +209,42 @@ describe("isengard quota: command", () => {
     const out = quota(["--nope"]);
     expect(out.status).toBe(2);
     expect(out.stderr).toContain("Usage: isengard quota [--json]");
+  });
+});
+
+describe("formatQuotas", () => {
+  const refusal = "Codex has no sign-in for Isengard (auth.json is missing). Run `isengard login codex`.";
+  const signedOut: QuotaReport = { schemaVersion: 1, quotas: [{ provider: "codex", limits: [], unknown: refusal }] };
+
+  it("shows reset, read and last-seen times in local time", () => {
+    const iso = "2026-12-12T09:00:00.000Z";
+    const local = formatLocalDateTime(iso);
+    const text = formatQuotas({
+      schemaVersion: 1,
+      quotas: [
+        { provider: "codex", limits: [{ label: "5-hour", remaining: 0.5, resetsAt: iso, readAt: iso }] },
+        { provider: "claude-code", limits: [], unknown: "no figure", lastSeenAt: iso },
+      ],
+    });
+    expect(text).toContain(`5-hour: 50% left, resets ${local}, read ${local}`);
+    expect(text).toContain(`unknown: no figure (last figure seen ${local})`);
+  });
+
+  it("shows a time it cannot read as it came", () => {
+    const text = formatQuotas({
+      schemaVersion: 1,
+      quotas: [{ provider: "antigravity", limits: [{ label: "Weekly", remaining: 1, resetsAt: "soon", readAt: null }] }],
+    });
+    expect(text).toContain("Weekly: 100% left, resets soon");
+  });
+
+  it("points to the reason below when it already says why the quota is unknown", () => {
+    const reason = `Suggesting reserve: ${refusal.replace(/\.$/, "")}.`;
+    expect(formatQuotas(signedOut, reason)).toBe("codex\n  unknown: see the reason below");
+  });
+
+  it("keeps the full sentence without a reason, or when the reason says something else", () => {
+    expect(formatQuotas(signedOut)).toBe(`codex\n  unknown: ${refusal}`);
+    expect(formatQuotas(signedOut, "Suggesting reserve: both low.")).toBe(`codex\n  unknown: ${refusal}`);
   });
 });

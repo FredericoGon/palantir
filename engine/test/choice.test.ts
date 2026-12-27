@@ -19,6 +19,7 @@ import {
 import { mergerOrder } from "../src/adapters/merger-provider.ts";
 import { resolveProviderSuggestion } from "../src/adapters/provider-suggestion.ts";
 import { loadConfig } from "../src/config.ts";
+import { formatLocalDateTime } from "../src/core/quota.ts";
 import type { ProviderQuota } from "../src/quota.ts";
 import type { PullRequestOpener } from "../src/publisher.ts";
 import { appendRecord, latestTicketProvider, RECORD_SCHEMA_VERSION, UNKNOWN_TOKENS } from "../src/records.ts";
@@ -402,8 +403,8 @@ describe("isengard run: choosing Codex", () => {
     const answers = ["1", ""];
     const terminal: Terminal = { print: (l) => printed.push(l), ask: () => Promise.resolve(answers.shift() ?? "") };
     await runCommand([], dir, terminal, { ...quietOverrides(built), now: () => trialReadAt });
-    expect(printed.join("\n")).toContain("5-hour: 83% left, resets 2026-12-24T18:50:32.000Z");
-    expect(printed.join("\n")).toContain("7-day: 97% left, resets 2026-12-31T13:50:32.000Z");
+    expect(printed.join("\n")).toContain(`5-hour: 83% left, resets ${formatLocalDateTime("2026-12-24T18:50:32.000Z")}`);
+    expect(printed.join("\n")).toContain(`7-day: 97% left, resets ${formatLocalDateTime("2026-12-31T13:50:32.000Z")}`);
     expect(printed.join("\n")).toContain("Providers for the tickets (claude-code, codex)");
     expect(printed.join("\n")).toMatch(/1\. f\/01 {2}claude-code[\s\S]*2\. f\/02 {2}codex[\s\S]*1\. f\/01 {2}codex/);
     expect(built).toEqual([...CODEX_ROLES, ...CODEX_ROLES]);
@@ -594,8 +595,10 @@ describe("run(): reserve fallback, none available and per-provider checks", () =
     signInCodexForTest();
     const other = holdForOtherProject();
     try {
-      const readQuota = (p: string): ProviderQuota | undefined =>
-        p === "antigravity" ? quotaOf("antigravity", 0.04, "Claude") : quotaOf("claude-code", 0.8);
+      const readQuota = (p: string): ProviderQuota | undefined => {
+        if (p === "codex") return { provider: "codex", limits: [], unknown: OTHER_REFUSAL };
+        return p === "antigravity" ? quotaOf("antigravity", 0.04, "Claude") : quotaOf("claude-code", 0.8);
+      };
       const printed: string[] = [];
       const termBuilt: string[] = [];
       const terminal: Terminal = { print: (l) => printed.push(l), ask: () => Promise.resolve("") };
@@ -603,7 +606,8 @@ describe("run(): reserve fallback, none available and per-provider checks", () =
       expect(implementerProviders(termBuilt)).toEqual(["claude-code"]);
       expect(printed.join("\n")).toContain("Suggesting reserve:");
       expect(printed.join("\n")).toContain("antigravity");
-      expect(printed.join("\n")).toContain(OTHER_REFUSAL.replace(/\.$/, ""));
+      expect(printed.join("\n").split(OTHER_REFUSAL.replace(/\.$/, ""))).toHaveLength(2);
+      expect(printed.at(0)).toContain("codex\n  unknown: see the reason below");
 
       const altLogs: string[] = [];
       const altBuilt: string[] = [];

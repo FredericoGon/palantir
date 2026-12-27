@@ -333,15 +333,16 @@ it("prints live Codex quota and gives its saved percentages, reset times and rea
     expect(live.status).toBe(0);
     const dailyReset = new Date(reset * 1000).toISOString();
     const weeklyReset = new Date((reset + 604800) * 1000).toISOString();
-    expect(live.stdout).toContain(`5-hour: 83% left, resets ${dailyReset}`);
-    expect(live.stdout).toContain(`7-day: 97% left, resets ${weeklyReset}`);
-    const readAt = /read (\S+)/.exec(live.stdout)?.at(1);
-    expect(readAt).toBeDefined();
+    expect(live.stdout).toContain(`5-hour: 83% left, resets ${formatLocalDateTime(dailyReset)}`);
+    expect(live.stdout).toContain(`7-day: 97% left, resets ${formatLocalDateTime(weeklyReset)}`);
+    const shownReadAt = /read (\S+ \S+)$/m.exec(live.stdout)?.at(1);
     const held = holdCodex({ kind: "work", project: "project-a", ticket: "f/01" });
     try {
       const saved = quota("--json");
       expect(saved.status).toBe(0);
-      const report: unknown = JSON.parse(saved.stdout);
+      const report = JSON.parse(saved.stdout) as QuotaReport;
+      const readAt = report.quotas.at(0)?.limits.at(0)?.readAt ?? "";
+      expect(formatLocalDateTime(readAt)).toBe(shownReadAt);
       expect(report).toEqual({
         schemaVersion: 1,
         quotas: [

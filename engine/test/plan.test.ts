@@ -1148,12 +1148,14 @@ describe("isengard plan: terminal provider question", () => {
     const { logs, promise } = runPlanWith({
       terminal: t.terminal,
       providerRefusal: (p) => (p === "antigravity" ? "not signed in" : undefined),
-      readQuota: (p) => (p === "claude-code" ? quotaOf(p, 0.85) : quotaOf(p, 0.5)),
+      readQuota: (p) => (p === "claude-code" ? quotaOf(p, 0.85) : { provider: p, limits: [], unknown: "not signed in" }),
     });
     expect((await promise).outcome).toBe("done");
     const shown = t.printed.join("\n");
     expect(shown).toContain("claude-code");
     expect(shown).toContain("85% left");
+    expect(shown).toContain("antigravity\n  unknown: see the reason below");
+    expect(shown.split("not signed in")).toHaveLength(2);
     expect(shown).toContain("Suggesting reserve:");
     expect(shown).toContain("Providers for the plan (claude-code, antigravity):");
     expect(shown).toContain("1. f/plan  claude-code  f: tickets");

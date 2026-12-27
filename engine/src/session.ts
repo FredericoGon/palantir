@@ -830,7 +830,7 @@ async function chooseInteractively(
   if (options.signal?.aborted) return undefined;
   const suggested = await suggestForSession(options, config, report);
   const assigned = assignFromCycle(suggested.providers, needing.length);
-  return askProviders(terminal, config.providers, needing, assigned, formatQuotas(report), suggested.reason);
+  return askProviders(terminal, config.providers, needing, assigned, formatQuotas(report, suggested.reason), suggested.reason);
 }
 
 /** Which provider each ticket needing a choice runs on: from `--provider`, the caller's choice, or the question. */

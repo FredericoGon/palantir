@@ -896,9 +896,11 @@ async function fetchQuota(p) {
   if (p.demoPlace) return { quota: DEMO_QUOTA, reason: null };
   try { const r = await fetch(`/quota?project=${encodeURIComponent(p.name)}`); const b = await r.json(); return { quota: b.quota ?? null, reason: b.reason ?? b.error ?? null }; } catch (err) { return { quota: null, reason: String(err) }; }
 }
-const quotaHtml = ({ quota, reason }) => {
+// `shownReason` is the suggestion's reason, shown further down: a quota line it already explains only points to it.
+const quotaHtml = ({ quota, reason }, shownReason) => {
   if (!quota) return `<p class="muted">Quotas unknown: ${esc(reason ?? "not available")}</p>`;
-  return `<ul>${quota.quotas.map((q) => `<li><b>${esc(providerLabel(q.provider))}</b>${q.unknown !== undefined ? ` · unknown: ${esc(q.unknown)}${q.lastSeenAt ? ` (last seen ${esc(q.lastSeenAt)})` : ""}` : (q.limits ?? []).map((l) => `<br>${esc(l.label)}: ${l.remaining === null ? `unknown${l.note ? ` (${esc(l.note)})` : ""}` : `${Math.round(l.remaining * 100)}% left`}, ${l.resetsAt ? `resets ${esc(l.resetsAt)}` : "reset unknown"}${l.readAt ? `, read ${esc(l.readAt)}` : ""}`).join("")}</li>`).join("")}</ul>`;
+  const unknownText = (text) => (shownReason?.includes(String(text).trim().replace(/\.+$/, "")) ? "see the reason below" : text);
+  return `<ul>${quota.quotas.map((q) => `<li><b>${esc(providerLabel(q.provider))}</b>${q.unknown !== undefined ? ` · unknown: ${esc(unknownText(q.unknown))}${q.lastSeenAt ? ` (last seen ${esc(q.lastSeenAt)})` : ""}` : (q.limits ?? []).map((l) => `<br>${esc(l.label)}: ${l.remaining === null ? `unknown${l.note ? ` (${esc(l.note)})` : ""}` : `${Math.round(l.remaining * 100)}% left`}, ${l.resetsAt ? `resets ${esc(l.resetsAt)}` : "reset unknown"}${l.readAt ? `, read ${esc(l.readAt)}` : ""}`).join("")}</li>`).join("")}</ul>`;
 };
 // Resolves to the provider chosen, or null when cancelled.
 async function askProvider(p, action, ticket, d, providers, feature) {
@@ -926,7 +928,7 @@ async function askProvider(p, action, ticket, d, providers, feature) {
     ${continuing.length ? `<b>Continuing paused tickets</b> <span class="muted">(stay on their provider)</span><ul>${continuing.map((t) => `<li>${esc(t.id)} · ${esc(providerLabel(t.provider ?? providers[0]))}</li>`).join("")}</ul>` : ""}`;
   const title = planning ? `Plan ${esc(feature)}` : action === "run-ticket" ? `Run ${esc(ticket)}` : "Run the ready tickets";
   dlg.innerHTML = `<form method="dialog"><h3>${title} in ${esc(p.name)}</h3>
-    ${quotaHtml(quota)}
+    ${quotaHtml(quota, sug?.reason)}
     ${tickets}
     <b>Provider</b>${sug?.reason ? `<p data-suggestion-reason>${esc(sug.reason)}</p>` : ""}${options}
     <p class="muted">${planning ? "The planner will split its spec into tickets and spend tokens." : "Agents will start and spend tokens."}</p>

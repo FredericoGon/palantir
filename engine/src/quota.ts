@@ -6,6 +6,7 @@ import { codexQuota } from "./adapters/codex-quota.ts";
 import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
 import type { ProviderSuggestion } from "./choice.ts";
 import { loadConfig } from "./config.ts";
+import { formatLocalDateTime } from "./core/quota.ts";
 import { antigravityEnv, antigravityHome, antigravityTokenFile, isengardHome } from "./home.ts";
 
 /** One limit of a provider. `remaining` is the part left, from 0 to 1, or null when unknown; times are ISO. */
@@ -176,19 +177,26 @@ export async function projectQuotas(cwd: string, now: Date = new Date()): Promis
   };
 }
 
-/** A short text form, small enough to print above a question. */
-export function formatQuotas(report: QuotaReport): string {
+/** A time in local time, or as it came when it is not a date. */
+const localTime = (iso: string) => (Number.isNaN(Date.parse(iso)) ? iso : formatLocalDateTime(iso));
+
+/** Why a quota is unknown, unless the reason shown below it already says so (there without the final full stop). */
+const unknownText = (unknown: string, reason: string | undefined) =>
+  reason?.includes(unknown.trim().replace(/\.+$/, "")) ? "see the reason below" : unknown;
+
+/** A short text form, small enough to print above a question. `reason` is the suggestion's reason, when it is shown below. */
+export function formatQuotas(report: QuotaReport, reason?: string): string {
   const lines: string[] = [];
   for (const q of report.quotas) {
     lines.push(q.provider);
     if (q.unknown !== undefined) {
-      lines.push(`  unknown: ${q.unknown}${q.lastSeenAt ? ` (last figure seen ${q.lastSeenAt})` : ""}`);
+      lines.push(`  unknown: ${unknownText(q.unknown, reason)}${q.lastSeenAt ? ` (last figure seen ${localTime(q.lastSeenAt)})` : ""}`);
       continue;
     }
     for (const l of q.limits) {
       const left = l.remaining === null ? `unknown${l.note ? ` (${l.note})` : ""}` : `${Math.round(l.remaining * 100)}% left`;
-      const reset = l.resetsAt === null ? "reset unknown" : `resets ${l.resetsAt}`;
-      lines.push(`  ${l.label}: ${left}, ${reset}${l.readAt ? `, read ${l.readAt}` : ""}`);
+      const reset = l.resetsAt === null ? "reset unknown" : `resets ${localTime(l.resetsAt)}`;
+      lines.push(`  ${l.label}: ${left}, ${reset}${l.readAt ? `, read ${localTime(l.readAt)}` : ""}`);
     }
   }
   return lines.join("\n");

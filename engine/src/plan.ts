@@ -212,7 +212,7 @@ async function askPlanProvider(
       config.providers,
       [ticket],
       [initial],
-      formatQuotas(report),
+      formatQuotas(report, suggested.reason),
       { reason: suggested.reason, subject: "plan" },
     );
     return { provider: chosen.at(0) ?? initial };
