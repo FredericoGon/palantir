@@ -6,7 +6,7 @@ import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildAgent, hasAttributionPreference } from "../src/agents.ts";
-import { loadConfig, type Config } from "../src/config.ts";
+import { ConfigError, loadConfig, type Config } from "../src/config.ts";
 import type { PullRequestOpener } from "../src/publisher.ts";
 import { loadRoles, type AgentSettings } from "../src/roles.ts";
 import { settingsForTicket } from "../src/core/model.ts";
@@ -439,6 +439,42 @@ describe("project config: check", () => {
     expect(loadConfig(dir).check).toEqual(["b", "c"]);
     write("config.local.json", { check: [] });
     expect(() => loadConfig(dir)).toThrow(/"check"/);
+  });
+});
+
+describe("project config: packageCache", () => {
+  const write = (name: string, packageCache: unknown) => {
+    mkdirSync(join(dir, ".isengard"), { recursive: true });
+    writeFileSync(join(dir, ".isengard", name), JSON.stringify({ packageCache }));
+  };
+
+  it("defaults to disabled and reads either boolean", () => {
+    expect(loadConfig(dir).packageCache).toBe(false);
+    write("config.json", false);
+    expect(loadConfig(dir).packageCache).toBe(false);
+    write("config.json", true);
+    expect(loadConfig(dir).packageCache).toBe(true);
+  });
+
+  it.each([false, true])("lets local %j replace the committed value", (value) => {
+    write("config.json", !value);
+    write("config.local.json", value);
+    expect(loadConfig(dir).packageCache).toBe(value);
+  });
+
+  it("validates the effective value after merging", () => {
+    write("config.json", "true");
+    write("config.local.json", false);
+    expect(loadConfig(dir).packageCache).toBe(false);
+    write("config.json", true);
+    write("config.local.json", "false");
+    expect(() => loadConfig(dir)).toThrow(ConfigError);
+    expect(() => loadConfig(dir)).toThrow('.isengard/config.json: "packageCache" must be a boolean');
+  });
+
+  it.each([["true"], [1], [null], [[]], [{}]])("refuses committed %j", (value) => {
+    write("config.json", value);
+    expect(() => loadConfig(dir)).toThrow('.isengard/config.json: "packageCache" must be a boolean');
   });
 });
 

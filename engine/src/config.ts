@@ -38,6 +38,8 @@ export interface Config {
   copyToWorktree: string[];
   /** Shell commands Isengard runs from the repository root before it opens a ticket's pull request; absent when the project has no check. */
   check?: string[];
+  /** Whether the project opts into the package cache. */
+  packageCache: boolean;
   /** A regular expression whose first match in the feature's folder name, in capitals, starts every pull request title; absent when the project has no ticket keys. */
   ticketKey?: string;
   /** Path to one shared glossary file, relative to the project folder or absolute; absent when the project has none. */
@@ -68,6 +70,7 @@ const DEFAULTS: Config = {
   sandbox: "bwrap",
   setup: [],
   copyToWorktree: [],
+  packageCache: false,
   retro: true,
   projectLessons: "commit",
   minQuotaPercent: 10,
@@ -299,6 +302,10 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
           fail(`"check" must be a non-empty list of non-empty command strings`);
         }
         config.check = value as string[];
+        break;
+      case "packageCache":
+        if (typeof value !== "boolean") return fail(`"packageCache" must be a boolean`);
+        config.packageCache = value;
         break;
       case "ticketKey":
         config.ticketKey = ticketKeyPattern(value);
