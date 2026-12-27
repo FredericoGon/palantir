@@ -1,6 +1,6 @@
 # Spec: each project has a package cache
 
-**Status:** ready-for-planner
+**Status:** planned
 
 It builds on ADR 0027 (agents never write to the package cache), ADR 0008 (a watch works from its own checkout), ADR 0013 (a session claims its project) and ADR 0016 (the check). It uses the terms Package cache, Check, Session, Claim, Watch, Feature branch and Provider in `CONTEXT.md`. It comes from idea #306.
 
