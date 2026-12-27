@@ -223,6 +223,19 @@ describe("blockers across features", () => {
     );
   });
 
+  it("finds blockers in Git with non-ASCII feature and ticket names", async () => {
+    ticket("search", "01-search.md", { status: "ready-for-agent", blockedBy: "données/03, export/03" });
+    ticket("données", "03-table.md", { status: "done" });
+    ticket("export", "03-résumé.md", { status: "done" });
+    commit();
+    git(dir, "push", "origin", "main");
+
+    expect(await dryRun()).toMatchObject({
+      ready: [".scratch/search/issues/01-search.md -> sandcastle/search/01-search"],
+      warnings: [],
+    });
+  });
+
   it("formats plan blockers from committed ticket files", () => {
     ticket("search", "01-local.md", { status: "done" });
     ticket("search", "02-empty.md", { status: "done", blockedBy: "" });

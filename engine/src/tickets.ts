@@ -81,8 +81,8 @@ export function parseSmall(text: string): boolean {
 }
 
 function parseBlockedBy(value: string | undefined, feature: string): string[] {
-  if (!value || /^none\b(?![\w.-]*\/\d)/i.test(value)) return [];
-  return Array.from(value.matchAll(/[\w.-]+\/\d+\b|\b\d{1,3}\b/g), ([id]) =>
+  if (!value || /^none\b(?![\p{L}\p{M}\p{N}_.-]*\/\d)/iu.test(value)) return [];
+  return Array.from(value.matchAll(/[\p{L}\p{M}\p{N}_.-]+\/\d+\b|\b\d{1,3}\b/gu), ([id]) =>
     normalizeId(id.includes("/") ? id : `${feature}/${id}`),
   );
 }
@@ -439,12 +439,12 @@ export function ticketsOnBranch(projectDir: string, branch: string, feature: str
   const dir = issuesDir(ticketsDir, feature);
   let listing: string;
   try {
-    listing = git(projectDir, "ls-tree", "--name-only", `${branch}:${dir}`);
+    listing = git(projectDir, "ls-tree", "-z", "--name-only", `${branch}:${dir}`);
   } catch {
     return [];
   }
   const found: BranchTicket[] = [];
-  for (const file of listing.split("\n").sort()) {
+  for (const file of listing.split("\0").sort()) {
     const match = file.match(/^(\d+)-.+\.md$/);
     if (!match) continue;
     const path = ticketPath(ticketsDir, feature, file);
