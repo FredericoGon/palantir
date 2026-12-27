@@ -269,6 +269,7 @@ async function loadSandboxFactory(
  * sandbox gets bash as its shell. When `glossary` is set, every sandbox except `no-sandbox` mounts that resolved host
  * file read-only: at its host path for `bwrap` and `seatbelt`, and at `/home/agent/shared-glossary.md` for `docker`
  * and `podman`.
+ * Every `bwrap` sandbox gets `GRADLE_USER_HOME` so Gradle downloads persist between commands.
  */
 export async function buildSandbox(
   name: SandboxName,

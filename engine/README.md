@@ -165,7 +165,7 @@ It takes the Codex hold (see "The Codex sandbox"), checks that `codex` is on you
 
 ### Maven and Gradle downloads in `bwrap`
 
-`bwrap` runs each command in a new sandbox and keeps only the sandbox's home (`$HOME`) between them. Java takes its home from the user database, so Isengard directs both tools to the sandbox's persistent home. Downloads last until the sandbox closes, and each new sandbox starts with an empty cache.
+`bwrap` runs each command in a new sandbox and keeps only the sandbox's home (`$HOME`) between them. Java takes its home from the user database, so Isengard directs both tools to the sandbox's persistent home. These settings apply only to `bwrap` and keep writes out of your own home directory. Downloads last until the sandbox closes, and each new sandbox starts with an empty cache.
 
 Before the project's `setup` commands, Isengard writes a `~/.mavenrc` that adds `-Duser.home=$HOME` to `MAVEN_OPTS`, keeping Maven's downloads in `~/.m2/repository`. Your own `MAVEN_OPTS` is kept and takes precedence, and `MAVEN_SKIP_RC=1` in `.sandcastle/.env` turns off the startup file.
 
