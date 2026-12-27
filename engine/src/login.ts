@@ -118,6 +118,9 @@ function removeCodex(): number {
   return 0;
 }
 
+const ownCodexWarning =
+  "Finish the sign-in here. If Codex suggests another command, such as `codex login --device-auth`, don't run it: it signs in your own Codex, not Isengard's.\n";
+
 async function signInCodex(): Promise<number> {
   if (findExecutableOnPath("codex") === undefined) {
     console.error(missingCodex);
@@ -130,6 +133,7 @@ async function signInCodex(): Promise<number> {
     console.error(error instanceof Error ? error.message : String(error));
     return 1;
   }
+  console.log(ownCodexWarning);
   const loggedIn = await runCodex(["login"], env);
   if (loggedIn.missing) {
     console.error(missingCodex);

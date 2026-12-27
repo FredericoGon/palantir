@@ -163,7 +163,7 @@ For Codex, run:
 
     isengard login codex
 
-It takes the Codex hold (see "The Codex sandbox"), checks that `codex` is on your `PATH`, creates `~/.isengard/codex/` (or `$ISENGARD_HOME/codex/`, mode `0700`), removes anything there except an ordinary `auth.json` and writes Isengard's `config.toml` (forcing a file-backed ChatGPT sign-in and `CLAUDE.md` as a fallback when a project has no `AGENTS.md`). It then runs `codex login` attached to your terminal with `CODEX_HOME` set to that folder and `OPENAI_API_KEY` and `CODEX_API_KEY` left out of the environment, checks `codex login status`, and prints whether the sign-in succeeded. It never touches your own `~/.codex` sign-in, settings or sessions, never uses the system's password store, and never prints or copies `auth.json`.
+It takes the Codex hold (see "The Codex sandbox"), checks that `codex` is on your `PATH`, creates `~/.isengard/codex/` (or `$ISENGARD_HOME/codex/`, mode `0700`), removes anything there except an ordinary `auth.json` and writes Isengard's `config.toml` (forcing a file-backed ChatGPT sign-in and `CLAUDE.md` as a fallback when a project has no `AGENTS.md`). It then runs `codex login` attached to your terminal with `CODEX_HOME` set to that folder and `OPENAI_API_KEY` and `CODEX_API_KEY` left out of the environment, checks `codex login status`, and prints whether the sign-in succeeded. Finish the sign-in in that window: a command Codex suggests there, such as `codex login --device-auth`, would sign in your own Codex, not Isengard's, and Isengard says so first. It never touches your own `~/.codex` sign-in, settings or sessions, never uses the system's password store, and never prints or copies `auth.json`.
 
 `isengard login codex --remove` deletes that folder (taking the Codex hold first, so it refuses while a Codex run is active) without touching your own `~/.codex`. Deleting the local folder does not end the session on OpenAI's side: to end the sign-in from your ChatGPT account, sign out of active sessions in ChatGPT's account security settings.
 
@@ -208,7 +208,7 @@ A Codex ticket, plan, merge or fix runs only in `"sandbox": "bwrap"` (the defaul
 
     isengard quota [--json]
 
-Shows, for each provider the project lists (the one provider when there is no list), its limits: a label, the part left, when it resets and when the figure was read. A figure Isengard can't read is shown as unknown with the reason, and the command still exits 0; an unreadable quota never stops a run. `--json` prints the same with a `schemaVersion` (1) and `suggestion` (the shared provider suggestion `{ "providers": [...] }`, plus `reason` when `reserve` applies):
+Shows, for each provider the project lists (the one provider when there is no list), its limits: a label, the part left, when it resets and when the figure was read (in local time). A figure Isengard can't read is shown as unknown with the reason, and the command still exits 0; an unreadable quota never stops a run. `--json` prints the same, with ISO times, a `schemaVersion` (1) and a `suggestion` (the shared provider suggestion `{ "providers": [...] }`, plus `reason` when `reserve` applies):
 
     { "schemaVersion": 1, "quotas": [ { "provider": "antigravity", "limits": [ { "label": "Gemini Models: Weekly Limit Remaining", "group": "Gemini Models", "remaining": 0.94, "resetsAt": "2026-12-13T11:19:22Z", "readAt": "2026-12-12T10:00:00.000Z" } ] } ], "suggestion": { "providers": [ "antigravity" ] } }
 

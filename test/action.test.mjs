@@ -603,6 +603,7 @@ test("Run dialog uses shared suggestion order and reason, shows display names an
   assert.match(single.dlg.innerHTML, /<b>Codex \(ChatGPT\)<\/b>/);
   assert.match(single.dlg.innerHTML, /5-hour: unknown \(reset since this figure was seen\), resets 2026-12-25T08:00:00\.000Z, read 2026-12-25T07:30:00\.000Z/);
   assert.match(single.dlg.innerHTML, /7-day: 97% left, resets 2027-01-01T08:00:00\.000Z, read 2026-12-25T07:30:00\.000Z/);
+  assert.match(single.dlg.innerHTML, /<b>Antigravity<\/b> · unknown: see the reason below</, "the reason is not repeated in the quota line");
   const reasonIdx = single.dlg.innerHTML.indexOf("data-suggestion-reason");
   const firstChoiceIdx = single.dlg.innerHTML.indexOf('<input type="radio" name="provider"');
   assert.ok(reasonIdx > 0 && reasonIdx < firstChoiceIdx, "reason appears above the choices");
@@ -625,6 +626,7 @@ test("Run dialog uses shared suggestion order and reason, shows display names an
   };
   const batch = await openRunDialog({ action: "run", list, quotaBody: batchQuota });
   assert.doesNotMatch(batch.dlg.innerHTML, /data-suggestion-reason/);
+  assert.match(batch.dlg.innerHTML, /<b>Antigravity<\/b> · unknown: not signed in</);
   assert.deepEqual(batch.spans.map((s) => [s.ticket, s.textContent]), [
     ["feat/01", "Codex (ChatGPT)"],
     ["feat/02", "Antigravity"],

@@ -239,6 +239,9 @@ describe("isengard login codex", () => {
     expect(readFileSync(join(dir, "codex-stdin"), "utf8")).toBe("confirm-from-tty");
     expect(result.stdout).toContain("codex-login-stdout");
     expect(result.stderr).toContain("codex-login-stderr");
+    const warning = result.stdout.indexOf("signs in your own Codex, not Isengard's");
+    expect(warning).toBeGreaterThanOrEqual(0);
+    expect(warning).toBeLessThan(result.stdout.indexOf("codex-login-stdout"));
   });
 
   it("cleans extra contents on re-login, preserves ordinary auth.json and refuses non-ordinary auth.json", () => {
