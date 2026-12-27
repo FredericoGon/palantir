@@ -156,6 +156,12 @@
   .idea .row b { flex: 1 1 100%; }
   .idea .copyfallback { width: 100%; box-sizing: border-box; font: 12px monospace; }
   .tnote { font-size: 12px; margin-top: 4px; }
+  .waiting { border: 2px solid var(--stall); background: #fff; padding: 6px; margin-top: 6px; overflow-wrap: anywhere; }
+  .waiting > b { font: 8px var(--pixel); }
+  .waiting .row { display: flex; gap: 2px 8px; align-items: baseline; flex-wrap: wrap; margin-top: 6px; }
+  .waiting .row + .row { border-top: 1px dashed var(--muted); padding-top: 6px; }
+  .waiting .linkbtn { text-align: left; font-size: inherit; }
+  .listed.found > .ticket { outline: 3px solid var(--stall); }
   .actions { margin: 8px 0; }
   .actions button, .tactions button { font: inherit; font-size: 12px; margin: 2px 4px 2px 0; cursor: pointer; }
   .actions button:disabled, .tactions button:disabled { opacity: .5; cursor: not-allowed; }
@@ -1091,14 +1097,26 @@ const progressText = (f, source) => {
   const done = f.tickets.filter((t) => t.state === "done").length;
   return `${done ? `${done} of ${n} done` : count} · ${f.tickets.filter((t) => t.ready).length} ready`;
 };
+// The tickets only the developer can unblock, and what each one holds up, in Isengard's order. A ticket an agent is on now isn't waiting.
+let foundTicket = null; // { project, id, until }: the card last opened from the group, outlined for a moment
+const isFound = (p, id) => foundTicket?.id === id && foundTicket.project === p.name && Date.now() < foundTicket.until;
+const waitingHtml = (p, d) => {
+  const tickets = new Map(d.features.flatMap((f) => f.tickets.map((t) => [t.id, t])));
+  const rows = (d.waitingForYou ?? []).filter((w) => tickets.has(w.id) && !runningNow(p, w.id)).map(({ id, holdsUp }) => {
+    const t = tickets.get(id);
+    const word = t.state === "not-for-agent" && t.status ? t.status.replaceAll("-", " ") : STATE_WORDS[t.state] ?? t.state;
+    return `<div class="row"><button class="linkbtn" data-show-ticket="${esc(id)}" data-project="${esc(p.name)}">${esc(id)}</button><span>${esc(t.title ?? "")}</span><span class="chip c-${STATE_CHIP[t.state] ?? "stalled"}">${esc(word)}</span><span class="muted">holds up ${holdsUp.length ? `${holdsUp.length}: ${esc(holdsUp.join(", "))}` : "none"}</span></div>`;
+  });
+  return rows.length ? `<div class="waiting"><b>WAITING FOR YOU</b>${rows.join("")}</div>` : "";
+};
 const ticketListHtml = (p) => {
   const l = p.demoPlace ? { data: demoTicketList(p) } : ticketLists.get(p.name);
   const d = l?.data;
   if (!d) return p.tickets?.length ? `<div class="tickets"><b>TICKETS</b>${p.tickets.map((t) => ticketCard(p, t)).join("")}</div>` : l?.error ? `<div class="tickets"><b>TICKETS</b><div class="muted tnote">${esc(l.error)}</div></div>` : "";
   const open = d.features.filter((f) => !isFinished(p, f));
-  return `<div class="tickets"><b>TICKETS</b>${d.note ? `<div class="muted tnote">${esc(d.note)}</div>` : ""}${d.features.length && !open.length ? `<div class="muted tnote">Every ticket is done.</div>` : ""}${open.map((f) => {
+  return `<div class="tickets"><b>TICKETS</b>${d.note ? `<div class="muted tnote">${esc(d.note)}</div>` : ""}${d.features.length && !open.length ? `<div class="muted tnote">Every ticket is done.</div>` : ""}${waitingHtml(p, d)}${open.map((f) => {
     const k = `feat|${p.name}|${f.slug}`;
-    return `<details class="feature" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><b>${esc(f.slug)}</b> <span class="muted">${progressText(f, d.source)}</span> ${planChip(f, p)} ${openFileBtn(p, f.specPath, "open spec")} ${planButton(p, f)}</summary>${planRunHtml(p, f)}${f.tickets.map((t) => listedTicketHtml(p, t)).join("")}</details>`;
+    return `<details class="feature" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><b>${esc(f.slug)}</b> <span class="muted">${progressText(f, d.source)}</span> ${planChip(f, p)} ${openFileBtn(p, f.specPath, "open spec")} ${planButton(p, f)}</summary>${planRunHtml(p, f)}${f.tickets.map((t) => `<div class="listed${isFound(p, t.id) ? " found" : ""}" data-listed="${esc(t.id)}">${listedTicketHtml(p, t)}</div>`).join("")}</details>`;
   }).join("")}</div>`;
 };
 
@@ -1204,6 +1222,19 @@ addEventListener("click", (e) => {
   const b = e.target.closest?.("[data-open]");
   if (b) { e.preventDefault(); e.stopPropagation(); openPane(b.dataset.project, b.dataset.open); }
 }, true);
+// A ticket under "Waiting for you" opens its feature and brings its card into view.
+addEventListener("click", (e) => {
+  const b = e.target.closest?.("[data-show-ticket]");
+  if (!b) return;
+  const card = [...b.closest(".tickets").querySelectorAll("[data-listed]")].find((x) => x.dataset.listed === b.dataset.showTicket);
+  if (!card) return;
+  const feature = card.closest("details.feature");
+  feature.open = true;
+  openQs.add(feature.dataset.q);
+  foundTicket = { project: b.dataset.project, id: b.dataset.showTicket, until: Date.now() + 4000 };
+  card.classList.add("found");
+  card.scrollIntoView({ block: "center" });
+});
 const isLive = (r) => r.status === "running";
 const SESSION_WORDS = { running: "running", ended: "ended", lost: "lost" };
 const sessionChip = (st) => `<span class="chip c-${st === "running" ? "running" : st === "ended" ? "done" : "stalled"}" title="session ${st}">${SESSION_WORDS[st] ?? st}</span>`;
@@ -2296,7 +2327,8 @@ function demoTicketList(p) {
   });
   const planLimitReset = new Date(Date.now() + 90 * 60e3).toISOString();
   const planLimitFailure = { kind: "limit-reached", limit: "5-hour third-party", resetsAt: planLimitReset, message: "antigravity reported an error:\n5-hour third-party usage limit reached. Resets in 1h30m." };
-  return { source: "isengard", listVersion: 7, providers: ["claude-code", "antigravity"], note: null, base: "main", features: [
+  const waitingForYou = [{ id: `${feat}/04`, holdsUp: [`${feat}-later/01`] }, ...[`${feat}/02`, ...(checkFailedRec ? [`${feat}/08`] : []), `${feat}/09`, `${feat}/10`, `${feat}-later/02`].map((id) => ({ id, holdsUp: [] }))];
+  return { source: "isengard", listVersion: 9, providers: ["claude-code", "antigravity"], note: null, base: "main", waitingForYou, features: [
     { slug: `${feat}-next`, specPath: `.scratch/${feat}-next/spec.md`, specStatus: "ready-for-planner", plan: "ready", planPaused: null, planRun: null, tickets: [] },
     { slug: `${feat}-paused`, specPath: `.scratch/${feat}-paused/spec.md`, specStatus: "ready-for-planner", plan: "paused", planPaused: { role: "reviewer", limit: "5-hour third-party", resetsAt: planLimitReset }, planRun: { id: `${feat}-paused/plan`, outcome: "paused", pause: { role: "reviewer", provider: "claude-code", question: null }, failure: planLimitFailure, lowLimit: null, attempts: 1, pullRequest: null, tokens: { total: 40000, output: 3000, input: 8, cacheRead: 30000, cacheWrite: 7000 }, retroTokens: { total: null }, question: null, answered: null, runs: [
       { role: "planner", model: "opus", outcome: "committed", start: "new", durationMs: 46e3, roleHash: "747949df0685", tokens: { total: 40000, output: 3000, input: 8, cacheRead: 30000, cacheWrite: 7000 }, retro: null },
@@ -2313,7 +2345,7 @@ function demoTicketList(p) {
       { ...row(10, "awaiting-review", "its branch is waiting for review", "done"), lastFix: { outcome: "fixed", reason: null, failedRef: null } },
     ] },
     { slug: `${feat}-later`, specPath: `.scratch/${feat}-later/spec.md`, tickets: [
-      { id: `${feat}-later/01`, path: `.scratch/${feat}-later/issues/01.md`, title: "01: Waits for the demo", status: "ready-for-agent", blockedBy: [`${feat}/06`], ready: false, state: "blocked", reason: `blocked by ${feat}/06`, record: null },
+      { id: `${feat}-later/01`, path: `.scratch/${feat}-later/issues/01.md`, title: "01: Waits for the demo", status: "ready-for-agent", blockedBy: [`${feat}/04`], ready: false, state: "blocked", reason: `blocked by ${feat}/04`, record: null },
       { id: `${feat}-later/02`, path: `.scratch/${feat}-later/issues/02.md`, title: "02: For a human", status: "ready-for-human", blockedBy: [], ready: false, state: "not-for-agent", reason: "not for an agent (ready-for-human)", record: null },
     ] },
   ] };
