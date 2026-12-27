@@ -12,6 +12,7 @@ export type SandboxName = (typeof SANDBOXES)[number];
 
 export interface Config {
   baseBranch: string;
+  ticketsDir: string;
   /** Branch name pattern; `{feature}` and `{name}` (`<NN>-<slug>`) are replaced. */
   branchPattern: string;
   /** Each feature's branch, a pattern in which `{feature}` is replaced; absent when features go straight to the base branch. */
@@ -57,6 +58,7 @@ export const LOCAL_CONFIG_PATH = ".isengard/config.local.json";
 
 const DEFAULTS: Config = {
   baseBranch: "main",
+  ticketsDir: ".scratch",
   branchPattern: "sandcastle/{feature}/{name}",
   pipeline: ["implementer", "reviewer"],
   agents: {},

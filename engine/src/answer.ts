@@ -215,10 +215,10 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
     claimHolder(cwd)?.command === "watch" && existsSync(watchBase) ? [watchBase, cwd] : [cwd];
   let ticket: Ticket;
   if (onSpec) {
-    if (!lookupDirs.some((d) => existsSync(join(d, ".scratch", id, "spec.md")))) {
+    ticket = planTicket(config, id);
+    if (!lookupDirs.some((d) => existsSync(join(d, ticket.path)))) {
       throw new Error(`No ticket ${id} and no spec for a feature of that name.`);
     }
-    ticket = planTicket(config, id);
   } else {
     const found = lookupDirs.flatMap((d) => listTickets(d, config)).find((t) => t.id === id);
     if (!found) throw new Error(`No ticket ${id}. Use <feature>/<NN>, as in the records.`);

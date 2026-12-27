@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { deleteRemoteBranch, dropBranch, localBranchExists, newestFailedRef } from "./adapters/branches.ts";
 import { loadFeatureConfig } from "./adapters/feature-config.ts";
 import { featureOfTicketId } from "./core/feature-branch.ts";
+import { specPath } from "./core/ticket-paths.ts";
 import { tickets } from "./overview.ts";
 import { realProcesses } from "./adapters/claim-files.ts";
 import { appendRecord, RECORD_SCHEMA_VERSION } from "./records.ts";
@@ -34,7 +35,7 @@ export function retry(options: RetryOptions): { ticket: string } {
   const dirs = [cwd, ...(existsSync(base) ? [base] : [])];
   const feature = id.match(/^(.+)\/plan$/)?.[1];
   const known =
-    (feature !== undefined && dirs.some((dir) => existsSync(join(dir, ".scratch", feature, "spec.md")))) ||
+    (feature !== undefined && dirs.some((dir) => existsSync(join(dir, specPath(config.ticketsDir, feature))))) ||
     dirs.some((dir) => listTickets(dir, config).some((t) => t.id === id));
   if (!known) throw new Error(`No ticket ${id}. Use <feature>/<NN> or <feature>/plan, as in the records.`);
   const overview = tickets({ cwd });

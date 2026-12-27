@@ -74,7 +74,7 @@ describe("role files", () => {
 
   it("build a prompt that starts with the role and ends with the ticket and spec", () => {
     const ticket = { path: ".scratch/f/issues/01-a.md", branch: "b", feature: "f" } as never;
-    const prompt = buildPrompt("implementer", { projectDir: project, ticket, baseBranch: "main", ticketText: "T-TEXT" }, roles);
+    const prompt = buildPrompt("implementer", { projectDir: project, ticketsDir: ".scratch", ticket, baseBranch: "main", ticketText: "T-TEXT" }, roles);
     expect(prompt.startsWith("# Role: implementer\n")).toBe(true);
     expect(prompt).toContain("## The ticket");
     expect(prompt).toContain("T-TEXT");
@@ -140,7 +140,7 @@ describe("role prompts and the project check", () => {
     blockedBy: [],
     branch: "b",
   };
-  const details = { ticket, baseBranch: "main", ticketText: "T-TEXT" };
+  const details = { ticketsDir: ".scratch", ticket, baseBranch: "main", ticketText: "T-TEXT" };
   const commands = [
     "Before it opens the pull request, Isengard runs these check commands, in order, from the repository root:",
     "- `cd engine && npm run check`",
@@ -191,10 +191,10 @@ describe("role prompts and the project check", () => {
   it("leave the planner's and the merger's prompts without the check commands", () => {
     const plan = { path: ".scratch/f/spec.md", branch: "b", feature: "f", plan: true } as never;
     const merge = { path: ".scratch/f/issues/01-a.md", branch: "b", feature: "f" } as never;
-    const base = { projectDir: project, baseBranch: "main", ticketText: "T", check: ["npm test"] };
+    const base = { projectDir: project, ticketsDir: ".scratch", baseBranch: "main", ticketText: "T", check: ["npm test"] };
     expect(buildPrompt("planner", { ...base, ticket: plan }, roles)).not.toContain("npm test");
     expect(buildPrompt("reviewer", { ...base, ticket: plan }, roles)).not.toContain("npm test");
-    expect(buildPrompt("merger", { projectDir: project, ticket: merge, baseBranch: "main", ticketText: "T" }, roles)).not.toContain("check commands");
+    expect(buildPrompt("merger", { projectDir: project, ticketsDir: ".scratch", ticket: merge, baseBranch: "main", ticketText: "T" }, roles)).not.toContain("check commands");
   });
 });
 
@@ -203,7 +203,7 @@ const ALSO_NAMES = "This project's repository is public, or its visibility could
 
 describe("role prompts and the repository's visibility", () => {
   const ticket = { path: ".scratch/f/issues/01-a.md", branch: "b", feature: "f" } as never;
-  const details = { ticket, baseBranch: "main", ticketText: "T-TEXT" };
+  const details = { ticketsDir: ".scratch", ticket, baseBranch: "main", ticketText: "T-TEXT" };
 
   it("tell the reviewer of a ticket to look for passwords and keys only when the repository is not public", () => {
     const prompt = buildPrompt("reviewer", { ...details, projectDir: project, visibility: "not-public" }, roles);

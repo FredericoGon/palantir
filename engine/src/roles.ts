@@ -5,11 +5,13 @@ import { fileURLToPath } from "node:url";
 import { failedCommandsSection, type FailedCommandForPrompt } from "./core/base-check.ts";
 import { commitKeyLine } from "./core/commit-key.ts";
 import { glossaryContext, withGlossaryContext } from "./core/glossary.ts";
+import { issuesDir, specPath } from "./core/ticket-paths.ts";
 import type { Visibility } from "./publisher.ts";
 import { ANSWERED_PLAN_STATUS, ANSWERED_STATUS, type Ticket } from "./tickets.ts";
 
 export interface RunDetails {
   projectDir: string;
+  ticketsDir: string;
   ticket: Ticket;
   baseBranch: string;
   /** The ticket's text on its branch, when it differs from the project folder's. */
@@ -196,20 +198,20 @@ export function buildPrompt(role: string, details: RunDetails, rolesDir: string 
   if (instructions === undefined) {
     throw new Error(`Unknown role "${role}". Available roles: ${roleList(roles)}`);
   }
-  const { projectDir, ticket, baseBranch } = details;
-  const specPath = `.scratch/${ticket.feature}/spec.md`;
-  const spec = existsSync(join(projectDir, specPath))
-    ? readFileSync(join(projectDir, specPath), "utf8")
+  const { projectDir, ticketsDir, ticket, baseBranch } = details;
+  const path = specPath(ticketsDir, ticket.feature);
+  const spec = existsSync(join(projectDir, path))
+    ? readFileSync(join(projectDir, path), "utf8")
     : "(this feature has no spec file)";
   if (ticket.plan) {
     return [
       instructions,
       "# Context",
-      `You are planning the feature \`${ticket.feature}\`, on branch \`${ticket.branch}\` (cut from \`${baseBranch}\`). The input is a plan: the tickets go in \`.scratch/${ticket.feature}/issues/\`.`,
+      `You are planning the feature \`${ticket.feature}\`, on branch \`${ticket.branch}\` (cut from \`${baseBranch}\`). The input is a plan: the tickets go in \`${issuesDir(ticketsDir, ticket.feature)}/\`.`,
       "This branch becomes a pull request that a human reviews. Everything you commit here lands in that pull request.",
       ...keyLines(details.ticketKey),
       ...glossaryLines(details.glossary),
-      `## The feature spec (\`${specPath}\`)`,
+      `## The feature spec (\`${path}\`)`,
       details.ticketText ?? spec,
     ].join("\n\n");
   }
@@ -225,7 +227,7 @@ export function buildPrompt(role: string, details: RunDetails, rolesDir: string 
     ...glossaryLines(details.glossary),
     `## The ticket (\`${ticket.path}\`)`,
     ticketText,
-    `## The feature spec (\`${specPath}\`)`,
+    `## The feature spec (\`${path}\`)`,
     spec,
   ].join("\n\n");
 }

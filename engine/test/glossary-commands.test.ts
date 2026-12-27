@@ -254,6 +254,7 @@ describe("buildPrompt and buildAnswerPrompt with a shared glossary", () => {
     for (const { role, planFlag } of cases) {
       const base = {
         projectDir: project,
+        ticketsDir: ".scratch",
         ticket: ticket(planFlag),
         baseBranch: "main",
         ticketText: "# Text\n",

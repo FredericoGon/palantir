@@ -8,16 +8,18 @@ import type { Feature } from "./feature-config.ts";
 export function originFeatureTickets(
   cwd: string,
   feature: Pick<Feature, "name" | "branch">,
+  ticketsDir: string,
 ): BranchTicket[] {
-  return ticketsOnBranch(cwd, `refs/remotes/origin/${feature.branch}`, feature.name);
+  return ticketsOnBranch(cwd, `refs/remotes/origin/${feature.branch}`, feature.name, ticketsDir);
 }
 
 /** True when every ticket of the feature on `origin/<feature branch>` is `done` or `wontfix`, with at least one `done`. */
 export function isFeatureReadyToFinish(
   cwd: string,
   feature: Pick<Feature, "name" | "branch">,
+  ticketsDir: string,
 ): boolean {
-  return isReadyToFinish(originFeatureTickets(cwd, feature));
+  return isReadyToFinish(originFeatureTickets(cwd, feature, ticketsDir));
 }
 
 /** Commits on `targetRef` not yet on `branchRef`, or `null` when git can't count them (e.g. a ref was never fetched). */
@@ -70,9 +72,10 @@ export function fetchBaseBranch(
 export function logIfReadyToFinish(
   cwd: string,
   feature: Feature | undefined,
+  ticketsDir: string,
   log: (line: string) => void,
 ): void {
-  if (feature !== undefined && isFeatureReadyToFinish(cwd, feature)) {
+  if (feature !== undefined && isFeatureReadyToFinish(cwd, feature, ticketsDir)) {
     log(readyToFinishMessage(feature.branch, feature.into));
   }
 }

@@ -185,7 +185,7 @@ describe("isengard tickets", () => {
     });
     expect(overview.features.find((f) => f.slug === "g")!.tickets).toHaveLength(1);
 
-    const text = formatTickets(overview).split("\n");
+    const text = formatTickets(overview, ".scratch").split("\n");
     const top = text.indexOf("Specs waiting to be planned");
     expect(top).toBe(2);
     expect(text.slice(top + 1, top + 5)).toEqual([
@@ -232,7 +232,7 @@ describe("isengard tickets", () => {
       "needs a human after failed; change the ticket or run `isengard retry f/09`",
     ]);
     expect(git(dir, "rev-parse", "origin/main")).toBe(originBefore);
-    expect(formatTickets(overview)).toContain("f/09  skipped  Failed one - needs a human after failed");
+    expect(formatTickets(overview, ".scratch")).toContain("f/09  skipped  Failed one - needs a human after failed");
   });
 });
 
@@ -401,7 +401,7 @@ describe("isengard tickets: paused tickets", () => {
         resetsAt: RESET,
       },
     });
-    expect(formatTickets(overview)).toContain(
+    expect(formatTickets(overview, ".scratch")).toContain(
       `  f/07  paused  In review - at reviewer, Gemini Models: Five Hour Limit Remaining, resets ${formatLocalDateTime(RESET)}`,
     );
 
@@ -428,7 +428,7 @@ describe("isengard tickets: paused tickets", () => {
       ready: true,
       paused: { role: "reviewer", limit: "5-hour", resetsAt: null },
     });
-    expect(formatTickets(overview)).toContain("  f/07  paused  In review - at reviewer, 5-hour, reset time unknown");
+    expect(formatTickets(overview, ".scratch")).toContain("  f/07  paused  In review - at reviewer, 5-hour, reset time unknown");
 
     // Once the branch is deleted, the ticket is ready to start over from the first role.
     git(dir, "branch", "-D", "sandcastle/f/07-review");
@@ -519,7 +519,7 @@ describe("isengard tickets: paused plans", () => {
     });
     expect(fFeature?.planPaused).toBeNull();
 
-    const formatted = formatTickets(overview);
+    const formatted = formatTickets(overview, ".scratch");
     expect(formatted).toContain(
       `  p-low  paused  (.scratch/p-low/spec.md) - at reviewer, Gemini Models: Five Hour Limit Remaining, resets ${formatLocalDateTime(RESET)}`,
     );
@@ -605,7 +605,7 @@ describe("isengard tickets and run: check-failed tickets", () => {
     for (const other of allEntries.filter((t) => t.id !== "f/03")) {
       expect(other.pullRequest).toBeNull();
     }
-    const formatted = formatTickets(overview);
+    const formatted = formatTickets(overview, ".scratch");
     expect(formatted).toContain(`  f/03  check-failed  Ready one - `);
     expect(formatted).toContain(prUrl);
   });
@@ -660,7 +660,7 @@ describe("isengard tickets: kept branches", () => {
       reason:
         "failed after committing; branch sandcastle/f/09-failed kept with 2 commits, no pull request. Run `isengard retry f/09` to start over.",
     });
-    expect(formatTickets(tickets({ cwd: dir }))).toContain("kept with 2 commits");
+    expect(formatTickets(tickets({ cwd: dir }), ".scratch")).toContain("kept with 2 commits");
   });
 
   it("reports a blocked ticket's branch as branch-kept naming its status, and unknown when it cannot be read", () => {

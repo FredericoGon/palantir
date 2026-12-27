@@ -356,7 +356,7 @@ async function runMerger(params: {
     const watchBase = join(cwd, RECORDS_DIR, "base");
     const promptDir = options.watch !== undefined && existsSync(watchBase) ? watchBase : cwd;
     const glossaryInSandbox = glossarySandboxPath(config.sandbox, glossary);
-    const prompt = [buildPrompt("merger", { projectDir: promptDir, ticket, baseBranch, ticketText, ticketKey: key, glossary: glossaryInSandbox }, options.rolesDir), startSection].join("\n\n");
+    const prompt = [buildPrompt("merger", { projectDir: promptDir, ticketsDir: config.ticketsDir, ticket, baseBranch, ticketText, ticketKey: key, glossary: glossaryInSandbox }, options.rolesDir), startSection].join("\n\n");
     try {
       let result;
       if (resume || fixUp) {
@@ -1383,7 +1383,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
         ? `Pushed an update that holds code you haven't seen; look at ${pr.url}, then merge again.`
         : `Not merged: ${flow.reason}`,
   );
-  if (flow.outcome === "merged") logIfReadyToFinish(cwd, feature, log);
+  if (flow.outcome === "merged") logIfReadyToFinish(cwd, feature, config.ticketsDir, log);
   return {
     ticket: ticket.id,
     outcome: flow.outcome,

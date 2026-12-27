@@ -16,6 +16,7 @@ import { basename, dirname, join } from "node:path";
 import { antigravity } from "../antigravity.ts";
 import type { Terminal } from "../choice.ts";
 import { loadConfig, type Config } from "../config.ts";
+import { specPath } from "../core/ticket-paths.ts";
 import {
   CHAT_LIST_SCHEMA_VERSION,
   cannotOpenReason,
@@ -107,7 +108,7 @@ function ticketExistsOnDisk(cwd: string, config: Config, id: string): boolean {
   const planFeature = planMatch?.at(1);
   if (planFeature !== undefined) {
     if (planFeature === "." || planFeature === "..") return false;
-    return dirs.some((dir) => existsSync(join(dir, ".scratch", planFeature, "spec.md")));
+    return dirs.some((dir) => existsSync(join(dir, specPath(config.ticketsDir, planFeature))));
   }
   return dirs.some((dir) => listTickets(dir, config).some((ticket) => ticket.id === id));
 }

@@ -456,7 +456,7 @@ describe("the implementer role", () => {
   });
 
   it("rejects an unknown role listing the available ones", () => {
-    expect(() => buildPrompt("wizard", { projectDir: dir, ticket: {} as never, baseBranch: "main" })).toThrow(
+    expect(() => buildPrompt("wizard", { projectDir: dir, ticketsDir: ".scratch", ticket: {} as never, baseBranch: "main" })).toThrow(
       /Available roles: fixer, implementer/,
     );
   });

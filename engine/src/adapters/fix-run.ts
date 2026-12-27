@@ -234,6 +234,7 @@ function fixerPrompt(params: FixRunParams): string {
     "fixer",
     {
       projectDir,
+      ticketsDir: config.ticketsDir,
       ticket,
       baseBranch,
       ticketText: git(options.cwd, "show", `${before}:${ticket.path}`),

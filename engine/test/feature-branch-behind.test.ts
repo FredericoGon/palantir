@@ -178,7 +178,7 @@ describe("tickets: commits behind the base branch", () => {
       behind: 0,
       readyToFinish: false,
     });
-    expect(formatTickets(zero).split("\n").at(0)).toBe(
+    expect(formatTickets(zero, ".scratch").split("\n").at(0)).toBe(
       "Feature branch feature/csv (local), 0 commits behind main",
     );
 
@@ -189,7 +189,7 @@ describe("tickets: commits behind the base branch", () => {
     git(dir, "fetch", "--quiet", "origin", "main");
     const one = tickets({ cwd: dir });
     expect(one.featureBranch?.behind).toBe(1);
-    expect(formatTickets(one).split("\n").at(0)).toBe(
+    expect(formatTickets(one, ".scratch").split("\n").at(0)).toBe(
       "Feature branch feature/csv (local), 1 commit behind main",
     );
 
@@ -200,7 +200,7 @@ describe("tickets: commits behind the base branch", () => {
     git(dir, "fetch", "--quiet", "origin", "main");
     const three = tickets({ cwd: dir });
     expect(three.featureBranch?.behind).toBe(3);
-    expect(formatTickets(three).split("\n").at(0)).toBe(
+    expect(formatTickets(three, ".scratch").split("\n").at(0)).toBe(
       "Feature branch feature/csv (local), 3 commits behind main",
     );
   });
@@ -214,7 +214,7 @@ describe("tickets: commits behind the base branch", () => {
       behind: null,
       readyToFinish: false,
     });
-    expect(formatTickets(overview).split("\n").at(0)).toBe(
+    expect(formatTickets(overview, ".scratch").split("\n").at(0)).toBe(
       "Feature branch feature/csv (local), commits behind main unknown",
     );
   });
@@ -226,8 +226,8 @@ describe("tickets: commits behind the base branch", () => {
     expect(overview.schemaVersion).toBe(8);
     expect(overview.base).toBe("main");
     expect(overview.featureBranch).toBeNull();
-    expect(formatTickets(overview).split("\n").at(0)).toBe("Base main (local)");
-    expect(formatTickets(overview)).not.toContain("isengard finish");
+    expect(formatTickets(overview, ".scratch").split("\n").at(0)).toBe("Base main (local)");
+    expect(formatTickets(overview, ".scratch")).not.toContain("isengard finish");
   });
 });
 
@@ -270,7 +270,7 @@ describe("fetching the base branch in run and watch", () => {
     expect(result.fetchFailures).toEqual([]);
     expect(duringWatch?.source).toBe("origin");
     expect(duringWatch?.featureBranch?.behind).toBe(3);
-    expect(duringWatch ? formatTickets(duringWatch).split("\n").at(0) : "").toBe(
+    expect(duringWatch ? formatTickets(duringWatch, ".scratch").split("\n").at(0) : "").toBe(
       "Feature branch feature/csv (origin), 3 commits behind main",
     );
     expect(tickets({ cwd: dir }).featureBranch?.behind).toBe(3);
@@ -326,7 +326,7 @@ describe("ready to finish: when ready", () => {
 
     const overview = tickets({ cwd: dir });
     expect(overview.featureBranch?.readyToFinish).toBe(true);
-    expect(formatTickets(overview)).toContain("isengard finish");
+    expect(formatTickets(overview, ".scratch")).toContain("isengard finish");
 
     const runLogs: string[] = [];
     await run({ cwd: dir, dryRun: false, log: (l) => runLogs.push(l), warn: quiet });
@@ -371,7 +371,7 @@ describe("ready to finish: when not ready", () => {
 
     const overview = tickets({ cwd: dir });
     expect(overview.featureBranch?.readyToFinish).toBe(false);
-    expect(formatTickets(overview)).not.toContain("isengard finish");
+    expect(formatTickets(overview, ".scratch")).not.toContain("isengard finish");
   });
 
   it("does not say it with only wontfix tickets", async () => {
@@ -382,7 +382,7 @@ describe("ready to finish: when not ready", () => {
 
     const overview = tickets({ cwd: dir });
     expect(overview.featureBranch?.readyToFinish).toBe(false);
-    expect(formatTickets(overview)).not.toContain("isengard finish");
+    expect(formatTickets(overview, ".scratch")).not.toContain("isengard finish");
 
     const runLogs: string[] = [];
     await run({ cwd: dir, dryRun: false, log: (l) => runLogs.push(l), warn: quiet });
@@ -397,7 +397,7 @@ describe("ready to finish: when not ready", () => {
 
     const overview = tickets({ cwd: dir });
     expect(overview.featureBranch?.readyToFinish).toBe(false);
-    expect(formatTickets(overview)).not.toContain("isengard finish");
+    expect(formatTickets(overview, ".scratch")).not.toContain("isengard finish");
 
     const runLogs: string[] = [];
     await run({ cwd: dir, dryRun: false, log: (l) => runLogs.push(l), warn: quiet });
