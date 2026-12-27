@@ -29,6 +29,12 @@ import { RECORDS_DIR, RECORDS_FILE, lastTicketOutcomes } from "../src/records.ts
 import { run, type RunOptions } from "../src/session.ts";
 import { readStatus } from "../src/status.ts";
 import { BASE_WORKTREE, watch } from "../src/watch.ts";
+import {
+  CODEX_ENTRY,
+  OTHER_REFUSAL,
+  holdForOtherProject,
+  holderNow,
+} from "./codex-hold-fixture.ts";
 
 const ticket = ".scratch/f/issues/01-a.md";
 const branch = "sandcastle/f/01-a";
@@ -374,6 +380,32 @@ it("does not fill when the shared glossary or bwrap is unavailable", async () =>
   expect(existsSync(cacheDir())).toBe(false);
   expect(claimHolder(project)).toBeUndefined();
   expect(readStatus(project)?.state).toBe("ended");
+});
+
+it("fills only while holding Codex for the ticket and releases it after a stop", async () => {
+  configure({ providers: [CODEX_ENTRY] });
+  commit();
+  const other = holdForOtherProject();
+  try {
+    const result = await run(options());
+    expect(result.results).toEqual([]);
+    expect(result.skipped.map(({ reason }) => reason)).toEqual([OTHER_REFUSAL]);
+    expect(cacheLogs()).toEqual([]);
+    expect(existsSync(cacheDir())).toBe(false);
+  } finally {
+    other.release();
+  }
+
+  beforeSandboxReady = () => {
+    expect(holderNow()).toEqual(["project", "f/01", true]);
+    process.emit("SIGINT");
+    return Promise.resolve();
+  };
+  const stopped = await run(options());
+  expect(fills()).toHaveLength(1);
+  expect(stopped.results).toEqual([]);
+  expect(holderNow()).toBeUndefined();
+  expect(claimHolder(project)).toBeUndefined();
 });
 
 const brokenSetup = `${inFill} exit 17 ;; *) touch ready ;; esac`;

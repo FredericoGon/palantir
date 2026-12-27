@@ -23,3 +23,5 @@ The run loop currently does part of its preflight per ticket. Place the fill aft
 The fill uses the project folder for Git and storage, so a watch can use the fetched base ref and the project's `copyToWorktree` inputs. The watch passes its wake signal to cancel the fill on the first Ctrl-C. The session keeps control of SIGINT during sandbox startup, when Sandcastle can install its shutdown handler.
 
 The engine check and the repository-level `npm test` both passed. The command tests use real Git and tar output in temporary projects, with a private home for each sandbox.
+
+The review exercised run and watch with real Bubblewrap and a local npm tarball. The first SIGINT during fill setup cleaned up the temporary worktree and branch. A later session filled the package cache, and the next session reused it. A command test also checks that a busy Codex hold prevents the fill and that an interrupted fill releases the ticket's hold.
