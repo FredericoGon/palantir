@@ -1363,6 +1363,8 @@ describe("isengard quota --json: shared provider suggestion", () => {
       );
       mkdirSync(join(home, "antigravity", ".gemini", "antigravity-cli"), { recursive: true });
       writeFileSync(tokenFile, "dummy");
+      // A stand-in, so the test doesn't need the real `agy`. Its quota stays unknown, which doesn't rule a provider out.
+      writeFileSync(join(home, "test-bin", "agy"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
       const report = runQuotaJson();
       expect(report.suggestion).toEqual({ providers: ["codex", "antigravity"] });
     } finally {
