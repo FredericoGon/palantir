@@ -22,3 +22,4 @@ Covers story 9.
 
 - It doesn't block ticket 03. If it fails, the fix becomes a new ticket that blocks the release.
 - 2026-12-23: the developer decided not to hold the release for this check. It waits for a Mac in #200, with the other checks that need one. If it fails, the fix goes in a patch release.
+- 2026-12-27, rehearsal with Docker on Linux (Colima), with 0.25.0: the agent read the glossary and used its made-up terms. In a separate container with the same kind of read-only mount, writing to it failed and the file on the host was unchanged. An uncommitted edit and a missing file were not tried. The boxes stay open, because a Mac shares files with Docker in another way.
