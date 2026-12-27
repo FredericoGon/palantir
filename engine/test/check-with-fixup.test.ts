@@ -110,10 +110,18 @@ describe("runCheckWithFixUp", () => {
   });
 });
 
-const reviewReply = (how: string): string => {
+const reviewReply = (how: string, waitsForCheck = false): string => {
   const report: ReviewReport = {
     verdict: "ready",
-    requirements: [{ criterion: 1, text: "Add the thing", checked: true, how }],
+    requirements: [
+      {
+        criterion: 1,
+        text: waitsForCheck ? "Project checks pass" : "Add the thing",
+        checked: !waitsForCheck,
+        how,
+        ...(waitsForCheck ? { waitsForCheck: true } : {}),
+      },
+    ],
     triedOn: "a throwaway project",
     fixed: [],
     privateDetails: "none",
@@ -131,7 +139,9 @@ function agentRunning(script: string): AgentProvider {
   };
 }
 
-async function runReviewedCheck(review: string, fixUp: string) {
+const fix = "touch checked.txt && git add checked.txt && git commit -qm 'fix the check'";
+
+async function runReviewedCheck(review: string, fixUp: string, check = "test -f checked.txt") {
   const cwd = mkdtempSync(join(tmpdir(), "isengard-review-fix-up-"));
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -147,7 +157,7 @@ async function runReviewedCheck(review: string, fixUp: string) {
     writeFileSync(
       join(cwd, ".isengard/config.json"),
       JSON.stringify({
-        check: ["test -f checked.txt"],
+        check: [check],
         retro: false,
       }),
     );
@@ -191,9 +201,30 @@ async function runReviewedCheck(review: string, fixUp: string) {
   }
 }
 
-describe("the reviewer's report after the check fix-up", () => {
-  const fix = "touch checked.txt && git add checked.txt && git commit -qm 'fix the check'";
+it.each([
+  { check: "git diff --check", fixUp: "exit 1", checkOutcome: "passed" },
+  { check: "test -f checked.txt", fixUp: fix, checkOutcome: "fixed" },
+])(
+  "settles a waiting criterion when the check outcome is $checkOutcome",
+  async ({ check, fixUp, checkOutcome }) => {
+    const { pr, outcome, record } = await runReviewedCheck(
+      reviewReply("left for the configured check", true),
+      fixUp,
+      check,
+    );
+    expect(outcome).toBe("done");
+    expect(pr.body.split("\n").at(0)).toBe("**Ready for you**");
+    expect(pr.body).toContain(
+      "- ✅ Project checks pass: *left for the configured check* (Isengard's check passed)",
+    );
+    expect(record).toMatchObject({
+      check: { outcome: checkOutcome },
+      review: { verdict: "ready" },
+    });
+  },
+);
 
+describe("the reviewer's report after the check fix-up", () => {
   it("publishes the new report at the check fix-up's commit", async () => {
     const { pr, outcome, commits } = await runReviewedCheck(
       reviewReply("read the code"),

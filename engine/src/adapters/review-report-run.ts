@@ -214,7 +214,7 @@ export function ticketReviewReports(cwd: string, ticket: Ticket, pipeline: reado
       const { markdown, review } = renderReviewReport({
         report: latest,
         commit,
-        context: { ticketStatus: status, checkFailed: check?.outcome === "failed" },
+        context: { ticketStatus: status, checkOutcome: check?.outcome },
         laterCommits,
       });
       return { body: `${markdown}\n\n${body}`, review };

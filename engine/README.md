@@ -322,7 +322,9 @@ During `isengard merge`, Isengard uses the same check in a sandbox with no provi
 
 ## The reviewer's report
 
-When the pipeline has a reviewer, a ticket's pull request starts with the latest complete report from that pipeline. It says "Ready for you" or "Look at this first" and gives a reason when something needs attention. It lists how the reviewer checked each acceptance criterion, what it tried the change on, what it fixed and whether any private details were settled. An unchecked criterion or a check left for a human makes the first line "Look at this first". The report leaves the pull request's draft status to the usual rules.
+When the pipeline has a reviewer, a ticket's pull request starts with the latest complete report from that pipeline. It says "Ready for you" or "Look at this first" and gives a reason when something needs attention. It lists how the reviewer checked each acceptance criterion, what it tried the change on, what it fixed and whether any private details were settled. Any criterion still unchecked, a `look-first` verdict, a check left for a human or a failed check makes the first line "Look at this first". The report leaves the pull request's draft status to the usual rules.
+
+If the reviewer skips the configured check under the Context's rule, it can mark a requirement with `"checked": false` and `"waitsForCheck": true` when all that remains is Isengard's check result. When the check record says `passed` or `fixed`, Isengard counts that requirement as met and shows ✅ with "Isengard's check passed" after the reviewer's explanation. If the check failed or there is no check record, the requirement still counts as unchecked.
 
 Isengard reads the reviewer's reply before its retro, even if the reviewer committed nothing. The report names the commit it covers and lists any later commits, such as a lesson committed by the retro. If a normal pull request or a draft for a human check has no usable report, it starts with "The reviewer gave no report." Plans and pipelines without a reviewer have their usual descriptions.
 
@@ -361,7 +363,7 @@ A `failure` object holds `kind`, `message` (the error's first lines, up to 500 c
 
 `roleHash` is the first 12 hex characters of the SHA-256 of the role's assembled text (its includes replaced), taken before the run's own ticket and spec details are added. It changes when a role file or a file it includes changes, so a run can be traced to the wording it used. Retro runs have no hash of their own.
 
-For the reviewer on a ticket, the run line also has `report`. It holds the reviewer's `verdict`, optional `reason`, `requirements`, `triedOn`, `fixed` and `privateDetails`, plus the `commit` that Isengard recorded when it accepted the report. The value is `null` when no report was accepted. Lines of version 10 and older have no `report` and stay valid to read.
+For the reviewer on a ticket, the run line also has `report`. It holds the reviewer's `verdict`, optional `reason`, `requirements`, `triedOn`, `fixed` and `privateDetails`, plus the `commit` that Isengard recorded when it accepted the report. An unchecked requirement can carry the optional `waitsForCheck: true` field. The run record keeps the reviewer's `checked` and `waitsForCheck` values so Isengard can settle the requirement after a pause. Reports without the field still read as before. The value of `report` is `null` when no report was accepted. Lines of version 10 and older have no `report` and stay valid to read.
 
 When a ticket's pipeline with a reviewer opens a pull request, including a draft, the ticket line has `review`. It holds the `verdict` (`ready`, `look-first` or `none`) and the optional plain-text `reason` shown on the pull request's first line. `none` means the first line says the reviewer gave no report. The field is optional on older records and absent from plans, fixes, merges and tickets that opened no pull request.
 

@@ -34,6 +34,13 @@ const report: ReviewReport = {
 };
 const tag = (value: unknown) =>
   `<review-report>\n${typeof value === "string" ? value : JSON.stringify(value)}\n</review-report>`;
+const waiting = {
+  ...unchecked,
+  text: "Project checks pass",
+  how: "left for the configured check",
+  waitsForCheck: true,
+} as const;
+const waitingReport: ReviewReport = { ...report, requirements: [waiting] };
 
 describe("parseReviewReport", () => {
   it("reads only the last tag and omits invalid entries", () => {
@@ -56,6 +63,21 @@ describe("parseReviewReport", () => {
     expect(parseReviewReport("no tag").problem).toContain("no <review-report> tag");
     expect(parseReviewReport(`${tag(report)}\n${tag("{nope")}`).problem).toContain("valid JSON");
     expect(parseReviewReport(tag("[]")).problem).toContain("must be an object");
+  });
+
+  it("keeps only a true waitsForCheck on an unchecked requirement", () => {
+    expect(parseReviewReport(tag(waitingReport))).toEqual({ report: waitingReport });
+    const reply = tag({
+      ...report,
+      requirements: [
+        { ...checked, waitsForCheck: true },
+        { ...unchecked, waitsForCheck: "true" },
+        { ...unchecked, criterion: 3, waitsForCheck: false },
+      ],
+    });
+    expect(parseReviewReport(reply)).toEqual({
+      report: { ...report, requirements: [checked, unchecked, { ...unchecked, criterion: 3 }] },
+    });
   });
 });
 
@@ -134,7 +156,9 @@ describe("reviewFirstLine", () => {
   } as const;
 
   it("puts a failed check ahead of the human check and the reviewer", () => {
-    expect(reviewFirstLine(look, { checkFailed: true, ticketStatus: "ready-for-human" })).toEqual({
+    expect(
+      reviewFirstLine(look, { checkOutcome: "failed", ticketStatus: "ready-for-human" }),
+    ).toEqual({
       verdict: "look-first",
       reason: "the project's check failed",
       line: "**Look at this first:** the project's check failed",
@@ -169,6 +193,49 @@ describe("reviewFirstLine", () => {
       reason: "Review mobile",
       line: "**Look at this first:** Review mobile",
     });
+  });
+});
+
+describe("requirements waiting for Isengard's check", () => {
+  it.each([
+    {
+      attention: "another unchecked criterion",
+      report: { ...waitingReport, requirements: [waiting, { ...unchecked, criterion: 3 }] },
+      context: { checkOutcome: "passed" },
+      reason: "1 unchecked criterion",
+    },
+    {
+      attention: "a look-first verdict",
+      report: { ...waitingReport, verdict: "look-first", reason: "Review mobile" },
+      context: { checkOutcome: "passed" },
+      reason: "Review mobile",
+    },
+    {
+      attention: "a ready-for-human ticket",
+      report: waitingReport,
+      context: { checkOutcome: "passed", ticketStatus: "ready-for-human" },
+      reason: "a check is left for you",
+    },
+    {
+      attention: "an unchecked criterion without the field",
+      report: { ...report, requirements: [unchecked] },
+      context: { checkOutcome: "passed" },
+      reason: "1 unchecked criterion",
+    },
+  ] as const)(
+    "keeps asking for attention after the check passes with $attention",
+    ({ report: pending, context, reason }) => {
+      expect(reviewFirstLine(pending, context).line).toBe(`**Look at this first:** ${reason}`);
+    },
+  );
+
+  it.each([
+    { context: { checkOutcome: "failed" }, reason: "the project's check failed" },
+    { context: {}, reason: "1 unchecked criterion" },
+  ] as const)("keeps a waiting criterion unchecked with $reason", ({ context, reason }) => {
+    const { markdown } = renderReviewReport({ report: waitingReport, commit: "1a2b3c4", context });
+    expect(markdown.split("\n").at(0)).toBe(`**Look at this first:** ${reason}`);
+    expect(markdown).toContain("- ⚠️ Project checks pass");
   });
 });
 

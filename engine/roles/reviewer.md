@@ -83,7 +83,9 @@ When you are finished, output <promise>COMPLETE</promise>. For a ticket that you
 
 Count `criterion` from 1 by the item's position in the ticket's checklist, including both ticked and unticked items. Give an entry for each item. For a ticket with no checklist, give at least one entry covering what the ticket asks for.
 
-Say in a few words how you checked each criterion: you ran it, a test covers it, or you read the code. Say why if you left a criterion unchecked. Only say you ran a check if you actually ran it. If a criterion is unmet, fix it, ask a Question or leave the ticket at the status the steps above prescribe. The report goes on the pull request, so keep private details and pasted command output out of it. If a private detail was settled with the developer, say only that it was settled.
+Say in a few words how you checked each criterion: you ran it, a test covers it, or you read the code. Say why if you left a criterion unchecked. Only say you ran a check if you actually ran it. For criteria beyond those waiting for Isengard's check, fix anything unmet, ask a Question or leave the ticket at the status the steps above prescribe. The report goes on the pull request, so keep private details and pasted command output out of it. If a private detail was settled with the developer, say only that it was settled.
+
+When the Context lists check commands that Isengard runs and you skipped them under the Context's rule, use `"checked": false` and `"waitsForCheck": true` for a criterion that needs only the result of those commands. If the criterion also asks for something else, confirm that part is met before marking it as waiting. If waiting criteria are the only open items, use `"verdict": "ready"` and keep the ticket `done`.
 
 Use `ready` or `look-first` for `verdict`. Give a one-sentence `reason` for `look-first`. Use an empty `fixed` list if you fixed nothing. Use `none` or `settled` for `privateDetails`.
 
@@ -94,7 +96,8 @@ Use `ready` or `look-first` for `verdict`. Give a one-sentence `reason` for `loo
   "reason": "The page needs a check on a mobile browser.",
   "requirements": [
     { "criterion": 1, "text": "Login creates the folder", "checked": true, "how": "ran it, the folder has the right permissions" },
-    { "criterion": 2, "text": "The button works on mobile", "checked": false, "how": "no mobile browser in the sandbox" }
+    { "criterion": 2, "text": "The button works on mobile", "checked": false, "how": "no mobile browser in the sandbox" },
+    { "criterion": 3, "text": "Project checks pass", "checked": false, "waitsForCheck": true, "how": "left for Isengard's configured check" }
   ],
   "triedOn": "a throwaway project",
   "fixed": ["added a test for folder permissions"],
