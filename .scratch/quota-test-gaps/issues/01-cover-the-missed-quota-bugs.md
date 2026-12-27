@@ -28,10 +28,32 @@ A trial made small breaks in that file and ran the tests. Each break below passe
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Each of the 11 breaks makes at least one new test fail, and `## Comments` names that test for each
-- [ ] At least one expected date is written by hand in a fixed time zone other than UTC, and the tests pass with `TZ=UTC` and with `TZ=Asia/Kolkata`
-- [ ] The tests for breaks 8 and 9 cover both orders of the limits
-- [ ] `engine/src/core/quota.ts` is unchanged on the branch
-- [ ] The project's checks pass
+- [x] Each of the 11 breaks makes at least one new test fail, and `## Comments` names that test for each
+- [x] At least one expected date is written by hand in a fixed time zone other than UTC, and the tests pass with `TZ=UTC` and with `TZ=Asia/Kolkata`
+- [x] The tests for breaks 8 and 9 cover both orders of the limits
+- [x] `engine/src/core/quota.ts` is unchanged on the branch
+- [x] The project's checks pass
+
+## Comments
+
+Each temporary break produced an assertion failure in the test named below. The breaks were applied one at a time and reverted after each run.
+
+| Break | Test that failed |
+|---|---|
+| 1 | ignores another provider's active hit |
+| 2 | ignores another provider's low reading |
+| 3 | keeps a weekly hit after a newer 5-hour reading |
+| 4 | lets a newer weekly reading supersede a 7-day hit |
+| 5 | lets a newer five hour reading supersede a 5-hour hit |
+| 6 | reports an unnamed hit under the limit with the matching reset |
+| 7 | reports a newer hit in place of an older low reading with an unknown reset |
+| 8 | reports the lowest remaining limit when resets are unknown |
+| 9 | reports the lowest remaining limit when resets are the same |
+| 10 | reports 9.6% below a 10% minimum as 9% |
+| 11 | formats the reset date and time in Asia/Kolkata |
+
+Break 7 uses an older reading with an unknown reset because that reading would take priority over the hit if both were kept. The date test sets `TZ` in a child process so the rest of the suite keeps its own time zone.
+
+All 41 quota tests passed under both `TZ=UTC` and `TZ=Asia/Kolkata`. The engine's `npm run check` and the root's `npm test` both passed.

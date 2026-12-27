@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import {
   antigravityLimitGroup,
@@ -452,6 +453,120 @@ describe("checkQuota: hit limit precedence and model groups", () => {
     });
     expect(result.ok).toBe(false);
   });
+});
+
+const CLAUDE_CHECK = { provider: "claude-code", model: "opus", minQuotaPercent: 10, now: NOW };
+const NEWER_READ = "2026-12-15T14:50:00.000Z";
+
+describe("checkQuota: provider isolation", () => {
+  it("ignores another provider's active hit", () => {
+    expect(
+      checkQuota({
+        ...CLAUDE_CHECK,
+        quota: undefined,
+        hitLimits: [hit({ provider: "codex" })],
+      }),
+    ).toEqual({ ok: true });
+  });
+
+  it("ignores another provider's low reading", () => {
+    expect(
+      checkQuota({
+        ...CLAUDE_CHECK,
+        quota: reading("codex", [limit({ remaining: 0.02 })]),
+      }),
+    ).toEqual({ ok: true });
+  });
+});
+
+describe("checkQuota: matching hits to readings", () => {
+  it("keeps a weekly hit after a newer 5-hour reading", () => {
+    const result = checkQuota({
+      ...CLAUDE_CHECK,
+      quota: reading("claude-code", [limit({ readAt: NEWER_READ })]),
+      hitLimits: [hit({ limit: "weekly", resetsAt: FUTURE_LATE })],
+    });
+    expect(result).toMatchObject({ ok: false, low: { limit: "weekly", remaining: 0 } });
+  });
+
+  it.each([
+    ["weekly", "7-day", FUTURE_LATE],
+    ["five hour", "5-hour", FUTURE_EARLY],
+  ])("lets a newer %s reading supersede a %s hit", (label, hitLabel, resetsAt) => {
+    expect(
+      checkQuota({
+        ...CLAUDE_CHECK,
+        quota: reading("claude-code", [limit({ label, resetsAt, readAt: NEWER_READ })]),
+        hitLimits: [hit({ limit: hitLabel, resetsAt })],
+      }),
+    ).toEqual({ ok: true });
+  });
+
+  it("reports an unnamed hit under the limit with the matching reset", () => {
+    const unnamedHit = { ...hit() };
+    delete unnamedHit.limit;
+    const result = checkQuota({
+      ...CLAUDE_CHECK,
+      quota: reading("claude-code", [limit({ label: "5-hour" })]),
+      hitLimits: [unnamedHit],
+    });
+    expect(result).toMatchObject({ ok: false, low: { limit: "5-hour", remaining: 0 } });
+  });
+
+  it("reports a newer hit in place of an older low reading with an unknown reset", () => {
+    const result = checkQuota({
+      ...CLAUDE_CHECK,
+      quota: reading("claude-code", [limit({ remaining: 0.04, resetsAt: null })]),
+      hitLimits: [hit()],
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      low: { limit: "5-hour", remaining: 0, resetsAt: FUTURE_EARLY },
+    });
+  });
+});
+
+describe("checkQuota: ties between low limits", () => {
+  it.each([
+    { resetKind: "unknown", resetsAt: null },
+    { resetKind: "the same", resetsAt: FUTURE_EARLY },
+  ])("reports the lowest remaining limit when resets are $resetKind", ({ resetsAt }) => {
+    const lowest = limit({ label: "5-hour", remaining: 0.02, resetsAt });
+    const higher = limit({ label: "7-day", remaining: 0.08, resetsAt });
+
+    for (const limits of [
+      [lowest, higher],
+      [higher, lowest],
+    ]) {
+      const result = checkQuota({ ...CLAUDE_CHECK, quota: reading("claude-code", limits) });
+      expect(result).toMatchObject({ ok: false, low: { limit: "5-hour", remaining: 0.02 } });
+    }
+  });
+});
+
+it("reports 9.6% below a 10% minimum as 9%", () => {
+  const result = checkQuota({
+    ...CLAUDE_CHECK,
+    quota: reading("claude-code", [limit({ remaining: 0.096, resetsAt: null })]),
+  });
+  expect(result).toMatchObject({
+    ok: false,
+    low: {
+      remainingPercent: 9,
+      reason: "claude-code's 5-hour is at 9% (minimum 10%), reset time unknown",
+    },
+  });
+});
+
+it("formats the reset date and time in Asia/Kolkata", () => {
+  const quotaModule = new URL("../src/core/quota.ts", import.meta.url).href;
+  const script = `import { formatLocalDateTime } from ${JSON.stringify(quotaModule)};
+console.log(formatLocalDateTime("2026-12-15T18:00:00.000Z"));`;
+  const formatted = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+    env: { ...process.env, TZ: "Asia/Kolkata" },
+    encoding: "utf8",
+  });
+  expect(formatted.trim()).toBe("2026-12-15 23:30");
 });
 
 describe("checkQuota: Antigravity hit limits", () => {
