@@ -19,24 +19,17 @@ export async function openCheckSandbox(
   params: CheckSandboxParams,
   branch: string,
 ): Promise<Sandbox> {
-  const sigintBefore = new Set(process.listeners("SIGINT"));
   const copy = params.config.copyToWorktree;
-  try {
-    return await createReadySandbox(
-      {
-        branch,
-        sandbox: params.sandbox ?? (await buildSandboxWithoutAgent(params.config.sandbox)),
-        cwd: params.cwd,
-        ...(copy.length > 0 ? { copyToWorktree: [...copy] } : {}),
-      },
-      params.config.setup,
-    );
-  } finally {
-    // Sandcastle's own handler would exit the process at once.
-    for (const listener of process.listeners("SIGINT")) {
-      if (!sigintBefore.has(listener)) process.off("SIGINT", listener);
-    }
-  }
+  return createReadySandbox(
+    {
+      branch,
+      sandbox: params.sandbox ?? (await buildSandboxWithoutAgent(params.config.sandbox)),
+      cwd: params.cwd,
+      keepInterrupts: true,
+      ...(copy.length > 0 ? { copyToWorktree: [...copy] } : {}),
+    },
+    params.config.setup,
+  );
 }
 
 /** Closes the check sandbox and discards its worktree. */

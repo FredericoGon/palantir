@@ -8,14 +8,18 @@ Make the first Ctrl-C abort a fill in progress, including when a watch owns the 
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] An eligible run fills before its first ticket. Its `setup`, fake agent and check see the copy. A second session reuses the fill, a changed lockfile on the base ref refills, and a ticket or feature branch lockfile change alone does not. A watch gets the same behavior and writes the package cache in the project folder.
-- [ ] An unsupported sandbox and a project without `setup` or `check` each log one applicable line. Unset or false produces no package cache log or directory. Dry run, follow-up chat, no ticket taken and refusals produce no fill. A host sandbox never unpacks into the developer's home.
-- [ ] An unsuccessful fill warns and lets the ticket finish with the previous fill if usable, or with a cold sandbox. The next session skips the failed fingerprint and retries after the folder is deleted. Broken unpack warns and lets the ticket finish.
-- [ ] SIGINT during `setup` or `check` of the fill stops on the first press, leaving no temporary branch, worktree or fill directory, no ticket record and no recorded failure. The watch does not count a ticket as started and a later session retries the fill.
-- [ ] Use offline command tests with a throwaway Git repo, fake agents and publisher, and a sandbox test double with a private home. Run `npm run check` in `engine/`.
+- [x] An eligible run fills before its first ticket. Its `setup`, fake agent and check see the copy. A second session reuses the fill, a changed lockfile on the base ref refills, and a ticket or feature branch lockfile change alone does not. A watch gets the same behavior and writes the package cache in the project folder.
+- [x] An unsupported sandbox and a project without `setup` or `check` each log one applicable line. Unset or false produces no package cache log or directory. Dry run, follow-up chat, no ticket taken and refusals produce no fill. A host sandbox never unpacks into the developer's home.
+- [x] An unsuccessful fill warns and lets the ticket finish with the previous fill if usable, or with a cold sandbox. The next session skips the failed fingerprint and retries after the folder is deleted. Broken unpack warns and lets the ticket finish.
+- [x] SIGINT during `setup` or `check` of the fill stops on the first press, leaving no temporary branch, worktree or fill directory, no ticket record and no recorded failure. The watch does not count a ticket as started and a later session retries the fill.
+- [x] Use offline command tests with a throwaway Git repo, fake agents and publisher, and a sandbox test double with a private home. Run `npm run check` in `engine/`.
 
 ## Comments
 
 The run loop currently does part of its preflight per ticket. Place the fill after the first ticket that gets past those checks, before incrementing its counters. Keep fill logic out of `runTicket`'s baselined role loop. The watch's graceful-stop flag and force-stop signal differ today, so the fill needs to see the first press without changing how an active ticket stops.
+
+The fill uses the project folder for Git and storage, so a watch can use the fetched base ref and the project's `copyToWorktree` inputs. The watch passes its wake signal to cancel the fill on the first Ctrl-C. The session keeps control of SIGINT during sandbox startup, when Sandcastle can install its shutdown handler.
+
+The engine check and the repository-level `npm test` both passed. The command tests use real Git and tar output in temporary projects, with a private home for each sandbox.

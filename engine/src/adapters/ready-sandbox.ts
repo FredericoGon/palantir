@@ -27,6 +27,23 @@ type ReadySandboxOptions = Omit<CreateSandboxOptions, "hooks" | "sandbox"> & {
   readonly sandbox: SandboxProvider & { readonly [packageCacheMount]?: MountedPackageCache };
 };
 
+/** Sandcastle's shutdown handler exits the process, so a session that already owns SIGINT must keep it from startup. */
+async function withSessionInterrupts(open: () => Promise<Sandbox>): Promise<Sandbox> {
+  const onListener = (event: string | symbol, listener: () => void) => {
+    if (event !== "SIGINT") return;
+    // Node emits newListener before it adds the listener. Remove it before the next signal can be dispatched.
+    queueMicrotask(() => {
+      process.off("SIGINT", listener);
+    });
+  };
+  process.on("newListener", onListener);
+  try {
+    return await open();
+  } finally {
+    process.off("newListener", onListener);
+  }
+}
+
 /** Reuse the returned sink for all sandboxes in a session. */
 export function packageCacheWarningScope(warn: (line: string) => void): (line: string) => void {
   let warned = false;
@@ -181,10 +198,13 @@ async function createWithPackageCache(
  * Sandcastle runs the `onSandboxReady` hooks it is given all at the same time, so several commands go in as one hook.
  */
 export async function createReadySandbox(
-  options: ReadySandboxOptions,
+  { keepInterrupts, ...options }: ReadySandboxOptions & { readonly keepInterrupts?: boolean },
   setup: readonly string[],
   warn: (line: string) => void = console.warn,
 ): Promise<Sandbox> {
+  if (keepInterrupts === true) {
+    return withSessionInterrupts(() => createReadySandbox(options, setup, warn));
+  }
   const cache = options.sandbox[packageCacheMount];
   if (
     cache !== undefined &&
