@@ -10,9 +10,9 @@ Covers the checks by eye of stories 1 to 17.
 
 **Status:** ready-for-human
 
-- [ ] Hovering over and clicking a walking agent is easy, on a wide and on a narrow window, in light and in dark
-- [ ] A live run is followed from its start to its retro, and on to the next agent
-- [ ] Long commands are readable, and text shown as the wrong kind is rare enough not to matter
+- [x] Hovering over and clicking a walking agent is easy, on a wide and on a narrow window, in light and in dark
+- [x] A live run is followed from its start to its retro, and on to the next agent
+- [x] Long commands are readable, and text shown as the wrong kind is rare enough not to matter
 - [x] The terminal opens on Linux, and `README.md` has its example
 - [ ] The terminal opens on macOS, and `README.md` has its example
 
@@ -25,3 +25,4 @@ Covers the checks by eye of stories 1 to 17.
   - Long commands stay on one line until expanded, then wrap inside the panel. No text of the wrong kind was seen in the panel.
   - Found: the hover label and the panel's header can show the last line of a multi-line command as if it were the agent's text. They read the log through `parseRun`, which only skips indented lines, while the panel's list uses `parseActivity`.
   - Found: with the agent at the right edge, the hover label's border goes under the page's scrollbar, because `placeHoverLabel` measures `window.innerWidth`.
+- 2026-12-27, by eye: the developer confirmed the first three checks after running five tickets from Palantír that day. The two display problems found above are fixed (PR 326). Only the macOS terminal is left, and it is on the list in #200.
