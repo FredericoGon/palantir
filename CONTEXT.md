@@ -70,6 +70,10 @@ _Avoid_: CI, gate (in prose), verify
 The one extra run of the last role, resuming its session, that Isengard starts when the check fails.
 _Avoid_: retry
 
+**Package cache**:
+The packages a project's `setup` and check download, kept on the developer's machine so that each sandbox doesn't download them again. Isengard fills it from the base branch, with no agent. Each sandbox gets its own copy, and agents never change the original.
+_Avoid_: cache (alone; providers also count cached tokens), shared cache
+
 **Failed-branch ref**:
 A local git ref under `refs/isengard/failed/` that keeps the commits of a ticket branch Isengard removed so the ticket could start over. Never pushed.
 _Avoid_: backup branch
