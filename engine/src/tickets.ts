@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { branchFor, type Config } from "./config.ts";
 import type { MergeQuestionStart } from "./core/merge-check.ts";
+import { issuesDir, specPath, ticketPath } from "./core/ticket-paths.ts";
 import { git, gitOk } from "./git.ts";
 import {
   lastAnswerRecord,
@@ -63,8 +64,6 @@ export interface Readiness {
   warnings: string[];
 }
 
-const SCRATCH_DIR = ".scratch";
-
 /** Matches `**Status:** x`, `Status: x` and `**Status**: x`. */
 function readField(text: string, name: string): string | undefined {
   const match = text.match(new RegExp(`^\\*{0,2}${name}(?::\\*{0,2}|\\*{1,2}:)[ \\t]*(.*)$`, "im"));
@@ -87,17 +86,19 @@ function parseBlockedBy(value: string | undefined): string[] {
 }
 
 export function listTickets(projectDir: string, config: Config): Ticket[] {
-  const scratch = join(projectDir, SCRATCH_DIR);
-  if (!existsSync(scratch)) return [];
+  const { ticketsDir } = config;
+  const root = join(projectDir, ticketsDir);
+  if (!existsSync(root)) return [];
   const tickets: Ticket[] = [];
-  for (const feature of readdirSync(scratch).sort()) {
+  for (const feature of readdirSync(root).sort()) {
     if (config.feature !== undefined && feature !== config.feature) continue;
-    const issuesDir = join(scratch, feature, "issues");
-    if (!existsSync(issuesDir)) continue;
-    for (const file of readdirSync(issuesDir).sort()) {
+    const dir = join(projectDir, issuesDir(ticketsDir, feature));
+    if (!existsSync(dir)) continue;
+    for (const file of readdirSync(dir).sort()) {
       const match = file.match(/^(\d+)-.+\.md$/);
       if (!match) continue;
-      const text = readFileSync(join(issuesDir, file), "utf8");
+      const path = ticketPath(ticketsDir, feature, file);
+      const text = readFileSync(join(projectDir, path), "utf8");
       const name = file.replace(/\.md$/, "");
       const number = match[1].padStart(2, "0");
       tickets.push({
@@ -105,7 +106,7 @@ export function listTickets(projectDir: string, config: Config): Ticket[] {
         number,
         id: `${feature}/${number}`,
         name,
-        path: `${SCRATCH_DIR}/${feature}/issues/${file}`,
+        path,
         title: text.match(/^#\s+(.+)$/m)?.[1].trim() ?? name,
         status: parseStatus(text),
         blockedBy: parseBlockedBy(readField(text, "Blocked by")),
@@ -389,7 +390,7 @@ export function planTicket(config: Config, feature: string): Ticket {
     number: "plan",
     id: `${feature}/plan`,
     name: "plan",
-    path: `${SCRATCH_DIR}/${feature}/spec.md`,
+    path: specPath(config.ticketsDir, feature),
     title: `${feature}: tickets`,
     status: "",
     blockedBy: [],
@@ -408,8 +409,8 @@ export interface BranchTicket {
 }
 
 /** The ticket files committed on a branch for a feature, with their titles, statuses and blockers, in number order. */
-export function ticketsOnBranch(projectDir: string, branch: string, feature: string): BranchTicket[] {
-  const dir = `${SCRATCH_DIR}/${feature}/issues`;
+export function ticketsOnBranch(projectDir: string, branch: string, feature: string, ticketsDir: string): BranchTicket[] {
+  const dir = issuesDir(ticketsDir, feature);
   let listing: string;
   try {
     listing = git(projectDir, "ls-tree", "--name-only", `${branch}:${dir}`);
@@ -420,11 +421,12 @@ export function ticketsOnBranch(projectDir: string, branch: string, feature: str
   for (const file of listing.split("\n").sort()) {
     const match = file.match(/^(\d+)-.+\.md$/);
     if (!match) continue;
-    const text = git(projectDir, "show", `${branch}:${dir}/${file}`);
+    const path = ticketPath(ticketsDir, feature, file);
+    const text = git(projectDir, "show", `${branch}:${path}`);
     const number = match[1].padStart(2, "0");
     found.push({
       id: `${feature}/${number}`,
-      path: `${dir}/${file}`,
+      path,
       number,
       title: text.match(/^#\s+(.+)$/m)?.[1].trim() ?? file.replace(/\.md$/, ""),
       status: parseStatus(text),
@@ -435,12 +437,12 @@ export function ticketsOnBranch(projectDir: string, branch: string, feature: str
 }
 
 /** The body of a plan's pull request: its tickets with their blockers. */
-export function planPullRequestBody(feature: string, found: ReturnType<typeof ticketsOnBranch>): string {
+export function planPullRequestBody(spec: string, found: ReturnType<typeof ticketsOnBranch>): string {
   const lines = found.map(
     (t) => `- \`${t.path}\`: ${t.title} (blocked by: ${t.blockedBy.length ? t.blockedBy.join(", ") : "none"})`,
   );
   return [
-    `Tickets for \`.scratch/${feature}/spec.md\`, written by the planner and checked by the reviewer.`,
+    `Tickets for \`${spec}\`, written by the planner and checked by the reviewer.`,
     "",
     ...(lines.length ? lines : ["(no ticket files found on the branch)"]),
     "",

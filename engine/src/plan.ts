@@ -10,6 +10,7 @@ import { readChoiceQuotas, runStoppableChoice } from "./adapters/provider-choice
 import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
 import { askProviders, ChoiceError, resumeProvider, type ProviderSuggestion, type Terminal } from "./choice.ts";
 import type { Config } from "./config.ts";
+import { issuesDir, specPath } from "./core/ticket-paths.ts";
 import { loadFeatureConfig } from "./adapters/feature-config.ts";
 import { gitOk } from "./git.ts";
 import { formatQuotas, type QuotaReport } from "./quota.ts";
@@ -62,16 +63,17 @@ export interface PlanResult {
   error?: string;
 }
 
-function planPreconditionRefusal(cwd: string, feature: string): string | undefined {
-  const spec = `.scratch/${feature}/spec.md`;
+function planPreconditionRefusal(cwd: string, feature: string, ticketsDir: string): string | undefined {
+  const spec = specPath(ticketsDir, feature);
   if (!/^[^/\\]+$/.test(feature) || feature === "." || feature === "..") return `"${feature}" is not a feature name. Usage: isengard plan <feature>`;
   if (!existsSync(join(cwd, spec))) return `${feature} has no spec at ${spec}.`;
   const status = parseStatus(readFileSync(join(cwd, spec), "utf8"));
   if (status !== "ready-for-planner") {
     return `The spec ${spec} has status ${status || "missing"}, not ready-for-planner. Set it when the spec is ready to be split.`;
   }
-  if (existsSync(join(cwd, ".scratch", feature, "issues"))) {
-    return `${feature} already has tickets (.scratch/${feature}/issues/); planning does not add to them.`;
+  const issues = issuesDir(ticketsDir, feature);
+  if (existsSync(join(cwd, issues))) {
+    return `${feature} already has tickets (${issues}/); planning does not add to them.`;
   }
   return undefined;
 }
@@ -80,8 +82,8 @@ function planPreconditionRefusal(cwd: string, feature: string): string | undefin
  * Why a feature cannot be planned now, or undefined when it can: its spec must be `ready-for-planner`, and it must
  * have no `issues/` folder and no plan branch. Whether a session holds the project is the claim's business.
  */
-export function planRefusal(cwd: string, feature: string, branch: string): string | undefined {
-  const precondition = planPreconditionRefusal(cwd, feature);
+export function planRefusal(cwd: string, feature: string, branch: string, ticketsDir: string): string | undefined {
+  const precondition = planPreconditionRefusal(cwd, feature, ticketsDir);
   if (precondition) return precondition;
   if (branchExists(cwd, branch)) {
     return `The plan branch ${branch} already exists, so ${feature} is planned or being planned. Delete it to plan again.`;
@@ -266,7 +268,7 @@ async function resolvePlanTicket(options: PlanOptions, config: Config): Promise<
     if (!resume) throw new Error(`The plan branch ${ticket.branch} has no answered Question to continue from.`);
     return { ...ticket, resume };
   }
-  const refusal = planPreconditionRefusal(cwd, feature);
+  const refusal = planPreconditionRefusal(cwd, feature, config.ticketsDir);
   if (refusal) throw new Error(refusal);
   if (branchExists(cwd, ticket.branch)) return resolveExistingPlanBranch(options, ticket);
   return ticket;

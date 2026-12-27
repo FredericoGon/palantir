@@ -11,11 +11,17 @@ Covers stories 6 and 7.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] In `engine/src`, only the default in `config.ts` has the folder's name in code; comments aside, a search for `.scratch` finds nothing else
-- [ ] The module has unit tests, with `.scratch` and with a nested folder
-- [ ] No text changes: prompts, messages, pull request bodies, records and `isengard tickets --json` are the same, word for word
-- [ ] Existing tests change only where they call a function whose parameters changed; none of their expected values change
-- [ ] `ticketsDir` in a project's config file is still refused as an unknown key
-- [ ] The tests and `npm run check` in `engine/` pass
+- [x] In `engine/src`, only the default in `config.ts` has the folder's name in code; comments aside, a search for `.scratch` finds nothing else
+- [x] The module has unit tests, with `.scratch` and with a nested folder
+- [x] No text changes: prompts, messages, pull request bodies, records and `isengard tickets --json` are the same, word for word
+- [x] Existing tests change only where they call a function whose parameters changed; none of their expected values change
+- [x] `ticketsDir` in a project's config file is still refused as an unknown key
+- [x] The tests and `npm run check` in `engine/` pass
+
+## Comments
+
+The tickets command shares one loaded feature config between discovery and the text formatter, keeping the folder out of the JSON schema. The plan pull request uses the spec path already stored on the plan's ticket.
+
+On a throwaway Git repo, compared text and JSON for empty and populated projects, role prompts, and the plan pull request body against the base version. Both config files rejected `ticketsDir` as an unknown key. An internal nested path reached discovery, Git reads, and formatting. The engine check and root tests passed.

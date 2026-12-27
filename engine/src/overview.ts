@@ -10,9 +10,10 @@ import {
   type PausedTicketRecord,
 } from "./records.ts";
 import type { Config } from "./config.ts";
-import { loadFeatureConfig, type Feature } from "./adapters/feature-config.ts";
+import { loadFeatureConfig, type Feature, type FeatureConfig } from "./adapters/feature-config.ts";
 import { commitsBehind, isFeatureReadyToFinish } from "./adapters/feature-state.ts";
 import { featureOverviewHeader, readyToFinishMessage } from "./core/feature-branch.ts";
+import { issuesDir, specPath } from "./core/ticket-paths.ts";
 import { git } from "./git.ts";
 import { watchSkip } from "./session.ts";
 import { claimHolder } from "./adapters/project-claim.ts";
@@ -163,7 +164,7 @@ function planInfo(params: PlanInfoParams): { plan: PlanState | null; planPaused:
     }
     return { plan: ahead > 0 ? "awaiting-review" : null, planPaused: null };
   }
-  if (specStatus === "ready-for-planner" && !existsSync(join(checkout, ".scratch", slug, "issues"))) {
+  if (specStatus === "ready-for-planner" && !existsSync(join(checkout, issuesDir(config.ticketsDir, slug)))) {
     return { plan: "ready", planPaused: null };
   }
   return { plan: null, planPaused: null };
@@ -188,15 +189,15 @@ function buildFeatureEntry(params: {
   checkout: string;
   baseRef: string;
   config: Config;
-  scratch: string;
   slug: string;
   paused: Map<string, PausedTicketRecord>;
   all: Ticket[];
   entries: Map<string, TicketEntry>;
   entry: (t: Ticket, state: TicketState, reason: string | null) => TicketEntry;
 }): FeatureEntry {
-  const { cwd, checkout, baseRef, config, scratch, slug, paused, all, entries, entry } = params;
-  const specFile = join(scratch, slug, "spec.md");
+  const { cwd, checkout, baseRef, config, slug, paused, all, entries, entry } = params;
+  const path = specPath(config.ticketsDir, slug);
+  const specFile = join(checkout, path);
   const specStatus = existsSync(specFile) ? parseStatus(readFileSync(specFile, "utf8")) : null;
   const planDetails =
     specStatus !== null
@@ -204,7 +205,7 @@ function buildFeatureEntry(params: {
       : { plan: null, planPaused: null };
   return {
     slug,
-    specPath: specStatus !== null ? `.scratch/${slug}/spec.md` : null,
+    specPath: specStatus !== null ? path : null,
     specStatus,
     plan: planDetails.plan,
     planPaused: planDetails.planPaused,
@@ -216,9 +217,9 @@ function buildFeatureEntry(params: {
 }
 
 /** Whether a folder of `.scratch/` is a feature the overview lists: it has tickets or a spec, and is the folder's feature when there is one. */
-function isListedFeature(config: Config, scratch: string, folder: string): boolean {
+function isListedFeature(config: Config, checkout: string, folder: string): boolean {
   if (config.feature !== undefined && folder !== config.feature) return false;
-  return existsSync(join(scratch, folder, "issues")) || existsSync(join(scratch, folder, "spec.md"));
+  return existsSync(join(checkout, issuesDir(config.ticketsDir, folder))) || existsSync(join(checkout, specPath(config.ticketsDir, folder)));
 }
 
 /**
@@ -248,6 +249,7 @@ function featureBranchOverview(
   cwd: string,
   feature: Feature | undefined,
   watching: boolean,
+  ticketsDir: string,
 ): FeatureBranchOverview | null {
   if (feature === undefined) return null;
   const branchRef = watching ? `refs/remotes/origin/${feature.branch}` : `refs/heads/${feature.branch}`;
@@ -255,7 +257,7 @@ function featureBranchOverview(
     feature: feature.name,
     into: feature.into,
     behind: commitsBehind(cwd, branchRef, `refs/remotes/origin/${feature.into}`),
-    readyToFinish: isFeatureReadyToFinish(cwd, feature),
+    readyToFinish: isFeatureReadyToFinish(cwd, feature, ticketsDir),
   };
 }
 
@@ -280,9 +282,11 @@ function suggestedTicketProviders(config: Config, cwd: string, ready: readonly T
  * `.isengard/base/` and `origin/<base>` while a watch is alive (with the watch's skips), otherwise from the project
  * folder and the local base. Changes nothing and fetches nothing.
  */
-export function tickets(options: { cwd: string }): TicketsOverview {
+export function tickets(
+  options: { cwd: string },
+  { config, feature }: FeatureConfig = loadFeatureConfig(options.cwd, { fromWatch: true }),
+): TicketsOverview {
   const { cwd } = options;
-  const { config, feature } = loadFeatureConfig(cwd, { fromWatch: true });
   const baseWorktree = join(cwd, BASE_WORKTREE);
   const watching = claimHolder(cwd)?.command === "watch" && existsSync(baseWorktree);
   const checkout = watching ? baseWorktree : cwd;
@@ -330,18 +334,18 @@ export function tickets(options: { cwd: string }): TicketsOverview {
   for (const s of found.skipped) entries.set(s.ticket.id, entry(s.ticket, s.kind ?? "skipped", s.reason, false, s.commitsAhead ?? null));
 
   const all = listTickets(checkout, config);
-  const scratch = join(checkout, ".scratch");
-  const slugs = existsSync(scratch)
-    ? readdirSync(scratch).sort().filter((f) => isListedFeature(config, scratch, f))
+  const root = join(checkout, config.ticketsDir);
+  const slugs = existsSync(root)
+    ? readdirSync(root).sort().filter((f) => isListedFeature(config, checkout, f))
     : [];
   return {
     schemaVersion: TICKETS_SCHEMA_VERSION,
     base: config.baseBranch,
     source: watching ? "origin" : "local",
     providers: [...providers],
-    featureBranch: featureBranchOverview(cwd, feature, watching),
+    featureBranch: featureBranchOverview(cwd, feature, watching, config.ticketsDir),
     features: slugs.map((slug) =>
-      buildFeatureEntry({ cwd, checkout, baseRef, config, scratch, slug, paused, all, entries, entry }),
+      buildFeatureEntry({ cwd, checkout, baseRef, config, slug, paused, all, entries, entry }),
     ),
   };
 }
@@ -376,7 +380,7 @@ function formatHeader(overview: TicketsOverview): string {
   );
 }
 
-export function formatTickets(overview: TicketsOverview): string {
+export function formatTickets(overview: TicketsOverview, ticketsDir: string): string {
   const lines = [formatHeader(overview)];
   const waiting = overview.features.filter((f) => f.plan !== null && f.plan !== "planned");
   if (waiting.length > 0) {
@@ -391,7 +395,7 @@ export function formatTickets(overview: TicketsOverview): string {
       lines.push(`  ${t.id}  ${t.state}  ${t.title}${detail ? ` - ${detail}` : ""}`);
     }
   }
-  if (overview.features.length === 0) lines.push("", "No features in .scratch/.");
+  if (overview.features.length === 0) lines.push("", `No features in ${ticketsDir}/.`);
   if (overview.featureBranch?.readyToFinish) {
     lines.push("", readyToFinishMessage(overview.base, overview.featureBranch.into));
   }

@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { answer } from "./answer.ts";
 import { listChat, openChat } from "./adapters/chat.ts";
+import { loadFeatureConfig } from "./adapters/feature-config.ts";
 import { finish } from "./adapters/finish.ts";
 import { fix, readNote } from "./adapters/fix.ts";
 import { formatFixList, listFix } from "./adapters/fix-list.ts";
@@ -358,8 +359,10 @@ if (args[0] === "answer") {
   const rest = args.slice(1);
   if (rest.some((a) => a !== "--json")) fail("Usage: isengard tickets [--json]", 2);
   try {
-    const overview = tickets({ cwd: process.cwd() });
-    console.log(rest.includes("--json") ? JSON.stringify(overview, null, 2) : formatTickets(overview));
+    const cwd = process.cwd();
+    const featureConfig = loadFeatureConfig(cwd, { fromWatch: true });
+    const overview = tickets({ cwd }, featureConfig);
+    console.log(rest.includes("--json") ? JSON.stringify(overview, null, 2) : formatTickets(overview, featureConfig.config.ticketsDir));
   } catch (error) {
     fail((error as Error).message, 1);
   }

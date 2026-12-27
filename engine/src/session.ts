@@ -307,7 +307,7 @@ async function runClaimed(
   const shown = ready.filter((t) => !capped.has(t));
   if (shown.length === 0) log("No ready tickets.");
   else log(`Ready tickets:\n${shown.map((t) => `  ${t.path} -> ${t.branch}`).join("\n")}`);
-  if (ready.length === 0) logIfReadyToFinish(options.cwd, feature, log);
+  if (ready.length === 0) logIfReadyToFinish(options.cwd, feature, config.ticketsDir, log);
   if (options.watch) {
     options.watch.skipped = [...skipped, ...skippedForLimit].map((s) => ({ ticket: s.ticket.id, reason: s.reason }));
   }
@@ -1251,14 +1251,14 @@ export async function runTicket(
               runStarted = true;
               result = await sandbox.run({
                 agent,
-                prompt: `${buildPrompt(role, { projectDir: checkout, ticket, baseBranch, ticketText, check: config.check, ticketKey: key, glossary: glossaryInSandbox, visibility: options.visibility }, options.rolesDir)}\n\n${followUp.freshSuffix}`,
+                prompt: `${buildPrompt(role, { projectDir: checkout, ticketsDir: config.ticketsDir, ticket, baseBranch, ticketText, check: config.check, ticketKey: key, glossary: glossaryInSandbox, visibility: options.visibility }, options.rolesDir)}\n\n${followUp.freshSuffix}`,
                 name,
                 signal: options.signal,
                 ...idle,
               });
             }
           } else {
-            const prompt = buildPrompt(role, { projectDir: checkout, ticket, baseBranch, check: config.check, ticketKey: key, glossary: glossaryInSandbox, visibility: options.visibility }, options.rolesDir);
+            const prompt = buildPrompt(role, { projectDir: checkout, ticketsDir: config.ticketsDir, ticket, baseBranch, check: config.check, ticketKey: key, glossary: glossaryInSandbox, visibility: options.visibility }, options.rolesDir);
             runStarted = true;
             result = await sandbox.run({
               agent,
@@ -1398,7 +1398,7 @@ export async function runTicket(
         branch: ticket.branch,
         base: config.baseBranch,
         title: pullRequestTitle(ticket, key),
-        body: planPullRequestBody(ticket.feature, ticketsOnBranch(cwd, ticket.branch, ticket.feature)),
+        body: planPullRequestBody(ticket.path, ticketsOnBranch(cwd, ticket.branch, ticket.feature, config.ticketsDir)),
       });
       log(`Pull request opened: ${pullRequest}`);
       outcome = "done";

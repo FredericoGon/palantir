@@ -6,6 +6,7 @@ import {
   replaceTicketList,
 } from "../core/final-pull-request.ts";
 import { ticketKeyFor } from "../core/ticket-key.ts";
+import { specPath } from "../core/ticket-paths.ts";
 import { git, gitOk } from "../git.ts";
 import { ghPublisher, type OpenPullRequest, type Publisher } from "../publisher.ts";
 import type { BranchTicket } from "../tickets.ts";
@@ -104,8 +105,8 @@ function openTicketsRefusal(feature: Feature, open: readonly BranchTicket[]): st
   ].join("\n");
 }
 
-function checkTicketsForFinish(cwd: string, feature: Feature): BranchTicket[] {
-  const tickets = originFeatureTickets(cwd, feature);
+function checkTicketsForFinish(cwd: string, feature: Feature, ticketsDir: string): BranchTicket[] {
+  const tickets = originFeatureTickets(cwd, feature, ticketsDir);
   const open = openForFinish(tickets);
   if (open.length > 0) throw new Error(openTicketsRefusal(feature, open));
   if (!tickets.some((t) => t.status === "done")) {
@@ -230,7 +231,7 @@ export async function finish(options: FinishOptions): Promise<FinishResult> {
   }
   checkGitVersion(cwd);
   fetchOriginBranches(cwd, feature);
-  const tickets = checkTicketsForFinish(cwd, feature);
+  const tickets = checkTicketsForFinish(cwd, feature, config.ticketsDir);
   checkMergeWithBase(cwd, feature);
   collectWarnings(cwd, feature, recordWarn);
 
@@ -251,11 +252,11 @@ export async function finish(options: FinishOptions): Promise<FinishResult> {
     };
   }
 
-  const specPath = `.scratch/${feature.name}/spec.md`;
-  const specText = specOnBranch(cwd, `refs/remotes/origin/${feature.branch}`, specPath);
+  const path = specPath(config.ticketsDir, feature.name);
+  const specText = specOnBranch(cwd, `refs/remotes/origin/${feature.branch}`, path);
   const key = ticketKeyFor(config.ticketKey, feature.name, recordWarn);
   const title = finalPullRequestTitle(feature.name, specText, key);
-  const body = finalPullRequestBody(specPath, tickets);
+  const body = finalPullRequestBody(path, tickets);
   const pullRequest = await publisher.openPullRequest({
     cwd,
     branch: feature.branch,

@@ -374,6 +374,7 @@ describe("buildPrompt with a shared glossary", () => {
     const path = "/shared/glossary.md";
     const base = {
       projectDir: project,
+      ticketsDir: ".scratch",
       ticket: sampleTicket(),
       baseBranch: "main",
       ticketText: "# 01: A\n",
