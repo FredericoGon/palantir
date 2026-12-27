@@ -491,7 +491,8 @@ it("records a host staging failure without opening a sandbox or replacing the ac
   expectClean([previous]);
 });
 
-it("warns about sandbox cleanup while keeping a completed fill", async () => {
+it("removes a detached worktree after sandbox close fails and keeps the fill", async () => {
+  localCommands(["git switch --detach && mkdir -p ~/.npm/_cacache"], ["true"]);
   const sandbox = isolatedSandbox({
     end() {
       throw new Error("Sandbox close failed");
