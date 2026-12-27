@@ -3,10 +3,15 @@ import type { Sandbox } from "@ai-hero/sandcastle";
 import { baseCheckStartReason } from "../core/base-check.ts";
 import type { CheckAttempt } from "../core/check.ts";
 import { MERGE_CHECK_STOPPED } from "../core/merge-check.ts";
-import { git, gitOk } from "../git.ts";
+import { git } from "../git.ts";
 import type { MergeStep } from "../status.ts";
 import { runProjectCheck, type CheckLive } from "./check-fixup.ts";
-import { closeDiscarding, openCheckSandbox, type CheckSandboxParams } from "./check-sandbox.ts";
+import {
+  closeDiscarding,
+  deleteCheckBranch,
+  openCheckSandbox,
+  type CheckSandboxParams,
+} from "./check-sandbox.ts";
 
 /** What a merge's check reports about itself while it runs. */
 export interface MergeLive extends CheckLive {
@@ -28,14 +33,6 @@ export type BaseCheckRun = { readonly attempt: CheckAttempt } | { readonly reaso
 /** Checks base commits alone; one merge keeps one, so that each base commit is tested at most once. */
 export interface BaseChecker {
   check(baseCommit: string): Promise<BaseCheckRun>;
-}
-
-/** Deletes the temporary branch; a failure is only a warning. */
-function deleteBranch(cwd: string, branch: string, warn: (line: string) => void): void {
-  if (!gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)) return;
-  if (!gitOk(cwd, "branch", "--delete", "--force", branch)) {
-    warn(`Warning: could not delete the temporary branch ${branch}.`);
-  }
 }
 
 /** Whether the merge was stopped; a call, so that it is read again after each wait. */
@@ -89,7 +86,7 @@ async function checkBaseCommit(params: BaseCheckParams, baseCommit: string): Pro
     git(params.cwd, "branch", "--no-track", branch, baseCommit);
     return await checkInSandbox(params, branch, `the base commit ${baseCommit.slice(0, 12)}`);
   } finally {
-    deleteBranch(params.cwd, branch, params.warn);
+    deleteCheckBranch(params.cwd, branch, params.warn);
     params.live.setMergeStep(null);
   }
 }

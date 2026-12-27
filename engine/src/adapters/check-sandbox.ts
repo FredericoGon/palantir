@@ -1,7 +1,9 @@
+import { existsSync } from "node:fs";
 import type { Sandbox, SandboxProvider } from "@ai-hero/sandcastle";
 import { buildSandboxWithoutAgent } from "../agents.ts";
 import type { Config } from "../config.ts";
 import { gitOk } from "../git.ts";
+import { removeBranchWorktrees } from "./branches.ts";
 import { createReadySandbox } from "./ready-sandbox.ts";
 
 /** What a sandbox for the project's check with no agent needs. */
@@ -37,16 +39,35 @@ export async function openCheckSandbox(
   }
 }
 
-/** Throws away whatever the check left in the worktree, so that closing removes it, then closes the sandbox. */
+/** Closes the check sandbox and discards its worktree. */
 export async function closeDiscarding(
   sandbox: Sandbox,
   warn: (line: string) => void,
 ): Promise<void> {
-  gitOk(sandbox.worktreePath, "reset", "--hard", "--quiet");
-  gitOk(sandbox.worktreePath, "clean", "-ffdxq");
+  const { worktreePath } = sandbox;
+  gitOk(worktreePath, "reset", "--hard", "--quiet");
+  gitOk(worktreePath, "clean", "-ffdxq");
   try {
     await sandbox.close();
   } catch (error) {
-    warn(`Warning: could not close the check's sandbox: ${(error as Error).message}`);
+    const reason = error instanceof Error ? error.message : String(error);
+    warn(`Warning: could not close the check's sandbox: ${reason}`);
+  }
+  // A check can detach HEAD, so branch cleanup may no longer find this worktree.
+  if (
+    existsSync(worktreePath) &&
+    !gitOk(worktreePath, "worktree", "remove", "--force", worktreePath)
+  ) {
+    warn(`Warning: could not remove the check's worktree at ${worktreePath}.`);
+  }
+}
+
+/** Deletes a temporary branch after its check sandbox closes. */
+export function deleteCheckBranch(cwd: string, branch: string, warn: (line: string) => void): void {
+  if (!gitOk(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)) return;
+  if (gitOk(cwd, "branch", "--delete", "--force", branch)) return;
+  removeBranchWorktrees(cwd, branch);
+  if (!gitOk(cwd, "branch", "--delete", "--force", branch)) {
+    warn(`Warning: could not delete the temporary branch ${branch}.`);
   }
 }
