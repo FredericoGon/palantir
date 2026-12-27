@@ -4,6 +4,7 @@
 
 - **Setting:** an optional string, checked when the config loads, with the refusals and the short form listed in part 2 of the spec. The check goes in the module that ticket 01 added, or next to it in `engine/src/core/`. `config.local.json` replaces the committed value.
 - **Commands:** ticket 01 already passes the value everywhere. Prove it with another folder for each command listed in the spec's Testing Decisions, and fix what still assumes `.scratch`.
+- **Staging:** `answer.ts` and `adapters/pull-request-branch.ts` run `git add -- <ticket path>`, where Git still reads characters such as `[` as a pattern. Stage the path literally with `git --literal-pathspecs`.
 - **Role file:** `engine/roles/planner.md` says "the specs and tickets" where it names `.scratch/` as left out of a small ticket's size.
 - **Docs:** `engine/README.md` describes the key, its rules and how to move an existing project. Where it names `.scratch/` as the only place, it says "by default".
 
@@ -18,5 +19,6 @@ Covers stories 1, 2, 3 and 6.
 - [ ] With `docs/tickets`, tests cover `tickets`, `run`, `plan`, `answer` on a ticket and on a spec, `retry`, `fix`, `merge`, `chat`, `finish` and a watch's own checkout
 - [ ] In those tests, no prompt, message, record or pull request text names `.scratch`
 - [ ] A project with both folders uses only the one it set
-- [ ] Without the setting, nothing changes
+- [ ] With a folder such as `docs/[tickets]`, answering and setting a status commit the ticket's file and no other
+- [ ] Without the setting, nothing changes except the planner's one reworded line
 - [ ] `engine/README.md` is updated; the tests and `npm run check` in `engine/` pass

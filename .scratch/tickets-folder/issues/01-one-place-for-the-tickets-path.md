@@ -4,7 +4,7 @@
 
 - **Config:** `Config` in `engine/src/config.ts` gets `ticketsDir: string`, `.scratch` in `DEFAULTS`.
 - **Module:** a new one in `engine/src/core/`, for example `ticket-paths.ts`, with small functions for a feature's folder, its spec, its `issues` folder and a ticket file. They take `ticketsDir`, return paths relative to the project with `/`, and read nothing from disk.
-- **Callers:** `roles.ts`, `answer.ts`, `overview.ts`, `retry.ts`, `plan.ts`, `tickets.ts`, `adapters/finish.ts` and `adapters/chat.ts` use it, also for the folder's name in the messages and prompts they write. Pass the value down from the config; no function falls back to `.scratch` on its own, so that a caller that forgets it fails to compile.
+- **Callers:** `roles.ts`, `answer.ts`, `overview.ts`, `retry.ts`, `plan.ts`, `tickets.ts`, `adapters/finish.ts` and `adapters/chat.ts` use it, also for the folder's name in the messages and prompts they write. Pass the value down from the config; no function falls back to `.scratch` on its own, so that a caller that forgets it fails to compile. `adapters/feature-state.ts`, which reads a feature's tickets from its remote branch, and the `tickets` command in `cli.ts`, whose formatter names the folder when there are no features, need the value too. It is not added to the `--json` output.
 - Comments may still say `.scratch/` as the usual place.
 
 Covers stories 6 and 7.

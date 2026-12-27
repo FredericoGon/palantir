@@ -30,7 +30,7 @@ A project adds one line to its Isengard config, `ticketsDir`, that names the fol
 
 - `Config` in `engine/src/config.ts` gets a `ticketsDir` field that always has a value, `.scratch` by default.
 - A new module in `engine/src/core/` builds every path below it, from `ticketsDir` and a feature's name: the feature's folder, its spec, its `issues` folder and a ticket file. It returns paths relative to the project, with `/`, as the records and pull requests hold them today. Callers join them to a checkout's folder.
-- No other source file writes the folder's name in code. These do today: `roles.ts`, `answer.ts`, `overview.ts`, `retry.ts`, `plan.ts`, `tickets.ts`, `adapters/finish.ts` and `adapters/chat.ts`.
+- No other source file writes the folder's name in code. These do today: `roles.ts`, `answer.ts`, `overview.ts`, `retry.ts`, `plan.ts`, `tickets.ts`, `adapters/finish.ts` and `adapters/chat.ts`. `adapters/feature-state.ts` and the `tickets` command in `cli.ts` don't write it, but call functions that will need the value.
 
 ### 2. The setting
 
@@ -38,6 +38,7 @@ A project adds one line to its Isengard config, `ticketsDir`, that names the fol
 - **The folder is always inside the project.** Agents tick a ticket's boxes and commit it on their own branch, together with the code, and Isengard reads its status from that branch. A folder in another repo can't work that way.
 - Refused when the config loads, with a message that says why: another type or an empty string; an absolute path; a path with a `..` part; one with a backslash or a control character; one that means the project folder itself, such as `.`; and one that is `.git` or `.isengard`, or lies inside them.
 - `./docs/tickets/` means the same as `docs/tickets`. Isengard keeps the short form, so that every path it writes has one spelling.
+- A folder's name may hold characters that Git treats as a pattern in a path, such as `[`. Isengard stages a ticket's path literally (`git --literal-pathspecs`), so that it never stages another file.
 - Loading the config doesn't check that the folder exists. A project with no folder has no features, as today.
 - The folder must be committed, not ignored by Git, and must not be a symbolic link. The README says so; Isengard doesn't check it.
 
@@ -48,14 +49,15 @@ Only the top folder changes. Below it the layout stays: `<feature>/spec.md` and 
 ### 4. What Isengard says and records
 
 - Prompts, messages, pull request texts and `ticketPath` in the run records use the project's folder. So do `specPath` and `path` in `isengard tickets --json`, whose schema doesn't change.
-- `engine/roles/planner.md` names `.scratch/` once, where it says which files don't count towards a small ticket. It says "the specs and tickets" instead. The other role files don't name the folder.
+- `engine/roles/planner.md` names `.scratch/` once, where it says which files don't count towards a small ticket. It says "the specs and tickets" instead. The other role files don't name the folder. This is the one text that changes for every project, also without the setting.
 - Records written before a project changed the setting keep their old paths. They are history and aren't rewritten.
 
 ### 5. Palantír
 
 - `/file` in `server.mjs` serves Markdown files from the project's own folder instead of a fixed `.scratch/`. It reads `ticketsDir` from the project's `.isengard/config.json`, with `config.local.json` on top.
-- It applies the same rules as Isengard. With a value that Isengard refuses, `/file` answers with an error and serves nothing: it doesn't fall back to `.scratch/`, and it never serves the whole project.
-- Every check on the path stays: relative, no `..`, `.md` only, and the real path, with links followed, inside the real folder. In addition, the folder's own real path must be inside the project's.
+- It applies the same rules as Isengard. With a value that Isengard refuses, or a config file that can't be read, isn't valid JSON or isn't an object, `/file` answers with an error and serves nothing. Only a missing file, or a missing key, means the default. It doesn't fall back to `.scratch/`, and it never serves the whole project.
+- Every check on the path stays: relative, no `..`, `.md` only, and the real path, with links followed, inside the real folder. In addition, the folder's own real path must be strictly inside the project's and not in its `.git` or `.isengard`, and the real file must be an ordinary file that ends in `.md`.
+- `/file` reads the project's main checkout, as today. A ticket that exists only in a watch's own checkout still can't be opened.
 - `index.html` already shows the paths it is given, so it doesn't change.
 
 ### 6. Documentation
@@ -70,7 +72,7 @@ The main seam is the commands, as in the existing engine tests: a throwaway Git 
 - **Setting:** each refused value above, the short form, and the local file replacing the committed value.
 - **Commands with another folder,** nested (`docs/tickets`): `tickets`, `run`, `plan`, `answer` on a ticket and on a spec, `retry`, `fix`, `merge`, `chat`, `finish`, and a watch's own checkout. Each finds the ticket or spec there, and nothing it writes or prints names `.scratch`.
 - **A project with both folders:** only the one it set counts.
-- **Palantír:** a spec and a ticket are served from the other folder; `.scratch/` is then refused; each invalid setting serves nothing; a link out of the folder, and a folder that is itself a link out of the project, are refused.
+- **Palantír:** a spec and a ticket are served from the other folder; `.scratch/` is then refused; each invalid setting and each broken config file serves nothing; a link out of the folder, and a folder that is itself a link out of the project, are refused.
 
 ## Out of Scope
 
