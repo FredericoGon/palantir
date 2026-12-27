@@ -10,9 +10,9 @@ Covers the release of stories 1 to 15.
 
 **Blocked by:** 01, 02, 03, 04, 05, 06, 07
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] An agent run in a worktree commits and opens its pull request, with `bwrap` and with Docker
+- [x] An agent run in a worktree commits and opens its pull request, with `bwrap` and with Docker
 - [x] The small feature reaches the base branch as one pull request, and the base branch didn't move before that
 - [x] The second `isengard finish` keeps text added by hand
 - [x] After the squash merge, `isengard finish` refuses because there is nothing left to bring
@@ -29,3 +29,4 @@ Covers the release of stories 1 to 15.
   - Four pull requests in all, and only the final one went to `main`, which didn't move before it. The rest of the ticked boxes were seen to work in the same project. The project without the setting was this one.
   - Found: a container image is named after the project's folder, so each worktree needs the image under its own name. The guide didn't say so; it does now.
 - Released as 0.21.0 on 2026-12-23. The published version installs in an empty project, and `isengard run --dry-run` works there. Only the real Docker run is left.
+- 2026-12-27, with the published 0.25.0 and real Docker (Colima on Linux), in a private throwaway copy of a Java project: a Claude Code run from a Git worktree committed, passed the project's check and opened its pull request into the feature branch. That was the last open box.
