@@ -23,3 +23,5 @@ ADR 0027 places tracked fill inputs on the base branch. The developer's local co
 An `origin` without a fetched base ref raises an input error for 03's warning and fallback. An unset committed config supplies no commands until the local config is applied.
 
 Fill directory and archive names are single path components. The reader requires a real directory and regular archive files. The state fixtures are written directly because 03 implements the state writer. Its fill tests should read back the published state through this adapter.
+
+Git path bytes are preserved in the fingerprint so renaming a matching file changes it even when the path contains non-UTF-8 bytes.

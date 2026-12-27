@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -22,6 +23,10 @@ function write(path: string, text: string): void {
 
 function commit(cwd: string): string {
   git(cwd, "add", "-A");
+  return commitIndex(cwd);
+}
+
+function commitIndex(cwd: string): string {
   git(cwd, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "inputs");
   return git(cwd, "rev-parse", "HEAD");
 }
@@ -56,10 +61,16 @@ describe("package cache base inputs", () => {
     write(join(project, "sub/package-lock.json"), '{"local":true}');
     commit(project);
     write(join(remote, CONFIG_PATH), JSON.stringify({ check: ["npm run remote"] }));
-    commit(remote);
+    const fetchedCommit = commit(remote);
     expect(selected(project, checkout)).toEqual(before);
     git(checkout, "fetch", "origin");
-    expect(selected(project, checkout).fingerprint).not.toBe(before.fingerprint);
+    const after = selected(project, checkout);
+    expect(after).toMatchObject({
+      baseCommit: fetchedCommit,
+      setup: [],
+      check: ["npm run remote"],
+    });
+    expect(after.fingerprint).not.toBe(before.fingerprint);
   });
 
   it("uses the local base and ignores commits on feature and ticket branches", () => {
@@ -108,6 +119,26 @@ describe("package cache base inputs", () => {
     expect(docker).toMatchObject({ kind: "eligible", setup: [], check: ["npm run local"] });
     expect(docker).not.toHaveProperty("fingerprint", after.fingerprint);
   });
+});
+
+it("fingerprints a rename between distinct paths with non-UTF-8 bytes", () => {
+  const project = join(dir, "project");
+  initProject(project);
+  const blobId = git(project, "rev-parse", "HEAD:sub/package-lock.json");
+  // Use the Git index so the fixture works even on filesystems that require UTF-8 filenames.
+  const stage = (entries: string) => {
+    execFileSync("git", ["update-index", "-z", "--index-info"], {
+      cwd: project,
+      input: Buffer.from(entries, "latin1"),
+    });
+    commitIndex(project);
+  };
+  stage(`100644 ${blobId}\t\xff/package.json\0`);
+  const before = selected(project);
+  stage(
+    `0 ${"0".repeat(blobId.length)}\t\xff/package.json\0` + `100644 ${blobId}\t\xfe/package.json\0`,
+  );
+  expect(selected(project).fingerprint).not.toBe(before.fingerprint);
 });
 
 describe("package cache base input errors and eligibility", () => {
@@ -221,6 +252,8 @@ describe("package cache state paths", () => {
   it.each(["..", "../outside", "/outside", "nested/fill", "..\\outside", "C:outside"])(
     "rejects the directory name %s",
     (directory) => {
+      write(join(dir, ".isengard", "npm.tar"), "archive");
+      write(join(dir, ".isengard", "outside", "npm.tar"), "archive");
       writeState({ active: { ...active, directory } });
       expect(readPackageCacheState(dir)).toEqual({});
     },
@@ -230,6 +263,7 @@ describe("package cache state paths", () => {
     "rejects the archive name %s",
     (name) => {
       mkdirSync(join(dir, fillPath), { recursive: true });
+      write(join(dir, dirname(fillPath), "outside.tar"), "archive");
       writeState({ active: { ...active, archives: [name] } });
       expect(readPackageCacheState(dir)).toEqual({});
     },

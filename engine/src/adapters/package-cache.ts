@@ -51,9 +51,10 @@ function committedConfig(gitDir: string, baseCommit: string): string | undefined
 }
 
 function packageFiles(gitDir: string, baseCommit: string): PackageCacheGitEntry[] {
+  // Git paths can contain non-UTF-8 bytes. Latin-1 preserves each byte and the ASCII patterns.
   const listing = execFileSync("git", ["ls-tree", "--full-tree", "-r", "-z", baseCommit], {
     cwd: gitDir,
-    encoding: "utf8",
+    encoding: "latin1",
     stdio: ["ignore", "pipe", "pipe"],
     maxBuffer: 64 * 1024 * 1024,
   });
