@@ -98,7 +98,7 @@ describe("Maven's home without a bwrap sandbox", () => {
 });
 
 describe.skipIf(!hasBwrap)("Gradle's home in a real bwrap sandbox", () => {
-  it("keeps setup's files between commands in the sandbox's own home", async () => {
+  it("keeps setup's files between commands until the sandbox closes", async () => {
     const home = join(dir, "home");
     mkdirSync(home);
     vi.stubEnv("HOME", home);
@@ -114,6 +114,9 @@ describe.skipIf(!hasBwrap)("Gradle's home in a real bwrap sandbox", () => {
       ];
       const provider = await buildSandboxWithoutAgent("bwrap");
       expect(await outputOf(provider, setup, 'cat "$GRADLE_USER_HOME/marker"')).toBe("cached");
+      expect(await outputOf(provider, [], 'test ! -e "$GRADLE_USER_HOME" && echo empty')).toBe(
+        "empty",
+      );
       expect(existsSync(join(home, ".gradle"))).toBe(false);
     } finally {
       vi.unstubAllEnvs();

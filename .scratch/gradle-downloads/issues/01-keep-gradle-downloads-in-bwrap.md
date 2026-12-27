@@ -31,4 +31,6 @@ Measured with Gradle 9.9.4 and a project with one dependency:
 
 The Gradle test reuses Maven's real sandbox fixture and gives the host process a temporary home. A marker from `.sandcastle/.env` verifies that Sandcastle reads the file while Isengard's Gradle home takes precedence. The package privacy test recognizes the exact Gradle cache path inside the sandbox.
 
+The reviewer added a second sandbox to the regression test to verify that each new sandbox starts with an empty Gradle cache.
+
 `npm run check` in `engine/` and `npm test` at the repository root passed.
