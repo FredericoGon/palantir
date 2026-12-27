@@ -66,6 +66,7 @@ import { tickets } from "../src/overview.ts";
 import { watchSkip } from "../src/session.ts";
 import { holdClaim } from "./hold-claim.ts";
 import { claimHolder } from "../src/adapters/project-claim.ts";
+import { readStatus } from "../src/status.ts";
 
 useMergeFixture();
 
@@ -197,6 +198,7 @@ describe("the merger with ticketKey", () => {
 });
 
 const passedLint = { name: "lint", state: "passed" } as const;
+const pendingBuild = { name: "build", state: "pending" } as const;
 
 async function holdsClaimDuringGitHubWait() {
   const before = remoteHead();
@@ -245,7 +247,7 @@ describe("isengard merge waits for GitHub checks", () => {
     }));
     const result = await go(publisher, { ...clock, checked: true });
     expect(result.outcome).toBe("not-merged");
-    expect(result.reason).toMatch(/deploy.*failed/);
+    expect(result.reason).toBe("The GitHub check deploy failed on the pushed commit.");
     expect(merges).toEqual([]);
     const pushed = remoteHead();
     expect(pushed).not.toBe(before);
@@ -289,8 +291,6 @@ describe("isengard merge waits for GitHub checks", () => {
 });
 
 describe("isengard merge when GitHub lists no checks yet", () => {
-  const PENDING_BUILD = { name: "build", state: "pending" } as const;
-
   function noChecksYet(poll: Parameters<typeof githubChecks>[0]) {
     const fake = githubChecks(poll, { checks: [] });
     const readEarlierChecks = vi.fn<Publisher["readEarlierChecks"]>(() =>
@@ -301,7 +301,7 @@ describe("isengard merge when GitHub lists no checks yet", () => {
 
   it("waits for an earlier commit's checks on a branch that is up to date", async () => {
     pushBranch();
-    const reports = [[], [PENDING_BUILD], [passedBuild]];
+    const reports = [[], [pendingBuild], [passedBuild]];
     const { merges, publisher, clock, elapsed, readEarlierChecks } = noChecksYet(() => ({
       checks: reports.shift() ?? [],
     }));
@@ -347,6 +347,78 @@ describe("isengard merge when GitHub lists no checks yet", () => {
     expect(result.outcome).toBe("not-merged");
     expect(result.reason).toMatch(/merge again to retry: HTTP 502/);
     expect(merges).toEqual([]);
+  });
+});
+
+describe("isengard merge starts with a pending GitHub check", () => {
+  beforeEach(() => {
+    pushBranch();
+  });
+
+  it("shows a wait in live status and merges the same head when the check passes", async () => {
+    const head = remoteHead();
+    const log = vi.fn<(line: string) => void>();
+    const { merges, publisher, clock, elapsed } = githubChecks(() => ({ checks: [passedBuild] }), {
+      checks: [pendingBuild],
+    });
+    let status: ReturnType<typeof readStatus>;
+    let holder: ReturnType<typeof claimHolder>;
+    const sleep = (ms: number) => {
+      status = readStatus(dir);
+      holder = claimHolder(dir);
+      expect(merges).toEqual([]);
+      return clock.sleep(ms);
+    };
+    expect((await go(publisher, { ...clock, sleep, log })).outcome).toBe("merged");
+    expect(status?.current?.mergeStep).toBe("waiting-for-github");
+    expect(holder).toMatchObject({ command: "merge", pid: process.pid });
+    expect(log).toHaveBeenCalledWith("Waiting for GitHub checks that are still running.");
+    expect(elapsed()).toBe(15_000);
+    expect(merges).toEqual([{ number: 7, head }]);
+  });
+
+  it("names the check if it fails during the wait", async () => {
+    const { merges, publisher, clock } = githubChecks(
+      () => ({ checks: [{ name: "build", state: "failed" }] }),
+      { checks: [pendingBuild] },
+    );
+    const result = await go(publisher, clock);
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toBe("The GitHub check build failed on the pull request.");
+    expect(merges).toEqual([]);
+  });
+
+  it.each([
+    ["keeps running", [pendingBuild]],
+    ["disappears", []],
+  ] as const)("names the check after 20 minutes when it %s", async (_scenario, checks) => {
+    const { merges, publisher, clock, elapsed } = githubChecks(() => ({ checks: [...checks] }), {
+      checks: [pendingBuild],
+    });
+    const result = await go(publisher, clock);
+    expect(result.outcome).toBe("not-merged");
+    expect(result.reason).toContain("20 minutes");
+    expect(result.reason).toContain("build");
+    expect(elapsed()).toBe(20 * 60_000);
+    expect(merges).toEqual([]);
+  });
+
+  it("updates a behind branch before polling and waits for checks on the pushed head", async () => {
+    const before = remoteHead();
+    const base = moveBase("base.txt", "base moved\n");
+    writeConfig({ check: ["test -f base.txt"] });
+    let polledHead = "";
+    const { merges, publisher, clock, elapsed } = githubChecks(
+      () => {
+        polledHead = remoteHead();
+        return { checks: [passedBuild] };
+      },
+      { checks: [pendingBuild] },
+    );
+    expect((await goChecked(publisher, clock)).outcome).toBe("merged");
+    expect(git(dir, "log", "-1", "--format=%P", polledHead)).toBe(`${before} ${base}`);
+    expect(elapsed()).toBe(15_000);
+    expect(merges).toEqual([{ number: 7, head: polledHead }]);
   });
 });
 
@@ -440,12 +512,8 @@ function registerInitialMergeTests(): void {
     };
     await refused(fakePublisher(null).publisher, /no open pull request/);
     await refused(
-      fakePublisher({ checks: [{ name: "build", state: "failed" }] }).publisher,
-      /check build .*failed/,
-    );
-    await refused(
-      fakePublisher({ checks: [{ name: "lint", state: "pending" }] }).publisher,
-      /check lint .*still running/,
+      fakePublisher({ checks: [pendingBuild, { name: "lint", state: "failed" }] }).publisher,
+      /check lint .*failed/,
     );
     const { merges, publisher } = fakePublisher();
     await refused(publisher, /changed since you looked/, { head: "deadbeefdead" });
@@ -772,10 +840,13 @@ describe("isengard merge with --checked", () => {
 
   it("waits for checks after pushing the ticket's done status", async () => {
     pushBranch("ready-for-human");
-    const { merges, readies, publisher, clock, lookup } = githubChecks(() => ({}), {
-      draft: true,
-      checks: [passedBuild],
-    });
+    const { merges, readies, publisher, clock, lookup } = githubChecks(
+      () => ({ checks: [passedBuild] }),
+      {
+        draft: true,
+        checks: [pendingBuild],
+      },
+    );
     const inspecting = beforeMerge(publisher, () => {
       expect(git(remote, "--git-dir", remote, "show", `${BRANCH}:${TICKET}`)).toContain(
         "**Status:** done",

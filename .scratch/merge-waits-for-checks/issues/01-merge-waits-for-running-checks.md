@@ -16,15 +16,21 @@ Today it refuses with `The check <name> on the pull request is still running.` a
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A test covers a merge that starts with a pending check on an up-to-date branch: it waits, merges once the check passes, and fails on the old code
-- [ ] A test covers a pending check that then fails: the merge ends `not-merged`, names the check, doesn't mention a pushed commit, and merges nothing
-- [ ] A test covers a pending check that is still running after 20 minutes: the merge ends `not-merged` and names it
-- [ ] A test covers a failed check next to a pending one: the merge refuses at once and writes no record
-- [ ] A test covers a branch that is behind and has a pending check: the merge updates and pushes without waiting first, then waits once
-- [ ] A test covers a check that was pending at the start and then disappears: the merge doesn't go on after 2 minutes
-- [ ] A test covers that the live status shows `waiting-for-github` during the wait when nothing was pushed
-- [ ] The existing test that expects a refusal for a pending check is changed to the new behaviour, not just removed
-- [ ] `engine/README.md` describes the new behaviour in all four places
-- [ ] The project's checks pass
+- [x] A test covers a merge that starts with a pending check on an up-to-date branch: it waits, merges once the check passes, and fails on the old code
+- [x] A test covers a pending check that then fails: the merge ends `not-merged`, names the check, doesn't mention a pushed commit, and merges nothing
+- [x] A test covers a pending check that is still running after 20 minutes: the merge ends `not-merged` and names it
+- [x] A test covers a failed check next to a pending one: the merge refuses at once and writes no record
+- [x] A test covers a branch that is behind and has a pending check: the merge updates and pushes without waiting first, then waits once
+- [x] A test covers a check that was pending at the start and then disappears: the merge doesn't go on after 2 minutes
+- [x] A test covers that the live status shows `waiting-for-github` during the wait when nothing was pushed
+- [x] The existing test that expects a refusal for a pending check is changed to the new behaviour, not just removed
+- [x] `engine/README.md` describes the new behaviour in all four places
+- [x] The project's checks pass
+
+## Comments
+
+The merge uses the initial pull request's check list to decide whether the two-minute fallback applies. The existing wait still checks the head about to be merged and rechecks the base afterward.
+
+The pending-check tests reproduced the original refusal before the fix. The engine check and all 275 root tests passed.

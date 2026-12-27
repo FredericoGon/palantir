@@ -33,6 +33,7 @@ function checkKey({ name, workflow }: CheckName): string {
 export function decideGitHubChecks(
   expected: ExpectedPullRequest,
   current: CheckedPullRequest | null,
+  pushed: boolean,
 ): CheckDecision {
   if (current?.number !== expected.number) {
     return { kind: "stop", reason: "The pull request was closed while waiting for GitHub checks." };
@@ -44,8 +45,10 @@ export function decideGitHubChecks(
     };
   }
   const failed = current.checks.find((check) => check.state === "failed");
-  if (failed)
-    return { kind: "stop", reason: `The GitHub check ${failed.name} failed on the pushed commit.` };
+  if (failed) {
+    const target = pushed ? "the pushed commit" : "the pull request";
+    return { kind: "stop", reason: `The GitHub check ${failed.name} failed on ${target}.` };
+  }
 
   const reported = new Set(current.checks.map(checkKey));
   const outstanding = [];
