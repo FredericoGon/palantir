@@ -1,15 +1,75 @@
+import { existsSync } from "node:fs";
+import { basename, join } from "node:path";
 import {
   createSandbox,
   type CreateSandboxOptions,
   type Sandbox,
   type SandboxProvider,
 } from "@ai-hero/sandcastle";
+import { PACKAGE_CACHE_TOOLS, packageCacheUnpackWarning } from "../core/package-cache.ts";
+import { gitOk } from "../git.ts";
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+
+/** An active fill selected on the host. A factory attaches it only when configuring its mount. */
+export interface PackageCacheCopy {
+  readonly directory: string;
+  readonly archives: readonly string[];
+}
+
+interface MountedPackageCache extends PackageCacheCopy {
+  readonly cold: () => SandboxProvider;
+}
+
+export const packageCacheMount = Symbol("package cache mount");
+
+type ReadySandboxOptions = Omit<CreateSandboxOptions, "hooks" | "sandbox"> & {
+  readonly sandbox: SandboxProvider & { readonly [packageCacheMount]?: MountedPackageCache };
+};
+
+/** Reuse the returned sink for all sandboxes in a session. */
+export function packageCacheWarningScope(warn: (line: string) => void): (line: string) => void {
+  let warned = false;
+  return (line) => {
+    if (warned) return;
+    warned = true;
+    warn(line);
+  };
+}
+
+const UNPACK_FAILED = "isengard-package-cache-unpack-failed=";
+const unpackWarnings = new Map(
+  PACKAGE_CACHE_TOOLS.map(({ tool }) => [UNPACK_FAILED + tool, packageCacheUnpackWarning(tool)]),
+);
+
+function unpackCommands(cache: MountedPackageCache): string[] {
+  const archives = new Set(cache.archives.map((archive) => basename(archive)));
+  return PACKAGE_CACHE_TOOLS.filter(({ archive }) => archives.has(archive)).map(
+    ({ tool, archive, folders }) => {
+      const path = shellQuote(join(cache.directory, archive));
+      const targets = folders.map((folder) => `"$HOME"/${shellQuote(folder)}`).join(" ");
+      return [
+        `if ! tar -xf ${path} -C "$HOME" --no-same-owner 2>/dev/null; then`,
+        `  chmod -R u+rwX -- ${targets} 2>/dev/null`,
+        `  rm -rf -- ${targets}`,
+        `  printf '%s\\n' ${shellQuote(UNPACK_FAILED + tool)} >&2`,
+        "fi",
+      ].join("\n");
+    },
+  );
+}
 
 /** Printed to stderr before each command, so a failure can be traced to the command and to its own output. */
 const MARKER = "isengard-ready-command=";
 const MARKER_LINE = new RegExp(`^${MARKER}(\\d+)\\n`, "gm");
+
+function reportUnpackWarnings(stderr: string, warn: (line: string) => void): void {
+  const unpackOutput = stderr.split(`\n${MARKER}0\n`, 1).at(0) ?? "";
+  for (const line of unpackOutput.split("\n")) {
+    const warning = unpackWarnings.get(line);
+    if (warning !== undefined) warn(warning);
+  }
+}
 
 /**
  * One shell script that runs the commands strictly in order and stops at the first failure, with its exit code. Each
@@ -61,6 +121,59 @@ function withMavenHome(provider: SandboxProvider, commands: readonly string[]): 
   return provider.name === "bwrap" ? [KEEP_MAVEN_HOME, ...commands] : commands;
 }
 
+async function closeFailedStartup(sandbox: Sandbox): Promise<void> {
+  try {
+    const { preservedWorktreePath } = await sandbox.close();
+    if (
+      preservedWorktreePath !== undefined &&
+      !gitOk(preservedWorktreePath, "worktree", "remove", "--force", preservedWorktreePath)
+    ) {
+      console.warn("Warning: could not remove the worktree after sandbox setup failed.");
+    }
+  } catch (error) {
+    console.warn("Warning: could not close the sandbox after setup failed.", error);
+  }
+}
+
+async function createWithPackageCache(
+  options: ReadySandboxOptions,
+  setup: readonly string[],
+  cache: MountedPackageCache,
+  warn: (line: string) => void,
+): Promise<Sandbox> {
+  const commands = withMavenHome(options.sandbox, setup);
+  const script = [
+    'git config --global --add safe.directory "$PWD"',
+    ...unpackCommands(cache),
+    inOrder(commands),
+  ].join("\n");
+  const sandbox = await createSandbox(options);
+  try {
+    // Sandcastle's streaming mode can truncate the marker that identifies a failing setup command.
+    const result = await sandbox.exec(script);
+    reportUnpackWarnings(result.stderr, warn);
+    if (result.exitCode === 0) return sandbox;
+    // bwrap resolves required mount sources before it starts the shell.
+    const fillDeleted =
+      options.sandbox.name === "bwrap" &&
+      !existsSync(cache.directory) &&
+      result.stderr.startsWith(`bwrap: Can't find source path ${cache.directory}:`);
+    if (!fillDeleted) {
+      const error = new Error(
+        `Command failed (exit ${String(result.exitCode)}): ${script}\n${result.stderr}`,
+      );
+      throw new Error(failedCommandMessage(error, script, commands) ?? error.message, {
+        cause: error,
+      });
+    }
+  } catch (error) {
+    await closeFailedStartup(sandbox);
+    throw error;
+  }
+  await closeFailedStartup(sandbox);
+  return createReadySandbox({ ...options, sandbox: cache.cold() }, setup, warn);
+}
+
 /**
  * Creates a sandbox and runs `setup` in it, in order, before anything else does. It rejects at the first command
  * that fails, naming it, and the sandbox is then gone.
@@ -68,9 +181,17 @@ function withMavenHome(provider: SandboxProvider, commands: readonly string[]): 
  * Sandcastle runs the `onSandboxReady` hooks it is given all at the same time, so several commands go in as one hook.
  */
 export async function createReadySandbox(
-  options: Omit<CreateSandboxOptions, "hooks">,
+  options: ReadySandboxOptions,
   setup: readonly string[],
+  warn: (line: string) => void = console.warn,
 ): Promise<Sandbox> {
+  const cache = options.sandbox[packageCacheMount];
+  if (
+    cache !== undefined &&
+    (options.sandbox.name === "bwrap" || options.sandbox.name === "docker")
+  ) {
+    return createWithPackageCache(options, setup, cache, packageCacheWarningScope(warn));
+  }
   const commands = withMavenHome(options.sandbox, setup);
   if (commands.length === 0) return createSandbox(options);
   // A single command needs no script, and stays usable where there is no `sh` (Windows without a sandbox).

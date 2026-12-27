@@ -195,3 +195,7 @@ export function packageCacheCleanupWarning(target: string, reason: string): stri
 export function packageCacheStateWarning(reason: string): string {
   return `Warning: could not record the package cache failure: ${reason}`;
 }
+
+export function packageCacheUnpackWarning(tool: string): string {
+  return `Warning: could not unpack the ${tool} package cache. The sandbox will download those packages as needed.`;
+}

@@ -14,6 +14,7 @@ import { claudeCodeRefusal } from "./adapters/claude-sign-in.ts";
 import { buildCodexAgent } from "./adapters/codex-agent.ts";
 import { withCodexSignIn } from "./adapters/codex-hold.ts";
 import { codexProgram } from "./adapters/executable.ts";
+import { packageCacheMount, type PackageCacheCopy } from "./adapters/ready-sandbox.ts";
 import { antigravity } from "./antigravity.ts";
 import type { SandboxName } from "./config.ts";
 import { glossaryMount, glossarySandboxPath, type GlossaryMount } from "./core/glossary.ts";
@@ -264,6 +265,29 @@ function bwrapOptions(options?: SandboxOptions): SandboxOptions {
   return { ...options, env: { ...options?.env, GRADLE_USER_HOME: "/home/agent/.gradle" } };
 }
 
+function buildBwrap(
+  create: (options?: SandboxOptions) => SandboxProvider,
+  options: SandboxOptions,
+  cache: PackageCacheCopy | undefined,
+): SandboxProvider {
+  const cold = () => create(options);
+  if (cache === undefined || !existsSync(cache.directory)) return cold();
+  try {
+    const directory = realpathSync(cache.directory);
+    const provider = create({
+      ...options,
+      mounts: [
+        ...(options.mounts ?? []),
+        { hostPath: directory, sandboxPath: directory, readonly: true },
+      ],
+    });
+    return Object.assign(provider, { [packageCacheMount]: { ...cache, directory, cold } });
+  } catch (error) {
+    if (existsSync(cache.directory)) throw error;
+    return cold();
+  }
+}
+
 function resolveMountPath(path: string | undefined): string | undefined {
   return path === undefined ? undefined : realpathSync(path);
 }
@@ -295,13 +319,15 @@ async function loadSandboxFactory(
  * sandbox gets bash as its shell. When `glossary` is set, every sandbox except `no-sandbox` mounts that resolved host
  * file read-only: at its host path for `bwrap` and `seatbelt`, and at `/home/agent/shared-glossary.md` for `docker`
  * and `podman`.
- * Every `bwrap` sandbox gets `GRADLE_USER_HOME` so Gradle downloads persist between commands.
+ * Every `bwrap` sandbox gets `GRADLE_USER_HOME` so Gradle downloads persist between commands. It mounts the active
+ * package cache fill read-only when one is supplied.
  */
 export async function buildSandbox(
   name: SandboxName,
   provider: ProviderName = "claude-code",
   glossary?: string,
   factories?: SandboxFactories,
+  cache?: PackageCacheCopy,
 ): Promise<SandboxProvider> {
   if (name === "no-sandbox") {
     const create = factories?.["no-sandbox"];
@@ -311,19 +337,22 @@ export async function buildSandbox(
   }
   const hostPath = resolveMountPath(glossary);
   const extra = glossaryMount(hostPath, glossarySandboxPath(name, hostPath));
-  const opts = name === "bwrap" ? bwrapOptions(agentBwrapOptions(provider, extra)) : extra.length > 0 ? { mounts: extra } : undefined;
   const create = await loadSandboxFactory(name, factories);
-  return create(opts);
+  if (name === "bwrap") return buildBwrap(create, bwrapOptions(agentBwrapOptions(provider, extra)), cache);
+  return create(extra.length > 0 ? { mounts: extra } : undefined);
 }
 
 /**
- * Builds the sandbox for commands that run with no agent, such as a merge's check. For `bwrap`, the Gradle home is
- * the only option.
+ * Builds the sandbox for commands that run with no agent, such as a merge's check.
  */
-export async function buildSandboxWithoutAgent(name: SandboxName, factories?: SandboxFactories): Promise<SandboxProvider> {
+export async function buildSandboxWithoutAgent(
+  name: SandboxName,
+  factories?: SandboxFactories,
+  cache?: PackageCacheCopy,
+): Promise<SandboxProvider> {
   if (name === "no-sandbox") return buildSandbox(name, undefined, undefined, factories);
-  if (name === "bwrap") return (await loadSandboxFactory(name, factories))(bwrapOptions());
-  return (await loadSandboxFactory(name, factories))();
+  const create = await loadSandboxFactory(name, factories);
+  return name === "bwrap" ? buildBwrap(create, bwrapOptions(), cache) : create();
 }
 
 const CLAUDE_CODE = "claude-code";
