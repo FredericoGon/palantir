@@ -343,6 +343,31 @@ afterEach(() => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
+it("waits for another feature's blocker to be done on the watched ref", async () => {
+  setupFeatureRepo();
+  const blocker = ".scratch/other/issues/01-elsewhere.md";
+  write(dir, ".scratch/csv/issues/01-first.md", ticketText("01: First", "other/01"));
+  commitAll(dir, "add cross-feature blocker");
+  git(dir, "push", "-q", "origin", "feature/csv");
+  const gh = fakeGitHub();
+
+  const result = await watch(
+    makeWatchOptions(gh.publisher, doneScript(".scratch/csv/issues/01-first.md", "first.out"), {
+      maxChecks: 2,
+      sleep: () => {
+        expect(gh.opened).toEqual([]);
+        pushRemoteCommit("feature/csv", blocker, ticketText("01: Elsewhere", "None", "done"));
+        return Promise.resolve();
+      },
+    }),
+  );
+  expect(result.checks).toBe(2);
+  expect(result.sessions.flatMap((s) => s.results.map((r) => [r.ticket.id, r.outcome]))).toEqual([
+    ["csv/01", "done"],
+  ]);
+  expect(git(dir, "show", `feature/csv:${blocker}`)).toContain("ready-for-agent");
+});
+
 describe("watch stays on the feature it started with", () => {
   it("keeps running its feature after the developer switches branches, and leaves out another feature's ready ticket", async () => {
     setupFeatureRepo();

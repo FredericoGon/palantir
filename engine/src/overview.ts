@@ -308,7 +308,7 @@ export function tickets(
     title: t.title,
     branch: t.branch,
     status: t.status,
-    blockedBy: t.blockedBy.map((n) => `${t.feature}/${n}`),
+    blockedBy: t.blockedBy,
     ready,
     state,
     reason,

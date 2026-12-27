@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { tickets } from "../src/overview.ts";
 import { run } from "../src/session.ts";
+import { planPullRequestBody, ticketsOnBranch } from "../src/tickets.ts";
 
 let dir: string;
 let remote: string;
@@ -180,6 +182,57 @@ describe("isengard run --dry-run", () => {
     writeFileSync(join(dir, ".isengard", "config.json"), JSON.stringify({ nope: 1 }));
     commit();
     await expect(dryRun()).rejects.toThrow(/unknown key "nope"/);
+  });
+});
+
+describe("blockers across features", () => {
+  it("waits for the named ticket to be done on the base", async () => {
+    ticket("search", "01-local.md", { status: "ready-for-human" });
+    ticket("search", "02-local.md", { status: "done" });
+    ticket("search", "03-local.md", { status: "done" });
+    ticket("search", "04-search.md", { status: "ready-for-agent", blockedBy: "01, search/2, csv-2/3" });
+    ticket("csv-2", "03-export.md", { status: "ready-for-human" });
+    commit();
+
+    expect(tickets({ cwd: dir }).features.flatMap((f) => f.tickets).find((t) => t.id === "search/04")).toMatchObject({
+      blockedBy: ["search/01", "search/02", "csv-2/03"],
+      reason: "blocked by 01, blocked by csv-2/03",
+      ready: false,
+    });
+
+    ticket("search", "01-local.md", { status: "done" });
+    commit("finish local blocker");
+    ticket("csv-2", "03-export.md", { status: "done" });
+    expect((await dryRun()).ready).toEqual([]);
+    commit("finish export blocker");
+    expect((await dryRun()).ready).toEqual([
+      ".scratch/search/issues/04-search.md -> sandcastle/search/04-search",
+    ]);
+  });
+
+  it("warns with the full id of a missing blocker", async () => {
+    ticket("search", "03-local.md", { status: "done" });
+    ticket("search", "04-search.md", { status: "ready-for-agent", blockedBy: "csv-export/03" });
+    commit();
+    git(dir, "push", "origin", "main");
+
+    const { ready, warnings } = await dryRun();
+    expect(ready).toEqual([]);
+    expect(warnings).toContain(
+      "Warning: .scratch/search/issues/04-search.md: blocker csv-export/03 not found, treating ticket as not ready",
+    );
+  });
+
+  it("formats plan blockers from committed ticket files", () => {
+    ticket("search", "01-local.md", { status: "done" });
+    ticket("search", "02-empty.md", { status: "done", blockedBy: "" });
+    ticket("search", "03-search.md", { status: "ready-for-agent", blockedBy: "01, search/2, csv-2/3" });
+    commit();
+
+    const body = planPullRequestBody(".scratch/search/spec.md", ticketsOnBranch(dir, "main", "search", ".scratch"));
+    expect(body).toContain("Title of 01-local.md (blocked by: none)");
+    expect(body).toContain("Title of 02-empty.md (blocked by: none)");
+    expect(body).toContain("Title of 03-search.md (blocked by: 01, 02, csv-2/03)");
   });
 });
 

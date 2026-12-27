@@ -187,6 +187,30 @@ describe("on a feature branch", () => {
   });
 });
 
+it("checks another feature's blocker on the feature branch without listing or running that feature", async () => {
+  const blocker = ".scratch/other/issues/01-elsewhere.md";
+  write(".scratch/csv/issues/01-first.md", ticketText("01: First", "other/01"));
+  write(".scratch/other/issues/02-elsewhere.md", ticketText("02: Elsewhere", "None"));
+  commitAll("add cross-feature blocker");
+
+  const overview = tickets({ cwd: dir });
+  expect(overview.features.map((f) => f.slug)).toEqual(["csv"]);
+  expect(overview.features.at(0)?.tickets.find((t) => t.id === "csv/01")).toMatchObject({
+    state: "blocked",
+    reason: "blocked by other/01",
+  });
+
+  write(blocker, ticketText("01: Elsewhere", "None").replace("ready-for-agent", "done"));
+  commitAll("finish blocker on feature branch");
+  git(dir, "push", "-q", "origin", "feature/csv");
+  expect(git(dir, "show", `main:${blocker}`)).toContain("ready-for-agent");
+  const { requests, promise } = runOn();
+  const result = await promise;
+  expect(result.results.map((r) => [r.ticket.id, r.outcome])).toEqual([["csv/01", "done"]]);
+  expect(requests.map((r) => r.branch)).toEqual(["sandcastle/csv/01-first"]);
+  expect(git(dir, "branch", "--list", "sandcastle/other/*")).toBe("");
+});
+
 describe("another feature is refused, naming the branch to check out", () => {
   it("run other/01 when the branch exists", async () => {
     git(dir, "branch", "feature/other", "main");

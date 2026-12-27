@@ -35,6 +35,7 @@ export interface Ticket {
   path: string;
   title: string;
   status: string;
+  /** Full ticket ids. */
   blockedBy: string[];
   /** Set when the ticket has a `Size: small` line: its implementer runs on the role's small model. */
   small?: true;
@@ -79,10 +80,16 @@ export function parseSmall(text: string): boolean {
   return readField(text, "Size")?.toLowerCase() === "small";
 }
 
-/** "None (can start immediately)" -> []; "01, 03" -> ["01", "03"]. */
-function parseBlockedBy(value: string | undefined): string[] {
-  if (!value || /^none\b/i.test(value)) return [];
-  return [...value.matchAll(/\b(\d{1,3})\b/g)].map((m) => m[1].padStart(2, "0"));
+function parseBlockedBy(value: string | undefined, feature: string): string[] {
+  if (!value || /^none\b(?![\w.-]*\/\d)/i.test(value)) return [];
+  return Array.from(value.matchAll(/[\w.-]+\/\d+\b|\b\d{1,3}\b/g), ([id]) =>
+    normalizeId(id.includes("/") ? id : `${feature}/${id}`),
+  );
+}
+
+function blockerLabel(id: string, feature: string): string {
+  const prefix = `${feature}/`;
+  return id.startsWith(prefix) ? id.slice(prefix.length) : id;
 }
 
 export function listTickets(projectDir: string, config: Config): Ticket[] {
@@ -109,7 +116,7 @@ export function listTickets(projectDir: string, config: Config): Ticket[] {
         path,
         title: text.match(/^#\s+(.+)$/m)?.[1].trim() ?? name,
         status: parseStatus(text),
-        blockedBy: parseBlockedBy(readField(text, "Blocked by")),
+        blockedBy: parseBlockedBy(readField(text, "Blocked by"), feature),
         ...(parseSmall(text) ? { small: true as const } : {}),
         branch: branchFor(config, feature, name),
       });
@@ -311,6 +318,23 @@ export function normalizeId(id: string): string {
   return match ? `${match[1]}/${match[2].padStart(2, "0")}` : id.trim();
 }
 
+function blockerStatus(
+  checkout: string,
+  baseRef: string,
+  ticketsDir: string,
+  all: Ticket[],
+  feature: string,
+  id: string,
+): string | undefined {
+  const blockerFeature = id.slice(0, id.lastIndexOf("/"));
+  if (blockerFeature !== feature) {
+    // The feature filter only limits what a session can list and run.
+    return ticketsOnBranch(checkout, baseRef, blockerFeature, ticketsDir).find((t) => t.id === id)?.status;
+  }
+  const blocker = all.find((t) => t.id === id);
+  return blocker ? statusOnBranch(checkout, baseRef, blocker) ?? "" : undefined;
+}
+
 /** Records are always read from `projectDir`; tickets, branches and the base ref from `source`'s checkout. */
 export function findReadyTickets(projectDir: string, config: Config, source: ReadinessSource = {}): Readiness {
   const checkout = source.checkout ?? projectDir;
@@ -324,14 +348,15 @@ export function findReadyTickets(projectDir: string, config: Config, source: Rea
     if (ticket.status !== "ready-for-agent") continue;
     let blocked = false;
     const reasons: string[] = [];
-    for (const number of ticket.blockedBy) {
-      const blocker = all.find((t) => t.feature === ticket.feature && t.number === number);
-      if (!blocker) {
-        result.warnings.push(`${ticket.path}: blocker ${number} not found, treating ticket as not ready`);
-        reasons.push(`blocker ${number} missing`);
+    for (const id of ticket.blockedBy) {
+      const label = blockerLabel(id, ticket.feature);
+      const status = blockerStatus(checkout, baseRef, config.ticketsDir, all, ticket.feature, id);
+      if (status === undefined) {
+        result.warnings.push(`${ticket.path}: blocker ${label} not found, treating ticket as not ready`);
+        reasons.push(`blocker ${label} missing`);
         blocked = true;
-      } else if (statusOnBranch(checkout, baseRef, blocker) !== "done") {
-        reasons.push(`blocked by ${number}`);
+      } else if (status !== "done") {
+        reasons.push(`blocked by ${label}`);
         blocked = true;
       }
     }
@@ -405,6 +430,7 @@ export interface BranchTicket {
   title: string;
   number: string;
   status: string;
+  /** Full ticket ids. */
   blockedBy: string[];
 }
 
@@ -430,7 +456,7 @@ export function ticketsOnBranch(projectDir: string, branch: string, feature: str
       number,
       title: text.match(/^#\s+(.+)$/m)?.[1].trim() ?? file.replace(/\.md$/, ""),
       status: parseStatus(text),
-      blockedBy: parseBlockedBy(readField(text, "Blocked by")),
+      blockedBy: parseBlockedBy(readField(text, "Blocked by"), feature),
     });
   }
   return found.sort((a, b) => Number(a.number) - Number(b.number));
@@ -438,9 +464,11 @@ export function ticketsOnBranch(projectDir: string, branch: string, feature: str
 
 /** The body of a plan's pull request: its tickets with their blockers. */
 export function planPullRequestBody(spec: string, found: ReturnType<typeof ticketsOnBranch>): string {
-  const lines = found.map(
-    (t) => `- \`${t.path}\`: ${t.title} (blocked by: ${t.blockedBy.length ? t.blockedBy.join(", ") : "none"})`,
-  );
+  const lines = found.map((t) => {
+    const feature = t.id.slice(0, t.id.lastIndexOf("/"));
+    const blockers = t.blockedBy.map((id) => blockerLabel(id, feature));
+    return `- \`${t.path}\`: ${t.title} (blocked by: ${blockers.length ? blockers.join(", ") : "none"})`;
+  });
   return [
     `Tickets for \`${spec}\`, written by the planner and checked by the reviewer.`,
     "",
