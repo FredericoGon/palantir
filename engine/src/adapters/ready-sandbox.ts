@@ -52,7 +52,7 @@ function unpackCommands(cache: MountedPackageCache): string[] {
         `if ! tar -xf ${path} -C "$HOME" --no-same-owner 2>/dev/null; then`,
         `  chmod -R u+rwX -- ${targets} 2>/dev/null`,
         `  rm -rf -- ${targets}`,
-        `  printf '%s\\n' ${shellQuote(UNPACK_FAILED + tool)}`,
+        `  printf '%s\\n' ${shellQuote(UNPACK_FAILED + tool)} >&2`,
         "fi",
       ].join("\n");
     },
@@ -62,6 +62,14 @@ function unpackCommands(cache: MountedPackageCache): string[] {
 /** Printed to stderr before each command, so a failure can be traced to the command and to its own output. */
 const MARKER = "isengard-ready-command=";
 const MARKER_LINE = new RegExp(`^${MARKER}(\\d+)\\n`, "gm");
+
+function reportUnpackWarnings(stderr: string, warn: (line: string) => void): void {
+  const unpackOutput = stderr.split(`\n${MARKER}0\n`, 1).at(0) ?? "";
+  for (const line of unpackOutput.split("\n")) {
+    const warning = unpackWarnings.get(line);
+    if (warning !== undefined) warn(warning);
+  }
+}
 
 /**
  * One shell script that runs the commands strictly in order and stops at the first failure, with its exit code. Each
@@ -141,13 +149,9 @@ async function createWithPackageCache(
   ].join("\n");
   const sandbox = await createSandbox(options);
   try {
-    // Collect unpack warnings even when setup fails or produces enough output to replace the tail.
-    const result = await sandbox.exec(script, {
-      onLine: (line) => {
-        const warning = unpackWarnings.get(line);
-        if (warning !== undefined) warn(warning);
-      },
-    });
+    // Sandcastle's streaming mode can truncate the marker that identifies a failing setup command.
+    const result = await sandbox.exec(script);
+    reportUnpackWarnings(result.stderr, warn);
     if (result.exitCode === 0) return sandbox;
     // bwrap resolves required mount sources before it starts the shell.
     const fillDeleted =

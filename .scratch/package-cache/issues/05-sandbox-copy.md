@@ -15,3 +15,5 @@
 The factories attach the active fill to the provider when they configure its mount. A session can pass the same `packageCacheWarningScope` to each sandbox startup. Sandcastle requires user mounts to exist, so startup retries cold if Bubblewrap reports that the selected source disappeared before running the shell.
 
 The real Bubblewrap tests passed, including extraction of real tar archives, a truncated archive that leaves partial files, and cold startup after deletion. The engine check and root test suite both passed.
+
+Startup reads unpack warnings from the output before setup begins and retains the full error output so a noisy failure still names the setup command.

@@ -206,13 +206,20 @@ describe.skipIf(!hasBwrap)("the package cache in a real bwrap sandbox", () => {
     expect(await open(provider, cold, "t/deleted")).toBe("ready");
   });
 
-  it("reports a setup failure and removes its dirty worktree", async () => {
+  it("reports unpack and setup failures even when setup prints a long error", async () => {
     pack(npmArchive, [".npm/_cacache"]);
+    truncateSync(npmArchive, 4);
     const sandbox = await buildSandboxWithoutAgent("bwrap", undefined, input());
-    const command = "touch started; echo failed >&2; exit 42";
+    const warn = vi.fn();
+    const command = "touch started; printf '%70000s\\n' failed >&2; exit 42";
     await expect(
-      createReadySandbox({ sandbox, cwd: repo, branch: "t/failed", baseBranch: "main" }, [command]),
-    ).rejects.toThrow(`Command failed (exit 42): ${command}\nfailed\n`);
+      createReadySandbox(
+        { sandbox, cwd: repo, branch: "t/failed", baseBranch: "main" },
+        [command],
+        warn,
+      ),
+    ).rejects.toThrow(`Command failed (exit 42): ${command}\n${" ".repeat(69_994)}failed\n`);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/npm.*package cache/i));
     expect(git("worktree", "list", "--porcelain").toString()).not.toContain("refs/heads/t/failed");
   });
 });
