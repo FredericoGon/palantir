@@ -12,7 +12,7 @@ import { readChoiceQuotas, runStoppableChoice } from "./adapters/provider-choice
 import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
 import { formatQuotas, withQuotaRecording, type QuotaReport } from "./quota.ts";
 import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
-import { refusalCheck, type RefusalOptions, buildAgent, hasAttributionPreference, buildSandbox, buildSandboxWithoutAgent, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
+import { refusalCheck, type RefusalOptions, buildAgent, hasAttributionPreference, buildSandbox, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import type { Config } from "./config.ts";
@@ -21,7 +21,7 @@ import { fetchBaseBranch, logIfReadyToFinish } from "./adapters/feature-state.ts
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { checkFixUpPrompt, runProjectCheck } from "./adapters/check-fixup.ts";
-import { fillPackageCache, type PackageCacheResult } from "./adapters/package-cache-fill.ts";
+import { prepareSessionPackageCache, type PackageCacheResult } from "./adapters/package-cache-fill.ts";
 import { createReadySandbox, packageCacheWarningScope, type PackageCacheCopy } from "./adapters/ready-sandbox.ts";
 import { checkDocker, type DockerRunner } from "./adapters/docker-ready.ts";
 import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
@@ -37,7 +37,6 @@ import {
   type CheckRecord,
 } from "./core/check.ts";
 import { questionLine } from "./core/question-line.ts";
-import { packageCacheAvailability } from "./core/package-cache.ts";
 import { formatLocalDateTime, type LowLimit } from "./core/quota.ts";
 import { decideWatchSkip } from "./core/watch.ts";
 import { dropBranch, removeBranchWorktrees } from "./adapters/branches.ts";
@@ -146,7 +145,7 @@ export interface RunOptions {
   agent?: (role: string, settings: AgentSettings) => AgentProvider;
   /** The folder the role files are read from; for tests. */
   rolesDir?: string;
-  sandbox?: SandboxProvider;
+  sandbox?: SandboxProvider | undefined;
   publisher?: PullRequestOpener;
   /** Internal: the repository's visibility, read once per session before the first reviewer run; unknown counts as public. */
   visibility?: Visibility | undefined;
@@ -364,7 +363,6 @@ async function runClaimed(
       continue;
     }
     if (capRemaining !== undefined) capRemaining--;
-    if (options.watch) options.watch.startedToday++;
     try {
       const resumeOptions = {
         cwd: options.cwd,
@@ -389,8 +387,12 @@ async function runClaimed(
         sandbox: options.sandbox,
         publisher: asPublisher(options.publisher),
       };
-      if (ticket.resume?.role === "fixer") await fix(resumeOptions);
-      else await merge(resumeOptions);
+      if (ticket.resume?.role === "fixer") {
+        await fix({ ...resumeOptions, stopBeforeTicketSignal: options.stopBeforeTicketSignal });
+      } else {
+        if (options.watch) options.watch.startedToday++;
+        await merge(resumeOptions);
+      }
     } catch (error) {
       warn(`Resuming the ${ticket.resume?.role === "fixer" ? "fix" : "merge"} of ${ticket.path} failed: ${(error as Error).message}`);
     } finally {
@@ -451,7 +453,7 @@ async function runClaimed(
       }
       try {
         if (stoppingBeforeTicket(options)) break;
-        cache ??= await prepareRunPackageCache(options, loaded, log);
+        cache ??= await prepareSessionPackageCache(options, loaded, log);
         if (cache.kind === "stopped" || stoppingBeforeTicket(options)) break;
         const ticketOptions = cache.kind === "ready" ? { ...options, packageCache: { copy: cache, warn: warnAboutUnpack } } : options;
         if (capRemaining !== undefined) capRemaining--;
@@ -486,32 +488,6 @@ function buildTicketSandbox(
   return cache === undefined
     ? buildSandbox(name, provider, glossary)
     : buildSandbox(name, provider, glossary, undefined, cache);
-}
-
-async function prepareRunPackageCache(
-  options: RunOptions,
-  { config, feature }: FeatureConfig,
-  log: (line: string) => void,
-): Promise<PackageCacheResult> {
-  if (!config.packageCache || config.sandbox === "docker") return { kind: "unavailable" };
-  const { cwd } = options;
-  // The bwrap factory checks host readiness before a failed attempt could be recorded.
-  const sandbox = options.sandbox ?? (config.sandbox === "bwrap" ? await buildSandboxWithoutAgent("bwrap") : undefined);
-  if (config.sandbox === "bwrap" && sandbox !== undefined && sandbox.name !== "bwrap") {
-    const eligibility = packageCacheAvailability({ packageCache: true, sandbox: sandbox.name });
-    if (eligibility.kind === "unsupported-sandbox") log(eligibility.message);
-    return { kind: "unavailable" };
-  }
-  const signals = [options.stopBeforeTicketSignal, options.signal].filter((signal) => signal !== undefined);
-  return fillPackageCache({
-    cwd,
-    projectDir: cwd,
-    baseBranch: feature?.into ?? config.baseBranch,
-    config,
-    sandbox,
-    signal: AbortSignal.any(signals),
-    log,
-  });
 }
 
 type TicketHoldAttempt =
