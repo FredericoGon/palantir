@@ -4,11 +4,19 @@
 
 **Blocked by:** None
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** small
 
-- [ ] An omitted or false key leaves package cache use disabled. An explicit local value replaces the committed value.
-- [ ] Config loading refuses a non-boolean effective value using the existing config error conventions.
-- [ ] The eligibility result distinguishes disabled, unsupported sandbox, no commands and eligible. Both supported sandbox names are eligible when commands are present.
-- [ ] Extend the config tests in `engine/test/project-config.test.ts` and cover the eligibility outcomes with core unit tests. Run `npm run check` in `engine/`.
+- [x] An omitted or false key leaves package cache use disabled. An explicit local value replaces the committed value.
+- [x] Config loading refuses a non-boolean effective value using the existing config error conventions.
+- [x] The eligibility result distinguishes disabled, unsupported sandbox, no commands and eligible. Both supported sandbox names are eligible when commands are present.
+- [x] Extend the config tests in `engine/test/project-config.test.ts` and cover the eligibility outcomes with core unit tests. Run `npm run check` in `engine/`.
+
+## Comments
+
+The eligibility decision returns a result with a `kind` and includes a message for
+unsupported sandboxes and projects with no commands. Session callers can use that
+message directly when they integrate the decision.
+
+The engine check and root test suite passed.
