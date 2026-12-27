@@ -98,7 +98,7 @@ describe("isengard tickets", () => {
     const before = snapshot();
     const overview = tickets({ cwd: dir });
 
-    expect(overview).toMatchObject({ schemaVersion: 8, base: "main", source: "local", featureBranch: null });
+    expect(overview).toMatchObject({ schemaVersion: 9, base: "main", source: "local", featureBranch: null });
     expect(overview.features.map((f) => [f.slug, f.specPath])).toEqual([["f", ".scratch/f/spec.md"], ["g", null]]);
     expect(states(overview)).toEqual({
       "f/01": ["done", "done"],
@@ -140,7 +140,7 @@ describe("isengard tickets", () => {
   it("gives each ticket's branch and each feature's plan branch, and keeps look-again awaiting review", () => {
     rec({ kind: "ticket", session: "s", ticket: "f/07", outcome: "look-again", ticketBlob: null });
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(8);
+    expect(overview.schemaVersion).toBe(9);
     expect(overview.features.map((f) => f.planBranch)).toEqual(["sandcastle/f/plan", "sandcastle/g/plan"]);
     expect(overview.features[0].tickets.find((t) => t.id === "f/07")!.branch).toBe("sandcastle/f/07-review");
     expect(states(overview)["f/07"]).toEqual([
@@ -187,7 +187,16 @@ describe("isengard tickets", () => {
 
     const text = formatTickets(overview, ".scratch").split("\n");
     const top = text.indexOf("Specs waiting to be planned");
-    expect(top).toBe(2);
+    expect(text.slice(0, top)).toEqual([
+      "Base main (local)",
+      "",
+      "Waiting for you",
+      "  f/04  holds up 1 (f/02)  For a human - ready-for-human",
+      "  f/05  holds up none  Asked one - waiting-for-answer",
+      "  f/07  holds up none  In review - awaiting-review",
+      "  f/08  holds up none  Stuck one - branch-kept",
+      "",
+    ]);
     expect(text.slice(top + 1, top + 5)).toEqual([
       "  p-answered  answered  (.scratch/p-answered/spec.md)",
       "  p-asked  waiting-for-answer  (.scratch/p-asked/spec.md)",
@@ -233,6 +242,77 @@ describe("isengard tickets", () => {
     ]);
     expect(git(dir, "rev-parse", "origin/main")).toBe(originBefore);
     expect(formatTickets(overview, ".scratch")).toContain("f/09  skipped  Failed one - needs a human after failed");
+    expect(overview).toMatchObject({
+      waitingForYou: [
+        { id: "f/04", holdsUp: ["f/02"] },
+        { id: "f/05", holdsUp: [] },
+        { id: "f/07", holdsUp: [] },
+        { id: "f/08", holdsUp: [] },
+      ],
+    });
+  });
+});
+
+describe("isengard tickets: Waiting for you", () => {
+  const json = (): unknown =>
+    JSON.parse(execFileSync(process.execPath, [join(import.meta.dirname, "../src/cli.ts"), "tickets", "--json"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, ISENGARD_HOME: join(dir, "isengard-home") },
+    }));
+
+  it("reports all unfinished dependents once in full list order, even across features and cycles", () => {
+    writeFileSync(join(dir, file("01", "done")), ticket("Awaiting triage", "None", "needs-triage"));
+    writeFileSync(join(dir, file("02", "blocked")), ticket("Blocked one", "04, g/01"));
+    writeFileSync(join(dir, file("05", "asked")), ticket("Asked one", "11", "needs-info"));
+    writeFileSync(join(dir, file("10", "chain")), ticket("Through two chains", "02, 11"));
+    writeFileSync(join(dir, file("11", "chain")), ticket("Second chain", "04, 05"));
+    writeFileSync(join(dir, file("12", "done")), ticket("Done dependent", "04", "done"));
+    writeFileSync(join(dir, file("13", "closed")), ticket("Closed dependent", "04", "wontfix"));
+    writeFileSync(join(dir, file("14", "behind-closed")), ticket("Behind closed tickets", "12, 13"));
+    writeFileSync(join(dir, ".scratch/g/issues/01-only.md"), ticket("Only one", "f/02"));
+
+    expect(json()).toMatchObject({
+      schemaVersion: 9,
+      waitingForYou: [
+        { id: "f/04", holdsUp: ["f/02", "f/05", "f/10", "f/11", "g/01"] },
+        { id: "f/05", holdsUp: ["f/10", "f/11"] },
+        { id: "f/01", holdsUp: ["f/03"] },
+        { id: "f/07", holdsUp: [] },
+        { id: "f/08", holdsUp: [] },
+      ],
+    });
+  });
+
+  it("lists human work only when its blockers are done on the base", () => {
+    writeFileSync(join(dir, file("01", "done")), ticket("Done one", "None"));
+    writeFileSync(join(dir, file("03", "ready")), ticket("Ready one", "01", "done"));
+    writeFileSync(join(dir, file("04", "human")), ticket("For a human", "01", "ready-for-human"));
+    writeFileSync(join(dir, file("10", "triage")), ticket("Triage", "01", "needs-triage"));
+    writeFileSync(join(dir, file("11", "unfinished")), ticket("Unfinished blocker", "03", "ready-for-human"));
+    writeFileSync(join(dir, file("12", "missing")), ticket("Missing blocker", "g/02", "ready-for-human"));
+    writeFileSync(join(dir, file("13", "closed")), ticket("Closed", "None", "wontfix"));
+    writeFileSync(join(dir, file("14", "unknown")), ticket("Unknown status", "None", "unknown"));
+    writeFileSync(join(dir, file("15", "no-status")), "# No status\n");
+
+    expect(tickets({ cwd: dir })).toMatchObject({
+      waitingForYou: [
+        { id: "f/04", holdsUp: ["f/02"] },
+        { id: "f/05", holdsUp: [] },
+        { id: "f/07", holdsUp: [] },
+        { id: "f/08", holdsUp: [] },
+        { id: "f/10", holdsUp: [] },
+      ],
+    });
+  });
+
+  it("omits the group in text and returns an empty list in JSON when nothing waits", () => {
+    rmSync(join(dir, ".scratch/f"), { recursive: true });
+
+    expect(formatTickets(tickets({ cwd: dir }), ".scratch")).toBe(
+      "Base main (local)\n\ng\n  g/01  ready  Only one",
+    );
+    expect(json()).toMatchObject({ schemaVersion: 9, waitingForYou: [] });
   });
 });
 
@@ -387,7 +467,7 @@ describe("isengard tickets: paused tickets", () => {
     git(dir, "remote", "set-url", "origin", "https://127.0.0.1:1/unreachable.git");
 
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(8);
+    expect(overview.schemaVersion).toBe(9);
     const f07 = overview.features[0]?.tickets.find((t) => t.id === "f/07");
     expect(f07).toMatchObject({
       id: "f/07",
@@ -501,7 +581,7 @@ describe("isengard tickets: paused plans", () => {
     git(dir, "remote", "set-url", "origin", "https://127.0.0.1:1/unreachable.git");
 
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(8);
+    expect(overview.schemaVersion).toBe(9);
     const pLow = overview.features.find((f) => f.slug === "p-low");
     const pFail = overview.features.find((f) => f.slug === "p-fail");
     const fFeature = overview.features.find((f) => f.slug === "f");
@@ -591,7 +671,7 @@ describe("isengard tickets and run: check-failed tickets", () => {
 
     git(dir, "remote", "set-url", "origin", "https://127.0.0.1:1/unreachable.git");
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(8);
+    expect(overview.schemaVersion).toBe(9);
     const allEntries = overview.features.flatMap((f) => f.tickets);
     const f03 = allEntries.find((t) => t.id === "f/03");
     expect(f03).toMatchObject({
@@ -607,6 +687,7 @@ describe("isengard tickets and run: check-failed tickets", () => {
     }
     const formatted = formatTickets(overview, ".scratch");
     expect(formatted).toContain(`  f/03  check-failed  Ready one - `);
+    expect(formatted).toContain("  f/03  holds up none  Ready one - check-failed");
     expect(formatted).toContain(prUrl);
   });
 

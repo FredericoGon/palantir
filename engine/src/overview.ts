@@ -14,13 +14,14 @@ import { loadFeatureConfig, type Feature, type FeatureConfig } from "./adapters/
 import { commitsBehind, isFeatureReadyToFinish } from "./adapters/feature-state.ts";
 import { featureOverviewHeader, readyToFinishMessage } from "./core/feature-branch.ts";
 import { issuesDir, specPath } from "./core/ticket-paths.ts";
+import { hasHumanStatus, ticketsWaitingForYou, type WaitingTicket } from "./core/waiting-for-you.ts";
 import { git } from "./git.ts";
 import { watchSkip } from "./session.ts";
 import { claimHolder } from "./adapters/project-claim.ts";
-import { branchExistsOffline, findReadyTickets, listTickets, parseOpenQuestion, parseStatus, PLAN_PIPELINE, planTicket, resumeFor, type Ticket } from "./tickets.ts";
+import { blockerStatus, branchExistsOffline, findReadyTickets, listTickets, parseOpenQuestion, parseStatus, PLAN_PIPELINE, planTicket, resumeFor, type Ticket } from "./tickets.ts";
 import { BASE_WORKTREE } from "./watch.ts";
 
-export const TICKETS_SCHEMA_VERSION = 8;
+export const TICKETS_SCHEMA_VERSION = 9;
 
 export const TICKET_STATES = [
   "ready",
@@ -109,6 +110,7 @@ export interface TicketsOverview {
   providers: string[];
   /** Set when the project configures `featureBranch`; null otherwise. */
   featureBranch: FeatureBranchOverview | null;
+  waitingForYou: WaitingTicket[];
   features: FeatureEntry[];
 }
 
@@ -338,15 +340,24 @@ export function tickets(
   const slugs = existsSync(root)
     ? readdirSync(root).sort().filter((f) => isListedFeature(config, checkout, f))
     : [];
+  const features = slugs.map((slug) =>
+    buildFeatureEntry({ cwd, checkout, baseRef, config, slug, paused, all, entries, entry }),
+  );
+  const listed = features.flatMap((f) => f.tickets);
+  const humanIds = new Set(listed.filter(hasHumanStatus).map((t) => t.id));
+  const blockersDone = new Set(all
+    .filter((t) => humanIds.has(t.id) && t.blockedBy.every(
+      (id) => blockerStatus(checkout, baseRef, config.ticketsDir, all, t.feature, id) === "done",
+    ))
+    .map((t) => t.id));
   return {
     schemaVersion: TICKETS_SCHEMA_VERSION,
     base: config.baseBranch,
     source: watching ? "origin" : "local",
     providers: [...providers],
     featureBranch: featureBranchOverview(cwd, feature, watching, config.ticketsDir),
-    features: slugs.map((slug) =>
-      buildFeatureEntry({ cwd, checkout, baseRef, config, slug, paused, all, entries, entry }),
-    ),
+    waitingForYou: ticketsWaitingForYou(listed, blockersDone),
+    features,
   };
 }
 
@@ -380,8 +391,22 @@ function formatHeader(overview: TicketsOverview): string {
   );
 }
 
+function formatWaitingForYou(overview: TicketsOverview): string[] {
+  if (overview.waitingForYou.length === 0) return [];
+  const tickets = new Map(overview.features.flatMap((f) => f.tickets.map((t) => [t.id, t] as const)));
+  const lines = ["", "Waiting for you"];
+  for (const { id, holdsUp } of overview.waitingForYou) {
+    const ticket = tickets.get(id);
+    if (ticket === undefined) continue;
+    const impact = holdsUp.length ? `${String(holdsUp.length)} (${holdsUp.join(", ")})` : "none";
+    const state = ticket.state === "not-for-agent" ? ticket.status : ticket.state;
+    lines.push(`  ${id}  holds up ${impact}  ${ticket.title} - ${state}`);
+  }
+  return lines;
+}
+
 export function formatTickets(overview: TicketsOverview, ticketsDir: string): string {
-  const lines = [formatHeader(overview)];
+  const lines = [formatHeader(overview), ...formatWaitingForYou(overview)];
   const waiting = overview.features.filter((f) => f.plan !== null && f.plan !== "planned");
   if (waiting.length > 0) {
     lines.push("", "Specs waiting to be planned");

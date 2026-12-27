@@ -318,7 +318,7 @@ export function normalizeId(id: string): string {
   return match ? `${match[1]}/${match[2].padStart(2, "0")}` : id.trim();
 }
 
-function blockerStatus(
+export function blockerStatus(
   checkout: string,
   baseRef: string,
   ticketsDir: string,
