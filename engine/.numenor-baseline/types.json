@@ -29,7 +29,7 @@
     },
     "src/tickets.ts": {
       "TS2379": 1,
-      "TS2532": 11
+      "TS2532": 10
     },
     "src/watch.ts": {
       "TS2379": 1

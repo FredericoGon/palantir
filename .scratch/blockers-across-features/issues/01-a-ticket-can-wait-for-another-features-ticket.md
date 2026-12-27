@@ -22,13 +22,17 @@ Today the line is read as plain numbers only, so `csv-export/03` is taken as tic
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A test covers that a ticket waits for another feature's ticket and becomes ready once that one is `done` on the base. It fails on the old code
-- [ ] Tests cover a mixed line, a feature name with digits, a number without its leading zero, and the ticket's own feature written in full
-- [ ] A test covers that plain numbers and `None` read as before
-- [ ] A test covers a missing blocker of another feature: not ready, with the warning naming it in full
-- [ ] A test covers `featureBranch`: the blocker of another feature is found, and that feature's tickets are neither listed nor run
-- [ ] Tests cover the reason text, `blockedBy` in the JSON, and a plan's pull request text with a blocker of another feature
-- [ ] `engine/README.md` and `docs/agents/issue-tracker.md` describe the format
-- [ ] The project's checks pass
+- [x] A test covers that a ticket waits for another feature's ticket and becomes ready once that one is `done` on the base. It fails on the old code
+- [x] Tests cover a mixed line, a feature name with digits, a number without its leading zero, and the ticket's own feature written in full
+- [x] A test covers that plain numbers and `None` read as before
+- [x] A test covers a missing blocker of another feature: not ready, with the warning naming it in full
+- [x] A test covers `featureBranch`: the blocker of another feature is found, and that feature's tickets are neither listed nor run
+- [x] Tests cover the reason text, `blockedBy` in the JSON, and a plan's pull request text with a blocker of another feature
+- [x] `engine/README.md` and `docs/agents/issue-tracker.md` describe the format
+- [x] The project's checks pass
+
+## Comments
+
+Isengard reads cross-feature blockers directly from the selected base ref, so the ticket list stays scoped to the current feature when `featureBranch` is set. The built CLI reported the expected full ID and switched from blocked to ready after the blocker was committed as done in a throwaway Git repository.
