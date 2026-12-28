@@ -6,7 +6,7 @@ Extend `buildSandboxWithoutAgent` in `engine/src/agents.ts` and its path through
 
 Run commands in order from the repository root, stopping at the first nonzero result or timeout. Reuse the check's 20-minute per-command limit and cancellation behavior in `adapters/run-check.ts`. Return `passed` on all zero exits, `not-analyzed` with the reason for the configured unreachable exit code, 126, 127, timeout or failed sandbox readiness, and `refused` for other nonzero exits. Cancellation must propagate so callers can stop publication.
 
-Keep the last 12,000 characters for non-passing commands and replace each configured value with `***` before output is kept, logged or sent. Apply this to streamed lines, captured output, setup errors and cleanup warnings. Supply safe streamed output for `finish`. Keep raw values out of the result, public summaries and error causes that can be printed. Covers story 5 and supplies the shared path for stories 3, 10–13 and 15.
+Replace each configured value with `***` before output is kept, logged or sent. For non-passing commands, keep the last 12,000 characters of the redacted output. Apply redaction to streamed lines, captured output, setup errors and cleanup warnings. Supply safe streamed output for `finish`. Keep raw values out of the result, public summaries and error causes that can be printed. Covers story 5 and supplies the shared path for stories 3, 10–13 and 15.
 
 **Blocked by:** 01
 
@@ -14,7 +14,7 @@ Keep the last 12,000 characters for non-passing commands and replace each config
 
 - [ ] The sandbox sees only the requested committed work, with the correct branch, base and full commit values. Setup, safe copied files and the package cache are available. The analysis worktree and branch are removed after success, refusal, failed startup and interruption.
 - [ ] All configured providers receive analysis variables through `env` only for analysis. Existing ticket and check sandbox calls retain their behavior.
-- [ ] Exit classification, first-failure stopping, cancellation, redaction and the output limit are observable through the adapter's result and output interfaces.
+- [ ] Exit classification, first-failure stopping, cancellation, redaction and the output limit are observable through the adapter's result and output interfaces. Cover a dummy value that crosses the retained tail's cutoff so truncation cannot preserve part of it.
 - [ ] Use a throwaway Git repo and a local script that writes outside it to report the variables and commit it saw and exits with a test-selected code. Exercise pass, refusal, configured unreachable, 126, 127, timeout, failing setup, interruption and removal of uncommitted changes. Use fake providers to cover environment wiring and a script that prints a dummy value to exercise both streamed and retained redaction. Tests require no analyzer or network.
 
 ## Comments
