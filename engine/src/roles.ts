@@ -18,6 +18,8 @@ export interface RunDetails {
   ticketText?: string;
   /** The project's check commands; when set, a ticket role's prompt names them. */
   check?: string[] | undefined;
+  /** Whether the project configures Analysis; when true, coding roles are told Isengard runs it afterwards. */
+  analysis?: boolean | undefined;
   /** The ticket key; when set, the prompt asks for it at the start of every commit message. */
   ticketKey?: string | undefined;
   /** The shared glossary's path as seen inside the sandbox; when set, the prompt tells the role where to read it. */
@@ -179,6 +181,16 @@ function checkLine(commands: string[], role: string): string {
   ].join("\n");
 }
 
+const ANALYSIS_ROLES = new Set(["implementer", "reviewer", "fixer", "merger"]);
+
+/** The Context line that tells coding roles Isengard runs the project's analysis afterwards. */
+function analysisLine(): string {
+  return "After your work, Isengard runs the project's analysis to have a code analyzer judge the change. You cannot run it yourself, so follow the project's written standards, including any coverage target, from the start.";
+}
+
+const analysisLines = (role: string, analysis: boolean | undefined): string[] =>
+  analysis === true && ANALYSIS_ROLES.has(role) ? [analysisLine()] : [];
+
 const keyLines = (key: string | undefined): string[] => (key === undefined ? [] : [commitKeyLine(key)]);
 const glossaryLines = (glossary: string | undefined): string[] =>
   glossary === undefined ? [] : [glossaryContext(glossary)];
@@ -224,6 +236,7 @@ export function buildPrompt(role: string, details: RunDetails, rolesDir: string 
     "This branch becomes a pull request that a human reviews. Everything you commit here lands in that pull request.",
     ...keyLines(details.ticketKey),
     ...(details.check ? [checkLine(details.check, role)] : []),
+    ...analysisLines(role, details.analysis),
     ...privateDetailLines(role, details.visibility),
     ...glossaryLines(details.glossary),
     `## The ticket (\`${ticket.path}\`)`,

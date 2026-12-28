@@ -6,10 +6,12 @@ import {
   ANALYSIS_OUTPUT_TAIL_LIMIT,
   analysisRedactor,
   incompleteAnalysisReason,
+  type AnalysisRecord,
   type AnalysisResult,
 } from "../core/analysis.ts";
 import { isCommandFailed, type CheckCommandResult } from "../core/check.ts";
 import { git, gitRaw } from "../git.ts";
+import type { LiveAnalysisStatus } from "../status.ts";
 import { resolveAnalysisEnv } from "./analysis-env.ts";
 import {
   closeDiscarding,
@@ -145,4 +147,46 @@ export async function runAnalysis(params: AnalysisParams): Promise<AnalysisResul
   }
   throwIfAnalysisStopped(signal, redact);
   return result;
+}
+
+/** What Analysis reports about itself while it runs. */
+export interface AnalysisLive {
+  setAnalysis(analysis: LiveAnalysisStatus): void;
+}
+
+export interface ProjectAnalysisParams extends Omit<AnalysisParams, "commit"> {
+  readonly ticketPath: string;
+  readonly commit?: string;
+  readonly live: AnalysisLive;
+  readonly log: (line: string) => void;
+}
+
+/** Runs Analysis on the branch tip (or given commit), updating live status and logging progress without findings. */
+export async function runProjectAnalysis(params: ProjectAnalysisParams): Promise<AnalysisResult> {
+  const commit = params.commit ?? git(params.cwd, "rev-parse", `refs/heads/${params.branch}`);
+  params.live.setAnalysis({ state: "running" });
+  params.log(`Running analysis for ${params.ticketPath}...`);
+  const result = await runAnalysis({ ...params, commit });
+  params.live.setAnalysis({ state: result.outcome });
+  if (result.outcome === "not-analyzed") {
+    (params.warn ?? console.warn)(
+      `Warning: analysis could not be completed for ${params.ticketPath}: ${result.reason}`,
+    );
+  } else if (result.outcome === "passed") {
+    params.log(`Analysis passed for ${params.ticketPath}.`);
+  } else {
+    params.log(`Analysis refused ${params.ticketPath}.`);
+  }
+  return result;
+}
+
+/** Short commit SHA from Git for an Analysis record, when the recorded commit is a full hash. */
+export function shortAnalyzedCommit(cwd: string, record: AnalysisRecord): string | undefined {
+  const commit = record.attempts.at(-1)?.commit;
+  if (commit === undefined || !/^[0-9a-f]{40,64}$/i.test(commit)) return undefined;
+  try {
+    return git(cwd, "rev-parse", "--short", commit);
+  } catch {
+    return commit.slice(0, 7);
+  }
 }

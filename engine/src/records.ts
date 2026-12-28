@@ -1,6 +1,12 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
+  AnalysisAttempt,
+  AnalysisOutcome,
+  AnalysisRecord,
+  AnalysisResult,
+} from "./core/analysis.ts";
+import type {
   CheckAttempt,
   CheckCommandResult,
   CheckOutcome,
@@ -11,6 +17,10 @@ import type { MergeQuestionStart, MergeRecord } from "./core/merge-check.ts";
 import type { ReviewReport, ReviewVerdict } from "./core/review-report.ts";
 
 export type {
+  AnalysisAttempt,
+  AnalysisOutcome,
+  AnalysisRecord,
+  AnalysisResult,
   CheckAttempt,
   CheckCommandResult,
   CheckOutcome,
@@ -172,6 +182,8 @@ export interface TicketRecord {
   pause?: TicketPause;
   /** Result of the project's check when it ran in this pipeline. */
   check?: CheckRecord;
+  /** Result of the project's Analysis when it ran in this pipeline. */
+  analysis?: AnalysisRecord;
   pullRequest: string | null;
   /** The verdict shown when a ticket's pipeline with a reviewer opened its pull request. */
   review?: { readonly verdict: ReviewVerdict | "none"; readonly reason?: string };

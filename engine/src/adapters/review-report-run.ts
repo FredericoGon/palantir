@@ -1,5 +1,6 @@
 import type { AgentProvider, IterationUsage, Sandbox } from "@ai-hero/sandcastle";
 import { withRunTotals } from "../agents.ts";
+import type { AnalysisRecord } from "../core/analysis.ts";
 import type { CheckRecord } from "../core/check.ts";
 import {
   countChecklist,
@@ -191,6 +192,7 @@ export function ticketReviewReports(cwd: string, ticket: Ticket, pipeline: reado
       body: string,
       status: string,
       check: CheckRecord | undefined,
+      analysis?: AnalysisRecord,
     ): {
       readonly body: string;
       readonly review?: TicketRecord["review"];
@@ -214,7 +216,11 @@ export function ticketReviewReports(cwd: string, ticket: Ticket, pipeline: reado
       const { markdown, review } = renderReviewReport({
         report: latest,
         commit,
-        context: { ticketStatus: status, checkOutcome: check?.outcome },
+        context: {
+          ticketStatus: status,
+          checkOutcome: check?.outcome,
+          analysisOutcome: analysis?.outcome,
+        },
         laterCommits,
       });
       return { body: `${markdown}\n\n${body}`, review };

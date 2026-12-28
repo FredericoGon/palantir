@@ -373,7 +373,7 @@ async function runMerger(params: {
     const watchBase = join(cwd, RECORDS_DIR, "base");
     const promptDir = options.watch !== undefined && existsSync(watchBase) ? watchBase : cwd;
     const glossaryInSandbox = glossarySandboxPath(config.sandbox, glossary);
-    const prompt = [buildPrompt("merger", { projectDir: promptDir, ticketsDir: config.ticketsDir, ticket, baseBranch, ticketText, ticketKey: key, glossary: glossaryInSandbox }, options.rolesDir), startSection].join("\n\n");
+    const prompt = [buildPrompt("merger", { projectDir: promptDir, ticketsDir: config.ticketsDir, ticket, baseBranch, ticketText, analysis: config.analysis !== undefined, ticketKey: key, glossary: glossaryInSandbox }, options.rolesDir), startSection].join("\n\n");
     try {
       let result;
       if (resume || fixUp) {

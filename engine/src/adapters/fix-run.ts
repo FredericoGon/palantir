@@ -240,6 +240,7 @@ function fixerPrompt(params: FixRunParams): string {
       baseBranch,
       ticketText: git(options.cwd, "show", `${before}:${ticket.path}`),
       check: config.check,
+      analysis: config.analysis !== undefined,
       ticketKey: keyOf(params),
       glossary: glossarySandboxPath(config.sandbox, params.glossary),
     },
