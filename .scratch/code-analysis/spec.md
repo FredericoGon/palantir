@@ -1,6 +1,6 @@
 # Spec: a project can have every pull request analyzed before it opens
 
-**Status:** ready-for-planner
+**Status:** planned
 
 It builds on ADR 0028 (the analysis), ADR 0016 (the check), ADR 0019 (feature branches) and ADR 0026 (merges). It uses the terms Analysis, Analysis fix-up, Check, Check fix-up, Final pull request and Feature branch in `CONTEXT.md`.
 
