@@ -36,7 +36,7 @@ A project adds one line to its Isengard config, `ticketsDir`, that names the fol
 
 - **New optional key `ticketsDir`** in `.isengard/config.json`: a non-empty string, such as `"docs/tickets"`. `config.local.json` replaces it, as it does every other key.
 - **The folder is always inside the project.** Agents tick a ticket's boxes and commit it on their own branch, together with the code, and Isengard reads its status from that branch. A folder in another repo can't work that way.
-- Refused when the config loads, with a message that says why: another type or an empty string; an absolute path; a path with a `..` part; one with a backslash or a control character; one that means the project folder itself, such as `.`; and one that is `.git` or `.isengard`, or lies inside them.
+- Refused when the config loads, with a message that says why: another type or an empty string; an absolute path; a path with a `..` part, an empty part (`a//b`) or an inner `.` part (`a/./b`); one with a backslash or a control character; one that means the project folder itself, such as `.`; and one that is `.git` or `.isengard`, or lies inside them.
 - `./docs/tickets/` means the same as `docs/tickets`. Isengard keeps the short form, so that every path it writes has one spelling.
 - A folder's name may hold characters that Git treats as a pattern in a path, such as `[`. Isengard stages a ticket's path literally (`git --literal-pathspecs`), so that it never stages another file.
 - Loading the config doesn't check that the folder exists. A project with no folder has no features, as today.

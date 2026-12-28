@@ -57,7 +57,7 @@ Places: `shire`, `rivendell`, `rohan`, `minas-tirith`, `lothlorien`, `erebor`, `
 
 ## Isengard
 
-Isengard (in `engine/`) runs Sandcastle agents on a project's ready tickets: `isengard run` takes each ticket in `.scratch/`, runs the pipeline (implementer, then reviewer) in its own sandbox and branch, and opens a pull request for it (a draft one if the agent got blocked). It needs only Node 20 or newer, so the project can be in any language.
+Isengard (in `engine/`) runs Sandcastle agents on a project's ready tickets: `isengard run` takes each ticket in the tickets folder (`.scratch/` unless `ticketsDir` says otherwise), runs the pipeline (implementer, then reviewer) in its own sandbox and branch, and opens a pull request for it (a draft one if the agent got blocked). It needs only Node 20 or newer, so the project can be in any language.
 
 ### Install
 
@@ -73,6 +73,7 @@ The project's settings live in the committed file `.isengard/config.json`. Every
 
     {
       "baseBranch": "main",
+      "ticketsDir": ".scratch",
       "branchPattern": "sandcastle/{feature}/{name}",
       "pipeline": ["implementer", "reviewer"],
       "agents": { "reviewer": { "model": "claude-opus-5-5" } },

@@ -58,6 +58,56 @@ before(async () => {
   await writeFile(join(notes, ".scratch", "notes", "spec.md"), "# Spec\n\n<script>alert(1)</script>\n");
   await writeFile(join(notes, ".scratch", "notes", "issues", "01.md"), "# 01\n");
   await writeFile(join(notes, ".scratch", "notes", "issues", "01.txt"), "no");
+  const configured = async (name, config, local) => {
+    const dir = join(projects, name);
+    await mkdir(join(dir, ".isengard"), { recursive: true });
+    if (config !== undefined) await writeFile(join(dir, ".isengard", "config.json"), typeof config === "string" ? config : JSON.stringify(config));
+    if (local !== undefined) await writeFile(join(dir, ".isengard", "config.local.json"), typeof local === "string" ? local : JSON.stringify(local));
+    return dir;
+  };
+  const docs = await configured("docs", { ticketsDir: "./docs/tickets/" });
+  await mkdir(join(docs, "docs", "tickets", "f", "issues"), { recursive: true });
+  await mkdir(join(docs, ".scratch", "f"), { recursive: true });
+  await writeFile(join(docs, "docs", "tickets", "f", "spec.md"), "# Docs spec\n");
+  await writeFile(join(docs, "docs", "tickets", "f", "issues", "01.md"), "# Docs 01\n");
+  await writeFile(join(docs, ".scratch", "f", "spec.md"), "# Old spec\n");
+  const local = await configured("local", { ticketsDir: "docs/tickets" }, { ticketsDir: "specs" });
+  await mkdir(join(local, "specs"), { recursive: true });
+  await mkdir(join(local, "docs", "tickets"), { recursive: true });
+  await writeFile(join(local, "specs", "a.md"), "# Local\n");
+  await writeFile(join(local, "docs", "tickets", "a.md"), "# Committed\n");
+  await configured("plain", {});
+  for (const [name, value] of Object.entries({ abs: "/etc", up: "../x", dot: ".", git: ".git/tickets", isengard: ".isengard", slashes: "a\\b", empty: "", number: 3, hollow: "a//b", inner: "a/./b", control: "a\u0001b" })) {
+    await configured(`bad-${name}`, { ticketsDir: value });
+    await writeFile(join(projects, `bad-${name}`, "secret.md"), "secret");
+    await mkdir(join(projects, `bad-${name}`, ".scratch"));
+    await writeFile(join(projects, `bad-${name}`, ".scratch", "a.md"), "secret");
+  }
+  await configured("broken-json", "{ not json");
+  await configured("broken-shape", "[1, 2]");
+  await configured("broken-local", {}, "{ not json");
+  await configured("broken-local-shape", {}, "null");
+  await mkdir(join(await configured("unreadable"), ".isengard", "config.json"));
+  for (const name of ["broken-json", "broken-shape", "broken-local", "broken-local-shape", "unreadable"]) {
+    await mkdir(join(projects, name, ".scratch"));
+    await writeFile(join(projects, name, ".scratch", "a.md"), "secret");
+  }
+  const mended = await configured("mended", { ticketsDir: "../x" }, { ticketsDir: "specs" });
+  await mkdir(join(mended, "specs"));
+  await writeFile(join(mended, "specs", "a.md"), "# Mended\n");
+  const escaped = await configured("escaped", { ticketsDir: "linked" });
+  await mkdir(join(tmp, "outside"), { recursive: true });
+  await writeFile(join(tmp, "outside", "spec.md"), "secret");
+  await symlink(join(tmp, "outside"), join(escaped, "linked"));
+  const gitFolder = await configured("gitlink", { ticketsDir: "tickets" });
+  await mkdir(join(gitFolder, ".git"), { recursive: true });
+  await writeFile(join(gitFolder, ".git", "spec.md"), "secret");
+  await symlink(join(gitFolder, ".git"), join(gitFolder, "tickets"));
+  const isengardFolder = await configured("isengardlink", { ticketsDir: "tickets" });
+  await writeFile(join(isengardFolder, ".isengard", "spec.md"), "secret");
+  await symlink(join(isengardFolder, ".isengard"), join(isengardFolder, "tickets"));
+  await writeFile(join(docs, "docs", "tickets", "notes.txt"), "secret");
+  await symlink(join(docs, "docs", "tickets", "notes.txt"), join(docs, "docs", "tickets", "notes.md"));
   await writeFile(join(notes, "secret.md"), "secret");
   await writeFile(join(tmp, "outside.md"), "outside");
   await symlink(join(tmp, "outside.md"), join(notes, ".scratch", "link.md"));
@@ -164,6 +214,51 @@ test("/file refuses anything else", async () => {
   }
   assert.equal((await get("/file?project=nope&path=.scratch/a.md")).status, 404);
   assert.equal((await get("/file?project=notes&path=.scratch/missing.md")).status, 404);
+});
+
+test("/file serves the folder the project sets as ticketsDir, and not .scratch/", async () => {
+  assert.match((await get("/file?project=docs&path=docs/tickets/f/spec.md")).body, /Docs spec/);
+  assert.equal((await get("/file?project=docs&path=docs/tickets/f/issues/01.md")).status, 200);
+  assert.equal((await get("/file?project=docs&path=.scratch/f/spec.md")).status, 400);
+});
+
+test("/file refuses a link to a file that isn't .md, inside the tickets folder too", async () => {
+  assert.equal((await get("/file?project=docs&path=docs/tickets/notes.md")).status, 400);
+});
+
+test("/file lets config.local.json replace a ticketsDir that Isengard would refuse", async () => {
+  assert.match((await get("/file?project=mended&path=specs/a.md")).body, /Mended/);
+});
+
+test("/file lets config.local.json replace ticketsDir, and keeps .scratch/ for a project without it", async () => {
+  assert.match((await get("/file?project=local&path=specs/a.md")).body, /Local/);
+  assert.equal((await get("/file?project=local&path=docs/tickets/a.md")).status, 400);
+  assert.equal((await get("/file?project=plain&path=.scratch/x.md")).status, 404);
+});
+
+test("/file serves nothing for a ticketsDir Isengard refuses or a config it can't read", async () => {
+  for (const name of ["abs", "up", "dot", "git", "isengard", "slashes", "empty", "number", "hollow", "inner", "control"]) {
+    for (const path of ["secret.md", ".scratch/a.md"]) {
+      const r = await get(`/file?project=bad-${name}&path=${path}`);
+      assert.equal(r.status, 400, name);
+      assert.match(r.body.error, /"ticketsDir" can't be used/, name);
+    }
+  }
+  for (const [name, why] of Object.entries({
+    "broken-json": /ticketsDir.*config\.json is not valid JSON/, "broken-shape": /ticketsDir.*config\.json is not an object/,
+    "broken-local": /ticketsDir.*config\.local\.json is not valid JSON/, "broken-local-shape": /ticketsDir.*config\.local\.json is not an object/,
+    unreadable: /ticketsDir.*config\.json can't be read/,
+  })) {
+    const r = await get(`/file?project=${name}&path=.scratch/a.md`);
+    assert.equal(r.status, 400, name);
+    assert.match(r.body.error, why, name);
+  }
+});
+
+test("/file refuses a ticketsDir that links out of the project or into .git or .isengard", async () => {
+  assert.equal((await get("/file?project=escaped&path=linked/spec.md")).status, 400);
+  assert.equal((await get("/file?project=gitlink&path=tickets/spec.md")).status, 400);
+  assert.equal((await get("/file?project=isengardlink&path=tickets/spec.md")).status, 400);
 });
 
 test("/tickets returns version 2 features with their plan state", async () => {

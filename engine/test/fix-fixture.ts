@@ -142,7 +142,7 @@ export const writeConfig = (config: object) => {
 };
 
 // Lines shaped like the real `claude -p --output-format stream-json --verbose` output (Claude Code 2.1.330).
-const streamLines = (session: string, text: string) => [
+export const streamLines = (session: string, text: string) => [
   JSON.stringify({
     type: "system",
     subtype: "init",

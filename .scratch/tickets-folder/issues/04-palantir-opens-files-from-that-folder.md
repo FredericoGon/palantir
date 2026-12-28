@@ -12,12 +12,12 @@ Covers stories 4, 5 and 6.
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] With `docs/tickets`, a spec and a ticket in it are served, and a file in `.scratch/` is refused
-- [ ] The value in `config.local.json` wins over the committed one
-- [ ] For each value that Isengard refuses, nothing is served, not even from `.scratch/`
-- [ ] A broken committed or local config file serves nothing; a missing one means the default
-- [ ] Refused: a link that leads out of the folder, a link inside it to a file that isn't `.md`, and a tickets folder that is itself a link out of the project or into its `.git` or `.isengard`
-- [ ] Every existing `/file` test passes unchanged
-- [ ] `npm test` passes at the root
+- [x] With `docs/tickets`, a spec and a ticket in it are served, and a file in `.scratch/` is refused
+- [x] The value in `config.local.json` wins over the committed one
+- [x] For each value that Isengard refuses, nothing is served, not even from `.scratch/`
+- [x] A broken committed or local config file serves nothing; a missing one means the default
+- [x] Refused: a link that leads out of the folder, a link inside it to a file that isn't `.md`, and a tickets folder that is itself a link out of the project or into its `.git` or `.isengard`
+- [x] Every existing `/file` test passes unchanged
+- [x] `npm test` passes at the root

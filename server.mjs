@@ -728,18 +728,67 @@ const mergeTicket = (t, rec) => ({
   blockedBy: t?.blockedBy ?? [], ready: t?.ready ?? null, state: t?.state ?? null, reason: t?.reason ?? null, provider: t?.provider ?? null, paused: t?.paused ?? null, pullRequest: t?.pullRequest ?? null, lastFix: lastFixOf(t?.lastFix), commitsAhead: t?.commitsAhead ?? null, record: rec,
 });
 
+// The rules Isengard applies to `ticketsDir`: its short form, or why it can't be used. This is a copy of `normalizeTicketsDir`
+// in engine/src/core/ticket-paths.ts, because Palantír doesn't import Isengard's code. Change both together.
+function checkTicketsDir(value) {
+  if (typeof value !== "string" || value === "") return { problem: "it must be a non-empty string" };
+  if ([...value].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)) return { problem: "it must not hold a control character" };
+  if (value.includes("\\")) return { problem: "it must not hold a backslash" };
+  if (value.startsWith("/")) return { problem: "it must be relative to the project, not absolute" };
+  let dir = value;
+  while (dir.startsWith("./")) dir = dir.slice(2);
+  dir = dir.replace(/\/+$/, "");
+  if (dir === "" || dir === ".") return { problem: "it must not be the project folder itself" };
+  const parts = dir.split("/");
+  if (parts.includes("..")) return { problem: 'it must not have a ".." part' };
+  if (parts.some((part) => part === "" || part === ".")) return { problem: 'it must not have an empty or "." part' };
+  if (parts[0] === ".git" || parts[0] === ".isengard") return { problem: `it must not be ${parts[0]} or lie inside it` };
+  return { dir };
+}
+
+// The folder of a project's specs and tickets: `ticketsDir` in its Isengard config, `.scratch` when neither file sets it.
+// As in Isengard, the local file's value replaces the committed one before it is checked, and a broken file is an error.
+async function ticketsDirOf(projectPath) {
+  let config = {};
+  for (const file of ["config.json", "config.local.json"]) {
+    const broken = (why) => ({ error: `"ticketsDir" can't be read: .isengard/${file} ${why}` });
+    let text, parsed;
+    try { text = await readFile(join(projectPath, ".isengard", file), "utf8"); }
+    catch (e) { if (e?.code === "ENOENT") continue; return broken("can't be read"); }
+    try { parsed = JSON.parse(text); } catch { return broken("is not valid JSON"); }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return broken("is not an object");
+    config = { ...config, ...parsed };
+  }
+  if (!Object.hasOwn(config, "ticketsDir")) return { dir: ".scratch" };
+  const { dir, problem } = checkTicketsDir(config.ticketsDir);
+  return problem ? { error: `"ticketsDir" can't be used: ${problem}` } : { dir };
+}
+
+const isInside = (parent, child) => child.startsWith(parent + sep);
+const isWithin = (parent, child) => child === parent || isInside(parent, child);
+
 async function serveFile(url, res) {
   const name = url.searchParams.get("project"), rel = url.searchParams.get("path");
   if (!(await knownProject(name))) return reply(res, 404, { error: `unknown project ${name}` });
   if (typeof rel !== "string" || rel === "") return reply(res, 400, { error: "path is required" });
   if (rel.includes("\0") || isAbsolute(rel) || rel.split(/[\\/]/).includes("..")) return reply(res, 400, { error: "the path must be relative, with no .." });
   if (!rel.endsWith(".md")) return reply(res, 400, { error: "only .md files are served" });
-  const scratch = join(ROOT, name, ".scratch");
-  const full = resolve(ROOT, name, rel);
-  if (!full.startsWith(scratch + sep)) return reply(res, 400, { error: "the path must be under .scratch/" });
+  const project = join(ROOT, name);
+  const found = await ticketsDirOf(project);
+  if (found.error) return reply(res, 400, { error: found.error });
+  const { dir: ticketsDir } = found;
+  const scratch = resolve(project, ticketsDir);
+  const full = resolve(project, rel);
+  if (!isInside(scratch, full)) return reply(res, 400, { error: `the path must be under ${ticketsDir}/` });
   try {
+    const realProject = await realpath(project);
+    const realFolder = await realpath(scratch);
+    if (!isInside(realProject, realFolder) || isWithin(join(realProject, ".git"), realFolder) || isWithin(join(realProject, ".isengard"), realFolder)) {
+      return reply(res, 400, { error: `${ticketsDir}/ is not a folder inside the project` });
+    }
     const real = await realpath(full);
-    if (!real.startsWith((await realpath(scratch)) + sep)) return reply(res, 400, { error: "the path must be under .scratch/" });
+    if (!isInside(realFolder, real) || !real.endsWith(".md")) return reply(res, 400, { error: `the path must be under ${ticketsDir}/` });
+    if (!(await stat(real)).isFile()) return reply(res, 404, { error: `no file ${rel}` });
     const text = await readFile(real, "utf8");
     res.writeHead(200, { "content-type": "text/markdown; charset=utf-8", "cache-control": "no-store" });
     res.end(text);
