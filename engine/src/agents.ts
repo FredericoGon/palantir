@@ -265,23 +265,27 @@ function bwrapOptions(options?: SandboxOptions): SandboxOptions {
   return { ...options, env: { ...options?.env, GRADLE_USER_HOME: "/home/agent/.gradle" } };
 }
 
-function buildBwrap(
+const DOCKER_PACKAGE_CACHE_PATH = "/home/agent/.isengard-package-cache";
+
+function withPackageCacheMount(
   create: (options?: SandboxOptions) => SandboxProvider,
-  options: SandboxOptions,
+  options: SandboxOptions | undefined,
   cache: PackageCacheCopy | undefined,
+  target?: string,
 ): SandboxProvider {
   const cold = () => create(options);
   if (cache === undefined || !existsSync(cache.directory)) return cold();
   try {
     const directory = realpathSync(cache.directory);
+    const sandboxPath = target ?? directory;
     const provider = create({
       ...options,
       mounts: [
-        ...(options.mounts ?? []),
-        { hostPath: directory, sandboxPath: directory, readonly: true },
+        ...(options?.mounts ?? []),
+        { hostPath: directory, sandboxPath, readonly: true },
       ],
     });
-    return Object.assign(provider, { [packageCacheMount]: { ...cache, directory, cold } });
+    return Object.assign(provider, { [packageCacheMount]: { ...cache, directory, sandboxPath, cold } });
   } catch (error) {
     if (existsSync(cache.directory)) throw error;
     return cold();
@@ -319,8 +323,8 @@ async function loadSandboxFactory(
  * sandbox gets bash as its shell. When `glossary` is set, every sandbox except `no-sandbox` mounts that resolved host
  * file read-only: at its host path for `bwrap` and `seatbelt`, and at `/home/agent/shared-glossary.md` for `docker`
  * and `podman`.
- * Every `bwrap` sandbox gets `GRADLE_USER_HOME` so Gradle downloads persist between commands. It mounts the active
- * package cache fill read-only when one is supplied.
+ * Every `bwrap` sandbox gets `GRADLE_USER_HOME` so Gradle downloads persist between commands.
+ * `bwrap` and Docker mount the active package cache fill read-only when one is supplied.
  */
 export async function buildSandbox(
   name: SandboxName,
@@ -338,8 +342,10 @@ export async function buildSandbox(
   const hostPath = resolveMountPath(glossary);
   const extra = glossaryMount(hostPath, glossarySandboxPath(name, hostPath));
   const create = await loadSandboxFactory(name, factories);
-  if (name === "bwrap") return buildBwrap(create, bwrapOptions(agentBwrapOptions(provider, extra)), cache);
-  return create(extra.length > 0 ? { mounts: extra } : undefined);
+  if (name === "bwrap") return withPackageCacheMount(create, bwrapOptions(agentBwrapOptions(provider, extra)), cache);
+  const options = extra.length > 0 ? { mounts: extra } : undefined;
+  if (name === "docker") return withPackageCacheMount(create, options, cache, DOCKER_PACKAGE_CACHE_PATH);
+  return create(options);
 }
 
 /**
@@ -352,7 +358,9 @@ export async function buildSandboxWithoutAgent(
 ): Promise<SandboxProvider> {
   if (name === "no-sandbox") return buildSandbox(name, undefined, undefined, factories);
   const create = await loadSandboxFactory(name, factories);
-  return name === "bwrap" ? buildBwrap(create, bwrapOptions(), cache) : create();
+  if (name === "bwrap") return withPackageCacheMount(create, bwrapOptions(), cache);
+  if (name === "docker" && cache !== undefined) return withPackageCacheMount(create, undefined, cache, DOCKER_PACKAGE_CACHE_PATH);
+  return create();
 }
 
 const CLAUDE_CODE = "claude-code";

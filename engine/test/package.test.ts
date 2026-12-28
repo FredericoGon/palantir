@@ -75,10 +75,10 @@ describe("installed package", () => {
       let text = readFileSync(join(packDir, f), "utf8");
       // The package's name, repository and links point at the maintainer's account and repo by design,
       // and so do dev dependencies on the maintainer's own tools (they are never installed for users).
-      // The shared glossary and the Gradle cache use fixed paths inside Sandcastle's sandbox home.
+      // The shared glossary, Gradle home and package cache mount use fixed paths inside the sandbox home.
       if (f === "package.json")
         text = JSON.stringify({ ...JSON.parse(text), name: undefined, repository: undefined, homepage: undefined, bugs: undefined, devDependencies: undefined });
-      expect(text).not.toMatch(/fredericogon|\/home\/(?!agent\/(?:shared-glossary\.md\b|\.gradle"))|palantir/i);
+      expect(text).not.toMatch(/fredericogon|\/home\/(?!agent\/(?:shared-glossary\.md\b|\.gradle"|\.isengard-package-cache"))|palantir/i);
     }
   });
 });

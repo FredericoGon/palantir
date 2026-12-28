@@ -6,14 +6,20 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
+import {
+  claudeCode,
+  createBindMountSandboxProvider,
+  type AgentProvider,
+} from "@ai-hero/sandcastle";
 import { defaultImageName } from "@ai-hero/sandcastle/sandboxes/docker";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { removeBranchWorktrees } from "../src/adapters/branches.ts";
 import type { DockerResult, DockerRunner } from "../src/adapters/docker-ready.ts";
 import { DockerNotReadyError } from "../src/adapters/docker-ready.ts";
 import { fix } from "../src/adapters/fix.ts";
@@ -22,14 +28,19 @@ import {
   dockerGlossaryProblem,
   GlossaryNotReadyError,
 } from "../src/adapters/glossary.ts";
+import { readPackageCacheState } from "../src/adapters/package-cache.ts";
+import { createReadySandbox } from "../src/adapters/ready-sandbox.ts";
+import { buildSandboxWithoutAgent, type SandboxOptions } from "../src/agents.ts";
 import { answer } from "../src/answer.ts";
 import { CONTAINER_GLOSSARY_PATH, dockerGlossaryCheckArgs } from "../src/core/glossary.ts";
+import { PACKAGE_CACHE_PATH, packageCacheUnpackWarning } from "../src/core/package-cache.ts";
 import { merge } from "../src/merge.ts";
 import { plan } from "../src/plan.ts";
 import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
 import { RECORDS_DIR, RECORDS_FILE, watchStartsOnDay } from "../src/records.ts";
 import { run } from "../src/session.ts";
 import { watch } from "../src/watch.ts";
+import { runShell } from "./package-cache-command-fixture.ts";
 
 let root: string;
 let project: string;
@@ -49,6 +60,55 @@ const RESULT = JSON.stringify({
   result: "ok",
 });
 const quiet = (): void => undefined;
+const cacheTarget = "/home/agent/.isengard-package-cache";
+const absent = 'test ! -e "$HOME/.npm/_cacache/download"';
+const downloaded = 'test "$(cat "$HOME/.npm/_cacache/download")" = downloaded';
+const cacheSetup = `case "$(git branch --show-current)" in
+  isengard/package-cache-*) ${absent} && mkdir -p ~/.npm/_cacache && echo downloaded > ~/.npm/_cacache/download ;;
+  *) ${downloaded} ;;
+esac`;
+
+const dockerOptions: (SandboxOptions | undefined)[] = [];
+let beforeDockerStart: (() => void) | undefined;
+let missingTar = false;
+
+vi.mock("@ai-hero/sandcastle/sandboxes/docker", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@ai-hero/sandcastle/sandboxes/docker")>()),
+  docker(options?: SandboxOptions) {
+    dockerOptions.push(options);
+    const cache = options?.mounts?.find((mount) => mount.sandboxPath === cacheTarget);
+    return createBindMountSandboxProvider({
+      name: "docker",
+      env: {},
+      create({ worktreePath }) {
+        beforeDockerStart?.();
+        if (cache !== undefined && !existsSync(cache.hostPath)) {
+          throw new Error("Cannot start the container with a missing mount");
+        }
+        const privateHome = mkdtempSync(join(root, "container-home-"));
+        return Promise.resolve({
+          worktreePath,
+          exec(command, execOptions) {
+            const script =
+              cache === undefined ? command : command.replaceAll(cacheTarget, cache.hostPath);
+            return runShell(
+              missingTar ? `tar() { return 127; }\n${script}` : script,
+              execOptions?.cwd ?? worktreePath,
+              privateHome,
+              execOptions,
+            );
+          },
+          copyFileIn: () => Promise.reject(new Error("Unexpected copy in")),
+          copyFileOut: () => Promise.reject(new Error("Unexpected copy out")),
+          close() {
+            rmSync(privateHome, { recursive: true, force: true });
+            return Promise.resolve();
+          },
+        });
+      },
+    });
+  },
+}));
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -190,6 +250,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  dockerOptions.length = 0;
+  beforeDockerStart = undefined;
+  missingTar = false;
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -285,7 +348,12 @@ describe("docker glossary visibility skips other sandboxes and missing setting",
 
 describe("run, plan, merge and fix when Docker cannot see the glossary", () => {
   it("stop before agents, branches or records and say to share the folder or move the file", async () => {
-    const real = setUpProject({ sandbox: "docker", glossary: "../reference-repo/glossary.md" });
+    const real = setUpProject({
+      sandbox: "docker",
+      glossary: "../reference-repo/glossary.md",
+      packageCache: true,
+      setup: ["true"],
+    });
     const started: string[] = [];
     const { calls, runner } = dockerWith(FAILED);
     const { publisher, calls: published } = fakePublisher();
@@ -293,7 +361,6 @@ describe("run, plan, merge and fix when Docker cannot see the glossary", () => {
       cwd: project,
       log: quiet,
       warn: quiet,
-      sandbox: noSandbox(),
       publisher,
       dockerRunner: runner,
       agent: (role: string) => fakeAgent(started, role),
@@ -327,9 +394,13 @@ describe("run, plan, merge and fix when Docker cannot see the glossary", () => {
     expect(started).toEqual([]);
     expect(published).toEqual([]);
     expect(hasRecords()).toBe(false);
+    expect(dockerOptions).toEqual([]);
+    expect(existsSync(join(project, PACKAGE_CACHE_PATH))).toBe(false);
     expect(calls.some((c) => c[0] === "run")).toBe(true);
   });
+});
 
+describe("Docker readiness and glossary check order", () => {
   it("checks Docker engine before container visibility and starts no extra container without glossary", async () => {
     setUpProject({ sandbox: "docker", glossary: "../reference-repo/glossary.md" }, "planned");
     addTicket();
@@ -468,4 +539,159 @@ describe("watch when Docker cannot see the glossary", () => {
     ]);
     expect(watchStartsOnDay(project, new Date())).toBe(1);
   });
+});
+
+function configureCache(setup: string, check?: readonly string[]): string {
+  const glossary = setUpProject(
+    {
+      sandbox: "docker",
+      packageCache: true,
+      glossary: "../reference-repo/glossary.md",
+      pipeline: ["implementer"],
+      retro: false,
+      setup: [setup],
+      check,
+    },
+    "planned",
+  );
+  addTicket();
+  return glossary;
+}
+
+function runCached(log: (line: string) => void = quiet, command = DONE) {
+  return run({
+    cwd: project,
+    dryRun: false,
+    log,
+    warn: quiet,
+    dockerRunner: dockerWith(OK).runner,
+    providerRefusal: () => undefined,
+    publisher: fakePublisher().publisher,
+    agent: (role) => fakeAgent([], role, command),
+  });
+}
+
+function removePublishedTicket(): void {
+  removeBranchWorktrees(project, B1);
+  git(project, "branch", "-D", B1);
+  git(project, "push", "origin", "--delete", B1);
+}
+
+function activeCopy() {
+  const active = readPackageCacheState(project).active;
+  if (active === undefined) throw new Error("Expected an active package cache fill");
+  const directory = join(realpathSync(project), PACKAGE_CACHE_PATH, active.directory);
+  return { ...active, directory, archives: active.archives.map((name) => join(directory, name)) };
+}
+
+describe("Docker package cache sessions", () => {
+  it("fills with no mounts, reuses only the active copy before setup, and refills for another sandbox", async () => {
+    const glossary = configureCache(cacheSetup);
+    const changeCopy = `${downloaded} && echo changed > ~/.npm/_cacache/download && ${DONE}`;
+    expect((await runCached(quiet, changeCopy)).results.map((r) => r.outcome)).toEqual(["done"]);
+    const first = activeCopy();
+    const mounts = [
+      { hostPath: glossary, sandboxPath: CONTAINER_GLOSSARY_PATH, readonly: true },
+      { hostPath: first.directory, sandboxPath: cacheTarget, readonly: true },
+    ];
+    expect(dockerOptions).toEqual([undefined, { mounts }]);
+
+    removePublishedTicket();
+    expect((await runCached()).results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(activeCopy()).toEqual(first);
+    expect(dockerOptions).toEqual([undefined, { mounts }, { mounts }]);
+
+    removePublishedTicket();
+    writeFileSync(
+      join(project, ".isengard/config.local.json"),
+      JSON.stringify({ sandbox: "bwrap" }),
+    );
+    expect((await runCached()).results.map((r) => r.outcome)).toEqual(["done"]);
+    expect(activeCopy().fingerprint).not.toBe(first.fingerprint);
+    expect(existsSync(first.directory)).toBe(false);
+  });
+
+  it("continues cold when startup of the fill sandbox fails after readiness", async () => {
+    configureCache(absent);
+    beforeDockerStart = () => {
+      beforeDockerStart = undefined;
+      throw new Error("Fill container could not start");
+    };
+    const logs: string[] = [];
+    expect((await runCached((line) => logs.push(line))).results.map((r) => r.outcome)).toEqual([
+      "done",
+    ]);
+    expect(readPackageCacheState(project).failed?.reason).toContain(
+      "Fill container could not start",
+    );
+    expect(logs.join("\n")).toMatch(/Package cache fill failed.*going on without a package cache/);
+    expect(
+      dockerOptions.map((options) => options?.mounts?.map((mount) => mount.sandboxPath)),
+    ).toEqual([undefined, [CONTAINER_GLOSSARY_PATH]]);
+  });
+});
+
+describe("Docker package cache in no-agent sandboxes", () => {
+  it("fills after readiness and mounts the copy before the merge check's setup", async () => {
+    configureCache(cacheSetup, [downloaded]);
+    const pr = pushTicketBranch(true);
+    const { calls, runner } = dockerWith(OK);
+    beforeDockerStart = () => {
+      expect(calls.map((args) => args[0])).toEqual(["info", "image"]);
+    };
+    const started: string[] = [];
+    const result = await merge({
+      cwd: project,
+      ticket: "f/01",
+      dockerRunner: runner,
+      publisher: fakePublisher(pr).publisher,
+      log: quiet,
+      warn: quiet,
+      agent: (role) => fakeAgent(started, role),
+    });
+    expect(result.outcome, result.reason).toBe("merged");
+    expect(started).toEqual([]);
+    const copy = activeCopy();
+    expect(dockerOptions).toEqual([
+      undefined,
+      { mounts: [{ hostPath: copy.directory, sandboxPath: cacheTarget, readonly: true }] },
+    ]);
+  });
+
+  it.each(["broken archive", "missing tar"])("runs setup and warns on %s", async (failure) => {
+    configureCache(cacheSetup);
+    await runCached();
+    const copy = activeCopy();
+    if (failure === "broken archive") truncateSync(join(copy.directory, "npm.tar"), 4);
+    else missingTar = true;
+    const sandbox = await buildSandboxWithoutAgent("docker", undefined, copy);
+    const warn = vi.fn();
+    const ready = await createReadySandbox(
+      { cwd: project, branch: "t/broken", sandbox },
+      [absent],
+      warn,
+    );
+    await ready.close();
+    expect(warn).toHaveBeenCalledExactlyOnceWith(packageCacheUnpackWarning("npm"));
+  });
+
+  it.each(["before startup", "during startup"])(
+    "runs setup cold when the fill is deleted %s",
+    async (when) => {
+      configureCache(cacheSetup);
+      await runCached();
+      const copy = activeCopy();
+      const sandbox = await buildSandboxWithoutAgent("docker", undefined, copy);
+      const removeFill = () => {
+        rmSync(copy.directory, { recursive: true, force: true });
+      };
+      if (when === "before startup") removeFill();
+      else beforeDockerStart = removeFill;
+      const ready = await createReadySandbox({ cwd: project, branch: "t/deleted", sandbox }, [
+        absent,
+      ]);
+      await ready.close();
+      expect(dockerOptions.at(-1)).toBeUndefined();
+    },
+  );
 });

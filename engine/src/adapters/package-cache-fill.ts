@@ -77,7 +77,7 @@ export async function prepareSessionPackageCache(
   { config, feature }: FeatureConfig,
   log: (line: string) => void,
 ): Promise<PackageCacheResult> {
-  if (!config.packageCache || config.sandbox === "docker") return { kind: "unavailable" };
+  if (!config.packageCache) return { kind: "unavailable" };
   const signals = [options.stopBeforeTicketSignal, options.signal].filter(
     (signal) => signal !== undefined,
   );
@@ -88,7 +88,11 @@ export async function prepareSessionPackageCache(
   const sandbox =
     options.sandbox ??
     (config.sandbox === "bwrap" ? await buildSandboxWithoutAgent("bwrap") : undefined);
-  if (config.sandbox === "bwrap" && sandbox !== undefined && sandbox.name !== "bwrap") {
+  if (
+    (config.sandbox === "bwrap" || config.sandbox === "docker") &&
+    sandbox !== undefined &&
+    sandbox.name !== config.sandbox
+  ) {
     const eligibility = packageCacheAvailability({ packageCache: true, sandbox: sandbox.name });
     if (eligibility.kind === "unsupported-sandbox") log(eligibility.message);
     return { kind: "unavailable" };
