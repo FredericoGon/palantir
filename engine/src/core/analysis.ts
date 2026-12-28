@@ -24,10 +24,10 @@ export function incompleteAnalysisReason(
   return undefined;
 }
 
-/** Match literal values in one pass so replacements cannot expose overlaps or be redacted again. */
+/** Match literal values in one pass, preferring the longest match at each position. */
 export function analysisRedactor(values: readonly string[]): (text: string) => string {
-  // Sandcastle streams one line at a time, so mask each part of a multiline value as well.
-  const parts = values.flatMap((value) => [value, ...value.split(/\r?\n/)]);
+  // Sandcastle splits the stream at newlines and drops each line's trailing carriage return.
+  const parts = values.flatMap((value) => [value, ...value.split(/\r?\n|\r$/)]);
   const ordered = [...new Set(parts)].filter(Boolean).sort((a, b) => b.length - a.length);
   if (ordered.length === 0) return (text) => text;
   const pattern = new RegExp(

@@ -9,7 +9,7 @@ import {
   type AnalysisResult,
 } from "../core/analysis.ts";
 import { isCommandFailed, type CheckCommandResult } from "../core/check.ts";
-import { git } from "../git.ts";
+import { git, gitRaw } from "../git.ts";
 import { resolveAnalysisEnv } from "./analysis-env.ts";
 import {
   closeDiscarding,
@@ -39,8 +39,8 @@ function messageOf(error: unknown): string {
 function validateAnalysisCopies(cwd: string, commit: string, paths: readonly string[]): void {
   if (paths.length === 0) return;
   const tracked = [
-    ...git(cwd, "ls-tree", "-rz", "--name-only", commit).split("\0"),
-    ...git(cwd, "ls-files", "-z").split("\0"),
+    ...gitRaw(cwd, "ls-tree", "-rz", "--name-only", commit).split("\0"),
+    ...gitRaw(cwd, "ls-files", "-z").split("\0"),
   ];
   for (const entry of paths) {
     const path = normalize(entry).split(sep).filter(Boolean).join("/");

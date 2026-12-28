@@ -119,13 +119,17 @@ it("reports a redacted setup failure and removes its dirty worktree", async () =
   expectClean();
 });
 
-it("refuses a copy that would overwrite the requested commit", async () => {
+it.each(["analyze.sh", " leading-space"])("refuses to overwrite tracked %j", async (path) => {
   vi.stubEnv("ANALYZER_TOKEN", value);
   const input = params(0);
-  writeFileSync(join(repo, "analyze.sh"), "exit 100\n");
+  writeFileSync(join(repo, path), "committed\n");
+  git(repo, "add", "--", path);
+  git(repo, "commit", "-qm", "Track the copied path");
+  writeFileSync(join(repo, path), "changed\n");
   const result = await runAnalysis({
     ...input,
-    config: { ...input.config, copyToWorktree: ["analyze.sh"] },
+    commit: git(repo, "rev-parse", "HEAD"),
+    config: { ...input.config, copyToWorktree: [path] },
   });
   expect(result).toMatchObject({ outcome: "not-analyzed", commands: [] });
   expect(existsSync(report)).toBe(false);
@@ -140,6 +144,17 @@ function commandRun(commands: string[], options: Partial<AnalysisParams> = {}) {
     config: { ...input.config, analysis: { ...input.config.analysis, commands } },
   });
 }
+
+it("redacts a credential whose final carriage return is stripped from the stream", async () => {
+  vi.stubEnv("ANALYZER_TOKEN", `${value}\r`);
+  const streamed = vi.fn<(line: string) => void>();
+  const result = await commandRun(['printf "%s\\n" "$ANALYZER_TOKEN"; exit 8'], {
+    onLine: streamed,
+  });
+  expect(result.commands.at(0)?.output).toBe("***");
+  expect(streamed).toHaveBeenCalledExactlyOnceWith("***");
+  expectClean();
+});
 
 it("times out with redacted stderr and stops before the next command", async () => {
   vi.stubEnv("ANALYZER_TOKEN", value);
