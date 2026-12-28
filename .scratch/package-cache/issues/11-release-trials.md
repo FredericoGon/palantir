@@ -4,10 +4,10 @@
 
 **Blocked by:** 10
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] Record check times with and without the package cache in real `bwrap` sessions for uv, Maven, Gradle and npm, and in real Docker sessions for Maven and uv. Observe the first fill and a later session's reuse. Record the check times separately from fill time and scrub project details and local paths.
-- [ ] Review whether the two specified Gradle folders are sufficient from the real session measurements and record the release decision. Complete the trials before proceeding with the minor release under `docs/releasing.md`.
+- [x] Review whether the two specified Gradle folders are sufficient from the real session measurements and record the release decision. Complete the trials before proceeding with the minor release under `docs/releasing.md`.
 - [x] Verify and record the manual comparisons and run the release checks in `docs/releasing.md` before the developer approves publication.
 
 ## Comments
@@ -42,4 +42,4 @@ Each time is one run, in seconds, and depends on the network. "First" is the ses
 
 **Not tried:** an `isengard run` with a real agent, macOS, and Gradle or npm in Docker.
 
-**Release decision:** waiting for the developer.
+**Release decision:** the developer accepted the two Gradle folders as sufficient and approved releasing the feature in Isengard 0.28.0.
