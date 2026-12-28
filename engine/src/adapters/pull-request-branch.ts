@@ -179,7 +179,7 @@ export function commitStatus(cwd: string, ticket: Ticket, status: string, messag
         (_all, prefix: string) => `${prefix}${status}`,
       ),
     );
-    git(worktree, "add", "--", ticket.path);
+    git(worktree, "--literal-pathspecs", "add", "--", ticket.path);
     git(worktree, "commit", "--quiet", "-m", message);
     return git(worktree, "rev-parse", "HEAD");
   } finally {

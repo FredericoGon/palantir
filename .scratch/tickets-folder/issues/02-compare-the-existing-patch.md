@@ -9,8 +9,8 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-human
+**Status:** done
 
-- [ ] The key's name and accepted values in the patch match the spec, or the difference is settled
-- [ ] It is known whether the patch also changes Palantír, and how
-- [ ] The spec and tickets 03 and 04 hold every correction
+- [x] The key's name and accepted values in the patch match the spec, or the difference is settled
+- [x] It is known whether the patch also changes Palantír, and how
+- [x] The spec and tickets 03 and 04 hold every correction

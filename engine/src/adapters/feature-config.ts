@@ -16,7 +16,7 @@ import { claimHolder } from "./project-claim.ts";
 
 /** The feature a folder works on, when the project sets `featureBranch`. */
 export interface Feature {
-  /** The feature's folder name in `.scratch/`. */
+  /** The feature's folder name in the tickets folder. */
   name: string;
   /** Its feature branch, which has taken the place of `baseBranch`. */
   branch: string;
