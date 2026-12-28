@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { branchFor, type Config } from "./config.ts";
+import type { AnalysisRecord } from "./core/analysis.ts";
 import type { MergeQuestionStart } from "./core/merge-check.ts";
 import { issuesDir, specPath, ticketPath } from "./core/ticket-paths.ts";
 import { git, gitOk } from "./git.ts";
@@ -11,17 +12,13 @@ import {
   pausedTicketRecords,
   type LatestTicketSummary,
   type PausedTicketRecord,
+  type RecordedQuestion,
+  type TicketPause,
 } from "./records.ts";
 
-export interface TicketPauseInfo {
-  readonly role: string;
-  readonly provider: string;
+export interface TicketPauseInfo extends TicketPause {
   readonly limit: string | null;
   readonly resetsAt: string | null;
-  /** Set when the pause happened while resuming after an answer to this Question. */
-  readonly question?: number;
-  /** Set when the ticket paused at the check fix-up: continuing runs the check first. */
-  readonly checkFixUp?: true;
 }
 
 export interface Ticket {
@@ -43,9 +40,11 @@ export interface Ticket {
   /** Set on the stand-in ticket of a planning session: its path is the spec's and its id is `<feature>/plan`. */
   plan?: true;
   /** Set on a ready ticket whose Question was answered: where its pipeline picks up again. */
-  resume?: { role: string; question: number; agentSession?: string | undefined; answer: string; provider?: string; mergeQuestion?: MergeQuestionStart };
+  resume?: { role: string; question: number; agentSession?: string | undefined; answer: string; provider?: string; mergeQuestion?: MergeQuestionStart; analysisQuestion?: RecordedQuestion };
   /** Set on a paused ticket whose branch still exists: where its pipeline continues from. */
   pause?: TicketPauseInfo;
+  /** Redacted Analysis history when continuing an unfinished Analysis phase. */
+  analysis?: AnalysisRecord;
 }
 
 export interface Skipped {
@@ -282,14 +281,25 @@ export function resumeForPausedAnswer(
   };
 }
 
-export function resumeFor(projectDir: string, checkout: string, ticket: Ticket): Ticket["resume"] {
+function answeredForTicket(text: string, ticket: Ticket, analysisQuestion: RecordedQuestion | undefined) {
+  const readyStatus = analysisQuestion?.publicationStatus ?? (ticket.plan ? ANSWERED_PLAN_STATUS : ANSWERED_STATUS);
+  const answered = parseAnsweredQuestion(text, readyStatus);
+  return analysisQuestion && analysisQuestion.number !== answered?.number ? undefined : answered;
+}
+
+export function resumeFor(
+  projectDir: string,
+  checkout: string,
+  ticket: Ticket,
+  analysisQuestion?: RecordedQuestion,
+): Ticket["resume"] {
   let text: string;
   try {
     text = git(checkout, "show", `${ticket.branch}:${ticket.path}`);
   } catch {
     return undefined;
   }
-  const answered = parseAnsweredQuestion(text, ticket.plan ? "ready-for-planner" : "ready-for-agent");
+  const answered = answeredForTicket(text, ticket, analysisQuestion);
   const asked = lastAskedRun(projectDir, ticket.id);
   if (!answered || !asked) return undefined;
   const mergeQuestion = asked.question === answered.number ? asked.mergeQuestion : undefined;
@@ -298,6 +308,7 @@ export function resumeFor(projectDir: string, checkout: string, ticket: Ticket):
     role: asked.role, question: answered.number, agentSession: asked.agentSession, answer: answered.answer,
     ...(asked.provider === undefined ? {} : { provider: asked.provider }),
     ...(mergeQuestion ? { mergeQuestion } : {}),
+    ...(analysisQuestion ? { analysisQuestion } : {}),
   };
 }
 
@@ -370,6 +381,8 @@ export function findReadyTickets(projectDir: string, config: Config, source: Rea
       continue;
     }
     if (hasBranch(checkout, ticket.branch)) {
+      const latest = latestRecords.get(ticket.id);
+      const history = latest?.analysis ? { analysis: latest.analysis } : {};
       const pauseRecord = paused.get(ticket.id);
       if (pauseRecord && config.pipeline.includes(pauseRecord.role)) {
         const pause: TicketPauseInfo = {
@@ -379,21 +392,22 @@ export function findReadyTickets(projectDir: string, config: Config, source: Rea
           resetsAt: pauseRecord.resetsAt,
           ...(pauseRecord.question !== undefined ? { question: pauseRecord.question } : {}),
           ...(pauseRecord.checkFixUp ? { checkFixUp: true as const } : {}),
+          ...(pauseRecord.analysisFixUpsUsed !== undefined ? { analysisFixUpsUsed: pauseRecord.analysisFixUpsUsed } : {}),
         };
         const resume = resumeForPausedAnswer(projectDir, checkout, ticket, pauseRecord);
-        result.ready.push({ ...ticket, pause, ...(resume ? { resume } : {}) });
+        result.ready.push({ ...ticket, ...history, pause, ...(resume ? { resume } : {}) });
         continue;
       }
-      const resume = resumeFor(projectDir, checkout, ticket);
+      const resume = resumeFor(projectDir, checkout, ticket, latest?.analysisQuestion);
       if (resume) {
-        result.ready.push({ ...ticket, resume });
+        result.ready.push({ ...ticket, ...history, resume });
         continue;
       }
       result.skipped.push({
         ticket,
         ...existingBranchReason(
           statusOnBranch(checkout, ticket.branch, ticket),
-          latestRecords.get(ticket.id),
+          latest,
           ticket.branch,
           ticket.id,
           () => commitsBeyond(checkout, baseRef, ticket.branch),
