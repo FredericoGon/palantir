@@ -9,7 +9,8 @@ import { hasReviewReport } from "./core/review-report.ts";
 import { withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { chooseMergerProvider, mergerSettings } from "./adapters/merger-provider.ts";
-import { createReadySandbox } from "./adapters/ready-sandbox.ts";
+import { createReadySandbox, packageCacheWarningScope, type SessionPackageCache } from "./adapters/ready-sandbox.ts";
+import { prepareSessionPackageCache } from "./adapters/package-cache-fill.ts";
 import { checkDocker, checkDockerWithoutAgent, type DockerRunner } from "./adapters/docker-ready.ts";
 import { checkAndPushGitUpdate, checkAndPushMergerUpdate, pushUncheckedMergerUpdate, type CheckedUpdate, type CheckFix, type MergerAttempt } from "./adapters/merge-check.ts";
 import { createBaseChecker, type MergeLive } from "./adapters/base-check.ts";
@@ -88,6 +89,8 @@ export interface MergeOptions {
   codexHold?: CodexHoldHandle | undefined;
   /** Ends the merge as a stopped one when aborted; a caller that has none gets Ctrl-C. */
   signal?: AbortSignal;
+  /** Stops a resumed merge while it is still preparing its package cache. */
+  stopBeforeTicketSignal?: AbortSignal | undefined;
   log?: (line: string) => void;
   warn?: (line: string) => void;
   publisher?: Publisher;
@@ -296,6 +299,7 @@ async function runMerger(params: {
   /** The first merger run's session, when this is a check fix-up after a resolved conflict. */
   fixUp?: { agentSession: string | undefined } | undefined;
   signal?: AbortSignal | undefined;
+  packageCache?: SessionPackageCache | undefined;
   log: (line: string) => void;
   warn: (line: string) => void;
   record: (r: Omit<RunRecord, "schemaVersion" | "kind" | "session" | "project" | "ticket" | "ticketPath" | "branch">) => void;
@@ -336,20 +340,28 @@ async function runMerger(params: {
   let start: RunStart = "new";
   let startReason: string | undefined;
   try {
-    const sigintBefore = new Set(process.listeners("SIGINT"));
     const builtByIsengard = options.sandbox === undefined;
-    const created = await createReadySandbox({
-      branch: ticket.branch,
-      baseBranch,
-      sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider, glossary)),
-      cwd,
-      copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
-    }, readyCommands(provider, config.setup, builtByIsengard));
+    const created = await createReadySandbox(
+      {
+        branch: ticket.branch,
+        baseBranch,
+        sandbox:
+          options.sandbox ??
+          (await buildSandbox(
+            config.sandbox,
+            provider,
+            glossary,
+            undefined,
+            params.packageCache?.copy,
+          )),
+        cwd,
+        keepInterrupts: true,
+        ...(config.copyToWorktree.length ? { copyToWorktree: config.copyToWorktree } : {}),
+      },
+      readyCommands(provider, config.setup, builtByIsengard),
+      params.packageCache?.warn,
+    );
     sandbox = withSignInReady(withOwnCommitList(created, warn), provider, builtByIsengard);
-    // Isengard owns Ctrl-C here; Sandcastle's own handler would exit the process at once.
-    for (const listener of process.listeners("SIGINT")) {
-      if (!sigintBefore.has(listener)) process.off("SIGINT", listener);
-    }
     const ticketText = git(cwd, "show", `${ticket.branch}:${ticket.path}`);
     const baseInstruction = `Merge the commit \`${baseCommit}\` (the latest \`origin/${baseBranch}\`) into the branch. Use this commit, not the local \`${baseBranch}\`.`;
     const startSection = params.fixCheck ?? (resume ? undefined : `## The base commit to merge\n\n${baseInstruction}`);
@@ -723,6 +735,7 @@ interface LateMerger {
   /** Where this merge keeps the merger's provider once it is chosen. */
   chosen: ChosenMerger;
   fixUp?: { agentSession: string | undefined };
+  packageCache: SessionPackageCache | undefined;
   signal: AbortSignal | undefined;
   log: (line: string) => void;
   warn: (line: string) => void;
@@ -790,6 +803,7 @@ async function fixCheckWithMerger(late: LateMerger, section: string, failed: Che
       fixCheck: section,
       failedCommands: failingCommands(failed).map(({ command }) => command),
       fixUp: late.fixUp,
+      packageCache: late.packageCache,
       ...(late.signal ? { signal: late.signal } : {}),
       log: late.log,
       warn: late.warn,
@@ -802,14 +816,6 @@ async function fixCheckWithMerger(late: LateMerger, section: string, failed: Che
   }
 }
 
-function checkFixFor(late: LateMerger, baseChecker: CheckFix["baseChecker"]): CheckFix {
-  return {
-    baseBranch: late.config.baseBranch,
-    baseChecker,
-    startMerger: (section, failed, commit) => fixCheckWithMerger(late, section, failed, commit),
-  };
-}
-
 interface MergeFlow {
   readonly options: MergeOptions;
   readonly config: Config;
@@ -818,10 +824,14 @@ interface MergeFlow {
   readonly publisher: Publisher;
   readonly session: string;
   readonly base: string;
+  readonly feature: Feature | undefined;
   readonly signal: AbortSignal | undefined;
   readonly status: StatusWriter;
   readonly live: MergeLive;
-  readonly baseChecker: ReturnType<typeof createBaseChecker>;
+  baseChecker?: ReturnType<typeof createBaseChecker>;
+  startedAt: number;
+  cachePrepared: boolean;
+  packageCache?: SessionPackageCache;
   readonly log: (line: string) => void;
   readonly warn: (line: string) => void;
   /** The provider chosen for the merger, when the merge started it or when a merger first started later. */
@@ -846,6 +856,31 @@ interface MergeRound {
   readonly glossary: string | undefined;
   readonly codexHold: CodexHoldHandle | undefined;
   readonly isRestart: boolean;
+}
+
+type MergeRoundResult = "done" | "base-moved" | "stopped";
+
+/** Selects a fill once, when a route first needs a sandbox and has passed its readiness checks. */
+async function prepareMergeCache(flow: MergeFlow): Promise<"ready" | "stopped"> {
+  const { config, feature, options, signal, log, warn } = flow;
+  if (!config.packageCache || flow.cachePrepared) return "ready";
+  const started = Date.now();
+  const cache = await prepareSessionPackageCache({ ...options, signal }, { config, feature }, log);
+  if (cache.kind === "stopped") return "stopped";
+  // A later round can fill after Git work that still counts towards the ticket's time.
+  flow.startedAt += Date.now() - started;
+  flow.cachePrepared = true;
+  if (cache.kind === "ready") flow.packageCache = { copy: cache, warn: packageCacheWarningScope(warn) };
+  return "ready";
+}
+
+function startMergeRound(flow: MergeFlow, round: MergeRound): void {
+  if (!round.isRestart) {
+    flow.status.startTicket(flow.ticket, [flow.role]);
+    flow.status.setRole(flow.role, "working");
+  }
+  // The merger's Question and the answer are only on the local branch.
+  if (!round.resuming) updateLocalBranch(flow.options.cwd, flow.ticket.branch);
 }
 
 function setMergeStep(status: StatusWriter, role: string, step: MergeStep | null): void {
@@ -876,6 +911,7 @@ function checkParamsFor(flow: MergeFlow) {
     config: flow.config,
     commands: flow.config.check ?? [],
     sandbox: flow.options.sandbox,
+    packageCache: flow.packageCache,
     signal: flow.signal,
     live: flow.live,
     log: flow.log,
@@ -883,8 +919,8 @@ function checkParamsFor(flow: MergeFlow) {
   };
 }
 
-function lateFor(flow: MergeFlow, baseCommit: string): LateMerger {
-  return {
+function checkFixFor(flow: MergeFlow, baseCommit: string, fixUp?: LateMerger["fixUp"]): CheckFix {
+  const late: LateMerger = {
     options: flow.options,
     config: flow.config,
     ticket: flow.ticket,
@@ -892,6 +928,8 @@ function lateFor(flow: MergeFlow, baseCommit: string): LateMerger {
     originHead: flow.originHead,
     baseCommit,
     chosen: flow,
+    ...(fixUp ? { fixUp } : {}),
+    packageCache: flow.packageCache,
     signal: flow.signal,
     log: flow.log,
     warn: flow.warn,
@@ -901,6 +939,11 @@ function lateFor(flow: MergeFlow, baseCommit: string): LateMerger {
     onMergerEnd: () => {
       flow.live.setMergeStep(null);
     },
+  };
+  return {
+    baseBranch: flow.base,
+    baseChecker: (flow.baseChecker ??= createBaseChecker(checkParamsFor(flow))),
+    startMerger: (section, failed, commit) => fixCheckWithMerger(late, section, failed, commit),
   };
 }
 
@@ -1132,16 +1175,20 @@ function validateMergerResult(
   return { after };
 }
 
-async function runMergerRoute(flow: MergeFlow, round: MergeRound): Promise<"done" | "base-moved"> {
+async function runMergerRoute(flow: MergeFlow, round: MergeRound): Promise<MergeRoundResult> {
   const ready = await prepareMergerRound(flow, round);
   if (!ready) return "done";
   const { options, config, ticket, base, session, signal, log, warn } = flow;
   const { cwd } = options;
   const { decision, baseCommit, resuming } = round;
-  const before = git(cwd, "rev-parse", `refs/heads/${ticket.branch}`);
-  const originStatus = statusOnBranch(cwd, flow.originHead, ticket) ?? "";
+  let before: string;
+  let originStatus: string;
   let ran: MergerRun;
   try {
+    if ((await prepareMergeCache(flow)) === "stopped") return "stopped";
+    startMergeRound(flow, round);
+    before = git(cwd, "rev-parse", `refs/heads/${ticket.branch}`);
+    originStatus = statusOnBranch(cwd, flow.originHead, ticket) ?? "";
     enterMerger(flow);
     ran = await runMerger({
       options,
@@ -1156,6 +1203,7 @@ async function runMergerRoute(flow: MergeFlow, round: MergeRound): Promise<"done
       glossary: ready.glossary,
       resume: resuming ? { ...resuming, originStatus, failedCommands: resuming.mergeQuestion?.failedCommands } : undefined,
       signal,
+      packageCache: flow.packageCache,
       log,
       warn,
       record: runRecorder(cwd, session, ticket),
@@ -1185,7 +1233,7 @@ async function runMergerRoute(flow: MergeFlow, round: MergeRound): Promise<"done
           ...checkParamsFor(flow),
           update,
           ticketPath: ticket.path,
-          fix: checkFixFor({ ...lateFor(flow, baseCommit), fixUp: { agentSession: ran.agentSession } }, flow.baseChecker),
+          fix: checkFixFor(flow, baseCommit, { agentSession: ran.agentSession }),
         },
         after,
         resuming !== undefined,
@@ -1194,38 +1242,38 @@ async function runMergerRoute(flow: MergeFlow, round: MergeRound): Promise<"done
   return applyCheckedUpdate(flow, checked, baseCommit);
 }
 
-async function runMergeRound(flow: MergeFlow, round: MergeRound): Promise<"done" | "base-moved"> {
+async function runMergeRound(flow: MergeFlow, round: MergeRound): Promise<MergeRoundResult> {
   const { cwd } = flow.options;
-  const { decision, baseCommit, resuming, isRestart } = round;
-  // A resume keeps the local branch: the merger's Question and the answer are on it, and only there.
-  if (!resuming) updateLocalBranch(cwd, flow.ticket.branch);
-  if (decision.route === "up-to-date") return finishMerge(flow, flow.originHead, false, baseCommit);
-  if (decision.gitUpdate && decision.route === "check") {
+  const { decision, baseCommit, isRestart } = round;
+  if (decision.route === "merger") return runMergerRoute(flow, round);
+  if (decision.route === "check") {
     if (isRestart && !flow.dockerWithoutAgentChecked) {
       await checkDockerWithoutAgent(flow.options, flow.config);
       flow.dockerWithoutAgentChecked = true;
     }
-    const fix = checkFixFor(lateFor(flow, baseCommit), flow.baseChecker);
+    if ((await prepareMergeCache(flow)) === "stopped") return "stopped";
+  }
+  startMergeRound(flow, round);
+  if (decision.route === "up-to-date") return finishMerge(flow, flow.originHead, false, baseCommit);
+  if (decision.gitUpdate && decision.route === "check") {
     const checked = await checkAndPushGitUpdate({
       ...checkParamsFor(flow),
       update: decision.gitUpdate,
       ticketPath: flow.ticket.path,
-      fix,
+      fix: checkFixFor(flow, baseCommit),
     });
     return applyCheckedUpdate(flow, checked, baseCommit);
   }
-  if (decision.gitUpdate) {
-    flow.live.setMergeStep("updating");
-    let pushed: string;
-    try {
-      pushed = updateWithGit(cwd, decision.gitUpdate);
-    } finally {
-      flow.live.setMergeStep(null);
-    }
-    notePushed(flow, pushed);
-    return finishMerge(flow, pushed, true, baseCommit);
+  if (!decision.gitUpdate) throw new Error(`The ${decision.route} route requires a Git update.`);
+  flow.live.setMergeStep("updating");
+  let pushed: string;
+  try {
+    pushed = updateWithGit(cwd, decision.gitUpdate);
+  } finally {
+    flow.live.setMergeStep(null);
   }
-  return runMergerRoute(flow, round);
+  notePushed(flow, pushed);
+  return finishMerge(flow, pushed, true, baseCommit);
 }
 
 async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticket, feature: Feature | undefined): Promise<MergeResult> {
@@ -1255,7 +1303,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
     refusal(cwd, ticket, pr, options.head, options.checked === true, resuming);
   if (why || !pr) throw new Error(why);
 
-  const startedAt = new Date().toISOString();
+  const startedAt = Date.now();
   const session = randomUUID();
   const ticketBlob = (() => {
     try {
@@ -1294,11 +1342,13 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
     pr,
     publisher,
     session,
+    startedAt,
+    cachePrepared: false,
     base,
+    feature,
     signal,
     status,
     live,
-    baseChecker: createBaseChecker({ cwd, config, commands: config.check ?? [], sandbox: options.sandbox, signal, live, log, warn }),
     log,
     warn,
     mergerProvider: provider,
@@ -1313,8 +1363,6 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
   };
   try {
     log(`\n=== Merging ${ticket.path} (${pr.url})`);
-    status.startTicket(ticket, [flow.role]);
-    status.setRole(flow.role, "working");
     try {
       for (let round = 0; ; round++) {
         const isRestart = round > 0;
@@ -1328,6 +1376,11 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
           codexHold: isRestart ? undefined : codexHold,
           isRestart,
         });
+        if (step === "stopped") {
+          const reason = "The merge was stopped while preparing the package cache.";
+          log(reason);
+          return { ticket: ticket.id, outcome: "not-merged", pullRequest: pr.url, reason };
+        }
         if (step === "done") break;
         if (isRestart) {
           flow.outcome = "not-merged";
@@ -1355,7 +1408,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
       ticket: ticket.id,
       ticketPath: ticket.path,
       branch: ticket.branch,
-      startedAt,
+      startedAt: new Date(flow.startedAt).toISOString(),
       ticketBlob,
       startedBy: options.startedBy ?? "merge",
       endedAt: new Date().toISOString(),

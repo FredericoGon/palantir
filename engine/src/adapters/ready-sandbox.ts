@@ -17,6 +17,12 @@ export interface PackageCacheCopy {
   readonly archives: readonly string[];
 }
 
+/** A selected fill with the warning sink shared by all of the session's sandboxes. */
+export interface SessionPackageCache {
+  readonly copy: PackageCacheCopy;
+  readonly warn: (line: string) => void;
+}
+
 interface MountedPackageCache extends PackageCacheCopy {
   readonly cold: () => SandboxProvider;
 }

@@ -311,7 +311,13 @@ describe("plan, merge and fix prompts and sandbox mounts", () => {
       agent: (role) => shellAgent(prompts, role, MERGE_WORK),
     });
     expect(prompts.find((p) => p.role === "merger")?.prompt).toContain(glossaryContext(real));
-    expect(vi.mocked(buildSandbox)).toHaveBeenCalledWith("bwrap", "claude-code", real);
+    expect(vi.mocked(buildSandbox)).toHaveBeenCalledWith(
+      "bwrap",
+      "claude-code",
+      real,
+      undefined,
+      undefined,
+    );
 
     vi.mocked(buildSandbox).mockClear();
     const pr2 = pushTicketBranch(true);
