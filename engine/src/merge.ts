@@ -23,6 +23,7 @@ import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
 import { glossarySandboxPath, withGlossaryContext } from "./core/glossary.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { loadFeatureConfig, type Feature } from "./adapters/feature-config.ts";
+import { resolveAnalysisEnv } from "./adapters/analysis-env.ts";
 import { logIfReadyToFinish } from "./adapters/feature-state.ts";
 import type { Config } from "./config.ts";
 import { featureOfTicketId, wrongPullRequestBaseRefusal } from "./core/feature-branch.ts";
@@ -589,6 +590,7 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
     rolesDir: options.rolesDir,
     named: featureOfTicketId(id),
     branch: options.watch?.featureBranch,
+    preflight: resolveAnalysisEnv,
   });
   const planFeature = id.match(/^(.+)\/plan$/)?.[1];
   const ticket = planFeature ? planTicket(config, planFeature) : findMergeTicket(cwd, config, id, options.watch !== undefined);

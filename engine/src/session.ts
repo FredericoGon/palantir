@@ -17,6 +17,7 @@ import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import type { Config } from "./config.ts";
 import { loadFeatureConfig, type FeatureConfig } from "./adapters/feature-config.ts";
+import { resolveAnalysisEnv } from "./adapters/analysis-env.ts";
 import { fetchBaseBranch, logIfReadyToFinish } from "./adapters/feature-state.ts";
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
@@ -197,6 +198,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
     named: featureOfTicket(options.ticket),
     branch: options.watch?.featureBranch,
     checkOrigin: options.watch === undefined,
+    preflight: resolveAnalysisEnv,
   });
   const { config } = loaded;
   const checkout = options.checkout ?? options.cwd;

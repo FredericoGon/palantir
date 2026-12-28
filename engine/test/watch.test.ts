@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CODEX_HOLD_SCHEMA_VERSION,
   codexHoldHolder,
@@ -512,6 +512,25 @@ describe("isengard watch", () => {
       expect(watchLogs.filter((l) => l === "No ready tickets.")).toHaveLength(2);
     });
   });
+});
+
+it("uses the project folder's Analysis credential while running from the fetched checkout", async () => {
+  const file = ".isengard/analysis.env";
+  mkdirSync(join(dir, ".isengard"));
+  appendFileSync(join(dir, ".gitignore"), `\n/${file}\n`);
+  writeFileSync(join(dir, file), "TEST_ANALYZER_TOKEN=file-value\n");
+  writeFileSync(join(dir, ".isengard/config.local.json"), JSON.stringify({
+    analysis: { commands: ["true"], env: ["TEST_ANALYZER_TOKEN"] },
+  }));
+  const { requests, options } = setup();
+  vi.stubEnv("TEST_ANALYZER_TOKEN", undefined);
+  try {
+    await watch(options(DONE));
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect(requests).toMatchObject([{ branch: B1, base: "main" }]);
+  expect(existsSync(join(dir, ".isengard/base", file))).toBe(false);
 });
 
 function configureWatchCheck(checkCommand: string): void {
