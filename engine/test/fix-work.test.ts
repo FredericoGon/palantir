@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
+import { answer } from "../src/answer.ts";
 import { readNote } from "../src/adapters/fix.ts";
 import { formatFixList, listFix } from "../src/adapters/fix-list.ts";
 import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
@@ -13,6 +15,8 @@ import { appendRecord, RECORD_SCHEMA_VERSION, type RetroRecord } from "../src/re
 import { holdClaim } from "./hold-claim.ts";
 import {
   useFixFixture,
+  ANALYSIS_FINDINGS,
+  ANALYSIS_TOKEN,
   BRANCH,
   CHECK_FAILED_LINE,
   COMMIT,
@@ -47,9 +51,127 @@ import {
   type Calls,
   type Script,
   writeConfig,
+  writeAnalysis,
 } from "./fix-fixture.ts";
 
 useFixFixture();
+afterEach(() => vi.unstubAllEnvs());
+
+describe("isengard fix and analysis before publication", () => {
+  it("pushes a refusal, comments on the pushed tip and makes the pull request a draft", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    const trace = writeAnalysis(1, "true");
+    const before = remoteHead();
+    const { publisher, comments, events } = fakePublisher();
+    const result = await go(publisher, { agent: fakeFixer({ work: `${COMMIT}; touch ok.txt` }) });
+    const head = remoteHead();
+    expect(result.outcome).toBe("check-failed");
+    expect(head).not.toBe(before);
+    expect(events).toEqual([`comment at ${head}`, "draft"]);
+    expect(readFileSync(trace, "utf8")).toBe(`check ${head}\nanalysis ${head}\n`);
+    const body = comments.at(-1)?.body ?? "";
+    expect(body).toContain("Analysis refused this change. See the local ticket record");
+    for (const privateText of ["analyze-private.sh", ANALYSIS_FINDINGS, ANALYSIS_TOKEN]) {
+      expect(body).not.toContain(privateText);
+    }
+    expect(records().at(-1)).toMatchObject({
+      outcome: "check-failed",
+      analysis: { outcome: "refused", attempts: [{ commit: head }] },
+    });
+    expect(JSON.stringify(records())).toContain(`${ANALYSIS_FINDINGS} ***`);
+    expect(JSON.stringify(records())).not.toContain(ANALYSIS_TOKEN);
+  });
+
+  it("uses the existing push path when the analyzer is unavailable", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    writeAnalysis(75);
+    const { publisher, comments, events } = fakePublisher();
+    expect((await go(publisher, { agent: fakeFixer({}) })).outcome).toBe("fixed");
+    expect(events).toEqual([`comment at ${remoteHead()}`]);
+    expect(comments.at(-1)?.body).toContain("Analysis was not completed.");
+    expect(comments.at(-1)?.body).not.toMatch(
+      /could not be reached|analyze-private|Private analyzer finding|dummy-analysis-token/,
+    );
+  });
+});
+
+describe("a refused fix and publication failures", () => {
+  it("puts the work back after a rejected push and skips the comment and draft", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    writeAnalysis(1);
+    const before = remoteHead();
+    writeFileSync(join(remote, "hooks", "pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const { publisher, events } = fakePublisher();
+    expect((await go(publisher, { agent: fakeFixer({}) })).outcome).toBe("not-fixed");
+    expect(remoteHead()).toBe(before);
+    expect(events).toEqual([]);
+    expect(records().at(-1)).toMatchObject({ analysis: { outcome: "refused" } });
+  });
+
+  it("still drafts the refused revision if commenting fails", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    writeAnalysis(1);
+    const { publisher, events } = fakePublisher({ failComment: true });
+    const result = await go(publisher, { agent: fakeFixer({}) });
+    expect(result.outcome).toBe("check-failed");
+    expect(result.warnings.join()).toContain("Could not comment");
+    expect(events).toEqual(["draft"]);
+  });
+
+  it("records the refusal if converting the pull request to a draft fails", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    writeAnalysis(1);
+    const { publisher, events } = fakePublisher({ failDraft: true });
+    const result = await go(publisher, { agent: fakeFixer({}) });
+    expect(result.outcome).toBe("check-failed");
+    expect(result.warnings.join()).toContain("Could not change");
+    expect(events).toEqual([`comment at ${remoteHead()}`]);
+  });
+});
+
+describe("a Question during the fixer's analysis fix-up", () => {
+  it("resumes the same fix with only one analysis fix-up left", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    const trace = writeAnalysis(1);
+    const { publisher, events } = fakePublisher();
+    const ask = `printf '\\n## Questions\\n\\n### Question 1\\n\\n**What**: which name?\\n' >> ${TICKET}; perl -pi -e 's/done/needs-info/' ${TICKET}; git commit -qam ask`;
+    expect((await go(publisher, { agent: fakeFixer({ analysisFixUp: () => ask }) })).outcome).toBe(
+      "asked",
+    );
+    expect(events).toEqual([]);
+    expect(records().at(-1)).toMatchObject({ question: { analysisFixUpsUsed: 1 } });
+    const commit = "touch answer.txt; git add answer.txt; git commit -qm answer";
+    const remaining = "touch final.txt; git add final.txt; git commit -qm final";
+    const calls: Calls = { kinds: [], prompts: [] };
+    const result = await answer({
+      cwd: dir,
+      ticket: "f/01",
+      text: "Use the existing name.",
+      agent: fakeFixer({ work: commit, analysisFixUp: () => remaining }, calls),
+      sandbox: noSandbox(),
+      publisher,
+      log: quiet,
+      warn: quiet,
+    });
+    expect(result.resumed).toBe(true);
+    expect(calls.prompts.at(0)).toContain("continue the analysis fix-up");
+    expect(calls.kinds.filter((kind) => kind === "analysis")).toHaveLength(1);
+    expect(records().filter((r) => r.analysisFixUp === true)).toHaveLength(3);
+    expect(records().at(-1)).toMatchObject({
+      outcome: "check-failed",
+      analysis: { outcome: "refused" },
+    });
+    expect(events).toEqual([`comment at ${remoteHead()}`, "draft"]);
+    expect(readFileSync(trace, "utf8").trim().split("\n").at(-1)).toBe(`analysis ${remoteHead()}`);
+    expect(remoteGit("show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
+  });
+});
 
 const LESSON = `<retro>\n${JSON.stringify({ findings: [{ kind: "project-lesson", summary: "Tests run with vitest", detail: "Use npm test." }], failedCommands: [] })}\n</retro>`;
 

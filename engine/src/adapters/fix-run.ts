@@ -12,6 +12,18 @@ import {
 } from "../agents.ts";
 import type { Config } from "../config.ts";
 import {
+  buildAnalysisRecord,
+  MAX_ANALYSIS_FIX_UPS,
+  type AnalysisRecord,
+  type AnalysisResult,
+} from "../core/analysis.ts";
+import {
+  attemptPassed,
+  buildCheckRecord,
+  failingCommands,
+  type CheckAttempt,
+} from "../core/check.ts";
+import {
   CHECK_LABEL,
   type FixCheck,
   type FixReport,
@@ -42,6 +54,9 @@ import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "../core/project-
 import { glossarySandboxPath, withGlossaryContext } from "../core/glossary.ts";
 import { ticketKey } from "../core/ticket-key.ts";
 import {
+  buildAnalysisAnswerPrompt,
+  buildAnalysisFixUpPrompt,
+  buildCheckFixUpPrompt,
   buildPrompt,
   hashRoleText,
   loadRoles,
@@ -49,11 +64,18 @@ import {
   type ProviderName,
 } from "../roles.ts";
 import type { LiveCheckStatus, WatchSection } from "../status.ts";
-import { openQuestionOnBranch, type OpenQuestion, type Ticket } from "../tickets.ts";
-import { runCheckWithFixUp, type FixUpRun } from "./check-fixup.ts";
+import {
+  openQuestionOnBranch,
+  statusOnBranch,
+  type OpenQuestion,
+  type Ticket,
+} from "../tickets.ts";
+import { runProjectAnalysis, type AnalysisLive } from "./analysis.ts";
+import { runCheckWithFixUp, runProjectCheck, type FixUpRun } from "./check-fixup.ts";
+import type { AskedFix } from "./fix-handled.ts";
 import { notFromBase, warnOnUnkeyedCommits } from "./commit-subjects.ts";
 import { withOwnCommitList } from "./commits.ts";
-import { runAfterAnswer } from "./pull-request-branch.ts";
+import { commitStatusInWorktree, runAfterAnswer } from "./pull-request-branch.ts";
 import { createReadySandbox, type PackageCacheCopy } from "./ready-sandbox.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./run-failure.ts";
 
@@ -77,6 +99,7 @@ export interface FixResume {
   answer: string;
   /** The agent session of the run that asked, when one was captured. */
   agentSession: string | undefined;
+  analysisProgress?: AskedFix["analysisProgress"];
 }
 
 export interface FixRunParams {
@@ -91,6 +114,8 @@ export interface FixRunParams {
   baseCommit: string;
   /** The ticket branch's commit the fix starts from. */
   before: string;
+  /** The status on origin before the fix asked, when answering its Question. */
+  restoreStatus?: string;
   session: string;
   note: string | null;
   /** The latest failing check output, labelled `K`, when the ticket's last check failed. */
@@ -111,7 +136,7 @@ export interface FixRunParams {
   resume?: FixResume | undefined;
   packageCache?: { copy: PackageCacheCopy; warn: (line: string) => void };
   signal: AbortSignal | undefined;
-  live: { setCheck(check: LiveCheckStatus): void };
+  live: AnalysisLive & { setCheck(check: LiveCheckStatus): void };
   log: (line: string) => void;
   warn: (line: string) => void;
 }
@@ -124,6 +149,8 @@ export interface FixerRun {
   report: FixReport | null;
   check: FixCheck;
   checkRecord?: CheckRecord;
+  analysis?: AnalysisRecord;
+  analysisFixUpsUsed?: number;
   /** The branch after the fixer, its retro and the check's fix-up. */
   after: string;
 }
@@ -454,9 +481,11 @@ async function failedRun(
 function writeRunRecord(
   params: FixRunParams,
   run: AgentRun,
-  extra: { retro: RetroRecord; checkFixUp?: true },
+  retro: RetroRecord,
+  fixUp?: "check" | "analysis",
 ): void {
   const { options, ticket, settings, provider, session, staleReason } = params;
+  const startReason = runStartReason(run, fixUp === undefined ? staleReason : undefined);
   const record: RunRecord = {
     schemaVersion: RECORD_SCHEMA_VERSION,
     kind: "run",
@@ -477,18 +506,19 @@ function writeRunRecord(
     ...(run.runFailure ? { failure: run.runFailure } : {}),
     ...(run.asked ? { question: run.asked.number } : {}),
     start: run.start,
-    ...(run.startReason
-      ? { startReason: run.startReason }
-      : staleReason && !extra.checkFixUp && run.start === "new"
-        ? { startReason: staleReason }
-        : {}),
-    ...(extra.checkFixUp ? { checkFixUp: true as const } : {}),
+    ...(startReason ? { startReason } : {}),
+    ...(fixUp === "check" ? { checkFixUp: true } : {}),
+    ...(fixUp === "analysis" ? { analysisFixUp: true } : {}),
     ...(run.sessionId ? { agentSession: run.sessionId } : {}),
     tokens: run.tokens,
     commits: run.commits,
-    retro: extra.retro,
+    retro,
   };
   appendRecord(options.cwd, record);
+}
+
+function runStartReason(run: AgentRun, staleReason: string | undefined): string | undefined {
+  return run.startReason ?? (run.start === "new" ? staleReason : undefined);
 }
 
 /**
@@ -561,10 +591,11 @@ async function checkFixerCommits(
   baseAgent: AgentProvider,
   sandbox: Sandbox,
   main: AgentRun,
-): Promise<{ failure?: string; check: FixCheck; record?: CheckRecord }> {
+): Promise<FixChecks> {
   const { options, config, ticket, signal } = params;
   if (!config.check) return { check: "none" };
-  if (main.commits.length === 0 && !params.checkFailed) return { check: "not-run" };
+  if (main.commits.length === 0 && !params.checkFailed && !hasFixCommits(params))
+    return { check: "not-run" };
   let fixUpFailure: string | undefined;
   const runFixUp = async (prompt: string): Promise<FixUpRun> => {
     const name = `fixer-${ticket.feature}-${ticket.number}`;
@@ -574,10 +605,13 @@ async function checkFixerCommits(
       ...(main.sessionId ? { resumeSession: main.sessionId } : {}),
     });
     warnOnFixerCommits(params, run.commits);
-    writeRunRecord(params, run, {
-      checkFixUp: true,
-      retro: { ...NO_RETRO, reason: "the check's fix-up has no retro of its own" },
-    });
+    writeRunRecord(
+      params,
+      run,
+      { ...NO_RETRO, reason: "the check's fix-up has no retro of its own" },
+      "check",
+    );
+    if (run.sessionId) main.sessionId = run.sessionId;
     fixUpFailure =
       run.failure ??
       (run.asked
@@ -598,11 +632,194 @@ async function checkFixerCommits(
     runFixUp,
   });
   const record = result.record;
-  if (fixUpFailure) return { failure: fixUpFailure, check: "failed", record };
+  if (fixUpFailure) return { failure: fixUpFailure, check: "failed", checkRecord: record };
   return {
     check: result.passed ? (record.outcome === "fixed" ? "fixed" : "passed") : "failed",
-    record,
+    checkRecord: record,
   };
+}
+
+function branchHead(params: FixRunParams): string {
+  return git(params.options.cwd, "rev-parse", `refs/heads/${params.ticket.branch}`);
+}
+
+function hasFixCommits(params: FixRunParams): boolean {
+  return params.config.analysis !== undefined && branchHead(params) !== params.before;
+}
+
+/** Restore the status before checking the revision that the resumed fix will publish. */
+function restoreAnalyzedStatus(params: FixRunParams, sandbox: Sandbox): void {
+  const { config, restoreStatus, ticket } = params;
+  if (config.analysis === undefined || !restoreStatus) return;
+  if (statusOnBranch(params.options.cwd, ticket.branch, ticket) === restoreStatus) return;
+  commitStatusInWorktree(
+    sandbox.worktreePath,
+    ticket,
+    restoreStatus,
+    `Restore the status of ${ticket.id} to ${restoreStatus} after the fixer's Question`,
+  );
+}
+
+function analyzeFix(
+  params: FixRunParams,
+  analysis: NonNullable<Config["analysis"]>,
+  commit: string,
+): Promise<AnalysisResult> {
+  const { options, config, ticket, baseBranch, log, warn, live, signal, packageCache } = params;
+  return runProjectAnalysis({
+    cwd: options.cwd,
+    config: { ...config, analysis },
+    branch: ticket.branch,
+    baseBranch,
+    ticketPath: ticket.path,
+    commit,
+    log,
+    warn,
+    live,
+    sandbox: options.sandbox,
+    packageCache,
+    ...(signal ? { signal } : {}),
+    ...(options.checkTimeoutSeconds === undefined
+      ? {}
+      : { timeoutMs: options.checkTimeoutSeconds * 1000 }),
+  });
+}
+
+type FixChecks = Omit<FixerRun, "after" | "report">;
+
+interface AnalysisFixState {
+  analysis: NonNullable<Config["analysis"]>;
+  checked: FixChecks;
+  attempts: AnalysisResult[];
+  checks: CheckAttempt[];
+  used: number;
+  session: string | undefined;
+}
+
+async function recheckFix(
+  params: FixRunParams,
+  sandbox: Sandbox,
+  checks: CheckAttempt[],
+): Promise<void> {
+  const { config, options, ticket, signal, log, live } = params;
+  if (!config.check) return;
+  checks.push(
+    await runProjectCheck({
+      sandbox,
+      commands: config.check,
+      ticketPath: ticket.path,
+      live,
+      log,
+      ...(signal ? { signal } : {}),
+      ...(options.checkTimeoutSeconds === undefined
+        ? {}
+        : { checkTimeoutSeconds: options.checkTimeoutSeconds }),
+    }),
+  );
+}
+
+function analysisRepairPrompt(
+  params: FixRunParams,
+  state: AnalysisFixState,
+  failedCheck: CheckAttempt | undefined,
+): string | undefined {
+  const last = state.attempts.at(-1);
+  if (last?.outcome !== "refused" || state.used >= MAX_ANALYSIS_FIX_UPS || params.signal?.aborted)
+    return undefined;
+  return failedCheck
+    ? buildCheckFixUpPrompt(params.ticket, failingCommands(failedCheck))
+    : buildAnalysisFixUpPrompt(params.ticket, last);
+}
+
+/** Returns the result when publication can proceed or the fixer has to stop. */
+async function analysisFixStep(
+  params: FixRunParams,
+  baseAgent: AgentProvider,
+  sandbox: Sandbox,
+  state: AnalysisFixState,
+): Promise<FixChecks | undefined> {
+  const commit = branchHead(params);
+  const latestCheck = state.checks.at(-1);
+  const failedCheck = latestCheck && !attemptPassed(latestCheck) ? latestCheck : undefined;
+  if (!failedCheck) state.attempts.push(await analyzeFix(params, state.analysis, commit));
+  const outcome = fixCheckResults(state.checked, state.checks, state.attempts);
+  const prompt = analysisRepairPrompt(params, state, failedCheck);
+  if (prompt === undefined) return outcome;
+  const run = await executeAgent(params, baseAgent, sandbox, {
+    prompt,
+    name: `fixer-${params.ticket.feature}-${params.ticket.number}`,
+    ...(state.session ? { resumeSession: state.session } : {}),
+  });
+  state.used++;
+  warnOnFixerCommits(params, run.commits);
+  writeRunRecord(
+    params,
+    run,
+    { ...NO_RETRO, reason: "the analysis fix-up has no retro of its own" },
+    "analysis",
+  );
+  if (run.failure) return { ...outcome, failure: run.failure };
+  if (run.asked) return { ...outcome, asked: run.asked, analysisFixUpsUsed: state.used };
+  if (branchHead(params) === commit) return outcome;
+  restoreAnalyzedStatus(params, sandbox);
+  state.session = run.sessionId ?? state.session;
+  await recheckFix(params, sandbox, state.checks);
+  return undefined;
+}
+
+/** After Analysis has started, any further check failures use its remaining fix-up budget. */
+async function analyzeFixerCommits(
+  params: FixRunParams,
+  baseAgent: AgentProvider,
+  sandbox: Sandbox,
+  main: AgentRun,
+  checked: FixChecks,
+  committed: boolean,
+): Promise<FixChecks> {
+  const { config, signal } = params;
+  if (
+    config.analysis === undefined ||
+    checked.failure ||
+    checked.check === "failed" ||
+    signal?.aborted
+  )
+    return checked;
+  const progress = params.resume?.analysisProgress;
+  if (!committed) return progress ? { ...checked, analysis: progress.record } : checked;
+  const state = analysisFixState(config.analysis, checked, main.sessionId, progress);
+  if (progress) await recheckFix(params, sandbox, state.checks);
+  let outcome: FixChecks | undefined;
+  do {
+    outcome = await analysisFixStep(params, baseAgent, sandbox, state);
+  } while (outcome === undefined);
+  return outcome;
+}
+
+function analysisFixState(
+  analysis: NonNullable<Config["analysis"]>,
+  checked: FixChecks,
+  session: string | undefined,
+  progress: FixResume["analysisProgress"],
+): AnalysisFixState {
+  return {
+    checked,
+    analysis,
+    attempts: [...(progress?.record.attempts ?? [])],
+    checks: [...(checked.checkRecord?.attempts ?? [])],
+    used: progress?.used ?? 0,
+    session,
+  };
+}
+
+function fixCheckResults(
+  checked: FixChecks,
+  attempts: readonly CheckAttempt[],
+  analysisAttempts: readonly AnalysisResult[],
+): FixChecks {
+  const analysis = buildAnalysisRecord(analysisAttempts);
+  if (attempts.length === 0) return { ...checked, analysis };
+  const checkRecord = buildCheckRecord(attempts);
+  return { check: checkRecord.outcome, checkRecord, analysis };
 }
 
 /** Why the fix ends before its check, when it does. */
@@ -623,13 +840,19 @@ function endingFailure(
 function mainRun(params: FixRunParams, name: string): Parameters<typeof executeAgent>[3] {
   const { resume } = params;
   if (!resume) return { prompt: fixerPrompt(params), name };
-  const answer = answerPrompt(params, resume);
+  const answer = resume.analysisProgress
+    ? buildAnalysisAnswerPrompt(params.ticket, resume.question.number)
+    : answerPrompt(params, resume);
   const glossaryInSandbox = glossarySandboxPath(params.config.sandbox, params.glossary);
+  const findings = resume.analysisProgress?.record.attempts.at(-1);
+  const freshContext = findings
+    ? buildAnalysisFixUpPrompt(params.ticket, findings)
+    : fixerPrompt(params);
   return {
     prompt: withGlossaryContext(answer, glossaryInSandbox),
     name,
     afterAnswer: {
-      freshPrompt: [fixerPrompt(params), questionAndAnswer(resume), answer].join("\n\n"),
+      freshPrompt: [freshContext, questionAndAnswer(resume), answer].join("\n\n"),
       agentSession: resume.agentSession,
     },
   };
@@ -646,15 +869,18 @@ function earlyEnd(
   return ending ? { failure: ending, report, check: "not-run" } : undefined;
 }
 
-async function workInSandbox(
+async function runMainAndRetro(
   params: FixRunParams,
   baseAgent: AgentProvider,
   sandbox: Sandbox,
-): Promise<Omit<FixerRun, "after">> {
+): Promise<{ main: AgentRun; report: FixReport | null }> {
   const name = `fixer-${params.ticket.feature}-${params.ticket.number}`;
   const main = await executeAgent(params, baseAgent, sandbox, mainRun(params, name));
+  const progress = params.resume?.analysisProgress;
   const report =
-    main.failure || main.asked ? null : await reportFrom(params, baseAgent, sandbox, main);
+    main.failure || main.asked
+      ? null
+      : (progress?.report ?? (await reportFrom(params, baseAgent, sandbox, main)));
   const skipReason = skipReasonFor(main, report);
   const retro = await runRetro({
     enabled: params.config.retro,
@@ -678,17 +904,58 @@ async function workInSandbox(
   );
   warnOnFixerCommits(params, [...main.commits, ...retro.record.commits]);
   writeFindings(params, retro, main.startedAt, retro.record.commits.length > 0);
-  writeRunRecord(params, main, { retro: retro.record });
+  writeRunRecord(params, main, retro.record, progress === undefined ? undefined : "analysis");
+  return { main, report };
+}
+
+async function checkAndAnalyze(
+  params: FixRunParams,
+  baseAgent: AgentProvider,
+  sandbox: Sandbox,
+  main: AgentRun,
+): Promise<FixChecks> {
+  const committed = hasFixCommits(params);
+  restoreAnalyzedStatus(params, sandbox);
+  const restoredHead = params.config.analysis === undefined ? undefined : branchHead(params);
+  const checked =
+    params.resume?.analysisProgress === undefined
+      ? await checkFixerCommits(params, baseAgent, sandbox, main)
+      : ({ check: params.config.check ? "not-run" : "none" } satisfies FixChecks);
+  return analyzeFixerCommits(
+    params,
+    baseAgent,
+    sandbox,
+    main,
+    checked,
+    committed || (restoredHead !== undefined && branchHead(params) !== restoredHead),
+  );
+}
+
+async function workInSandbox(
+  params: FixRunParams,
+  baseAgent: AgentProvider,
+  sandbox: Sandbox,
+): Promise<Omit<FixerRun, "after">> {
+  const { main, report } = await runMainAndRetro(params, baseAgent, sandbox);
   const early = earlyEnd(params, main, report);
-  if (early) return early;
-  const checked = await checkFixerCommits(params, baseAgent, sandbox, main);
+  if (early) {
+    const progress = params.resume?.analysisProgress;
+    return progress
+      ? {
+          ...early,
+          report: progress.report,
+          analysis: progress.record,
+          analysisFixUpsUsed: progress.used,
+        }
+      : early;
+  }
+  const analyzed = await checkAndAnalyze(params, baseAgent, sandbox, main);
   const failure =
-    checked.failure ??
+    analyzed.failure ??
     (params.signal?.aborted ? "The fix was stopped; nothing was pushed." : undefined);
   return {
     report,
-    check: checked.check,
-    ...(checked.record ? { checkRecord: checked.record } : {}),
+    ...analyzed,
     ...(failure ? { failure } : {}),
   };
 }
@@ -706,7 +973,10 @@ export async function runFixer(params: FixRunParams): Promise<FixerRun> {
     outcome = await workInSandbox(params, baseAgent, sandbox);
   } catch (error) {
     outcome = {
-      failure: `The fixer could not run: ${(error as Error).message}`,
+      failure:
+        params.config.analysis !== undefined && params.signal?.aborted
+          ? "The fix was stopped; nothing was pushed."
+          : `The fixer could not run: ${(error as Error).message}`,
       report: null,
       check: "not-run",
     };

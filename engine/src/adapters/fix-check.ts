@@ -7,24 +7,32 @@ import { RECORDS_DIR, RECORDS_FILE } from "../records.ts";
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** The check of a ticket record's line when the line is one of the ticket's records that isn't `not-fixed` and has a check. */
-function checkOfLine(line: string, ticketId: string): CheckRecord | undefined {
+/** Unsuccessful fixes may hold findings from commits that were put back. */
+function ticketOfLine(line: string, ticketId: string): Record<string, unknown> | undefined {
   try {
     const parsed: unknown = JSON.parse(line);
     if (!isObject(parsed) || parsed.kind !== "ticket" || parsed.ticket !== ticketId)
       return undefined;
-    if (parsed.outcome === "not-fixed" || !isObject(parsed.check)) return undefined;
-    return parsed.check as unknown as CheckRecord;
+    return parsed.outcome === "not-fixed" ? undefined : parsed;
   } catch {
     return undefined;
   }
 }
 
-/**
- * The output of the ticket's latest failing check, or null when its last check didn't fail. The check is the one in
- * the ticket's latest record that has a check and isn't `not-fixed`: an unsuccessful fix may have no check of its
- * own, or one of commits that were put back.
- */
+/** A refused Analysis contributes only its redacted findings. An unrecognized record leaves K as it was. */
+function analysisFindings(analysis: unknown): string | null | undefined {
+  if (!isObject(analysis) || !Array.isArray(analysis.attempts)) return undefined;
+  const last: unknown = analysis.attempts.at(-1);
+  if (!isObject(last) || !Array.isArray(last.commands)) return undefined;
+  if (last.outcome === "passed" || last.outcome === "not-analyzed") return null;
+  if (last.outcome !== "refused") return undefined;
+  const output = last.commands.flatMap((command: unknown) =>
+    isObject(command) && typeof command.output === "string" ? [command.output.trimEnd()] : [],
+  );
+  return ["Analysis refused this change.", ...output].join("\n\n");
+}
+
+/** The findings from the ticket's latest applicable Check and Analysis, if either failed. */
 export function latestFailingCheck(projectDir: string, ticketId: string): string | null {
   let text: string;
   try {
@@ -32,9 +40,16 @@ export function latestFailingCheck(projectDir: string, ticketId: string): string
   } catch {
     return null;
   }
-  let latest: CheckRecord | undefined;
+  let check: string | null = null;
+  let analysis: string | null = null;
   for (const line of text.split("\n")) {
-    latest = checkOfLine(line, ticketId) ?? latest;
+    const record = ticketOfLine(line, ticketId);
+    if (!record) continue;
+    // A fix that asked kept its commits local and may later put them back.
+    if (record.outcome === "asked" && isObject(record.fix)) continue;
+    if (isObject(record.check)) check = failingCheckText(record.check as unknown as CheckRecord);
+    const findings = analysisFindings(record.analysis);
+    if (findings !== undefined) analysis = findings;
   }
-  return latest ? failingCheckText(latest) : null;
+  return [check, analysis].filter((findings) => findings !== null).join("\n\n") || null;
 }

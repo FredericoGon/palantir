@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { buildSummary, CHECK_LABEL, failingCommandNames, NOTE_LABEL } from "../core/fix-report.ts";
+import { analysisSummaryFromRecord } from "../core/analysis.ts";
 import {
   chooseComments,
   labelComments,
@@ -17,6 +18,7 @@ import type { Config } from "../config.ts";
 import { featureOfTicketId } from "../core/feature-branch.ts";
 import { loadFeatureConfig, type FeatureConfig } from "./feature-config.ts";
 import { resolveAnalysisEnv } from "./analysis-env.ts";
+import { shortAnalyzedCommit } from "./analysis.ts";
 import { git, gitOk } from "../git.ts";
 import { ghPublisher, type OpenPullRequest, type Publisher } from "../publisher.ts";
 import {
@@ -383,10 +385,16 @@ async function refuseOrPrepare(
   });
 }
 
-/** Pushes the branch as it is, never forcing it. Returns why when the push was rejected. */
-function pushBranch(cwd: string, branch: string): string | undefined {
+/** Pushes the fix to its branch without forcing it. Returns why when the push was rejected. */
+function pushBranch(cwd: string, branch: string, commit?: string): string | undefined {
   try {
-    git(cwd, "push", "--quiet", "origin", `refs/heads/${branch}:refs/heads/${branch}`);
+    git(
+      cwd,
+      "push",
+      "--quiet",
+      "origin",
+      `${commit ?? `refs/heads/${branch}`}:refs/heads/${branch}`,
+    );
     return undefined;
   } catch (error) {
     return `Pushing ${branch} was rejected: ${(error as Error).message}`;
@@ -423,7 +431,7 @@ interface Ended {
   /** Where the commits of an unsuccessful fix were kept; null when it had made none. Absent on a successful fix. */
   failedRef?: string | null;
   /** The Question the fixer asked, when the outcome is `asked`. */
-  question?: { number: number; text: string; role: string };
+  question?: { number: number; text: string; role: string; analysisFixUpsUsed?: number };
   summaryComment: string | null;
   warnings: string[];
 }
@@ -546,15 +554,7 @@ async function conclude(params: {
     const kept = putBack(cwd, ticket.branch, before, options.now?.() ?? new Date());
     return { outcome: "not-fixed", reason, summaryComment: null, ...kept };
   };
-  if (ran.asked) {
-    const { number, text } = ran.asked;
-    return {
-      outcome: "asked",
-      question: { number, text, role: "fixer" },
-      summaryComment: null,
-      warnings: [],
-    };
-  }
+  if (ran.asked) return askedEnding(ran.asked, ran.analysisFixUpsUsed);
   if (ran.failure || ran.report === null)
     return notFixed(ran.failure ?? "The fixer gave no report; nothing was pushed.");
   // Read before the status restore, which removes a Sandcastle worktree that still holds the fixer's uncommitted changes.
@@ -562,17 +562,33 @@ async function conclude(params: {
   const restored = restoreOriginStatus(params);
   if (restored) return notFixed(restored);
   if (params.restoreStatus !== undefined || ran.after !== params.pr.head) {
-    const rejected = pushBranch(cwd, ticket.branch);
+    const rejected = pushBranch(cwd, ticket.branch, ran.analysis ? ran.after : undefined);
     if (rejected) return notFixed(rejected);
   }
-  const summary = buildSummary({
-    report: ran.report,
-    labels: params.labels,
-    note: params.note,
-    check: ran.check,
-    failing: failingCommandNames(ran.checkRecord),
-    commentUrls: new Map(params.comments.map((c) => [c.label, c.url])),
-  });
+  return publishFixSummary(params, uncommitted);
+}
+
+function askedEnding(asked: NonNullable<FixerRun["asked"]>, used: number | undefined): Ended {
+  const { number, text } = asked;
+  return {
+    outcome: "asked",
+    question: {
+      number,
+      text,
+      role: "fixer",
+      ...(used === undefined ? {} : { analysisFixUpsUsed: used }),
+    },
+    summaryComment: null,
+    warnings: [],
+  };
+}
+
+async function publishFixSummary(
+  params: Parameters<typeof conclude>[0],
+  uncommitted: string | undefined,
+): Promise<Ended> {
+  const { options, ticket, ran } = params;
+  const summary = fixSummary(params);
   const posted = await postSummary({
     options,
     pr: params.pr,
@@ -581,7 +597,7 @@ async function conclude(params: {
     warn: params.warn,
   });
   if (uncommitted) params.warn(`Warning: ${uncommitted}`);
-  const checkFailed = ran.check === "failed";
+  const checkFailed = ran.check === "failed" || ran.analysis?.outcome === "refused";
   const draftWarning = await settleDraft({
     options,
     pr: params.pr,
@@ -595,6 +611,22 @@ async function conclude(params: {
     summaryComment: posted.url,
     warnings: [posted.warning, uncommitted, draftWarning].filter((w) => w !== undefined),
   };
+}
+
+function fixSummary(params: Parameters<typeof conclude>[0]): string {
+  const { ran } = params;
+  const analysis = ran.check === "failed" ? undefined : ran.analysis;
+  return buildSummary({
+    report: ran.report ?? {},
+    labels: params.labels,
+    note: params.note,
+    check: ran.check,
+    failing: failingCommandNames(ran.checkRecord),
+    commentUrls: new Map(params.comments.map((c) => [c.label, c.url])),
+    analysis: analysis
+      ? analysisSummaryFromRecord(analysis, shortAnalyzedCommit(params.options.cwd, analysis))
+      : undefined,
+  });
 }
 
 /** The ticket file's blob id on the base ref, or null when it can't be read. */
@@ -675,6 +707,7 @@ function writeTicketRecord(params: {
     outcome: ended.outcome,
     pullRequest: pr.url,
     ...(ran.checkRecord ? { check: ran.checkRecord } : {}),
+    ...(ran.analysis ? { analysis: ran.analysis } : {}),
     ...(ended.reason ? { reason: ended.reason } : {}),
     ...(ended.question ? { question: ended.question } : {}),
     fix,
@@ -730,6 +763,7 @@ function resumeOf(ready: Ready): FixResume | undefined {
         question: resume.saved.question,
         answer: resume.answer,
         agentSession: resume.agentSession,
+        analysisProgress: resume.saved.analysisProgress,
       }
     : undefined;
 }
@@ -852,14 +886,15 @@ async function fixStarted(
     ...readyRunFields(ready),
     baseBranch: config.baseBranch,
     baseCommit,
-    before: head,
+    before: config.analysis && !ready.resume?.saved.analysisProgress ? before : head,
+    ...(inputs.originStatus === undefined ? {} : { restoreStatus: inputs.originStatus }),
     note,
     failingCheck,
     checkFailed,
     labels,
     live: status,
   });
-  const restoreStatus = inputs.originStatus;
+  const restoreStatus = config.analysis === undefined ? inputs.originStatus : undefined;
   const concluding = { options, pr, ticket, note, labels, comments, before, ran, log, warn };
   const ended = await conclude({
     ...concluding,

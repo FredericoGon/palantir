@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import type { HandledThread, LabelledComment } from "../core/fix-comments.ts";
+import type { AnalysisRecord } from "../core/analysis.ts";
+import { storedFixReport, type FixReport } from "../core/fix-report.ts";
 import { join } from "node:path";
-import { RECORDS_DIR, RECORDS_FILE } from "../records.ts";
+import { RECORDS_DIR, RECORDS_FILE, storedAnalysis } from "../records.ts";
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -65,6 +67,7 @@ export interface AskedFix {
   checkFailed: boolean;
   /** The ticket branch's commit the fix that asked started from. */
   startCommit: string;
+  analysisProgress?: { used: number; record: AnalysisRecord; report: FixReport };
 }
 
 const asString = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -112,6 +115,8 @@ function askedFixOf(parsed: Record<string, unknown>): AskedFix | undefined {
   if (!isObject(question) || typeof question.number !== "number" || !isObject(fix))
     return undefined;
   if (typeof fix.startCommit !== "string") return undefined;
+  const analysis = storedAnalysis(parsed.analysis);
+  const used = question.analysisFixUpsUsed;
   return {
     question: { number: question.number, text: asString(question.text) },
     note: typeof fix.note === "string" ? fix.note : null,
@@ -122,6 +127,9 @@ function askedFixOf(parsed: Record<string, unknown>): AskedFix | undefined {
     earlierCheckFailed: fix.earlierCheckFailed === true,
     checkFailed: fix.checkFailed === true,
     startCommit: fix.startCommit,
+    ...(analysis && typeof used === "number"
+      ? { analysisProgress: { used, record: analysis, report: storedFixReport(fix.report) } }
+      : {}),
   };
 }
 

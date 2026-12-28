@@ -1,6 +1,7 @@
 import { withCheckResults, type CheckCommandResult, type CheckRecord } from "./check.ts";
 
 export const ANALYSIS_OUTPUT_TAIL_LIMIT = 12_000;
+export const MAX_ANALYSIS_FIX_UPS = 2;
 
 export interface AnalysisAttempt {
   readonly commit: string;

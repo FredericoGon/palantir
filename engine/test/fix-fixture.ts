@@ -196,6 +196,7 @@ export interface Script {
   ask?: string;
   retro?: { shell?: string; text: string };
   fixUp?: string;
+  analysisFixUp?: () => string;
 }
 
 export interface Calls {
@@ -204,16 +205,21 @@ export interface Calls {
 }
 
 const kindOf = (prompt: string, resumed: boolean): string => {
+  if (prompt.includes("The analyzer refused the change.")) return "analysis";
   if (!resumed || prompt.startsWith("A human answered Question")) return "work";
   if (prompt.startsWith("Your report is incomplete")) return "ask";
   return prompt.includes("Isengard ran the project's check") ? "fixup" : "retro";
 };
 
-const stepsOf = (script: Script) => ({
+const stepsOf = (script: Script, kind: string) => ({
   work: { shell: script.work ?? COMMIT, text: script.text ?? NOTE_DONE },
   ask: { shell: "true", text: script.ask ?? "" },
   retro: { shell: script.retro?.shell ?? "true", text: script.retro?.text ?? NO_FINDINGS },
   fixup: { shell: script.fixUp ?? "true", text: "fixed the check" },
+  analysis: {
+    shell: kind === "analysis" ? (script.analysisFixUp?.() ?? "true") : "true",
+    text: "",
+  },
 });
 
 const sessionStorage = {
@@ -243,7 +249,7 @@ export function fakeFixer(
       const kind = kindOf(prompt, resumeSession !== undefined);
       calls.kinds.push(kind);
       calls.prompts.push(prompt);
-      const steps = stepsOf(script);
+      const steps = stepsOf(script, kind);
       const step = new Map(Object.entries(steps)).get(kind) ?? steps.work;
       const file = join(scratch, `stream-${String(count++)}`);
       writeFileSync(
@@ -349,6 +355,31 @@ export const seed = (...lines: object[]) => {
 export const K_DONE = report({ K: { result: "changed", explanation: "Made the check pass." } });
 
 export const MAKE_PASS = "touch ok.txt; git add ok.txt; git commit -qm 'Make the check pass'";
+
+export const ANALYSIS_TOKEN = "dummy-analysis-token";
+export const ANALYSIS_FINDINGS = "Private analyzer finding";
+
+/** Drive real analysis with a local script and keep its observations outside the repo. */
+export function writeAnalysis(exit: number, check?: string): string {
+  const command = `sh '${join(home, "analyze-private.sh")}'`;
+  const trace = join(home, "analysis-trace");
+  writeFileSync(
+    join(home, "analyze-private.sh"),
+    [
+      `printf 'analysis %s\\n' "$ISENGARD_COMMIT" >> '${trace}'`,
+      `printf '%s %s\\n' '${ANALYSIS_FINDINGS}' "$FIX_ANALYZER_TOKEN"`,
+      "test ! -f ok.txt || exit 0",
+      `exit ${String(exit)}`,
+    ].join("\n"),
+  );
+  writeConfig({
+    analysis: { commands: [command], env: ["FIX_ANALYZER_TOKEN"], unreachableExitCode: 75 },
+    ...(check === undefined
+      ? {}
+      : { check: [`printf 'check %s\\n' "$(git rev-parse HEAD)" >> '${trace}'; ${check}`] }),
+  });
+  return trace;
+}
 
 export const plain = (id: string, body: string, extra: object = {}) => ({
   id,
