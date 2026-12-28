@@ -6,10 +6,16 @@ Thread the chosen fill with one session warning scope through the merger's `crea
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A check-first merge fills once, and its check before any agent, the check of the base alone if needed, and any later merger and check use private copies ready before `setup`. A merger-first route also fills before its agent starts. A route with no sandbox opens none for the package cache.
-- [ ] A merge that first takes a Git-only route and later needs a sandbox because the base moved runs the new round's readiness checks before asking for the package cache. A refusal on the new route does not start a fill.
-- [ ] The feature-branch merge uses `Feature.into` for the package cache even though the check still evaluates the pull request's actual base. An answered merge asks through `merge`, respects a matching failed fingerprint, and does not start a separate fill in `answer`.
-- [ ] First Ctrl-C during the fill leaves the ticket branch as it was and writes no ticket record or failed fill. A failed fill with or without a previous one lets the merge follow its normal route. Repeated unpack failures across the merge's sandboxes produce one warning.
-- [ ] Cover the routes through `merge` with throwaway Git repos, fake agents and publisher and an isolated sandbox test double. Reuse the seams of `engine/test/merge-fixture.ts` and `engine/test/merge-check.test.ts`. Keep tests offline. Run `npm run check` in `engine/`.
+- [x] A check-first merge fills once, and its check before any agent, the check of the base alone if needed, and any later merger and check use private copies ready before `setup`. A merger-first route also fills before its agent starts. A route with no sandbox opens none for the package cache.
+- [x] A merge that first takes a Git-only route and later needs a sandbox because the base moved runs the new round's readiness checks before asking for the package cache. A refusal on the new route does not start a fill.
+- [x] The feature-branch merge uses `Feature.into` for the package cache even though the check still evaluates the pull request's actual base. An answered merge asks through `merge`, respects a matching failed fingerprint, and does not start a separate fill in `answer`.
+- [x] First Ctrl-C during the fill leaves the ticket branch as it was and writes no ticket record or failed fill. A failed fill with or without a previous one lets the merge follow its normal route. Repeated unpack failures across the merge's sandboxes produce one warning.
+- [x] Cover the routes through `merge` with throwaway Git repos, fake agents and publisher and an isolated sandbox test double. Reuse the seams of `engine/test/merge-fixture.ts` and `engine/test/merge-check.test.ts`. Keep tests offline. Run `npm run check` in `engine/`.
+
+## Comments
+
+The merge selects a fill when its first sandbox route passes readiness. It keeps that selection and one unpack warning scope across later checks and rounds. The ticket record excludes cache preparation time, including when a Git-only round already pushed an update.
+
+The offline merge tests passed, as did `npm run check` in `engine/` and `npm test` at the repository root.

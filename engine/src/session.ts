@@ -391,7 +391,7 @@ async function runClaimed(
         await fix({ ...resumeOptions, stopBeforeTicketSignal: options.stopBeforeTicketSignal });
       } else {
         if (options.watch) options.watch.startedToday++;
-        await merge(resumeOptions);
+        await merge({ ...resumeOptions, stopBeforeTicketSignal: options.stopBeforeTicketSignal });
       }
     } catch (error) {
       warn(`Resuming the ${ticket.resume?.role === "fixer" ? "fix" : "merge"} of ${ticket.path} failed: ${(error as Error).message}`);

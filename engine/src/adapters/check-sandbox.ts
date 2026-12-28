@@ -4,7 +4,7 @@ import { buildSandboxWithoutAgent } from "../agents.ts";
 import type { Config } from "../config.ts";
 import { gitOk } from "../git.ts";
 import { removeBranchWorktrees } from "./branches.ts";
-import { createReadySandbox } from "./ready-sandbox.ts";
+import { createReadySandbox, type SessionPackageCache } from "./ready-sandbox.ts";
 
 /** What a sandbox for the project's check with no agent needs. */
 export interface CheckSandboxParams {
@@ -12,6 +12,7 @@ export interface CheckSandboxParams {
   readonly config: Pick<Config, "sandbox" | "setup" | "copyToWorktree">;
   /** Replaces the sandbox the project chose; for tests. */
   readonly sandbox?: SandboxProvider | undefined;
+  readonly packageCache?: SessionPackageCache | undefined;
 }
 
 /** Creates a check's sandbox on `branch` with the project's `setup` and no agent; Isengard keeps Ctrl-C. */
@@ -23,12 +24,19 @@ export async function openCheckSandbox(
   return createReadySandbox(
     {
       branch,
-      sandbox: params.sandbox ?? (await buildSandboxWithoutAgent(params.config.sandbox)),
+      sandbox:
+        params.sandbox ??
+        (await buildSandboxWithoutAgent(
+          params.config.sandbox,
+          undefined,
+          params.packageCache?.copy,
+        )),
       cwd: params.cwd,
       keepInterrupts: true,
       ...(copy.length > 0 ? { copyToWorktree: [...copy] } : {}),
     },
     params.config.setup,
+    params.packageCache?.warn,
   );
 }
 

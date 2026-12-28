@@ -52,7 +52,7 @@ import {
 } from "./package-cache.ts";
 import { runCheckAttempt, runSingleCommand } from "./run-check.ts";
 
-interface PackageCacheFillOptions extends Omit<CheckSandboxParams, "config"> {
+interface PackageCacheFillOptions extends Pick<CheckSandboxParams, "cwd" | "sandbox"> {
   readonly config: Pick<Config, "packageCache" | "sandbox" | "copyToWorktree">;
   readonly projectDir: string;
   readonly baseBranch: string;
@@ -293,7 +293,7 @@ async function fillFromBase(
   git(cwd, "branch", "--no-track", branch, inputs.baseCommit);
   try {
     const sandbox = await openCheckSandbox(
-      { ...options, config: { ...config, setup: [] } },
+      { cwd, sandbox: options.sandbox, config: { ...config, setup: [] } },
       branch,
     );
     try {
