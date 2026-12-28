@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
+import { serverPort } from "./server-ready.mjs";
 import { mkdtemp, mkdir, writeFile, cp, rm, chmod, symlink, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,12 +12,6 @@ const INDEX = fileURLToPath(new URL("../index.html", import.meta.url));
 const ROOT = fileURLToPath(new URL("./fixtures/failures/projects/", import.meta.url));
 const OLD_ROOT = fileURLToPath(new URL("./fixtures/merger/projects/", import.meta.url));
 let tmp, projects, port, child;
-
-const spare = () => new Promise((resolve, reject) => {
-  const s = createServer();
-  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
-  s.on("error", reject);
-});
 
 async function makeProject(name, root, fixture, version = "0.14.0") {
   const dir = join(projects, name);
@@ -41,16 +35,11 @@ before(async () => {
   await mkdir(projects);
   await makeProject("demo-failures", ROOT, "demo-failures");
   await makeProject("old-v7", OLD_ROOT, "demo-look-again", "0.10.0");
-  port = await spare();
   child = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
+    env: { ...process.env, PORT: "0", PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (c) => reject(new Error(`server exited ${c}`)));
-    child.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); });
-  });
+  port = await serverPort(child);
 });
 after(async () => { child?.removeAllListeners("exit"); child?.kill(); await rm(tmp, { recursive: true, force: true }); });
 

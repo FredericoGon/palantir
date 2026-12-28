@@ -37,6 +37,8 @@ export interface FeatureConfigOptions {
   named?: string | undefined;
   /** Refuse when `origin` answers and lacks the feature branch; a check that can't reach `origin` passes. */
   checkOrigin?: boolean;
+  /** Execution commands can refuse before feature branch detection contacts origin. */
+  preflight?: (cwd: string, config: Config) => void;
   /** Explicit feature branch (passed on by a watch to its sessions, merges and fixes) instead of the checked-out one. */
   branch?: string | undefined;
   /** While a live watch holds the project's claim, read its feature branch from the live status instead of the checked-out one. */
@@ -126,6 +128,7 @@ function namedFeatureRefusal(cwd: string, config: Config, pattern: string, named
  */
 export function loadFeatureConfig(cwd: string, options: FeatureConfigOptions = {}): FeatureConfig {
   const config = loadConfig(cwd, options.rolesDir, options.pipeline);
+  options.preflight?.(cwd, config);
   const pattern = config.featureBranch;
   const watchBranch = watchBranchFor(cwd, options, pattern);
   if (pattern === undefined) return { config, feature: undefined };

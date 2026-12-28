@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
+import { serverPort } from "./server-ready.mjs";
 import { mkdtemp, mkdir, cp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,11 +12,6 @@ const FIXTURES = fileURLToPath(new URL("./fixtures/watch/projects", import.meta.
 
 let tmp, projects, port, child;
 
-const spare = () => new Promise((resolve, reject) => {
-  const s = createServer();
-  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
-  s.on("error", reject);
-});
 const state = async () => (await fetch(`http://127.0.0.1:${port}/state`)).json();
 const project = async (name) => (await state()).projects.find((p) => p.name === name);
 
@@ -41,12 +36,11 @@ before(async () => {
   await aliveCopy("watching", "live-fresh");
   const fresh = join(projects, "live-fresh", ".isengard", "status.json");
   await writeFile(fresh, JSON.stringify({ ...JSON.parse(await readFile(fresh, "utf8")), session: "", queue: [], finished: [], skipped: [], current: null }));
-  port = await spare();
   child = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
+    env: { ...process.env, PORT: "0", PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  for (let i = 0; i < 50; i++) { try { await state(); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  port = await serverPort(child);
 });
 after(async () => { child?.kill(); await rm(tmp, { recursive: true, force: true }); });
 

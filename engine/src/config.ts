@@ -11,6 +11,12 @@ import { PROVIDERS, loadRoles, roleList, type AgentSettings, type ProviderName, 
 export const SANDBOXES = ["bwrap", "docker", "podman", "seatbelt", "no-sandbox"] as const;
 export type SandboxName = (typeof SANDBOXES)[number];
 
+export interface AnalysisConfig {
+  readonly commands: readonly string[];
+  readonly env?: readonly string[];
+  readonly unreachableExitCode?: number;
+}
+
 export interface Config {
   baseBranch: string;
   ticketsDir: string;
@@ -39,6 +45,8 @@ export interface Config {
   copyToWorktree: string[];
   /** Shell commands Isengard runs from the repository root before it opens a ticket's pull request; absent when the project has no check. */
   check?: string[];
+  /** The project's Analysis commands and variable names. Credential values are resolved at execution time. */
+  analysis?: AnalysisConfig;
   /** Whether the project opts into the package cache. */
   packageCache: boolean;
   /** A regular expression whose first match in the feature's folder name, in capitals, starts every pull request title; absent when the project has no ticket keys. */
@@ -253,8 +261,9 @@ function parseConfigFile(text: string, label: string): Record<string, unknown> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch (error) {
-    throw new ConfigError(`${label}: not valid JSON (${(error as Error).message})`, { cause: error });
+  } catch {
+    // JSON parser diagnostics can include the text that failed to parse.
+    throw new ConfigError(`${label}: not valid JSON`);
   }
   if (!isObject(parsed)) throw new ConfigError(`${label}: expected a JSON object`);
   return parsed;
@@ -271,11 +280,33 @@ function readConfigFile(file: string, label: string): Record<string, unknown> {
   return parseConfigFile(text, label);
 }
 
-function checkCommands(value: unknown): string[] {
+function checkCommands(value: unknown, key = "check"): string[] {
   if (!Array.isArray(value) || value.length === 0 || value.some((c) => typeof c !== "string" || c === "")) {
-    fail(`"check" must be a non-empty list of non-empty command strings`);
+    fail(`"${key}" must be a non-empty list of non-empty command strings`);
   }
   return value as string[];
+}
+
+function analysisEnvNames(value: unknown): string[] {
+  if (!Array.isArray(value) || !value.every((name: unknown): name is string => typeof name === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name))) {
+    return fail('"analysis.env" must be a list of environment variable names');
+  }
+  return value;
+}
+
+function analysisConfig(value: unknown): AnalysisConfig {
+  if (!isObject(value)) return fail('"analysis" must be an object');
+  const { commands, env, unreachableExitCode, ...unknownKeys } = value;
+  if (Object.keys(unknownKeys).length > 0) fail('"analysis" contains an unknown key');
+  if (unreachableExitCode !== undefined &&
+      (typeof unreachableExitCode !== "number" || !Number.isInteger(unreachableExitCode) || unreachableExitCode < 1 || unreachableExitCode > 125)) {
+    return fail('"analysis.unreachableExitCode" must be an integer from 1 to 125');
+  }
+  return {
+    commands: checkCommands(commands, "analysis.commands"),
+    ...(env === undefined ? {} : { env: analysisEnvNames(env) }),
+    ...(unreachableExitCode === undefined ? {} : { unreachableExitCode }),
+  };
 }
 
 /** A fill uses only the commands from the selected commit and the project's local overrides. */
@@ -327,6 +358,9 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
         break;
       case "check":
         config.check = checkCommands(value);
+        break;
+      case "analysis":
+        config.analysis = analysisConfig(value);
         break;
       case "packageCache":
         if (typeof value !== "boolean") return fail(`"packageCache" must be a boolean`);

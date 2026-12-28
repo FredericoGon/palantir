@@ -16,6 +16,7 @@ import { resumeProvider } from "../choice.ts";
 import type { Config } from "../config.ts";
 import { featureOfTicketId } from "../core/feature-branch.ts";
 import { loadFeatureConfig, type FeatureConfig } from "./feature-config.ts";
+import { resolveAnalysisEnv } from "./analysis-env.ts";
 import { git, gitOk } from "../git.ts";
 import { ghPublisher, type OpenPullRequest, type Publisher } from "../publisher.ts";
 import {
@@ -129,6 +130,7 @@ export async function fix(options: FixOptions): Promise<FixResult> {
     rolesDir: options.rolesDir,
     named: featureOfTicketId(options.ticket),
     branch: options.watch?.featureBranch,
+    preflight: resolveAnalysisEnv,
   });
   const base = join(cwd, RECORDS_DIR, "base");
   const checkout = options.watch !== undefined && existsSync(base) ? base : cwd;

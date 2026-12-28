@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { request as httpRequest } from "node:http";
-import { createServer } from "node:net";
+import { serverPort } from "./server-ready.mjs";
 import { mkdtemp, mkdir, readFile, writeFile, realpath, symlink, chmod, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,12 +13,6 @@ const INDEX = fileURLToPath(new URL("../index.html", import.meta.url));
 const FIXTURE = fileURLToPath(new URL("./fixtures/chat/chat-list.json", import.meta.url));
 
 let tmp, projects, configPath, port, child, termOutFile, termScript, failScript, saved;
-
-const spare = () => new Promise((resolve, reject) => {
-  const s = createServer();
-  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
-  s.on("error", reject);
-});
 
 const rawReq = (method, path, body = null, headers = {}, p = port) => new Promise((resolve, reject) => {
   const req = httpRequest({ host: "127.0.0.1", port: p, path, method, headers }, (res) => {
@@ -222,11 +216,10 @@ process.exit(1);
   await setConfig({ terminal: [termScript, "--before", "{command}", "--after"] });
   saved = JSON.parse(await readFile(FIXTURE, "utf8"));
 
-  port = await spare();
   child = spawn(process.execPath, [SERVER], {
     env: {
       ...process.env,
-      PORT: String(port),
+      PORT: "0",
       PROJECTS_DIR: projects,
       PALANTIR_CONFIG: configPath,
       ISENGARD_HOME: join(tmp, "no-home"),
@@ -234,11 +227,7 @@ process.exit(1);
     },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (c) => reject(new Error(`server exited ${c}`)));
-    child.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); });
-  });
+  port = await serverPort(child);
 });
 
 after(async () => {

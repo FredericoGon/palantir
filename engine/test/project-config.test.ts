@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildAgent, hasAttributionPreference } from "../src/agents.ts";
 import { ConfigError, loadConfig, type Config } from "../src/config.ts";
 import type { PullRequestOpener } from "../src/publisher.ts";
@@ -12,6 +12,13 @@ import { loadRoles, type AgentSettings } from "../src/roles.ts";
 import { settingsForTicket } from "../src/core/model.ts";
 import { RECORDS_DIR, RECORDS_FILE } from "../src/records.ts";
 import { run } from "../src/session.ts";
+import { answer } from "../src/answer.ts";
+import { resolveAnalysisEnv } from "../src/adapters/analysis-env.ts";
+import { fix } from "../src/adapters/fix.ts";
+import { finish } from "../src/adapters/finish.ts";
+import { merge } from "../src/merge.ts";
+import { ghPublisher } from "../src/publisher.ts";
+import { watch } from "../src/watch.ts";
 
 let dir: string;
 
@@ -439,6 +446,139 @@ describe("project config: check", () => {
     expect(loadConfig(dir).check).toEqual(["b", "c"]);
     write("config.local.json", { check: [] });
     expect(() => loadConfig(dir)).toThrow(/"check"/);
+  });
+});
+
+const ANALYZER_ENV = ".isengard/analysis.env";
+const ANALYSIS = { commands: ["true"], env: ["TEST_ANALYZER_TOKEN"] };
+
+describe("project config: analysis", () => {
+  it("loads the setting independently of check and feature branches", () => {
+    expect(loadConfig(dir)).not.toHaveProperty("analysis");
+    writeConfig({ analysis: { ...ANALYSIS, unreachableExitCode: 125 } });
+    expect(loadConfig(dir).analysis).toEqual({ ...ANALYSIS, unreachableExitCode: 125 });
+  });
+
+  it("replaces the whole object with the local setting", () => {
+    writeConfig({ analysis: { ...ANALYSIS, unreachableExitCode: 75 } });
+    writeFileSync(join(dir, ".isengard/config.local.json"), JSON.stringify({ analysis: { commands: ["local"] } }));
+    expect(loadConfig(dir).analysis).toEqual({ commands: ["local"] });
+  });
+
+  it.each([
+    null,
+    {},
+    { commands: [] },
+    { commands: [""] },
+    { commands: [42] },
+    { commands: "true" },
+    { ...ANALYSIS, env: "TEST_ANALYZER_TOKEN" },
+    { ...ANALYSIS, env: [null] },
+    { ...ANALYSIS, unreachableExitCode: 0 },
+    { ...ANALYSIS, unreachableExitCode: 126 },
+    { ...ANALYSIS, unreachableExitCode: 1.5 },
+    { ...ANALYSIS, unreachableExitCode: "75" },
+    { ...ANALYSIS, extra: true },
+  ])("rejects invalid analysis settings %j", (analysis) => {
+    writeConfig({ analysis });
+    expect(() => loadConfig(dir)).toThrow(/"analysis/);
+  });
+
+  it.each(["pasted-test=value", "4INVALID", "TEST_TOKEN\n", ""])("refuses an invalid variable name without repeating it", (entry) => {
+    writeConfig({ analysis: { ...ANALYSIS, env: [entry] } });
+    expect(() => loadConfig(dir)).toThrow(/^\.isengard\/config\.json: "analysis\.env" must be a list of environment variable names$/);
+  });
+
+  it("omits source text from malformed JSON diagnostics", () => {
+    writeConfig({});
+    writeFileSync(join(dir, ".isengard/config.local.json"), '{"analysis":{"env":[pasted-test=value]}}');
+    expect(() => loadConfig(dir)).toThrow(/^\.isengard\/config\.local\.json: not valid JSON$/);
+  });
+});
+
+describe("resolving Analysis credentials", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("takes only configured names and prefers a value from the environment", () => {
+    const analysis = { commands: ["true"], env: ["TEST_ANALYZER_TOKEN", "TEST_ANALYZER_FILE_ONLY", "TEST_ANALYZER_HOST_ONLY"] };
+    writeConfig({ analysis, copyToWorktree: [".isengard/config.json"] });
+    appendFileSync(join(dir, ".gitignore"), `/${ANALYZER_ENV}\n`);
+    writeFileSync(join(dir, ANALYZER_ENV), "TEST_ANALYZER_TOKEN=file-value\r\nTEST_ANALYZER_FILE_ONLY=file=value\r\nUNLISTED=extra\r\n");
+    vi.stubEnv("TEST_ANALYZER_TOKEN", "environment-value");
+    vi.stubEnv("TEST_ANALYZER_FILE_ONLY", "");
+    vi.stubEnv("TEST_ANALYZER_HOST_ONLY", "host-only");
+    const config = loadConfig(dir);
+    expect(resolveAnalysisEnv(dir, config)).toEqual({
+      TEST_ANALYZER_TOKEN: "environment-value",
+      TEST_ANALYZER_FILE_ONLY: "file=value",
+      TEST_ANALYZER_HOST_ONLY: "host-only",
+    });
+    expect(config.analysis).toEqual(analysis);
+  });
+});
+
+describe("analysis credential preflight", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("refuses a credential with a null byte before starting an agent and keeps its value out of the error", async () => {
+    appendFileSync(join(dir, ".gitignore"), `/${ANALYZER_ENV}\n`);
+    writeConfig({ analysis: ANALYSIS });
+    writeFileSync(join(dir, ANALYZER_ENV), "TEST_ANALYZER_TOKEN=fixture\0value\n");
+    vi.stubEnv("TEST_ANALYZER_TOKEN", undefined);
+    const agent = vi.fn(() => fakeAgent("true"));
+    await expect(run({ cwd: dir, dryRun: false, agent, sandbox: noSandbox(), publisher })).rejects.toThrow(
+      /^Analysis credential TEST_ANALYZER_TOKEN in \.isengard\/analysis\.env contains a null byte\.$/,
+    );
+    expect(agent).not.toHaveBeenCalled();
+  });
+
+  it.each(["run", "watch", "answer", "fix", "merge", "finish"] as const)("%s refuses missing credentials before any agent or remote operation", async (command) => {
+    writeConfig({ analysis: ANALYSIS, featureBranch: "feature/{feature}" });
+    git(dir, "switch", "-c", "feature/f");
+    git(dir, "remote", "add", "origin", ".");
+    const trace = join(dir, "git-trace");
+    writeFileSync(trace, "");
+    vi.stubEnv("GIT_TRACE", trace);
+    vi.stubEnv("TEST_ANALYZER_TOKEN", undefined);
+    const agent = vi.fn(() => fakeAgent("true"));
+    const findOpenPullRequest = vi.fn(() => Promise.resolve(null));
+    const options = { cwd: dir, agent, ticket: "f/01", publisher: { ...ghPublisher, findOpenPullRequest } };
+    const commands = {
+      run: () => run({ ...options, dryRun: false }),
+      watch: () => watch({ ...options, maxChecks: 1 }),
+      answer: () => answer({ ...options, text: "answer" }),
+      fix: () => fix(options),
+      merge: () => merge(options),
+      finish: () => finish(options),
+    };
+    await expect(commands[command]()).rejects.toThrow(/TEST_ANALYZER_TOKEN.*environment.*\.isengard\/analysis\.env/);
+    expect(agent).not.toHaveBeenCalled();
+    expect(findOpenPullRequest).not.toHaveBeenCalled();
+    const gitCalls = readFileSync(trace, "utf8");
+    expect(gitCalls).toContain("git ls-files");
+    expect(gitCalls).not.toMatch(/git (ls-remote|fetch|push)/);
+  });
+
+  it.each([
+    { tracked: true, ignore: true, copy: [], reason: /tracked.*\.gitignore/ },
+    { tracked: false, ignore: false, copy: [], reason: /ignored.*\.gitignore/ },
+    { tracked: false, ignore: true, copy: [ANALYZER_ENV], reason: /copyToWorktree/ },
+    { tracked: false, ignore: true, copy: ["./.isengard/"], reason: /copyToWorktree/ },
+    { tracked: false, ignore: true, copy: ["."], reason: /copyToWorktree/ },
+  ])("refuses unsafe placement ($reason, $copy)", async ({ tracked, ignore, copy, reason }) => {
+    writeConfig({ analysis: ANALYSIS, copyToWorktree: copy });
+    if (ignore) appendFileSync(join(dir, ".gitignore"), `/${ANALYZER_ENV}\n`);
+    writeFileSync(join(dir, ANALYZER_ENV), "TEST_ANALYZER_TOKEN=file-value\n");
+    if (tracked) git(dir, "add", "-f", ANALYZER_ENV);
+    vi.stubEnv("TEST_ANALYZER_TOKEN", "environment-value");
+    const attempt = run({ cwd: dir, dryRun: false });
+    await expect(attempt).rejects.toThrow(reason);
+    await expect(attempt).rejects.not.toThrow(/file-value|environment-value/);
+    if (!tracked && !ignore) await expect(attempt).rejects.toThrow(ANALYZER_ENV);
   });
 });
 

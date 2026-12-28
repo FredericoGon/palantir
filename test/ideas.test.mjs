@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
+import { serverPort } from "./server-ready.mjs";
 import { mkdtemp, mkdir, writeFile, readFile, rm, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -10,11 +10,6 @@ import { fileURLToPath } from "node:url";
 const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
 let tmp, projects, port, child;
 
-const spare = () => new Promise((resolve, reject) => {
-  const s = createServer();
-  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
-  s.on("error", reject);
-});
 const get = async (path) => { const res = await fetch(`http://127.0.0.1:${port}${path}`); return { status: res.status, body: await res.json() }; };
 const calls = async () => (await readFile(join(tmp, "gh-calls.log"), "utf8").catch(() => "")).split("\n").filter(Boolean).map((l) => JSON.parse(l));
 const setIdeas = (ideas) => writeFile(join(tmp, "gh-ideas.json"), JSON.stringify(ideas));
@@ -39,16 +34,11 @@ before(async () => {
   await writeFile(join(tmp, "bin", "gh"), STUB);
   await chmod(join(tmp, "bin", "gh"), 0o755);
   await setIdeas([{ number: 15, title: "Palantír actions", body: "Run things from **Palantír**", createdAt: "2026-04-01T10:00:00Z", url: "https://github.com/example/alpha/issues/15", labels: [] }]);
-  port = await spare();
   child = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, PATH: `${join(tmp, "bin")}${delimiter}${process.env.PATH}`, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
+    env: { ...process.env, PATH: `${join(tmp, "bin")}${delimiter}${process.env.PATH}`, PORT: "0", PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (c) => reject(new Error(`server exited ${c}`)));
-    child.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); });
-  });
+  port = await serverPort(child);
 });
 after(async () => { child?.removeAllListeners("exit"); child?.kill(); await rm(tmp, { recursive: true, force: true }); });
 
@@ -91,9 +81,9 @@ test("a gh that is signed out, or a project with no GitHub remote, gives a short
 });
 
 test("a gh that is not installed gives a short reason", async () => {
-  const bare = spawn(process.execPath, [SERVER], { env: { ...process.env, PATH: "/nonexistent", PORT: String(await spare()), PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") }, stdio: ["ignore", "pipe", "inherit"] });
+  const bare = spawn(process.execPath, [SERVER], { env: { ...process.env, PATH: "/nonexistent", PORT: "0", PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") }, stdio: ["ignore", "pipe", "inherit"] });
   try {
-    const bport = await new Promise((resolve) => bare.stdout.on("data", (d) => { const m = String(d).match(/localhost:(\d+)/); if (m) resolve(m[1]); }));
+    const bport = await serverPort(bare);
     const r = await (await fetch(`http://127.0.0.1:${bport}/ideas?project=alpha`)).json();
     assert.match(r.reason, /gh is not installed/);
   } finally { bare.kill(); }

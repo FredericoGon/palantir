@@ -11,6 +11,7 @@ import { git, gitOk } from "../git.ts";
 import { ghPublisher, type OpenPullRequest, type Publisher } from "../publisher.ts";
 import type { BranchTicket } from "../tickets.ts";
 import { loadFeatureConfig, type Feature } from "./feature-config.ts";
+import { resolveAnalysisEnv } from "./analysis-env.ts";
 import { commitsBehind, originFeatureTickets } from "./feature-state.ts";
 
 export interface FinishOptions {
@@ -223,6 +224,7 @@ export async function finish(options: FinishOptions): Promise<FinishResult> {
   const { config, feature } = loadFeatureConfig(cwd, {
     rolesDir: options.rolesDir,
     checkOrigin: true,
+    preflight: resolveAnalysisEnv,
   });
   if (feature === undefined) {
     throw new Error(

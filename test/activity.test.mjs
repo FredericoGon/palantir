@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { request as httpRequest } from "node:http";
-import { createServer } from "node:net";
+import { serverPort } from "./server-ready.mjs";
 import { mkdtemp, mkdir, copyFile, readFile, writeFile, appendFile, utimes, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,12 +13,6 @@ const INDEX = fileURLToPath(new URL("../index.html", import.meta.url));
 const FIXTURES = fileURLToPath(new URL("./fixtures/activity/logs/", import.meta.url));
 
 let tmp, projects, port, child;
-
-const spare = () => new Promise((resolve, reject) => {
-  const s = createServer();
-  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
-  s.on("error", reject);
-});
 
 const rawGet = (path, headers = {}) => new Promise((resolve, reject) => {
   const req = httpRequest({ host: "127.0.0.1", port, path, method: "GET", headers }, (res) => {
@@ -89,16 +83,11 @@ before(async () => {
   await symlink(secret, join(logDir, "escape.log"));
   await symlink(join(logDir, "claude-heredoc-implementer-retro.log"), join(logDir, "retro-alias.log"));
 
-  port = await spare();
   child = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
+    env: { ...process.env, PORT: "0", PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (c) => reject(new Error(`server exited ${c}`)));
-    child.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); });
-  });
+  port = await serverPort(child);
 });
 
 after(async () => {

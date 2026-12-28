@@ -8,13 +8,17 @@ Wire preflight into `run` in `engine/src/session.ts`, `watch.ts`, `answer.ts`, `
 
 **Blocked by:** None
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Config validation enforces the shape, rejects unknown keys and never repeats an invalid variable entry. A local object replaces the committed object as a unit.
-- [ ] Git tracking, ignore and worktree copy checks reject unsafe file placement. The resolver uses the project's folder even when a watch runs from its fetched checkout.
-- [ ] Each listed command refuses missing values before agent work. Config and credential errors contain no values. Configs without `analysis` still load and run as before.
-- [ ] Extend `engine/test/project-config.test.ts` and use the existing command fixtures to exercise invalid values, local replacement, environment precedence, file-only and missing values, tracked and unignored files, and copy rules. Use fake agents to assert that missing credentials start no agent and use no network.
+- [x] Config validation enforces the shape, rejects unknown keys and never repeats an invalid variable entry. A local object replaces the committed object as a unit.
+- [x] Git tracking, ignore and worktree copy checks reject unsafe file placement. The resolver uses the project's folder even when a watch runs from its fetched checkout.
+- [x] Each listed command refuses missing values before agent work. Config and credential errors contain no values. Configs without `analysis` still load and run as before.
+- [x] Extend `engine/test/project-config.test.ts` and use the existing command fixtures to exercise invalid values, local replacement, environment precedence, file-only and missing values, tracked and unignored files, and copy rules. Use fake agents to assert that missing credentials start no agent and use no network.
 
 ## Comments
 
 Use the command's project folder for per-machine files, as with `loadFeatureConfig`. The watch's fetched checkout supplies work to run. The spec separately requires credential preflight for `finish` and lets `--skip-analysis` bypass the analysis and second fetch. Ticket 07 keeps that preflight on the skip path and preserves the order of the existing finish refusals.
+
+Credential preflight runs before any feature-branch lookup that could contact `origin`. An empty environment value falls back to the file. The file must be a regular file, and Isengard reads everything after the first `=` as the value.
+
+Preflight refuses a resolved value containing a null byte. Process environments cannot carry that byte, and a process launcher may include the value in its error.

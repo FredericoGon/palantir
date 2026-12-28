@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { request } from "node:http";
-import { createServer } from "node:net";
+import { serverPort } from "./server-ready.mjs";
 import { mkdtemp, mkdir, writeFile, readFile, rm, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,11 +11,6 @@ import { fileURLToPath } from "node:url";
 const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
 let tmp, projects, port, child;
 
-const spare = () => new Promise((resolve, reject) => {
-  const s = createServer();
-  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
-  s.on("error", reject);
-});
 const T = (m) => `2026-04-01T10:${m}:00Z`;
 const asked = (project, ticket, n) => ({ schemaVersion: 4, kind: "ticket", session: "s1", project, ticket, ticketPath: "t.md", branch: `sandcastle/${ticket}`, endedAt: T("10"), outcome: "asked", pullRequest: null, question: { number: n, text: "What now?", role: "implementer" } });
 
@@ -58,16 +53,11 @@ before(async () => {
   await makeProject("closed", { isengard: true, records: [asked("closed", "feat/01", 1), { schemaVersion: 4, kind: "answer", project: "closed", ticket: "feat/01", question: 1, answeredAt: T("20"), resumed: false }] });
   const real = (await readFile(fileURLToPath(new URL("./fixtures/planner/projects/plan-trial/.isengard/runs.jsonl", import.meta.url)), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
   await makeProject("planned", { isengard: true, records: real });
-  port = await spare();
   child = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
+    env: { ...process.env, PORT: "0", PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (c) => reject(new Error(`server exited ${c}`)));
-    child.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); });
-  });
+  port = await serverPort(child);
 });
 after(async () => { child?.removeAllListeners("exit"); child?.kill(); await rm(tmp, { recursive: true, force: true }); });
 

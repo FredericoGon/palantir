@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
+import { serverPort } from "./server-ready.mjs";
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, chmod, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,12 +11,6 @@ const PLANNER_TICKETS = fileURLToPath(new URL("./fixtures/planner/projects/plan-
 const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
 const INDEX = fileURLToPath(new URL("../index.html", import.meta.url));
 let tmp, projects, port, child;
-
-const spare = () => new Promise((resolve, reject) => {
-  const s = createServer();
-  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
-  s.on("error", reject);
-});
 
 // A project with a stub isengard laid out as npm installs the package. The stub records its arguments and
 // then behaves as its first argument or the ticket says: `refuse` exits 1 with a message, `run` lingers.
@@ -78,16 +72,11 @@ before(async () => {
   await makeProject("nine", { version: "0.9.0" });
   await makeProject("oldest", { version: "0.2.0" });
   await makeProject("bare");
-  port = await spare();
   child = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home"), PALANTIR_EARLY_EXIT_MS: "600", PALANTIR_MERGE_WAIT_MS: "2500" },
+    env: { ...process.env, PORT: "0", PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home"), PALANTIR_EARLY_EXIT_MS: "600", PALANTIR_MERGE_WAIT_MS: "2500" },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (c) => reject(new Error(`server exited ${c}`)));
-    child.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); });
-  });
+  port = await serverPort(child);
 });
 after(async () => { child?.removeAllListeners("exit"); child?.kill(); await rm(tmp, { recursive: true, force: true }); });
 
