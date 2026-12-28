@@ -34,19 +34,27 @@ Merging a pull request never releases anything. A release starts when an `isenga
 
 4. Push the commit and the tag: `git push origin main --follow-tags`. This pushes annotated tags only, which is why step 3 uses `git tag -a`. If the version commit goes through a pull request instead, tag the merged commit on `main` and push the tag.
 5. Wait for the **Release Isengard** workflow. It stops if the tag doesn't match `engine/package.json` or its commit isn't on `main`.
-6. The developer approves the version with two-factor, in the package's **Staged Packages** tab on npmjs.com or with `npm stage list @fredericogon/isengard` and `npm stage approve <stage-id>`.
+6. Get the developer's approval through a link, so that they don't have to look for it on npmjs.com:
+   1. Check `npm whoami`. If it fails, start `npm login` and give the developer its link too.
+   2. Take the stage id and the shasum from the workflow's `stage` job. `npm stage view <stage-id>` must show the same shasum.
+   3. Run `npm stage approve <stage-id>` in an interactive terminal. It prints an `Authenticate your account at:` link and waits. Give the developer that link, on their phone if they have that set up, and say which version it approves. The two-factor step is always theirs.
+
+   This way of approving has not been used for a release yet. If it gives no link, use the backup, [publishing from a terminal](#publishing-from-a-terminal). The developer can also approve on npmjs.com, under **Staged Packages** in their account settings (not on the package's page).
+
+   npm checks each staged version by itself first, and shows it as **Validating** meanwhile. If it can't be approved yet, wait a few minutes and try again.
 7. Check it installs in a scratch folder: `npm install --save-exact @fredericogon/isengard@<version>`, then `npx --no isengard run --dry-run` inside a git repo. A new version can take a few minutes to show up on the registry.
 8. Publish the release notes, which the workflow left as a draft: `gh release edit isengard-v<version> --draft=false`.
 
 ## When something fails
 
 - **A temporary problem**, such as the network: run the failed jobs of the same workflow again.
+- **The `stage` job fails with `E401`** ("your authentication token seems to be invalid"): npm refused the connection to GitHub, whatever the message says. Compare every field with [Setting up npm](#setting-up-npm), capital letters included, then run the failed job again with the same tag.
 - **The code or the workflow needs a fix**: fix it on `main` and release the next patch number. Never move or reuse a pushed tag; a skipped number does no harm. If the bad version is already staged, reject it on npm, and delete its draft notes.
 - **A published version is broken**: publish a fixed patch version and deprecate the broken one with `npm deprecate @fredericogon/isengard@<version> "<reason>"`. A published version can't be reused.
 
 ## Publishing from a terminal
 
-The backup, for when GitHub or the workflow can't be used. Do steps 1 to 4 (if the workflow also runs, reject the version it staged first), then in `engine/`:
+The backup, for when GitHub, the workflow or the approval link can't be used. Do steps 1 to 4, unless the tag is already pushed. If the workflow staged the version, reject it first with `npm stage reject <stage-id>`, then in `engine/`:
 
     npm publish
 
@@ -60,13 +68,13 @@ If the publish fails with `404 Not Found - PUT`, the npm login has expired: `npm
 
 Done once by the developer, just before a release: npm drops a new connection if nothing is published through it within two days.
 
-1. On npmjs.com, open the package's settings and add a trusted publisher for GitHub Actions: user `FredericoGon`, repository `palantir`, workflow `release-isengard.yml`, no environment. Allow only `npm stage publish`.
+1. On npmjs.com, open the package's settings and add a trusted publisher for GitHub Actions: user `FredericoGon`, repository `palantir`, workflow `release-isengard.yml`, no environment. Allow only `npm stage publish`. Capital letters must match exactly, and phone keyboards like to add one. npm doesn't check the fields when you save: it shows **Pending validation** until the first upload works.
 2. Under **Publishing access**, choose **Require two-factor authentication and disallow tokens**. The workflow and `npm publish` with two-factor keep working.
 
-The connection names the workflow's file, so renaming that file breaks it. npm can't edit a connection: delete it and add a new one.
+The connection names the workflow's file, so renaming that file breaks it. If npm doesn't let you edit a field, delete the connection and add a new one.
 
 ## Rules
 
-- Never commit npm credentials or store them in GitHub. The workflow needs none. For the backup, log in with `npm login`; the token stays in your user-level `~/.npmrc`, outside this repo.
+- Never commit npm credentials or store them in GitHub. The workflow needs none. For approving and for the backup, log in with `npm login`; the token stays in your user-level `~/.npmrc`, outside this repo.
 - Never publish from a branch other than `main`, or with uncommitted changes.
 - In the workflow, pin each action to a full commit hash, and keep the project's dependencies out of the jobs that can publish or write.
