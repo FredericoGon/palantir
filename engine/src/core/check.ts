@@ -87,9 +87,10 @@ export function formatCheckTimeoutOutput(
   timeoutMs: number,
   partialOutput = "",
   maxLength = CHECK_OUTPUT_TAIL_LIMIT,
+  redact = (text: string): string => text,
 ): string {
   const notice = `Command timed out after ${formatTimeoutDuration(timeoutMs)}.`;
-  return tailCheckOutput(partialOutput, notice, maxLength);
+  return tailCheckOutput(partialOutput, redact(notice), maxLength);
 }
 
 /** The sentence that tells a reviewer where the listed check commands ran. */

@@ -285,20 +285,25 @@ function attribution(cwd: string, baseBranch: string): boolean {
 async function openSandbox(params: FixRunParams): Promise<Sandbox> {
   const { options, config, ticket, provider, baseBranch, warn, packageCache } = params;
   const builtByIsengard = options.sandbox === undefined;
+  const analysisNames =
+    config.sandbox === "no-sandbox" && config.analysis !== undefined
+      ? (config.analysis.env ?? [])
+      : undefined;
   const created = await createReadySandbox(
     {
       branch: ticket.branch,
       baseBranch,
       sandbox:
         options.sandbox ??
-        (packageCache === undefined
+        (packageCache === undefined && analysisNames === undefined
           ? await buildSandbox(config.sandbox, provider, params.glossary)
           : await buildSandbox(
               config.sandbox,
               provider,
               params.glossary,
               undefined,
-              packageCache.copy,
+              packageCache?.copy,
+              ...(analysisNames === undefined ? [] : ([analysisNames] as const)),
             )),
       cwd: options.cwd,
       keepInterrupts: true,

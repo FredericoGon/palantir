@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import type { SandboxProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runAnalysis } from "../src/adapters/analysis.ts";
 import { createReadySandbox, packageCacheWarningScope } from "../src/adapters/ready-sandbox.ts";
 import { buildSandbox, buildSandboxWithoutAgent, type SandboxOptions } from "../src/agents.ts";
 import { PACKAGE_CACHE_PATH } from "../src/core/package-cache.ts";
@@ -141,6 +142,55 @@ describe("package cache mounts", () => {
     expect(bwrap).toHaveBeenCalledTimes(2);
     expect(bwrap).toHaveBeenLastCalledWith({ env: { GRADLE_USER_HOME: "/home/agent/.gradle" } });
   });
+
+  it.each(["bwrap", "docker"] as const)(
+    "preserves the Analysis env through a %s cache fallback",
+    async (name) => {
+      const factory = vi.fn<(options?: SandboxOptions) => SandboxProvider>((options) => ({
+        name,
+        env: options?.env ?? {},
+      }));
+      factory.mockImplementationOnce(() => {
+        rmSync(directory, { recursive: true });
+        throw new Error("Mount hostPath does not exist");
+      });
+      const env = { ANALYZER_TOKEN: "dummy", ISENGARD_COMMIT: "test-commit" };
+      const provider = await buildSandboxWithoutAgent(name, { [name]: factory }, input(), env);
+      expect(factory.mock.calls.at(0)?.at(0)?.mounts).toHaveLength(1);
+      expect(factory.mock.calls.at(0)?.at(0)?.env).toEqual(provider.env);
+      expect(factory.mock.calls.at(1)?.at(0)?.mounts).toBeUndefined();
+      expect(provider.env).toMatchObject(env);
+    },
+  );
+});
+
+it.skipIf(!hasBwrap)("unpacks the Analysis package cache before setup in bwrap", async () => {
+  pack(npmArchive, [".npm/_cacache"]);
+  vi.stubEnv("ANALYZER_TOKEN", "dummy-credential");
+  const commit = git("rev-parse", "HEAD").toString().trim();
+  const record = vi.fn<(line: string) => void>();
+  const result = await runAnalysis({
+    cwd: repo,
+    branch: "feature/ticket",
+    baseBranch: "main",
+    commit,
+    config: {
+      sandbox: "bwrap",
+      setup: setup(warm),
+      copyToWorktree: [],
+      analysis: {
+        commands: [
+          'test -f seen && test "$ISENGARD_COMMIT" = "$(git rev-parse HEAD)" && echo "$ANALYZER_TOKEN"',
+        ],
+        env: ["ANALYZER_TOKEN"],
+      },
+    },
+    packageCache: { copy: input(), warn: record },
+    onLine: record,
+  });
+  expect(result.outcome).toBe("passed");
+  expect(record.mock.calls).toEqual([["***"]]);
+  expect(git("branch", "--format=%(refname:short)").toString().trim()).toBe("main");
 });
 
 describe.skipIf(!hasBwrap)("the package cache in a real bwrap sandbox", () => {

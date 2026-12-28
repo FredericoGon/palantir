@@ -342,6 +342,9 @@ async function runMerger(params: {
   let startReason: string | undefined;
   try {
     const builtByIsengard = options.sandbox === undefined;
+    const analysisNames = config.sandbox === "no-sandbox" && config.analysis !== undefined
+      ? config.analysis.env ?? []
+      : undefined;
     const created = await createReadySandbox(
       {
         branch: ticket.branch,
@@ -354,6 +357,7 @@ async function runMerger(params: {
             glossary,
             undefined,
             params.packageCache?.copy,
+            ...(analysisNames === undefined ? [] : [analysisNames] as const),
           )),
         cwd,
         keepInterrupts: true,
