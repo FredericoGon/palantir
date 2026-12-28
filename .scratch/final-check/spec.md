@@ -108,7 +108,7 @@ In `engine/src/core/final-pull-request.ts`:
 
 ### 8. The README and earlier decisions
 
-- "Finish", "Working on feature branches" and the config reference in `engine/README.md` describe the setting, the option and the changed order. "Finish" no longer says that the command takes no arguments.
+- "Finish", "One pull request per feature" and "Config" in `engine/README.md` describe the setting, the option and the changed order. "Finish" no longer says that the command takes no arguments.
 - The vocabulary and ADR 0028 are committed with this spec.
 
 ## Testing Decisions
