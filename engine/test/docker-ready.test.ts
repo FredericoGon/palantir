@@ -19,6 +19,7 @@ import {
   otherImageUid,
   parseEnvFile,
 } from "../src/core/docker-ready.ts";
+import { PACKAGE_CACHE_PATH } from "../src/core/package-cache.ts";
 import { merge } from "../src/merge.ts";
 import { plan } from "../src/plan.ts";
 import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
@@ -376,8 +377,13 @@ describe("a merge's check with no agent on Docker", () => {
     { name: "the image is missing", docker: () => fakeDocker(OK, FAILED), message: /docker build/ },
   ])("is refused, starting nothing, when $name", async ({ docker, message }) => {
     const { publisher, calls: published } = fakePublisher(setUpCheckedMerge());
-    const options = { ...common([], docker().runner, publisher), ticket: "f/01" };
+    writeFileSync(
+      join(dir, ".isengard/config.local.json"),
+      JSON.stringify({ packageCache: true, check: ["true"] }),
+    );
+    const options = { cwd: dir, dockerRunner: docker().runner, publisher, ticket: "f/01" };
     await expect(merge(options)).rejects.toThrow(message);
+    expect(existsSync(join(dir, PACKAGE_CACHE_PATH))).toBe(false);
     expect(published).toEqual([]);
     expect(hasRecords()).toBe(false);
   });

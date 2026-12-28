@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, posix } from "node:path";
 import {
   createSandbox,
   type CreateSandboxOptions,
@@ -24,6 +24,7 @@ export interface SessionPackageCache {
 }
 
 interface MountedPackageCache extends PackageCacheCopy {
+  readonly sandboxPath: string;
   readonly cold: () => SandboxProvider;
 }
 
@@ -69,7 +70,7 @@ function unpackCommands(cache: MountedPackageCache): string[] {
   const archives = new Set(cache.archives.map((archive) => basename(archive)));
   return PACKAGE_CACHE_TOOLS.filter(({ archive }) => archives.has(archive)).map(
     ({ tool, archive, folders }) => {
-      const path = shellQuote(join(cache.directory, archive));
+      const path = shellQuote(posix.join(cache.sandboxPath, archive));
       const targets = folders.map((folder) => `"$HOME"/${shellQuote(folder)}`).join(" ");
       return [
         `if ! tar -xf ${path} -C "$HOME" --no-same-owner 2>/dev/null; then`,
@@ -158,6 +159,21 @@ async function closeFailedStartup(sandbox: Sandbox): Promise<void> {
   }
 }
 
+async function startWithPackageCache(
+  options: ReadySandboxOptions,
+  cache: MountedPackageCache,
+): Promise<Sandbox | undefined> {
+  if (options.sandbox.name !== "docker") return createSandbox(options);
+  // Docker's volume flag can recreate a missing source as an empty host directory.
+  if (!existsSync(cache.directory)) return undefined;
+  try {
+    return await createSandbox(options);
+  } catch (error) {
+    if (existsSync(cache.directory)) throw error;
+    return undefined;
+  }
+}
+
 async function createWithPackageCache(
   options: ReadySandboxOptions,
   setup: readonly string[],
@@ -170,7 +186,9 @@ async function createWithPackageCache(
     ...unpackCommands(cache),
     inOrder(commands),
   ].join("\n");
-  const sandbox = await createSandbox(options);
+  const cold = () => createReadySandbox({ ...options, sandbox: cache.cold() }, setup, warn);
+  const sandbox = await startWithPackageCache(options, cache);
+  if (sandbox === undefined) return cold();
   try {
     // Sandcastle's streaming mode can truncate the marker that identifies a failing setup command.
     const result = await sandbox.exec(script);
@@ -194,7 +212,7 @@ async function createWithPackageCache(
     throw error;
   }
   await closeFailedStartup(sandbox);
-  return createReadySandbox({ ...options, sandbox: cache.cold() }, setup, warn);
+  return cold();
 }
 
 /**

@@ -26,7 +26,7 @@ export const cacheSandbox = {
   beforeReady: undefined as (() => Promise<void>) | undefined,
 };
 
-function runShell(command: string, cwd: string, home: string, options?: SandboxExecOptions) {
+export function runShell(command: string, cwd: string, home: string, options?: SandboxExecOptions) {
   return new Promise<ExecResult>((resolve, reject) => {
     const child = spawn("sh", ["-c", command], {
       cwd,
