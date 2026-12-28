@@ -207,7 +207,7 @@ it("reuses a fill made by run for the local base when there is no origin", async
   const result = await run({
     ...options,
     dryRun: false,
-    agent: () => fakeAgent(`sed -i 's/ready-for-agent/done/' ${other} && git commit -qam done`),
+    agent: () => fakeAgent(`perl -pi -e 's/ready-for-agent/done/' ${other} && git commit -qam done`),
   });
   expect(result.results.at(0)?.outcome).toBe("done");
   const initial = readPackageCacheState(dir).active;

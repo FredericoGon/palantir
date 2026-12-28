@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -7,10 +7,13 @@ import { join } from "node:path";
  * ends. A test that fails before its own cleanup, or a file whose tests are all skipped (Vitest runs no hooks for it),
  * then leaves nothing behind. The temp directory is often a small in-memory disk, and tests in every project fail when
  * it is full.
+ *
+ * The folder is given by its real path: on macOS the temp directory is behind a link, and tests compare paths with the
+ * ones that a child process or the engine reports, which have links resolved.
  */
 export default function setupTemp(): () => void {
   const systemTemp = process.env.TMPDIR;
-  const root = mkdtempSync(join(tmpdir(), "isengard-test-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "isengard-test-")));
   process.env.TMPDIR = root;
   return () => {
     if (systemTemp === undefined) delete process.env.TMPDIR;

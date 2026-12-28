@@ -93,7 +93,7 @@ function probeAgent(real: string, realNeighbour: string): AgentProvider {
     `cat '${real}' > seen.txt`,
     `((echo nope >> '${real}') 2>/dev/null && echo writable || echo ro) >> seen.txt`,
     `(test -e '${realNeighbour}' && echo visible || echo hidden) >> seen.txt`,
-    `sed -i 's/ready-for-agent/done/' .scratch/f/issues/01-a.md`,
+    `perl -pi -e 's/ready-for-agent/done/' .scratch/f/issues/01-a.md`,
     `git add seen.txt .scratch/f/issues/01-a.md && git commit -qm done`,
   ].join(" && ");
   return {
