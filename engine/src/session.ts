@@ -17,6 +17,7 @@ import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import type { Config } from "./config.ts";
 import { loadFeatureConfig, type FeatureConfig } from "./adapters/feature-config.ts";
+import { runProjectAnalysis, shortAnalyzedCommit } from "./adapters/analysis.ts";
 import { resolveAnalysisEnv } from "./adapters/analysis-env.ts";
 import { fetchBaseBranch, logIfReadyToFinish } from "./adapters/feature-state.ts";
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
@@ -30,6 +31,12 @@ import { glossarySandboxPath } from "./core/glossary.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { readWatchTicketStates } from "./adapters/watch-history.ts";
 import { ticketReviewReports } from "./adapters/review-report-run.ts";
+import {
+  analysisRefusedPullRequestBody,
+  buildAnalysisRecord,
+  withAnalysisSummary,
+  type AnalysisRecord,
+} from "./core/analysis.ts";
 import {
   buildCheckRecord,
   type CheckAttempt,
@@ -1088,6 +1095,45 @@ function followUpFor(
   };
 }
 
+function ticketPullRequestIntro(ticketPath: string, humanCheck: boolean): string {
+  return [
+    `Implements \`${ticketPath}\`.`,
+    "",
+    humanCheck
+      ? "The agent finished the work but left a check only a human can do: see the ticket's unticked acceptance criteria and its `## Comments`. Do that check, then mark the ticket done on this branch before merging."
+      : "The agent marked the ticket done. Review the code and the ticket's ticked acceptance criteria.",
+  ].join("\n");
+}
+
+async function analyzeTicketIfConfigured(params: {
+  readonly options: RunOptions;
+  readonly config: Config;
+  readonly ticket: Ticket;
+  readonly live: StatusWriter;
+  readonly log: (line: string) => void;
+  readonly warn: (line: string) => void;
+}): Promise<AnalysisRecord | undefined> {
+  const { options, config, ticket, live, log, warn } = params;
+  if (config.analysis === undefined) return undefined;
+  const result = await runProjectAnalysis({
+    cwd: options.cwd,
+    config: { ...config, analysis: config.analysis },
+    branch: ticket.branch,
+    baseBranch: config.baseBranch,
+    ticketPath: ticket.path,
+    live,
+    log,
+    warn,
+    sandbox: options.sandbox,
+    packageCache: options.packageCache,
+    ...(options.checkTimeoutSeconds !== undefined
+      ? { timeoutMs: options.checkTimeoutSeconds * 1000 }
+      : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
+  });
+  return buildAnalysisRecord([result]);
+}
+
 export async function runTicket(
   options: RunOptions,
   ticket: Ticket,
@@ -1159,6 +1205,7 @@ export async function runTicket(
   let failureEndedAt: Date | undefined;
   let branchStatus: string | undefined;
   let checkRecord: CheckRecord | undefined;
+  let analysisRecord: AnalysisRecord | undefined;
   const checkAttempts: CheckAttempt[] = [];
   const reviews = ticketReviewReports(cwd, ticket, pipeline);
   const lastSessions = sessionsForContinuedFixUp(cwd, ticket, provider);
@@ -1259,14 +1306,14 @@ export async function runTicket(
               runStarted = true;
               result = await sandbox.run({
                 agent,
-                prompt: `${buildPrompt(role, { projectDir: checkout, ticketsDir: config.ticketsDir, ticket, baseBranch, ticketText, check: config.check, ticketKey: key, glossary: glossaryInSandbox, visibility: options.visibility }, options.rolesDir)}\n\n${followUp.freshSuffix}`,
+                prompt: `${buildPrompt(role, { projectDir: checkout, ticketsDir: config.ticketsDir, ticket, baseBranch, ticketText, check: config.check, analysis: config.analysis !== undefined, ticketKey: key, glossary: glossaryInSandbox, visibility: options.visibility }, options.rolesDir)}\n\n${followUp.freshSuffix}`,
                 name,
                 signal: options.signal,
                 ...idle,
               });
             }
           } else {
-            const prompt = buildPrompt(role, { projectDir: checkout, ticketsDir: config.ticketsDir, ticket, baseBranch, check: config.check, ticketKey: key, glossary: glossaryInSandbox, visibility: options.visibility }, options.rolesDir);
+            const prompt = buildPrompt(role, { projectDir: checkout, ticketsDir: config.ticketsDir, ticket, baseBranch, check: config.check, analysis: config.analysis !== undefined, ticketKey: key, glossary: glossaryInSandbox, visibility: options.visibility }, options.rolesDir);
             runStarted = true;
             result = await sandbox.run({
               agent,
@@ -1435,19 +1482,37 @@ export async function runTicket(
       outcome = "check-failed";
       return { outcome, pullRequest };
     }
-    const description = reviews.describe(
-      withCheckResults(
-        [
-          `Implements \`${ticket.path}\`.`,
-          "",
-          humanCheck
-            ? "The agent finished the work but left a check only a human can do: see the ticket's unticked acceptance criteria and its `## Comments`. Do that check, then mark the ticket done on this branch before merging."
-            : "The agent marked the ticket done. Review the code and the ticket's ticked acceptance criteria.",
-        ].join("\n"),
+    analysisRecord = await analyzeTicketIfConfigured({ options, config, ticket, live, log, warn });
+    if (analysisRecord?.outcome === "refused") {
+      const description = reviews.describe(
+        analysisRefusedPullRequestBody(ticket.path, analysisRecord, checkRecord),
+        status,
         checkRecord,
+        analysisRecord,
+      );
+      pullRequest = await (options.publisher ?? ghPublisher).openPullRequest({
+        cwd,
+        branch: ticket.branch,
+        base: config.baseBranch,
+        title: pullRequestTitle(ticket, key),
+        body: description.body,
+        draft: true,
+      });
+      review = description.review;
+      log(`Draft pull request opened (analysis refused): ${pullRequest}`);
+      outcome = "check-failed";
+      return { outcome, pullRequest };
+    }
+    const shortCommit = analysisRecord ? shortAnalyzedCommit(cwd, analysisRecord) : undefined;
+    const description = reviews.describe(
+      withAnalysisSummary(
+        withCheckResults(ticketPullRequestIntro(ticket.path, humanCheck), checkRecord),
+        analysisRecord,
+        shortCommit,
       ),
       status,
       checkRecord,
+      analysisRecord,
     );
     pullRequest = await (options.publisher ?? ghPublisher).openPullRequest({
       cwd,
@@ -1532,6 +1597,7 @@ export async function runTicket(
       ...(outcome === "paused" && pausedLowLimit ? { lowLimit: pausedLowLimit } : {}),
       ...(outcome === "paused" && pausedAt ? { pause: pausedAt } : {}),
       ...(checkRecord ? { check: checkRecord } : {}),
+      ...(analysisRecord ? { analysis: analysisRecord } : {}),
       pullRequest: pullRequest ?? null,
       ...(review ? { review } : {}),
       ...(question ? { question } : {}),

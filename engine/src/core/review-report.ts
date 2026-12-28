@@ -1,3 +1,4 @@
+import type { AnalysisOutcome } from "./analysis.ts";
 import type { CheckOutcome } from "./check.ts";
 
 export type ReviewVerdict = "ready" | "look-first";
@@ -156,6 +157,7 @@ export function reviewReportRequest(
 
 interface ReviewContext {
   readonly checkOutcome?: CheckOutcome | undefined;
+  readonly analysisOutcome?: AnalysisOutcome | undefined;
   readonly ticketStatus?: string;
 }
 
@@ -204,6 +206,9 @@ export function reviewFirstLine(
   context: ReviewContext = {},
 ): ReviewFirstLine {
   if (context.checkOutcome === "failed") return lookFirst("the project's check failed");
+  if (context.analysisOutcome === "refused") {
+    return lookFirst("the project's analysis refused this change");
+  }
   const reason = nonBlank(oneLine(report.reason ?? ""));
   if (context.ticketStatus === "ready-for-human")
     return lookFirst(reason ?? "a check is left for you");

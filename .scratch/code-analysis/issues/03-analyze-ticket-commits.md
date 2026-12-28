@@ -8,13 +8,18 @@ Add the optional `analysis` object to ticket records in `engine/src/records.ts`,
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The four named roles get the notice before writing code when analysis is configured. Prompts without analysis remain byte-for-byte identical.
-- [ ] Analysis runs after the check and before any push for every eligible committed ticket. Existing normal and human-review draft routes are preserved on pass or `not-analyzed`. Refusal publishes a draft that the watch and fixer recognize through `check-failed`.
-- [ ] Ticket records have the redacted attempt and actual commit. Live status presents progress and result without findings. The pull request presents the public disposition without exposing commands, findings or reasons. No-analysis pull request text is byte-for-byte identical.
-- [ ] Extend the existing session/check tests with fake agents and the local analysis script. Test an immediate pass, refusal, unreachable analyzer, small and `ready-for-human` tickets, no check, failed check, no commits, and a plan. Print a dummy token and inspect prompts, sandbox environment, local records, logs, live status and pull request body so none contains the value.
+- [x] The four named roles get the notice before writing code when analysis is configured. Prompts without analysis remain byte-for-byte identical.
+- [x] Analysis runs after the check and before any push for every eligible committed ticket. Existing normal and human-review draft routes are preserved on pass or `not-analyzed`. Refusal publishes a draft that the watch and fixer recognize through `check-failed`.
+- [x] Ticket records have the redacted attempt and actual commit. Live status presents progress and result without findings. The pull request presents the public disposition without exposing commands, findings or reasons. No-analysis pull request text is byte-for-byte identical.
+- [x] Extend the existing session/check tests with fake agents and the local analysis script. Test an immediate pass, refusal, unreachable analyzer, small and `ready-for-human` tickets, no check, failed check, no commits, and a plan. Print a dummy token and inspect prompts, sandbox environment, local records, logs, live status and pull request body so none contains the value.
 
 ## Comments
 
 The first ticket slice fails closed on refusal until ticket 04 adds the fix-up sequence. Keep the existing check behavior and baseline limits around `runTicket` by following the extraction guidance in `docs/agents/lessons.md`.
+
+- Kept `RECORD_SCHEMA_VERSION` at 11 and `STATUS_SCHEMA_VERSION` at 2 since `analysis` is an optional additive field on ticket records and live status.
+- Stored each attempt in `AnalysisRecord.attempts` as `AnalysisResult` so local records keep the commit, commands with redacted non-pass output tails, per-attempt outcome and redacted `not-analyzed` reason while `analysisSummaryLine` / `withAnalysisSummary` only expose the public disposition and short commit SHA (or `.isengard/runs.jsonl` pointer on refusal).
+- Passed `analysisOutcome` into `reviewFirstLine` so a reviewer's `ready` verdict switches to `look-first` when Analysis refuses the change.
+- Passed `config.baseBranch` (the actual pull request base, including a configured feature branch) to `runProjectAnalysis`, and read the exact tip commit from `refs/heads/<branch>` after `sandbox.close()`.

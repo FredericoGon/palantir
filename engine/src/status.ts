@@ -19,6 +19,11 @@ export interface LiveCheckStatus {
   failedCommands?: string[];
 }
 
+/** Progress or result of the project's Analysis. Never carries commands, findings or output. */
+export interface LiveAnalysisStatus {
+  state: "running" | "passed" | "refused" | "not-analyzed";
+}
+
 export interface TicketRef {
   ticket: string;
   path: string;
@@ -57,9 +62,15 @@ export interface LiveStatus {
     startedAt: string;
     pipeline: { role: string; state: RoleProgress }[];
     check?: LiveCheckStatus;
+    analysis?: LiveAnalysisStatus;
     mergeStep?: MergeStep;
   }) | null;
-  finished: (TicketRef & { outcome: TicketOutcome; pullRequest: string | null; check?: LiveCheckStatus })[];
+  finished: (TicketRef & {
+    outcome: TicketOutcome;
+    pullRequest: string | null;
+    check?: LiveCheckStatus;
+    analysis?: LiveAnalysisStatus;
+  })[];
   updatedAt: string;
   /** Present while a watch is alive in the project, between sessions too. */
   watch?: WatchSection;
@@ -155,6 +166,14 @@ export class StatusWriter {
     this.write();
   }
 
+  setAnalysis(analysis: LiveAnalysisStatus): void {
+    const current = this.status.current;
+    if (!current) return;
+    current.analysis = analysis;
+    if (analysis.state === "running") current.role = "analysis";
+    this.write();
+  }
+
   /** Sets or, with `null`, clears the merge step on the ticket currently at work. */
   setMergeStep(step: MergeStep | null): void {
     const current = this.status.current;
@@ -166,12 +185,14 @@ export class StatusWriter {
 
   finishTicket(ticket: Ticket, outcome: TicketOutcome, pullRequest: string | null): void {
     const check = this.status.current?.check;
+    const analysis = this.status.current?.analysis;
     this.status.current = null;
     this.status.finished.push({
       ...ref(ticket),
       outcome,
       pullRequest,
       ...(check && check.state !== "running" ? { check } : {}),
+      ...(analysis && analysis.state !== "running" ? { analysis } : {}),
     });
     this.write();
   }
