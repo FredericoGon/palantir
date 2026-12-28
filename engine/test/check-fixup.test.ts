@@ -468,9 +468,14 @@ it.each([
 });
 
 it("uses the second fix-up after a no-commit run without repeating analysis", async () => {
-  const { result } = await runOnce(analysisFixture(["true", ANALYSIS_PASS]));
+  const { result } = await runOnce(analysisFixture(["exit 0", ANALYSIS_PASS]));
   expect(order()).toEqual([...initialOrder, "analysis fix-up", ...fixAndAnalyze, "publish"]);
   expect(analysisRuns().at(0)?.outcome).toBe("no-commits");
+  expect(
+    calls
+      .filter(({ prompt }) => prompt.includes(ANALYSIS_MARKER))
+      .map(({ resumeSession }) => resumeSession),
+  ).toEqual([SESSION, SESSION]);
   expect(ticketRecord().analysis?.attempts).toHaveLength(2);
   expect(ticketRecord().analysis?.outcome).toBe("fixed");
   expect(result.results.at(0)?.outcome).toBe("done");

@@ -1400,8 +1400,12 @@ export async function runTicket(
               ...idle,
             });
           }
-          sessionId = result.iterations.at(-1)?.sessionId;
-          lastSessions.set(role, [sessionId, stream.sessionId()].find(Boolean) ?? "");
+          sessionId = [
+            result.iterations.at(-1)?.sessionId,
+            stream.sessionId(),
+            start === "resumed" ? followUp?.session : undefined,
+          ].find(Boolean);
+          lastSessions.set(role, sessionId ?? "");
           commits = result.commits.map((c) => c.sha);
           runTokens = tokens() ?? sumUsage(result.iterations);
           asked = openQuestionOnBranch(cwd, ticket.branch, ticket);
