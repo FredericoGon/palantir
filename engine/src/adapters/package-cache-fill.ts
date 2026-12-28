@@ -14,6 +14,7 @@ import { open, rename } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { Sandbox } from "@ai-hero/sandcastle";
+import { buildSandboxWithoutAgent } from "../agents.ts";
 import type { Config } from "../config.ts";
 import { failingCommands, isCommandFailed } from "../core/check.ts";
 import {
@@ -22,6 +23,7 @@ import {
   PACKAGE_CACHE_STATE_FILE,
   PACKAGE_CACHE_TOOLS,
   decidePackageCacheFill,
+  packageCacheAvailability,
   packageCacheCheckWarning,
   packageCacheCleanupWarning,
   packageCacheCompleteMessage,
@@ -42,6 +44,7 @@ import {
   openCheckSandbox,
   type CheckSandboxParams,
 } from "./check-sandbox.ts";
+import type { FeatureConfig } from "./feature-config.ts";
 import {
   readPackageCacheState,
   selectPackageCacheInputs,
@@ -62,6 +65,44 @@ export type PackageCacheResult =
   | { readonly kind: "ready"; readonly directory: string; readonly archives: readonly string[] }
   | { readonly kind: "unavailable" }
   | { readonly kind: "stopped" };
+
+interface SessionCacheOptions extends Pick<CheckSandboxParams, "cwd" | "sandbox"> {
+  readonly signal?: AbortSignal | undefined;
+  readonly stopBeforeTicketSignal?: AbortSignal | undefined;
+}
+
+/** Uses the original project folder, including when a watch reads tickets from its own checkout. */
+export async function prepareSessionPackageCache(
+  options: SessionCacheOptions,
+  { config, feature }: FeatureConfig,
+  log: (line: string) => void,
+): Promise<PackageCacheResult> {
+  if (!config.packageCache || config.sandbox === "docker") return { kind: "unavailable" };
+  const signals = [options.stopBeforeTicketSignal, options.signal].filter(
+    (signal) => signal !== undefined,
+  );
+  const signal = AbortSignal.any(signals);
+  if (signal.aborted) return { kind: "stopped" };
+  const { cwd } = options;
+  // The bwrap factory checks host readiness before a failed attempt could be recorded.
+  const sandbox =
+    options.sandbox ??
+    (config.sandbox === "bwrap" ? await buildSandboxWithoutAgent("bwrap") : undefined);
+  if (config.sandbox === "bwrap" && sandbox !== undefined && sandbox.name !== "bwrap") {
+    const eligibility = packageCacheAvailability({ packageCache: true, sandbox: sandbox.name });
+    if (eligibility.kind === "unsupported-sandbox") log(eligibility.message);
+    return { kind: "unavailable" };
+  }
+  return fillPackageCache({
+    cwd,
+    projectDir: cwd,
+    baseBranch: feature?.into ?? config.baseBranch,
+    config,
+    sandbox,
+    signal,
+    log,
+  });
+}
 
 function usable(root: string, active?: PackageCacheFill): PackageCacheResult {
   if (active === undefined) return { kind: "unavailable" };

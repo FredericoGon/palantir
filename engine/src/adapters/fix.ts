@@ -15,7 +15,7 @@ import type { ClaimHandle } from "../core/claim.ts";
 import { resumeProvider } from "../choice.ts";
 import type { Config } from "../config.ts";
 import { featureOfTicketId } from "../core/feature-branch.ts";
-import { loadFeatureConfig } from "./feature-config.ts";
+import { loadFeatureConfig, type FeatureConfig } from "./feature-config.ts";
 import { git, gitOk } from "../git.ts";
 import { ghPublisher, type OpenPullRequest, type Publisher } from "../publisher.ts";
 import {
@@ -45,7 +45,9 @@ import { checkDocker, type DockerRunner } from "./docker-ready.ts";
 import { checkDockerGlossary, checkGlossary } from "./glossary.ts";
 import { latestFailingCheck } from "./fix-check.ts";
 import { askedFix, earlierFixes, type AskedFix, type EarlierFixes } from "./fix-handled.ts";
-import { runFixer, type FixerRun, type FixResume } from "./fix-run.ts";
+import { runFixer, type FixerRun, type FixResume, type FixRunParams } from "./fix-run.ts";
+import { prepareSessionPackageCache } from "./package-cache-fill.ts";
+import { packageCacheWarningScope } from "./ready-sandbox.ts";
 import { backUpCommits } from "./branches.ts";
 import {
   commitStatus,
@@ -84,6 +86,8 @@ export interface FixOptions {
   watch?: WatchSection | undefined;
   /** Ends the fix as a stopped one when aborted; a caller that has none gets Ctrl-C. */
   signal?: AbortSignal | undefined;
+  /** Stops a cache fill on the first Ctrl-C when a run or watch is carrying on the fix. */
+  stopBeforeTicketSignal?: AbortSignal | undefined;
   log?: ((line: string) => void) | undefined;
   warn?: ((line: string) => void) | undefined;
   publisher?: Publisher | undefined;
@@ -121,20 +125,20 @@ export interface FixResult {
 export async function fix(options: FixOptions): Promise<FixResult> {
   const log = options.log ?? console.log;
   const { cwd } = options;
-  const { config } = loadFeatureConfig(cwd, {
+  const loaded = loadFeatureConfig(cwd, {
     rolesDir: options.rolesDir,
     named: featureOfTicketId(options.ticket),
     branch: options.watch?.featureBranch,
   });
   const base = join(cwd, RECORDS_DIR, "base");
   const checkout = options.watch !== undefined && existsSync(base) ? base : cwd;
-  const ticket = findFixableTicket(cwd, config, options.ticket, checkout);
+  const ticket = findFixableTicket(cwd, loaded.config, options.ticket, checkout);
   return underClaim(
     cwd,
     "fix",
     log,
     options.claim !== undefined || options.watch !== undefined,
-    () => fixClaimed(options, config, ticket),
+    () => fixClaimed(options, loaded, ticket),
   );
 }
 
@@ -755,10 +759,14 @@ function readyRunFields(ready: Ready) {
   };
 }
 
-async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): Promise<FixResult> {
-  const ready = await refuseOrPrepare(options, config, ticket, normalizeNote(options.note));
+async function fixClaimed(
+  options: FixOptions,
+  loaded: FeatureConfig,
+  ticket: Ticket,
+): Promise<FixResult> {
+  const ready = await refuseOrPrepare(options, loaded.config, ticket, normalizeNote(options.note));
   try {
-    return await fixReady(options, config, ticket, ready);
+    return await fixReady(options, loaded, ticket, ready);
   } finally {
     ready.codexHold?.release();
   }
@@ -766,19 +774,14 @@ async function fixClaimed(options: FixOptions, config: Config, ticket: Ticket): 
 
 async function fixReady(
   options: FixOptions,
-  config: Config,
+  loaded: FeatureConfig,
   ticket: Ticket,
   ready: Ready,
 ): Promise<FixResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
   const { cwd } = options;
-  const { pr, comments } = ready;
-  const note = ready.resume ? ready.resume.saved.note : normalizeNote(options.note);
-  const startedAt = new Date().toISOString();
   const session = randomUUID();
-  const inputs = fixInputs(cwd, config, ticket, ready, note);
-  const { failingCheck, checkFailed, labels, head, before, baseCommit } = inputs;
   const interrupts = ownInterrupts(
     { cwd, dryRun: false, ...(options.signal ? { signal: options.signal } : {}) },
     log,
@@ -792,53 +795,88 @@ async function fixReady(
     options.statusRefreshMs,
     options.watch,
   );
-  let ended: Ended;
   try {
-    log(`\n=== Fixing ${ticket.path} (${pr.url})`);
-    status.startTicket(ticket, ["fixer"]);
-    status.setRole("fixer", "working");
-    const ran = await runFixer({
-      options,
-      config,
-      ticket,
-      ...readyRunFields(ready),
-      baseBranch: config.baseBranch,
-      baseCommit,
-      before: head,
+    const { signal } = interrupts.options;
+    const cache = await prepareSessionPackageCache({ ...options, signal }, loaded, log);
+    if (cache.kind === "stopped") {
+      const reason = "Stopped before the fix started.";
+      log(reason);
+      return resultOf(ticket, ready.pr, {
+        outcome: "not-fixed",
+        reason,
+        summaryComment: null,
+        warnings: [],
+      });
+    }
+    return await fixStarted(options, loaded.config, ticket, ready, status, {
       session,
-      note,
-      failingCheck,
-      checkFailed,
-      labels,
-      signal: interrupts.options.signal,
-      live: status,
+      signal,
       log,
       warn,
+      ...(cache.kind === "ready"
+        ? { packageCache: { copy: cache, warn: packageCacheWarningScope(warn) } }
+        : {}),
     });
-    const restoreStatus = inputs.originStatus;
-    const concluding = { options, pr, ticket, note, labels, comments, before, ran, log, warn };
-    ended = await conclude({
-      ...concluding,
-      ...(restoreStatus !== undefined ? { restoreStatus } : {}),
-    });
-    status.setRole("fixer", ended.outcome === "not-fixed" ? "failed" : "done");
-    const written = {
-      options,
-      ticket,
-      pr,
-      session,
-      startedAt,
-      ticketBlob: inputs.ticketBlob,
-      before,
-      note,
-    };
-    const startedBy = options.startedBy ?? "fix";
-    writeTicketRecord({ ...written, comments, ran, ended, ready, checkFailed, startedBy });
-    status.finishTicket(ticket, ended.outcome, pr.url);
   } finally {
     interrupts.release();
     status.end();
   }
+}
+
+async function fixStarted(
+  options: FixOptions,
+  config: Config,
+  ticket: Ticket,
+  ready: Ready,
+  status: StatusWriter,
+  run: Pick<FixRunParams, "session" | "signal" | "log" | "warn" | "packageCache">,
+): Promise<FixResult> {
+  const { session, log, warn } = run;
+  const { cwd } = options;
+  const { pr, comments } = ready;
+  const note = ready.resume ? ready.resume.saved.note : normalizeNote(options.note);
+  const startedAt = new Date().toISOString();
+  const inputs = fixInputs(cwd, config, ticket, ready, note);
+  const { failingCheck, checkFailed, labels, head, before, baseCommit } = inputs;
+  if (options.watch) options.watch.startedToday++;
+  log(`\n=== Fixing ${ticket.path} (${pr.url})`);
+  status.startTicket(ticket, ["fixer"]);
+  status.setRole("fixer", "working");
+  const ran = await runFixer({
+    ...run,
+    options,
+    config,
+    ticket,
+    ...readyRunFields(ready),
+    baseBranch: config.baseBranch,
+    baseCommit,
+    before: head,
+    note,
+    failingCheck,
+    checkFailed,
+    labels,
+    live: status,
+  });
+  const restoreStatus = inputs.originStatus;
+  const concluding = { options, pr, ticket, note, labels, comments, before, ran, log, warn };
+  const ended = await conclude({
+    ...concluding,
+    ...(restoreStatus !== undefined ? { restoreStatus } : {}),
+  });
+  status.setRole("fixer", ended.outcome === "not-fixed" ? "failed" : "done");
+  const written = {
+    options,
+    ticket,
+    pr,
+    session,
+    startedAt,
+    ticketBlob: inputs.ticketBlob,
+    before,
+    note,
+  };
+  const startedBy = options.startedBy ?? "fix";
+  writeTicketRecord({ ...written, comments, ran, ended, ready, checkFailed, startedBy });
+  status.finishTicket(ticket, ended.outcome, pr.url);
   log(endLine(ended, pr.url, ticket.id));
   return resultOf(ticket, pr, ended);
 }

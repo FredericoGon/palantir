@@ -12,7 +12,9 @@ import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
 import { askProviders, ChoiceError, resumeProvider, type ProviderSuggestion, type Terminal } from "./choice.ts";
 import type { Config } from "./config.ts";
 import { issuesDir, specPath } from "./core/ticket-paths.ts";
-import { loadFeatureConfig } from "./adapters/feature-config.ts";
+import { loadFeatureConfig, type FeatureConfig } from "./adapters/feature-config.ts";
+import { prepareSessionPackageCache } from "./adapters/package-cache-fill.ts";
+import { packageCacheWarningScope } from "./adapters/ready-sandbox.ts";
 import { gitOk } from "./git.ts";
 import { formatQuotas, type QuotaReport } from "./quota.ts";
 import { pausedTicketRecords, type RecordedLowLimit, type RunFailure, type TicketPause, type TicketRecord } from "./records.ts";
@@ -142,7 +144,8 @@ export async function plan(options: PlanOptions): Promise<PlanResult> {
   if (!/^[^/\\]+$/.test(feature) || feature === "." || feature === "..") {
     throw new Error(`"${feature}" is not a feature name. Usage: isengard plan <feature>`);
   }
-  const { config } = loadFeatureConfig(cwd, { rolesDir: options.rolesDir, pipeline: PLAN_PIPELINE, named: feature, checkOrigin: true });
+  const loaded = loadFeatureConfig(cwd, { rolesDir: options.rolesDir, pipeline: PLAN_PIPELINE, named: feature, checkOrigin: true });
+  const { config } = loaded;
   if (
     options.provider !== undefined &&
     options.provider !== "alternate" &&
@@ -152,7 +155,7 @@ export async function plan(options: PlanOptions): Promise<PlanResult> {
       `Unknown provider "${options.provider}". Use one of: ${config.providers.join(", ")}, or alternate.`,
     );
   }
-  return underClaim(cwd, "plan", log, options.claim !== undefined, () => planClaimed(options, config));
+  return underClaim(cwd, "plan", log, options.claim !== undefined, () => planClaimed(options, loaded));
 }
 
 interface PlanProviderChoice {
@@ -275,7 +278,8 @@ async function resolvePlanTicket(options: PlanOptions, config: Config): Promise<
   return ticket;
 }
 
-async function planClaimed(options: PlanOptions, config: Config): Promise<PlanResult> {
+async function planClaimed(options: PlanOptions, loaded: FeatureConfig): Promise<PlanResult> {
+  const { config } = loaded;
   const log = options.log ?? console.log;
   const ticket = await resolvePlanTicket(options, config);
   if (options.checkout === undefined) preflight(options.cwd, config.baseBranch);
@@ -294,13 +298,14 @@ async function planClaimed(options: PlanOptions, config: Config): Promise<PlanRe
     now: options.now,
   });
   try {
-    return await planHeld(options, config, ticket, choice);
+    return await planHeld(options, loaded, ticket, choice);
   } finally {
     hold?.release();
   }
 }
 
-async function planHeld(options: PlanOptions, config: Config, ticket: Ticket, choice: PlanProviderChoice): Promise<PlanResult> {
+async function planHeld(options: PlanOptions, loaded: FeatureConfig, ticket: Ticket, choice: PlanProviderChoice): Promise<PlanResult> {
+  const { config } = loaded;
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
   const { cwd, feature } = options;
@@ -310,12 +315,18 @@ async function planHeld(options: PlanOptions, config: Config, ticket: Ticket, ch
   await checkDockerGlossary(options, config, glossary);
 
   const interrupts = ownInterrupts({ ...options, dryRun: false }, log, true);
-  const runOptions: RunOptions = { ...interrupts.options, startedBy: options.startedBy ?? "plan" };
   const session = randomUUID();
   const status = new StatusWriter(cwd, session, [ticket], [], options.statusRefreshMs);
   const setupIssues: RunResult["setupIssues"] = [];
   let result: PlanResult & { outcome: Outcome };
   try {
+    const cache = await prepareSessionPackageCache(interrupts.options, loaded, log);
+    if (cache.kind === "stopped") return { feature, outcome: "stopped" };
+    const runOptions: RunOptions = {
+      ...interrupts.options,
+      startedBy: options.startedBy ?? "plan",
+      ...(cache.kind === "ready" ? { packageCache: { copy: cache, warn: packageCacheWarningScope(warn) } } : {}),
+    };
     if (config.providers.length >= 2) {
       log(
         choice.reason !== undefined

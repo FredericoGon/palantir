@@ -6,17 +6,22 @@ import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { answer } from "../src/answer.ts";
+import { readPackageCacheState } from "../src/adapters/package-cache.ts";
+import { claimHolder } from "../src/adapters/project-claim.ts";
 import { ChoiceError, type Terminal } from "../src/choice.ts";
+import { PACKAGE_CACHE_PATH } from "../src/core/package-cache.ts";
 import { formatLocalDateTime } from "../src/core/quota.ts";
 import { plan } from "../src/plan.ts";
 import type { ProviderQuota } from "../src/quota.ts";
 import { appendRecord, RECORD_SCHEMA_VERSION } from "../src/records.ts";
 import { retry } from "../src/retry.ts";
 import { run } from "../src/session.ts";
+import { readStatus } from "../src/status.ts";
 import { tickets } from "../src/overview.ts";
 import { loadRoles, hashRoleText, type AgentSettings } from "../src/roles.ts";
 import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
 import { holdClaim } from "./hold-claim.ts";
+import { BROKEN_FILL, CACHE_SETUP, STOP_FILL, cacheSandbox } from "./package-cache-command-fixture.ts";
 import {
   CODEX_ENTRY,
   holderNow,
@@ -112,6 +117,154 @@ beforeEach(() => {
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
   rmSync(remote, { recursive: true, force: true });
+});
+
+function cachePlanConfig(overrides: object = {}) {
+  mkdirSync(join(dir, ".isengard"), { recursive: true });
+  writeFileSync(
+    join(dir, ".isengard/config.json"),
+    JSON.stringify({
+      sandbox: "bwrap",
+      packageCache: true,
+      setup: [CACHE_SETUP],
+      retro: false,
+      minQuotaPercent: 0,
+      ...overrides,
+    }),
+  );
+  commitAll("configure package cache");
+}
+
+describe("plan with a package cache", () => {
+  const options = { sandbox: undefined, providerRefusal: () => undefined };
+
+  it("fills from the last fetched project base before opening the plan sandbox on a feature branch", async () => {
+    cachePlanConfig({ featureBranch: "feature/{feature}" });
+    git(dir, "push", "-u", "origin", "main");
+    const baseCommit = git(dir, "rev-parse", "origin/main");
+    git(dir, "commit", "--allow-empty", "-qm", "unpublished base change");
+    git(dir, "switch", "-c", "feature/f");
+    writeFileSync(join(dir, "package-lock.json"), "{}\n");
+    commitAll("feature packages");
+    git(dir, "push", "-u", "origin", "feature/f");
+    const logs: string[] = [];
+    const { promise } = go(
+      `test -f setup-saw-copy && rm setup-saw-copy && ${PLANNER}`,
+      'test -f "$HOME/.npm/_cacache/download"',
+      {
+        ...options,
+        log(line) {
+          logs.push(line);
+          if (!line.startsWith("Filling the package cache")) return;
+          expect(claimHolder(dir)?.command).toBe("plan");
+          expect(readStatus(dir)?.current).toBeNull();
+          expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+          expect(existsSync(join(dir, ".isengard/runs.jsonl"))).toBe(false);
+        },
+      },
+    );
+    expect(await promise).toMatchObject({ outcome: "done" });
+    expect(logs.join("\n")).toContain("Filling the package cache from base branch main");
+    expect(readPackageCacheState(dir).active).toMatchObject({ baseCommit, archives: ["npm.tar"] });
+    expect(cacheSandbox.mounts).toHaveLength(1);
+  });
+
+  it.each(["setup", "check"])("stops before planning on the first Ctrl-C during fill %s", async (phase) => {
+    cachePlanConfig({ [phase]: [STOP_FILL] });
+    git(dir, "push", "-u", "origin", "main");
+    const roles: string[] = [];
+    expect(await go(PLANNER, "true", options, roles).promise).toMatchObject({ outcome: "stopped" });
+    expect(cacheSandbox.stopped).toBe(true);
+    expect(roles).toEqual([]);
+    expect(git(dir, "branch", "--list", BRANCH, "isengard/package-cache-*")).toBe("");
+    expect(existsSync(join(dir, ".isengard/runs.jsonl"))).toBe(false);
+    expect(readPackageCacheState(dir)).toEqual({});
+    expect(claimHolder(dir)).toBeUndefined();
+  });
+
+  it("warns about a failed fill and plans without it", async () => {
+    cachePlanConfig({ setup: [BROKEN_FILL] });
+    git(dir, "push", "-u", "origin", "main");
+    const { promise, logs } = go(PLANNER, "true", options);
+    expect(await promise).toMatchObject({ outcome: "done" });
+    expect(logs.join("\n")).toContain("going on without a package cache");
+    expect(readPackageCacheState(dir).failed?.reason).toContain("Setup");
+  });
+});
+
+it("reuses a fill made by run for the local base when there is no origin", async () => {
+  git(dir, "remote", "remove", "origin");
+  mkdirSync(join(dir, ".scratch/other/issues"), { recursive: true });
+  const other = ".scratch/other/issues/01-first.md";
+  writeFileSync(join(dir, other), "# 01: First\n\n**Blocked by:** None\n\n**Status:** ready-for-agent\n");
+  writeFileSync(join(dir, ".gitignore"), ".sandcastle/\n");
+  cachePlanConfig({ pipeline: ["implementer"] });
+  const options = {
+    cwd: dir,
+    providerRefusal: () => undefined,
+    publisher: { openPullRequest: () => Promise.resolve("https://example.test/pull/1") },
+  };
+  const result = await run({
+    ...options,
+    dryRun: false,
+    agent: () => fakeAgent(`sed -i 's/ready-for-agent/done/' ${other} && git commit -qam done`),
+  });
+  expect(result.results.at(0)?.outcome).toBe("done");
+  const initial = readPackageCacheState(dir).active;
+  expect(initial).toMatchObject({ baseCommit: git(dir, "rev-parse", "main"), archives: ["npm.tar"] });
+  const { promise, logs } = go(`test -f setup-saw-copy && rm setup-saw-copy && ${PLANNER}`, "true", {
+    ...options,
+    sandbox: undefined,
+  });
+  expect(await promise).toMatchObject({ outcome: "done" });
+  expect(readPackageCacheState(dir).active).toEqual(initial);
+  expect(logs.join("\n")).not.toContain("Filling the package cache");
+});
+
+it("refuses a plan with an unavailable sandbox before starting a fill", async () => {
+  cachePlanConfig();
+  git(dir, "push", "-u", "origin", "main");
+  cacheSandbox.ready = false;
+  const roles: string[] = [];
+  const { promise, logs } = go(PLANNER, "true", { sandbox: undefined, providerRefusal: () => undefined }, roles);
+  await expect(promise).rejects.toThrow("Sandbox unavailable");
+  expect(logs.join("\n")).not.toContain("Filling the package cache");
+  expect(existsSync(join(dir, PACKAGE_CACHE_PATH))).toBe(false);
+  expect(roles).toEqual([]);
+});
+
+it.each([
+  {
+    config: {},
+    overrides: { providerRefusal: () => "Provider unavailable" },
+    why: /Provider unavailable/,
+  },
+  {
+    config: { minQuotaPercent: 10 },
+    overrides: { now: () => PLAN_NOW, readQuota: (provider: string) => quotaOf(provider, 0.01) },
+    why: /minimum 10%/,
+  },
+  { config: { glossary: "missing.md" }, overrides: {}, why: /missing\.md/ },
+  {
+    config: { sandbox: "docker" },
+    overrides: {
+      dockerRunner: () => Promise.resolve({ ok: false, timedOut: false, stdout: "" }),
+    },
+    why: /Docker/,
+  },
+])("refuses a plan before the fill on $why", async ({ config, overrides, why }) => {
+  cachePlanConfig(config);
+  git(dir, "push", "-u", "origin", "main");
+  const roles: string[] = [];
+  const { promise, logs } = go(PLANNER, "true", {
+    sandbox: undefined,
+    providerRefusal: () => undefined,
+    ...overrides,
+  }, roles);
+  await expect(promise).rejects.toThrow(why);
+  expect(logs.join("\n")).not.toContain("Filling the package cache");
+  expect(existsSync(join(dir, PACKAGE_CACHE_PATH))).toBe(false);
+  expect(roles).toEqual([]);
 });
 
 describe("isengard plan", () => {

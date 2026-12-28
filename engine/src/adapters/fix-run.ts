@@ -54,7 +54,7 @@ import { runCheckWithFixUp, type FixUpRun } from "./check-fixup.ts";
 import { notFromBase, warnOnUnkeyedCommits } from "./commit-subjects.ts";
 import { withOwnCommitList } from "./commits.ts";
 import { runAfterAnswer } from "./pull-request-branch.ts";
-import { createReadySandbox } from "./ready-sandbox.ts";
+import { createReadySandbox, type PackageCacheCopy } from "./ready-sandbox.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./run-failure.ts";
 
 /** What the run needs from the command that starts it: the options a test may replace, and where to say things. */
@@ -109,6 +109,7 @@ export interface FixRunParams {
   glossary?: string | undefined;
   /** Set when the fix carries on after its own Question. */
   resume?: FixResume | undefined;
+  packageCache?: { copy: PackageCacheCopy; warn: (line: string) => void };
   signal: AbortSignal | undefined;
   live: { setCheck(check: LiveCheckStatus): void };
   log: (line: string) => void;
@@ -282,23 +283,30 @@ function attribution(cwd: string, baseBranch: string): boolean {
 }
 
 async function openSandbox(params: FixRunParams): Promise<Sandbox> {
-  const { options, config, ticket, provider, baseBranch, warn } = params;
-  const sigintBefore = new Set(process.listeners("SIGINT"));
+  const { options, config, ticket, provider, baseBranch, warn, packageCache } = params;
   const builtByIsengard = options.sandbox === undefined;
   const created = await createReadySandbox(
     {
       branch: ticket.branch,
       baseBranch,
-      sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider, params.glossary)),
+      sandbox:
+        options.sandbox ??
+        (packageCache === undefined
+          ? await buildSandbox(config.sandbox, provider, params.glossary)
+          : await buildSandbox(
+              config.sandbox,
+              provider,
+              params.glossary,
+              undefined,
+              packageCache.copy,
+            )),
       cwd: options.cwd,
+      keepInterrupts: true,
       ...(config.copyToWorktree.length ? { copyToWorktree: config.copyToWorktree } : {}),
     },
     readyCommands(provider, config.setup, builtByIsengard),
+    packageCache?.warn,
   );
-  // Isengard owns Ctrl-C here; Sandcastle's own handler would exit the process at once.
-  for (const listener of process.listeners("SIGINT")) {
-    if (!sigintBefore.has(listener)) process.off("SIGINT", listener);
-  }
   return withSignInReady(withOwnCommitList(created, warn), provider, builtByIsengard);
 }
 

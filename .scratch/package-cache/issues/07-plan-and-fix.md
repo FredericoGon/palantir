@@ -4,9 +4,14 @@
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `plan` and `fix` each fill on first use and unpack before `setup`. A fill already made by `run` for the same fingerprint is reused. A feature-branch plan or fix uses the project's base branch for the fill.
-- [ ] No fill starts on provider, quota, glossary or sandbox readiness refusal. First Ctrl-C during a fill ends before planner or fixer activity and leaves no new branch, record or failed fill. A failed fill still lets an eligible plan or fix proceed.
-- [ ] Resuming an answered fix uses the fix's package cache path, including under `run`, and does not retry the same failed fingerprint. `answer` creates no package cache of its own.
-- [ ] Add offline command tests through `plan`, `fix` and the resume entry point, using throwaway repos, the existing fake agents and publisher patterns and an isolated sandbox test double. Start with `engine/test/plan.test.ts`, `engine/test/fix-fixture.ts` and `engine/test/answer.test.ts` for the seams. Run `npm run check` in `engine/`.
+- [x] `plan` and `fix` each fill on first use and unpack before `setup`. A fill already made by `run` for the same fingerprint is reused. A feature-branch plan or fix uses the project's base branch for the fill.
+- [x] No fill starts on provider, quota, glossary or sandbox readiness refusal. First Ctrl-C during a fill ends before planner or fixer activity and leaves no new branch, record or failed fill. A failed fill still lets an eligible plan or fix proceed.
+- [x] Resuming an answered fix uses the fix's package cache path, including under `run`, and does not retry the same failed fingerprint. `answer` creates no package cache of its own.
+- [x] Add offline command tests through `plan`, `fix` and the resume entry point, using throwaway repos, the existing fake agents and publisher patterns and an isolated sandbox test double. Start with `engine/test/plan.test.ts`, `engine/test/fix-fixture.ts` and `engine/test/answer.test.ts` for the seams. Run `npm run check` in `engine/`.
+
+## Comments
+
+- `run`, `plan` and `fix` share the session's base selection and eligibility checks. Docker package cache support is tracked in ticket 09.
+- A fix stopped during a fill returns the existing `not-fixed` result with a stop reason. Ticket activity and watch accounting start once the fill decision allows the fix to proceed.
