@@ -92,7 +92,7 @@ export interface FeatureEntry {
 }
 
 export interface FeatureBranchOverview {
-  /** The feature's folder name in `.scratch/`. */
+  /** The feature's folder name in the tickets folder. */
   feature: string;
   /** The project's base branch, where the final pull request goes. */
   into: string;
@@ -218,7 +218,7 @@ function buildFeatureEntry(params: {
   };
 }
 
-/** Whether a folder of `.scratch/` is a feature the overview lists: it has tickets or a spec, and is the folder's feature when there is one. */
+/** Whether a folder of the tickets folder is a feature the overview lists: it has tickets or a spec, and is the folder's feature when there is one. */
 function isListedFeature(config: Config, checkout: string, folder: string): boolean {
   if (config.feature !== undefined && folder !== config.feature) return false;
   return existsSync(join(checkout, issuesDir(config.ticketsDir, folder))) || existsSync(join(checkout, specPath(config.ticketsDir, folder)));

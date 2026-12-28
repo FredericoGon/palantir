@@ -1,6 +1,6 @@
 /**
  * The `featureBranch` setting: a branch name pattern such as `feature/{feature}`, where `{feature}` stands for a
- * feature's folder name in `.scratch/`. This file checks a pattern, matches a branch to its feature and words the
+ * feature's folder name in the tickets folder. This file checks a pattern, matches a branch to its feature and words the
  * refusals about the feature branch. It runs no Git.
  */
 

@@ -276,7 +276,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
       const now = options.now ? options.now() : new Date();
       const readyStatus = asked.publicationStatus ?? (onSpec ? ANSWERED_PLAN_STATUS : ANSWERED_STATUS);
       writeFileSync(file, withAnswer(current, open.number, text, now.toISOString().slice(0, 10), readyStatus));
-      git(worktree, "add", "--", ticket.path);
+      git(worktree, "--literal-pathspecs", "add", "--", ticket.path);
       git(worktree, "commit", "--quiet", "-m", answerCommitMessage(config, ticket, open.number));
       commit = git(worktree, "rev-parse", "HEAD");
       number = open.number;

@@ -6,6 +6,7 @@ import type { PackageCacheCommands } from "./core/package-cache.ts";
 import { PROJECT_LESSONS, type ProjectLessons } from "./core/project-lessons.ts";
 import { featureBranchProblem } from "./core/feature-branch.ts";
 import { ticketKeyProblem } from "./core/ticket-key.ts";
+import { normalizeTicketsDir } from "./core/ticket-paths.ts";
 import { PROVIDERS, loadRoles, roleList, type AgentSettings, type ProviderName, type Role } from "./roles.ts";
 
 export const SANDBOXES = ["bwrap", "docker", "podman", "seatbelt", "no-sandbox"] as const;
@@ -397,6 +398,12 @@ export function loadConfig(projectDir: string, rolesDir?: string, pipeline?: str
           config.watch[name] = setting as number;
         }
         break;
+      case "ticketsDir": {
+        const result = normalizeTicketsDir(value);
+        if ("problem" in result) return fail(`"ticketsDir" can't be used: ${result.problem}, as in ".scratch" or "docs/tickets"`);
+        config.ticketsDir = result.dir;
+        break;
+      }
       case "featureBranch":
         if (typeof value !== "string" || value === "") fail(`"featureBranch" must be a non-empty string`);
         config.featureBranch = value as string;

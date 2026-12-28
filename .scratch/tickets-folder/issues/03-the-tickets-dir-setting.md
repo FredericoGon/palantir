@@ -12,13 +12,13 @@ Covers stories 1, 2, 3 and 6.
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Each value that part 2 of the spec refuses stops with a message that names `ticketsDir` and says why
-- [ ] `./docs/tickets/` and `docs/tickets` give the same paths everywhere
-- [ ] With `docs/tickets`, tests cover `tickets`, `run`, `plan`, `answer` on a ticket and on a spec, `retry`, `fix`, `merge`, `chat`, `finish` and a watch's own checkout
-- [ ] In those tests, no prompt, message, record or pull request text names `.scratch`
-- [ ] A project with both folders uses only the one it set
-- [ ] With a folder such as `docs/[tickets]`, answering and setting a status commit the ticket's file and no other
-- [ ] Without the setting, nothing changes except the planner's one reworded line
-- [ ] `engine/README.md` is updated; the tests and `npm run check` in `engine/` pass
+- [x] Each value that part 2 of the spec refuses stops with a message that names `ticketsDir` and says why
+- [x] `./docs/tickets/` and `docs/tickets` give the same paths everywhere
+- [x] With `docs/tickets`, tests cover `tickets`, `run`, `plan`, `answer` on a ticket and on a spec, `retry`, `fix`, `merge`, `chat`, `finish` and a watch's own checkout
+- [x] In those tests, no prompt, message, record or pull request text names `.scratch`
+- [x] A project with both folders uses only the one it set
+- [x] With a folder such as `docs/[tickets]`, answering and setting a status commit the ticket's file and no other
+- [x] Without the setting, nothing changes except the planner's one reworded line
+- [x] `engine/README.md` is updated; the tests and `npm run check` in `engine/` pass

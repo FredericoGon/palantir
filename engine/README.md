@@ -1,6 +1,6 @@
 # Isengard
 
-Isengard runs Sandcastle agents on a project's ready tickets: `isengard run` takes each ticket in `.scratch/`, runs the pipeline (implementer, then reviewer) in its own sandbox and branch, and opens a pull request for it. An agent that needs a human asks a Question instead. It needs only Node 20 or newer, so the project can be in any language.
+Isengard runs Sandcastle agents on a project's ready tickets: `isengard run` takes each ticket in the tickets folder (`.scratch/` unless `ticketsDir` says otherwise), runs the pipeline (implementer, then reviewer) in its own sandbox and branch, and opens a pull request for it. An agent that needs a human asks a Question instead. It needs only Node 20 or newer, so the project can be in any language.
 
 ## Install
 
@@ -16,6 +16,7 @@ The project's settings live in the committed file `.isengard/config.json`. Every
 
     {
       "baseBranch": "main",
+      "ticketsDir": ".scratch",
       "branchPattern": "sandcastle/{feature}/{name}",
       "pipeline": ["implementer", "reviewer"],
       "agents": { "reviewer": { "model": "claude-opus-5-5" } },
@@ -121,7 +122,7 @@ Isengard starts each Claude Code agent with `--settings` carrying `Co-Authored-B
 
 ### Feature branches
 
-`featureBranch` (optional) is a branch name pattern such as `"feature/{feature}"`, for a project that collects each feature on a branch of its own, which reaches `baseBranch` in one pull request at the end. `{feature}` stands for the feature's folder name under `.scratch/`. Set it in the committed `config.json`, so every machine and every feature has it. Without it nothing changes.
+`featureBranch` (optional) is a branch name pattern such as `"feature/{feature}"`, for a project that collects each feature on a branch of its own, which reaches `baseBranch` in one pull request at the end. `{feature}` stands for the feature's folder name under the tickets folder. Set it in the committed `config.json`, so every machine and every feature has it. Without it nothing changes.
 
 The pattern is refused when the config loads, naming `featureBranch`, when it holds `{feature}` other than exactly once; when its branches can't exist in Git next to the base branch or the ticket and plan branches, because one would be a folder of the other (`sandcastle/{feature}` clashes with the default `branchPattern`, `sandcastle/{feature}/{name}`); and when it also matches the base branch or a ticket branch, as `{feature}` does.
 
@@ -134,9 +135,28 @@ With it, `isengard tickets`, `run` and `plan` work on the feature whose branch i
 
 For the full workflow, see [One pull request per feature](#one-pull-request-per-feature).
 
+### The tickets folder
+
+`ticketsDir` (optional, default `".scratch"`) is the folder, relative to the project root, that holds one folder per feature: `<feature>/spec.md` and `<feature>/issues/<NN>-<slug>.md`. A project that keeps its specs and tickets elsewhere, such as `"docs/tickets"`, sets it once and every command finds them there. Prompts, messages, pull request texts and the `ticketPath` in run records name that folder, and so do `specPath` and `path` in `isengard tickets --json`. `config.local.json` replaces the committed value, as it does every other key. Only the top folder changes: the layout below it stays the same.
+
+The folder is always inside the project, because agents tick a ticket's boxes and commit it on their own branch together with the code. These values are refused when the config loads, with a message that says why:
+
+- an empty string or a value that is not a string;
+- an absolute path, a path with a `..` part, an empty part (`a//b`) or an inner `.` part (`a/./b`), a backslash or a control character;
+- the project folder itself (`.` or `./`);
+- `.git` or `.isengard`, or a folder inside either.
+
+`./docs/tickets/` means the same as `docs/tickets`; Isengard keeps the short form, so every path it writes has one spelling. The config load does not check that the folder exists: a project with no folder has no features. The folder must be committed, not ignored by Git, and must not be a symbolic link; Isengard does not check this.
+
+Palantír applies the same rules when it opens a spec or ticket: it reads `ticketsDir` from the project's `.isengard/config.json`, with `config.local.json` on top, and serves Markdown files from that folder only. When Isengard would refuse the value, or a config file can't be read, isn't valid JSON or isn't an object, Palantír shows an error and serves nothing. It never falls back to `.scratch/`.
+
+Every machine that runs the project needs a version of Isengard that knows the key, because older versions refuse it as an unknown key.
+
+To move a project that already has tickets: finish or merge what is running, move the folder and set the key in one commit, then start again. A ticket branch cut before the move still has its ticket at the old path, and records written before the move keep their old paths.
+
 ### Ticket keys
 
-`ticketKey` (optional) is a regular expression, as a non-empty string, for a project whose pull request titles start with a ticket key, such as `"PRJ-\\d+"` (JSON needs the backslash doubled). The key comes from the feature's folder name under `.scratch/`: the first match of the pattern, ignoring case, written in capitals. The feature `prj-123-export` gives `PRJ-123`. A value that is not a non-empty string, an invalid expression, or one that matches empty text is refused when the config loads, naming `ticketKey`.
+`ticketKey` (optional) is a regular expression, as a non-empty string, for a project whose pull request titles start with a ticket key, such as `"PRJ-\\d+"` (JSON needs the backslash doubled). The key comes from the feature's folder name under the tickets folder: the first match of the pattern, ignoring case, written in capitals. The feature `prj-123-export` gives `PRJ-123`. A value that is not a non-empty string, an invalid expression, or one that matches empty text is refused when the config loads, naming `ticketKey`.
 
 With a key, every pull request title Isengard opens starts with it, in place of the feature name: `<key>: <ticket title>`, such as `PRJ-123: 01: Export as CSV`, for the normal pull request and the `check-failed` draft, and `<key>: <feature>: tickets` for a plan. When the pattern does not match the feature name, the titles stay as without the key and Isengard prints one warning for the ticket, naming the pattern and the feature. Without `ticketKey`, titles are `<feature>: <ticket title>` and `<feature>: tickets`.
 
@@ -329,7 +349,7 @@ A retro never changes the outcome of its run or its ticket: a retro that fails i
 
 ## Ticket size
 
-The implementer's default model is Opus, and Haiku on a small ticket. A ticket is small when it has a `**Size:** small` line, after `**Status:**` (the case and the bold are free). Any other value, or no line, means not small. Small means at most 150 changed lines: added plus deleted, tests included, with lockfiles, generated files and `.scratch/` left out. The planner writes the line only when it expects that, and leaves it out when unsure; you can add or remove it while you review the tickets, for instance to retry a small ticket on Opus. The role file's `small-model: haiku` key sets the model; any role file may use it, only the implementer does. The agent, the quota readings and the run record all name the model that ran, also after an answered Question.
+The implementer's default model is Opus, and Haiku on a small ticket. A ticket is small when it has a `**Size:** small` line, after `**Status:**` (the case and the bold are free). Any other value, or no line, means not small. Small means at most 150 changed lines: added plus deleted, tests included, with lockfiles, generated files and the specs and tickets left out. The planner writes the line only when it expects that, and leaves it out when unsure; you can add or remove it while you review the tickets, for instance to retry a small ticket on Opus. The role file's `small-model: haiku` key sets the model; any role file may use it, only the implementer does. The agent, the quota readings and the run record all name the model that ran, also after an answered Question.
 
 A `model` set for the implementer, in `agents` or in a provider's entry, applies to every ticket and turns the rule off: set `agents.implementer.model` to `sonnet` to keep the old default. The rule applies only to Claude Code; other providers keep their own models. The reviewer stays on Sonnet, and the planner, merger and fixer on Opus.
 
@@ -771,7 +791,7 @@ For a new pull request, the title uses the spec's `#` heading on `origin/<featur
     isengard tickets            # a readable list grouped by feature
     isengard tickets --json     # the same as one JSON object
 
-A read-only view of every feature and ticket in `.scratch/`, including tickets that have never run. It works out readiness as the next session would: from `.isengard/base/` and `origin/<baseBranch>` while a watch is alive (with the watch's skips), otherwise from the project folder and the local base branch. It fetches nothing and writes nothing.
+A read-only view of every feature and ticket in the tickets folder, including tickets that have never run. It works out readiness as the next session would: from `.isengard/base/` and `origin/<baseBranch>` while a watch is alive (with the watch's skips), otherwise from the project folder and the local base branch. It fetches nothing and writes nothing.
 
 A ticket can mix same-feature numbers and full ticket IDs on its `Blocked by:` line, for example `**Blocked by:** 01, csv-export/03`. Use the feature's folder name in a full ID. `csv-export/3` means the same as `csv-export/03`, and `None` or an empty line gives the ticket no blockers. A blocker must be `done` on the ref used for readiness, including the current feature branch when `featureBranch` is set.
 
@@ -809,7 +829,7 @@ When a project sets `featureBranch` (see [Feature branches](#feature-branches)),
 
    `--no-track` stops Git from making the new branch follow `origin/main`; `-u` makes it follow `origin/feature/csv-export` instead.
 
-2. Write the spec (`.scratch/csv-export/spec.md`, plus any `CONTEXT.md` or `docs/adr/` changes for the feature), commit it on the feature branch and push:
+2. Write the spec (`.scratch/csv-export/spec.md` by default, plus any `CONTEXT.md` or `docs/adr/` changes for the feature), commit it on the feature branch and push:
 
    ```sh
    git add .scratch/csv-export/spec.md
@@ -883,7 +903,7 @@ git push
 `isengard fix` works on ticket pull requests only, not on the final pull request.
 
 - **Small changes:** commit them directly on `feature/csv-export` and run `git push`. The open final pull request picks them up automatically.
-- **Larger changes:** add new ticket files under `.scratch/csv-export/issues/` on `feature/csv-export`, commit and push them, run them (`isengard run` or `isengard watch`) and merge their pull requests into `feature/csv-export`. Then run `isengard finish` again (see [Finish](#finish)): it refreshes the ticket list in the open final pull request and keeps any text you wrote outside the markers.
+- **Larger changes:** add new ticket files under `.scratch/csv-export/issues/` (or the same path in your own [tickets folder](#the-tickets-folder)) on `feature/csv-export`, commit and push them, run them (`isengard run` or `isengard watch`) and merge their pull requests into `feature/csv-export`. Then run `isengard finish` again (see [Finish](#finish)): it refreshes the ticket list in the open final pull request and keeps any text you wrote outside the markers.
 
 ### Merging and cherry-picking
 
@@ -929,7 +949,7 @@ Because nothing reaches `main` until the final pull request is merged, none of t
   git push origin --delete feature/csv-export
   ```
 
-- **Shipping part of a feature:** mark the tickets you are leaving out as `Status: wontfix` on `feature/csv-export`, adjust `.scratch/csv-export/spec.md` to match what ships, commit and push, then run `isengard finish`. Tickets marked `wontfix` don't hold back `isengard finish` and are marked as left out in the final pull request.
+- **Shipping part of a feature:** mark the tickets you are leaving out as `Status: wontfix` on `feature/csv-export`, adjust the feature's `spec.md` to match what ships, commit and push, then run `isengard finish`. Tickets marked `wontfix` don't hold back `isengard finish` and are marked as left out in the final pull request.
 - **Glossary and decision changes:** edits to `CONTEXT.md` or `docs/adr/` committed on the feature branch are held back (or dropped) along with the feature. If the rest of the project needs them sooner, copy or cherry-pick those commits onto `main` on their own.
 
 ### Starting to use it in an existing project

@@ -224,7 +224,7 @@ describe("isengard fix after an earlier fix", () => {
   });
 });
 
-const NEEDS_INFO = `sed -i 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET}; git commit -qam ask`;
+const NEEDS_INFO = `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET}; git commit -qam ask`;
 
 const ASK = `${COMMIT}; printf '\\n## Questions\\n\\n### Question 1\\n\\n**What**: which name?\\n' >> ${TICKET}; ${NEEDS_INFO}`;
 
