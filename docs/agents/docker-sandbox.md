@@ -22,6 +22,12 @@ A project that is private and only ever runs on such machines may put the same k
 3. Build the image from the project root: `docker build --build-arg AGENT_UID=$(id -u) --build-arg AGENT_GID=$(id -g) -t sandcastle:<project> .sandcastle`. The user ID must be your own: Isengard refuses an image built with another one before it starts anything, and gives this command with the image's name. The name is `sandcastle:` plus the project's folder name, and the build context is `.sandcastle/`, so `COPY` paths are relative to it. The image is about 2 GB and the first build is slow.
 4. Check it: `docker run --rm --entrypoint npm sandcastle:<project> ping` prints `PONG`.
 
+## Package cache
+
+Docker needs `tar` inside the image to pack and unpack the [package cache](../../engine/README.md#package-cache). The `node:22-bookworm` base image in [`Dockerfile.template`](../sandbox/Dockerfile.template) already has it, so images built from the template need no rebuild for the package cache.
+
+The package cache ships in a minor Isengard release. Upgrade Isengard on every machine that runs the project before adding `"packageCache": true` to the config. Older versions reject the key.
+
 ## What Isengard checks by itself
 
 Before `run`, `answer`, `plan`, `merge`, `fix` or a watch starts an agent, Isengard checks, in this order, that the Docker engine answers, that the image `sandcastle:<project>` exists, that it was built for your user ID, and, for Claude Code, that `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` is declared in `.sandcastle/.env` with a value (there, or in your environment when it is left empty there). At the first problem it stops before any branch is cut or token spent, and says what to do: start Docker, or run the build command of step 3 above with the image's real name, or set the token. It never prints a token's value, and it does not test whether the token still works: an expired one still fails with "Not logged in". `isengard answer` still records the answer first, then says why nothing was started; run Isengard again once Docker is ready. A watch keeps running, prints the message and tries again at its next check, without counting the tickets as started. See "Docker checks" in the engine README.
