@@ -153,6 +153,34 @@ it("fills for a conflict before constructing the merger agent", async () => {
   expect(cacheSandbox.mounts).toHaveLength(2);
 });
 
+it("keeps Ctrl-C under Isengard control while opening the merger sandbox with a cache", async () => {
+  pushBranch();
+  moveBase("work.txt", "conflict\n");
+  configure();
+  const before = remoteHead();
+  const nativeShutdown = vi.fn<() => void>();
+  const observed = capture();
+  cacheSandbox.beforeReady = async () => {
+    if (cacheSandbox.mounts.length === 0) return;
+    process.on("SIGINT", nativeShutdown);
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      process.emit("SIGINT");
+    } finally {
+      process.off("SIGINT", nativeShutdown);
+    }
+  };
+  const result = await go(fakePublisher().publisher, {
+    ...observed.options,
+    agent: fakeMerger({ shell: RESOLVE_CONFLICT }, NO_FINDINGS),
+  });
+  expect(cacheSandbox.mounts).toHaveLength(1);
+  expect(nativeShutdown).not.toHaveBeenCalled();
+  expect(result.reason).toMatch(/stopped/i);
+  expect(remoteHead()).toBe(before);
+  expect(claimHolder(dir)).toBeUndefined();
+});
+
 it("merges an up-to-date pull request without a cache sandbox", async () => {
   pushBranch();
   configure({ setup: [STOP_FILL] });

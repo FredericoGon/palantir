@@ -19,3 +19,5 @@ Thread the chosen fill with one session warning scope through the merger's `crea
 The merge selects a fill when its first sandbox route passes readiness. It keeps that selection and one unpack warning scope across later checks and rounds. The ticket record excludes cache preparation time, including when a Git-only round already pushed an update.
 
 The offline merge tests passed, as did `npm run check` in `engine/` and `npm test` at the repository root.
+
+The review kept Ctrl-C under Isengard's control while the merger sandbox opens, including during cache unpacking. The regression test sends Ctrl-C during startup and checks that the remote branch stays at its original head and the project claim is released.

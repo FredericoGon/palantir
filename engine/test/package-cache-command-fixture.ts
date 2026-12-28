@@ -19,7 +19,12 @@ esac`;
 export const BROKEN_FILL = `${inFill} exit 17 ;; esac`;
 export const STOP_FILL = `${inFill} echo stop-during-fill; exec sleep 15 ;; esac`;
 
-export const cacheSandbox = { ready: true, stopped: false, mounts: [] as string[] };
+export const cacheSandbox = {
+  ready: true,
+  stopped: false,
+  mounts: [] as string[],
+  beforeReady: undefined as (() => Promise<void>) | undefined,
+};
 
 function runShell(command: string, cwd: string, home: string, options?: SandboxExecOptions) {
   return new Promise<ExecResult>((resolve, reject) => {
@@ -63,9 +68,10 @@ vi.mock("@ai-hero/sandcastle/sandboxes/bwrap", () => ({
     return createBindMountSandboxProvider({
       name: "bwrap",
       env: options?.env ?? {},
-      create({ worktreePath }) {
+      async create({ worktreePath }) {
+        await cacheSandbox.beforeReady?.();
         const home = mkdtempSync(join(tmpdir(), "package-cache-command-home-"));
-        return Promise.resolve({
+        return {
           worktreePath,
           exec: (command, execOptions) =>
             runShell(command, execOptions?.cwd ?? worktreePath, home, execOptions),
@@ -75,7 +81,7 @@ vi.mock("@ai-hero/sandcastle/sandboxes/bwrap", () => ({
             rmSync(home, { recursive: true, force: true });
             return Promise.resolve();
           },
-        });
+        };
       },
     });
   },
@@ -85,4 +91,5 @@ afterEach(() => {
   cacheSandbox.ready = true;
   cacheSandbox.stopped = false;
   cacheSandbox.mounts.length = 0;
+  cacheSandbox.beforeReady = undefined;
 });

@@ -340,20 +340,28 @@ async function runMerger(params: {
   let start: RunStart = "new";
   let startReason: string | undefined;
   try {
-    const sigintBefore = new Set(process.listeners("SIGINT"));
     const builtByIsengard = options.sandbox === undefined;
-    const created = await createReadySandbox({
-      branch: ticket.branch,
-      baseBranch,
-      sandbox: options.sandbox ?? (await buildSandbox(config.sandbox, provider, glossary, undefined, params.packageCache?.copy)),
-      cwd,
-      ...(config.copyToWorktree.length ? { copyToWorktree: config.copyToWorktree } : {}),
-    }, readyCommands(provider, config.setup, builtByIsengard), params.packageCache?.warn);
+    const created = await createReadySandbox(
+      {
+        branch: ticket.branch,
+        baseBranch,
+        sandbox:
+          options.sandbox ??
+          (await buildSandbox(
+            config.sandbox,
+            provider,
+            glossary,
+            undefined,
+            params.packageCache?.copy,
+          )),
+        cwd,
+        keepInterrupts: true,
+        ...(config.copyToWorktree.length ? { copyToWorktree: config.copyToWorktree } : {}),
+      },
+      readyCommands(provider, config.setup, builtByIsengard),
+      params.packageCache?.warn,
+    );
     sandbox = withSignInReady(withOwnCommitList(created, warn), provider, builtByIsengard);
-    // Isengard owns Ctrl-C here; Sandcastle's own handler would exit the process at once.
-    for (const listener of process.listeners("SIGINT")) {
-      if (!sigintBefore.has(listener)) process.off("SIGINT", listener);
-    }
     const ticketText = git(cwd, "show", `${ticket.branch}:${ticket.path}`);
     const baseInstruction = `Merge the commit \`${baseCommit}\` (the latest \`origin/${baseBranch}\`) into the branch. Use this commit, not the local \`${baseBranch}\`.`;
     const startSection = params.fixCheck ?? (resume ? undefined : `## The base commit to merge\n\n${baseInstruction}`);
