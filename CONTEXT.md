@@ -43,10 +43,6 @@ _Avoid_: ticket branch (that holds one ticket's work), integration branch
 The one pull request that brings a finished feature branch to the base branch. The developer opens it, and whoever decides for the project merges it.
 _Avoid_: feature pull request, release pull request
 
-**Final check**:
-The project's own commands, listed under `finalCheck` in its Isengard config, that `isengard finish` runs on the developer's machine, on the whole feature, before it opens or refreshes the final pull request. When it fails, no pull request opens or changes. Agents never run it. Not every project has one.
-_Avoid_: gate, feature check, check (that is the one for each ticket)
-
 **Done ticket**:
 A ticket marked done on the branch its pull request goes to, meaning that pull request has been merged. That is the feature branch when the feature has one, and the base branch otherwise.
 
@@ -73,6 +69,14 @@ _Avoid_: CI, gate (in prose), verify
 **Check fix-up**:
 The one extra run of the last role, resuming its session, that Isengard starts when the check fails.
 _Avoid_: retry
+
+**Analysis**:
+The project's own commands, listed under `analysis` in its Isengard config, that send a change to the project's code analyzer. Isengard runs them after the check, in a sandbox with no agent, before it pushes a ticket's work, a fix or the merger's code, and before it opens or refreshes the final pull request. Agents never run it. Not every project has one.
+_Avoid_: scan, quality gate, final check, check (that is the one agents run too)
+
+**Analysis fix-up**:
+An extra run of the last role, resuming its session, that Isengard starts when the analyzer refuses the change. A ticket or a fix gets at most two.
+_Avoid_: retry, check fix-up (that one is for the check)
 
 **Package cache**:
 The packages a project's `setup` and check download, kept on the developer's machine so that each sandbox doesn't download them again. Isengard fills it from the base branch, with no agent. Each sandbox gets its own copy, and agents never change the original.
