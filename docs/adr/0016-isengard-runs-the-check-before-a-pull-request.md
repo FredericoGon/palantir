@@ -1,5 +1,7 @@
 # Isengard runs the project's check before it opens a pull request, gives one fix-up, and never opens a normal pull request on a failing check
 
+*ADR 0028 adds an analysis after the check, for projects that set one. The rest stands.*
+
 A project that adopts a coding-standards kit has one check command, and its guidance tells agents to run it. Nothing makes them, so a run can still open a pull request whose check fails, and the developer finds out in review.
 
 A project now lists its check commands in `.isengard/config.json` under `check`. When the list is there, Isengard runs every command, inside the ticket's sandbox, after the last role and its retro and before it opens the pull request. Running them inside the sandbox matters: the commands run code the agents wrote. When a command fails, the last role gets one fix-up: Isengard resumes its session with the failing commands and their output, then checks again. If the check still fails, Isengard opens a **draft** pull request that names the failing commands, and the ticket ends `check-failed`. So a normal pull request never opens on a failing check, and the work is never stranded on a branch with nothing to review.

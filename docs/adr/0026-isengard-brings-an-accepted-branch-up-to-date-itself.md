@@ -1,5 +1,7 @@
 # Isengard brings an accepted branch up to date itself, and the merger runs only when something is wrong
 
+*ADR 0028 has the merger's code analyzed before the push, in projects that set an analysis. The rest stands.*
+
 ADR 0011 starts the merger whenever an accepted branch is behind the base. It rejected merging without an agent because Isengard didn't know how to run a project's tests. Since ADR 0016 it does, through `check`. In the merges recorded so far, most merger runs ended with exactly what Git makes on its own.
 
 So when the branch is behind, Git merges the base into it and Isengard runs the project's check in a sandbox, with no agent. When both succeed, Isengard pushes, waits up to 20 minutes for the pull request's GitHub checks, and merges. The merger starts only on a conflict or a failed check, and Isengard runs the check again after it. After a failed check, Isengard first runs the check on the base alone. When the base fails too, it stops and says so.

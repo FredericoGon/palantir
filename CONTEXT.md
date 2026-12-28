@@ -70,6 +70,14 @@ _Avoid_: CI, gate (in prose), verify
 The one extra run of the last role, resuming its session, that Isengard starts when the check fails.
 _Avoid_: retry
 
+**Analysis**:
+The project's own commands, listed under `analysis` in its Isengard config, that send a change to the project's code analyzer. Isengard runs them after the check, in a sandbox with no agent, before it pushes a ticket's work, a fix or the merger's code, and before it opens or refreshes the final pull request. Agents never run it. Not every project has one.
+_Avoid_: scan, quality gate, final check, check (that is the one agents run too)
+
+**Analysis fix-up**:
+An extra run of the last role, resuming its session, that Isengard starts when the analyzer refuses the change. A ticket or a fix gets at most two.
+_Avoid_: retry, check fix-up (that one is for the check)
+
 **Package cache**:
 The packages a project's `setup` and check download, kept on the developer's machine so that each sandbox doesn't download them again. Isengard fills it from the base branch, with no agent. Each sandbox gets its own copy, and agents never change the original.
 _Avoid_: cache (alone; providers also count cached tokens), shared cache
