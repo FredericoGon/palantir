@@ -10,6 +10,7 @@ import { PACKAGE_CACHE_TOOLS, packageCacheUnpackWarning } from "../core/package-
 import { gitOk } from "../git.ts";
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+const TRUST_WORKTREE = 'git config --global --add safe.directory "$PWD"';
 
 /** An active fill selected on the host. A factory attaches it only when configuring its mount. */
 export interface PackageCacheCopy {
@@ -32,6 +33,7 @@ export const packageCacheMount = Symbol("package cache mount");
 
 type ReadySandboxOptions = Omit<CreateSandboxOptions, "hooks" | "sandbox"> & {
   readonly sandbox: SandboxProvider & { readonly [packageCacheMount]?: MountedPackageCache };
+  readonly startupSignal?: AbortSignal;
 };
 
 /** Sandcastle's shutdown handler exits the process, so a session that already owns SIGINT must keep it from startup. */
@@ -145,17 +147,55 @@ function withMavenHome(provider: SandboxProvider, commands: readonly string[]): 
   return provider.name === "bwrap" ? [KEEP_MAVEN_HOME, ...commands] : commands;
 }
 
-async function closeFailedStartup(sandbox: Sandbox): Promise<void> {
+async function closeFailedStartup(sandbox: Sandbox, warn: (line: string) => void): Promise<void> {
   try {
-    const { preservedWorktreePath } = await sandbox.close();
-    if (
-      preservedWorktreePath !== undefined &&
-      !gitOk(preservedWorktreePath, "worktree", "remove", "--force", preservedWorktreePath)
-    ) {
-      console.warn("Warning: could not remove the worktree after sandbox setup failed.");
-    }
+    await sandbox.close();
   } catch (error) {
-    console.warn("Warning: could not close the sandbox after setup failed.", error);
+    const reason = error instanceof Error ? error.message : String(error);
+    warn(`Warning: could not close the sandbox after setup failed: ${reason}`);
+  }
+  const { worktreePath } = sandbox;
+  if (
+    existsSync(worktreePath) &&
+    !gitOk(worktreePath, "worktree", "remove", "--force", worktreePath)
+  ) {
+    warn("Warning: could not remove the worktree after sandbox setup failed.");
+  }
+}
+
+function setupError(
+  exitCode: number,
+  stderr: string,
+  script: string,
+  commands: readonly string[],
+): Error {
+  const error = new Error(`Command failed (exit ${String(exitCode)}): ${script}\n${stderr}`);
+  return new Error(failedCommandMessage(error, script, commands) ?? error.message, {
+    cause: error,
+  });
+}
+
+async function createWithCancellableSetup(
+  options: ReadySandboxOptions,
+  commands: readonly string[],
+  warn: (line: string) => void,
+  signal: AbortSignal,
+): Promise<Sandbox> {
+  signal.throwIfAborted();
+  const sandbox = await createSandbox(options);
+  try {
+    signal.throwIfAborted();
+    if (options.sandbox.name !== "no-sandbox") await sandbox.exec(TRUST_WORKTREE, { signal });
+    signal.throwIfAborted();
+    if (commands.length === 0) return sandbox;
+    const script = commands.length === 1 ? commands.join("") : inOrder(commands);
+    const result = await sandbox.exec(script, { signal });
+    signal.throwIfAborted();
+    if (result.exitCode !== 0) throw setupError(result.exitCode, result.stderr, script, commands);
+    return sandbox;
+  } catch (error) {
+    await closeFailedStartup(sandbox, warn);
+    throw error;
   }
 }
 
@@ -181,18 +221,18 @@ async function createWithPackageCache(
   warn: (line: string) => void,
 ): Promise<Sandbox> {
   const commands = withMavenHome(options.sandbox, setup);
-  const script = [
-    'git config --global --add safe.directory "$PWD"',
-    ...unpackCommands(cache),
-    inOrder(commands),
-  ].join("\n");
+  const script = [TRUST_WORKTREE, ...unpackCommands(cache), inOrder(commands)].join("\n");
   const cold = () => createReadySandbox({ ...options, sandbox: cache.cold() }, setup, warn);
+  const signal = options.startupSignal;
+  signal?.throwIfAborted();
   const sandbox = await startWithPackageCache(options, cache);
   if (sandbox === undefined) return cold();
   try {
     // Sandcastle's streaming mode can truncate the marker that identifies a failing setup command.
-    const result = await sandbox.exec(script);
-    reportUnpackWarnings(result.stderr, warn);
+    signal?.throwIfAborted();
+    const result = await sandbox.exec(script, signal === undefined ? undefined : { signal });
+    signal?.throwIfAborted();
+    reportUnpackWarnings(result.stderr, packageCacheWarningScope(warn));
     if (result.exitCode === 0) return sandbox;
     // bwrap resolves required mount sources before it starts the shell.
     const fillDeleted =
@@ -200,18 +240,13 @@ async function createWithPackageCache(
       !existsSync(cache.directory) &&
       result.stderr.startsWith(`bwrap: Can't find source path ${cache.directory}:`);
     if (!fillDeleted) {
-      const error = new Error(
-        `Command failed (exit ${String(result.exitCode)}): ${script}\n${result.stderr}`,
-      );
-      throw new Error(failedCommandMessage(error, script, commands) ?? error.message, {
-        cause: error,
-      });
+      throw setupError(result.exitCode, result.stderr, script, commands);
     }
   } catch (error) {
-    await closeFailedStartup(sandbox);
+    await closeFailedStartup(sandbox, warn);
     throw error;
   }
-  await closeFailedStartup(sandbox);
+  await closeFailedStartup(sandbox, warn);
   return cold();
 }
 
@@ -234,9 +269,12 @@ export async function createReadySandbox(
     cache !== undefined &&
     (options.sandbox.name === "bwrap" || options.sandbox.name === "docker")
   ) {
-    return createWithPackageCache(options, setup, cache, packageCacheWarningScope(warn));
+    return createWithPackageCache(options, setup, cache, warn);
   }
   const commands = withMavenHome(options.sandbox, setup);
+  if (options.startupSignal !== undefined) {
+    return createWithCancellableSetup(options, commands, warn, options.startupSignal);
+  }
   if (commands.length === 0) return createSandbox(options);
   // A single command needs no script, and stays usable where there is no `sh` (Windows without a sandbox).
   const script = commands.length === 1 ? commands.join("") : inOrder(commands);

@@ -10,13 +10,15 @@ Replace each configured value with `***` before output is kept, logged or sent. 
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The sandbox sees only the requested committed work, with the correct branch, base and full commit values. Setup, safe copied files and the package cache are available. The analysis worktree and branch are removed after success, refusal, failed startup and interruption.
-- [ ] All configured providers receive analysis variables through `env` only for analysis. Existing ticket and check sandbox calls retain their behavior.
-- [ ] Exit classification, first-failure stopping, cancellation, redaction and the output limit are observable through the adapter's result and output interfaces. Cover a dummy value that crosses the retained tail's cutoff so truncation cannot preserve part of it.
-- [ ] Use a throwaway Git repo and a local script that writes outside it to report the variables and commit it saw and exits with a test-selected code. Exercise pass, refusal, configured unreachable, 126, 127, timeout, failing setup, interruption and removal of uncommitted changes. Use fake providers to cover environment wiring and a script that prints a dummy value to exercise both streamed and retained redaction. Tests require no analyzer or network.
+- [x] The sandbox sees only the requested committed work, with the correct branch, base and full commit values. Setup, safe copied files and the package cache are available. The analysis worktree and branch are removed after success, refusal, failed startup and interruption.
+- [x] All configured providers receive analysis variables through `env` only for analysis. Existing ticket and check sandbox calls retain their behavior.
+- [x] Exit classification, first-failure stopping, cancellation, redaction and the output limit are observable through the adapter's result and output interfaces. Cover a dummy value that crosses the retained tail's cutoff so truncation cannot preserve part of it.
+- [x] Use a throwaway Git repo and a local script that writes outside it to report the variables and commit it saw and exits with a test-selected code. Exercise pass, refusal, configured unreachable, 126, 127, timeout, failing setup, interruption and removal of uncommitted changes. Use fake providers to cover environment wiring and a script that prints a dummy value to exercise both streamed and retained redaction. Tests require no analyzer or network.
 
 ## Comments
 
 `adapters/ready-sandbox.ts` currently prints some startup cleanup diagnostics directly. Route analysis diagnostics through its redacting sink, including package cache fallback, and check cancellation during sandbox startup as well as command execution.
+
+Analysis rejects copied paths that overlap tracked files or Git metadata so they cannot replace the requested commit's contents. POSIX commands combine stderr with stdout for redaction before tail truncation. Ordinary `no-sandbox` commands get blank values for the Analysis inputs. Host processes still run with the developer's access.

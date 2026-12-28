@@ -26,6 +26,36 @@ export interface CheckSandbox {
 
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
+interface CommandOutput {
+  readonly redact: (text: string) => string;
+  readonly limit: number;
+  readonly onLine: ((line: string) => void) | undefined;
+}
+
+function commandOutput(output?: CommandOutput) {
+  const redact = output?.redact ?? ((text: string) => text);
+  const limit = output?.limit ?? CHECK_OUTPUT_TAIL_LIMIT;
+  let tail: string | undefined;
+  return {
+    redact,
+    stream: (line: string) => {
+      const safe = redact(line);
+      tail =
+        output === undefined
+          ? tailCheckOutput(tail ?? "", safe, limit)
+          : (tail === undefined ? safe : `${tail}\n${safe}`).slice(-limit);
+      output?.onLine?.(safe);
+    },
+    failure(stdout: string, stderr: string): string {
+      const safeStdout = output === undefined ? stdout : (tail ?? redact(stdout));
+      return tailCheckOutput(safeStdout, redact(stderr), limit);
+    },
+    timeout(timeoutMs: number): string {
+      return formatCheckTimeoutOutput(timeoutMs, tail, limit, redact);
+    },
+  };
+}
+
 function abortError(signal: AbortSignal): Error {
   return signal.reason instanceof Error
     ? signal.reason
@@ -44,8 +74,9 @@ export async function runSingleCommand(params: {
   readonly timeoutMs?: number | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly now?: () => number;
+  readonly output?: CommandOutput;
 }): Promise<CheckCommandResult> {
-  const { sandbox, command, signal, timeoutMs = CHECK_TIMEOUT_MS, now = Date.now } = params;
+  const { sandbox, command, signal, timeoutMs = CHECK_TIMEOUT_MS, now = Date.now, output } = params;
   throwIfStopped(signal);
   const started = now();
   const duration = () => Math.max(0, Math.round(now() - started));
@@ -55,33 +86,35 @@ export async function runSingleCommand(params: {
   }, timeoutMs);
   timer.unref();
   const commandSignal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
-  const script = process.platform === "win32" ? command : `exec sh -c ${shellQuote(command)}`;
-  let partialTail = "";
+  // Sandcastle streams stdout only. Include stderr in the Analysis stream before its raw tail can be truncated.
+  const script =
+    process.platform === "win32"
+      ? command
+      : `exec sh -c ${shellQuote(command)}${output === undefined ? "" : " 2>&1"}`;
+  const collected = commandOutput(output);
   try {
     // Sandcastle cancels the command's process tree before settling exec.
     const { exitCode, stdout, stderr } = await sandbox.exec(script, {
       signal: commandSignal,
-      onLine: (line) => {
-        partialTail = tailCheckOutput(partialTail, line, CHECK_OUTPUT_TAIL_LIMIT);
-      },
+      onLine: collected.stream,
     });
     commandSignal.throwIfAborted();
     return {
-      command,
+      command: collected.redact(command),
       exitCode,
       timedOut: false,
       durationMs: duration(),
-      ...(exitCode === 0 ? {} : { output: tailCheckOutput(stdout, stderr) }),
+      ...(exitCode === 0 ? {} : { output: collected.failure(stdout, stderr) }),
     };
   } catch (error) {
     throwIfStopped(signal);
     if (!deadline.signal.aborted) throw error;
     return {
-      command,
+      command: collected.redact(command),
       exitCode: null,
       timedOut: true,
       durationMs: duration(),
-      output: formatCheckTimeoutOutput(timeoutMs, partialTail),
+      output: collected.timeout(timeoutMs),
     };
   } finally {
     clearTimeout(timer);

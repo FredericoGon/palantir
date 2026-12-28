@@ -225,7 +225,17 @@ export interface SandboxFactories {
   readonly docker?: (options?: SandboxOptions) => SandboxProvider;
   readonly podman?: (options?: SandboxOptions) => SandboxProvider;
   readonly seatbelt?: (options?: SandboxOptions) => SandboxProvider;
-  readonly "no-sandbox"?: () => SandboxProvider;
+  readonly "no-sandbox"?: (options?: SandboxOptions) => SandboxProvider;
+}
+
+async function buildHostSandbox(factories?: SandboxFactories, options?: SandboxOptions): Promise<SandboxProvider> {
+  const create = factories?.["no-sandbox"] ?? (await import("@ai-hero/sandcastle/sandboxes/no-sandbox")).noSandbox;
+  return options === undefined ? create() : create(options);
+}
+
+/** Host commands inherit process.env. Blank the Analysis inputs in ordinary host sandbox commands. */
+export function withoutAnalysisEnv(names: readonly string[]): Record<string, string> {
+  return Object.fromEntries([...names, "ISENGARD_BRANCH", "ISENGARD_BASE", "ISENGARD_COMMIT"].map((name) => [name, ""]));
 }
 
 /**
@@ -262,7 +272,7 @@ function agentBwrapOptions(provider: ProviderName, glossary: readonly GlossaryMo
 
 /** Gradle's wrapper and Gradle itself can keep downloads only under the home that bwrap preserves. */
 function bwrapOptions(options?: SandboxOptions): SandboxOptions {
-  return { ...options, env: { ...options?.env, GRADLE_USER_HOME: "/home/agent/.gradle" } };
+  return { ...options, env: { GRADLE_USER_HOME: "/home/agent/.gradle", ...options?.env } };
 }
 
 const DOCKER_PACKAGE_CACHE_PATH = "/home/agent/.isengard-package-cache";
@@ -332,12 +342,10 @@ export async function buildSandbox(
   glossary?: string,
   factories?: SandboxFactories,
   cache?: PackageCacheCopy,
+  analysisNames?: readonly string[],
 ): Promise<SandboxProvider> {
   if (name === "no-sandbox") {
-    const create = factories?.["no-sandbox"];
-    return create !== undefined
-      ? create()
-      : ((await import("@ai-hero/sandcastle/sandboxes/no-sandbox")).noSandbox() as unknown as SandboxProvider);
+    return buildHostSandbox(factories, analysisNames === undefined ? undefined : { env: withoutAnalysisEnv(analysisNames) });
   }
   const hostPath = resolveMountPath(glossary);
   const extra = glossaryMount(hostPath, glossarySandboxPath(name, hostPath));
@@ -355,12 +363,14 @@ export async function buildSandboxWithoutAgent(
   name: SandboxName,
   factories?: SandboxFactories,
   cache?: PackageCacheCopy,
+  env?: Record<string, string>,
 ): Promise<SandboxProvider> {
-  if (name === "no-sandbox") return buildSandbox(name, undefined, undefined, factories);
+  const options = env === undefined ? undefined : { env };
+  if (name === "no-sandbox") return buildHostSandbox(factories, options);
   const create = await loadSandboxFactory(name, factories);
-  if (name === "bwrap") return withPackageCacheMount(create, bwrapOptions(), cache);
-  if (name === "docker" && cache !== undefined) return withPackageCacheMount(create, undefined, cache, DOCKER_PACKAGE_CACHE_PATH);
-  return create();
+  if (name === "bwrap") return withPackageCacheMount(create, bwrapOptions(options), cache);
+  if (name === "docker" && cache !== undefined) return withPackageCacheMount(create, options, cache, DOCKER_PACKAGE_CACHE_PATH);
+  return options === undefined ? create() : create(options);
 }
 
 const CLAUDE_CODE = "claude-code";

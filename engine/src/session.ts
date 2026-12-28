@@ -482,11 +482,15 @@ function stoppingBeforeTicket(options: RunOptions): boolean {
 }
 
 function buildTicketSandbox(
-  name: Config["sandbox"],
+  config: Pick<Config, "sandbox" | "analysis">,
   provider: ProviderName,
   glossary: string | undefined,
   cache: PackageCacheCopy | undefined,
 ): Promise<SandboxProvider> {
+  const { sandbox: name, analysis } = config;
+  if (name === "no-sandbox" && analysis !== undefined) {
+    return buildSandbox(name, provider, glossary, undefined, cache, analysis.env ?? []);
+  }
   return cache === undefined
     ? buildSandbox(name, provider, glossary)
     : buildSandbox(name, provider, glossary, undefined, cache);
@@ -1164,7 +1168,7 @@ export async function runTicket(
     const created = await createReadySandbox({
       branch: ticket.branch,
       baseBranch,
-      sandbox: options.sandbox ?? (await buildTicketSandbox(config.sandbox, provider, glossary, options.packageCache?.copy)),
+      sandbox: options.sandbox ?? (await buildTicketSandbox(config, provider, glossary, options.packageCache?.copy)),
       cwd,
       keepInterrupts: options.signal !== undefined,
       copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,

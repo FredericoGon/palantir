@@ -214,10 +214,7 @@ function recordingFactories() {
     docker: record("docker"),
     podman: record("podman"),
     seatbelt: record("seatbelt"),
-    "no-sandbox": () => {
-      seen.set("no-sandbox", undefined);
-      return fakeSandbox("no-sandbox");
-    },
+    "no-sandbox": record("no-sandbox"),
   };
   return { seen, factories };
 }
@@ -238,6 +235,25 @@ describe("buildSandboxWithoutAgent", () => {
       const { seen, factories } = recordingFactories();
       await buildSandboxWithoutAgent(name, factories);
       expect([...seen]).toEqual([[name, undefined]]);
+    },
+  );
+
+  it.each(["bwrap", "docker", "podman", "seatbelt", "no-sandbox"] as const)(
+    "passes Analysis credentials and commit metadata through the %s env option",
+    async (name) => {
+      const { seen, factories } = recordingFactories();
+      const env = {
+        ANALYZER_TOKEN: "dummy",
+        ISENGARD_BRANCH: "feature/ticket",
+        ISENGARD_BASE: "main",
+        ISENGARD_COMMIT: "test-commit",
+      };
+      await buildSandboxWithoutAgent(name, factories, undefined, env);
+      expect(seen.get(name)).toEqual({ env: name === "bwrap" ? { ...GRADLE_ENV, ...env } : env });
+      await buildSandbox(name, "claude-code", undefined, factories);
+      expect(seen.get(name)).toEqual(
+        name === "bwrap" ? { env: CLAUDE_BWRAP_ENV, mounts: [] } : undefined,
+      );
     },
   );
 });

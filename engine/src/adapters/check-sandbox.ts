@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import type { Sandbox, SandboxProvider } from "@ai-hero/sandcastle";
-import { buildSandboxWithoutAgent } from "../agents.ts";
+import { buildSandboxWithoutAgent, withoutAnalysisEnv } from "../agents.ts";
 import type { Config } from "../config.ts";
 import { gitOk } from "../git.ts";
 import { removeBranchWorktrees } from "./branches.ts";
@@ -9,34 +9,56 @@ import { createReadySandbox, type SessionPackageCache } from "./ready-sandbox.ts
 /** What a sandbox for the project's check with no agent needs. */
 export interface CheckSandboxParams {
   readonly cwd: string;
-  readonly config: Pick<Config, "sandbox" | "setup" | "copyToWorktree">;
+  readonly config: Pick<Config, "sandbox" | "setup" | "copyToWorktree" | "analysis">;
   /** Replaces the sandbox the project chose; for tests. */
   readonly sandbox?: SandboxProvider | undefined;
   readonly packageCache?: SessionPackageCache | undefined;
+}
+
+interface AnalysisSandboxOptions {
+  readonly env: Record<string, string>;
+  readonly signal: AbortSignal | undefined;
+  readonly warn: (line: string) => void;
+}
+
+async function checkProvider(
+  { config, packageCache, sandbox }: CheckSandboxParams,
+  analysisEnv: Record<string, string> | undefined,
+): Promise<SandboxProvider> {
+  if (sandbox !== undefined) {
+    return analysisEnv === undefined
+      ? sandbox
+      : { ...sandbox, env: { ...sandbox.env, ...analysisEnv } };
+  }
+  const env =
+    analysisEnv ??
+    (config.sandbox === "no-sandbox" && config.analysis !== undefined
+      ? withoutAnalysisEnv(config.analysis.env ?? [])
+      : undefined);
+  return buildSandboxWithoutAgent(config.sandbox, undefined, packageCache?.copy, env);
 }
 
 /** Creates a check's sandbox on `branch` with the project's `setup` and no agent; Isengard keeps Ctrl-C. */
 export async function openCheckSandbox(
   params: CheckSandboxParams,
   branch: string,
+  analysis?: AnalysisSandboxOptions,
 ): Promise<Sandbox> {
-  const copy = params.config.copyToWorktree;
+  const { config, packageCache } = params;
+  const copy = config.copyToWorktree;
   return createReadySandbox(
     {
       branch,
-      sandbox:
-        params.sandbox ??
-        (await buildSandboxWithoutAgent(
-          params.config.sandbox,
-          undefined,
-          params.packageCache?.copy,
-        )),
+      sandbox: await checkProvider(params, analysis?.env),
       cwd: params.cwd,
       keepInterrupts: true,
+      ...(analysis === undefined
+        ? {}
+        : { startupSignal: analysis.signal ?? new AbortController().signal }),
       ...(copy.length > 0 ? { copyToWorktree: [...copy] } : {}),
     },
-    params.config.setup,
-    params.packageCache?.warn,
+    config.setup,
+    analysis?.warn ?? packageCache?.warn,
   );
 }
 
