@@ -138,10 +138,11 @@ function cachePlanConfig(overrides: object = {}) {
 describe("plan with a package cache", () => {
   const options = { sandbox: undefined, providerRefusal: () => undefined };
 
-  it("fills from the project base before opening the plan sandbox on a feature branch", async () => {
+  it("fills from the last fetched project base before opening the plan sandbox on a feature branch", async () => {
     cachePlanConfig({ featureBranch: "feature/{feature}" });
     git(dir, "push", "-u", "origin", "main");
     const baseCommit = git(dir, "rev-parse", "origin/main");
+    git(dir, "commit", "--allow-empty", "-qm", "unpublished base change");
     git(dir, "switch", "-c", "feature/f");
     writeFileSync(join(dir, "package-lock.json"), "{}\n");
     commitAll("feature packages");
@@ -227,6 +228,40 @@ it("refuses a plan with an unavailable sandbox before starting a fill", async ()
   const roles: string[] = [];
   const { promise, logs } = go(PLANNER, "true", { sandbox: undefined, providerRefusal: () => undefined }, roles);
   await expect(promise).rejects.toThrow("Sandbox unavailable");
+  expect(logs.join("\n")).not.toContain("Filling the package cache");
+  expect(existsSync(join(dir, PACKAGE_CACHE_PATH))).toBe(false);
+  expect(roles).toEqual([]);
+});
+
+it.each([
+  {
+    config: {},
+    overrides: { providerRefusal: () => "Provider unavailable" },
+    why: /Provider unavailable/,
+  },
+  {
+    config: { minQuotaPercent: 10 },
+    overrides: { now: () => PLAN_NOW, readQuota: (provider: string) => quotaOf(provider, 0.01) },
+    why: /minimum 10%/,
+  },
+  { config: { glossary: "missing.md" }, overrides: {}, why: /missing\.md/ },
+  {
+    config: { sandbox: "docker" },
+    overrides: {
+      dockerRunner: () => Promise.resolve({ ok: false, timedOut: false, stdout: "" }),
+    },
+    why: /Docker/,
+  },
+])("refuses a plan before the fill on $why", async ({ config, overrides, why }) => {
+  cachePlanConfig(config);
+  git(dir, "push", "-u", "origin", "main");
+  const roles: string[] = [];
+  const { promise, logs } = go(PLANNER, "true", {
+    sandbox: undefined,
+    providerRefusal: () => undefined,
+    ...overrides,
+  }, roles);
+  await expect(promise).rejects.toThrow(why);
   expect(logs.join("\n")).not.toContain("Filling the package cache");
   expect(existsSync(join(dir, PACKAGE_CACHE_PATH))).toBe(false);
   expect(roles).toEqual([]);
