@@ -585,7 +585,7 @@ function activeCopy() {
 }
 
 describe("Docker package cache sessions", () => {
-  it("fills with no mounts, reuses only the active copy before setup, and refills for another sandbox", async () => {
+  it("fills with no mounts, reuses only the active copy before setup, and refills on sandbox changes", async () => {
     const glossary = configureCache(cacheSetup);
     const changeCopy = `${downloaded} && echo changed > ~/.npm/_cacache/download && ${DONE}`;
     expect((await runCached(quiet, changeCopy)).results.map((r) => r.outcome)).toEqual(["done"]);
@@ -607,8 +607,25 @@ describe("Docker package cache sessions", () => {
       JSON.stringify({ sandbox: "bwrap" }),
     );
     expect((await runCached()).results.map((r) => r.outcome)).toEqual(["done"]);
-    expect(activeCopy().fingerprint).not.toBe(first.fingerprint);
+    const bwrapCopy = activeCopy();
+    expect(bwrapCopy.fingerprint).not.toBe(first.fingerprint);
     expect(existsSync(first.directory)).toBe(false);
+
+    removePublishedTicket();
+    rmSync(join(project, ".isengard/config.local.json"));
+    expect((await runCached()).results.map((r) => r.outcome)).toEqual(["done"]);
+    const dockerCopy = activeCopy();
+    expect(dockerCopy.fingerprint).toBe(first.fingerprint);
+    expect(existsSync(bwrapCopy.directory)).toBe(false);
+    expect(dockerOptions.slice(3)).toEqual([
+      undefined,
+      {
+        mounts: [
+          { hostPath: glossary, sandboxPath: CONTAINER_GLOSSARY_PATH, readonly: true },
+          { hostPath: dockerCopy.directory, sandboxPath: cacheTarget, readonly: true },
+        ],
+      },
+    ]);
   });
 
   it("continues cold when startup of the fill sandbox fails after readiness", async () => {
