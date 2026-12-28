@@ -43,6 +43,10 @@ _Avoid_: ticket branch (that holds one ticket's work), integration branch
 The one pull request that brings a finished feature branch to the base branch. The developer opens it, and whoever decides for the project merges it.
 _Avoid_: feature pull request, release pull request
 
+**Final check**:
+The project's own commands, listed under `finalCheck` in its Isengard config, that `isengard finish` runs on the developer's machine, on the whole feature, before it opens or refreshes the final pull request. When it fails, no pull request opens or changes. Agents never run it. Not every project has one.
+_Avoid_: gate, feature check, check (that is the one for each ticket)
+
 **Done ticket**:
 A ticket marked done on the branch its pull request goes to, meaning that pull request has been merged. That is the feature branch when the feature has one, and the base branch otherwise.
 

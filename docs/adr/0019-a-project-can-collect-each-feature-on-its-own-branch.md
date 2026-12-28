@@ -1,5 +1,7 @@
 # A project can collect each feature on its own branch, which reaches the base branch in one pull request
 
+*ADR 0028 lets a project check the whole feature before the final pull request. The rest stands.*
+
 By default the spec, the plan and every ticket reach the base branch on their own. Some projects need a feature to stay in one piece, so that it can be held back or cherry-picked as a whole. A project can now set `featureBranch`, a branch name pattern such as `feature/{feature}`. Each of its features then has a feature branch that collects the spec, the plan and the tickets, and reaches the base branch in one pull request. A project that doesn't set it works exactly as before.
 
 **Tickets keep their own pull requests.** Each ticket, and the plan, still has a branch and a small pull request, into the feature branch. Merging it is what makes the ticket done and unblocks the next one, so the fixer, the merger, drafts and Questions work as they do today.
