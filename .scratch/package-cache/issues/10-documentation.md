@@ -15,3 +15,5 @@
 ## Comments
 
 The engine README puts the package cache under Config and links to it from the Maven and Gradle downloads section. The Docker guide links to the same section and includes the upgrade order so it can be followed on its own. Verified the links and compared both docs with the cache implementation and Dockerfile template. The engine check and root tests passed.
+
+Review clarified where to put commands for a base-branch fill and that repeated attempts are skipped when the failure was recorded for the same fingerprint.

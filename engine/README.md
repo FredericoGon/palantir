@@ -46,7 +46,9 @@ Add `"packageCache": true` to `.isengard/config.json` to reuse packages download
 
 The package cache ships in a minor Isengard release. Before adding the key, upgrade Isengard on every machine that runs the project because older versions reject the key. Docker images built from the template already include `tar` and need no rebuild for this release.
 
-When a session needs a sandbox, Isengard fills the package cache if there is no usable copy or its fingerprint has changed. It uses the last fetched `origin/<base>` or the local base branch if there is no `origin`. In projects with feature branches, `<base>` is the project's own base branch. The fingerprint includes the paths and Git blob IDs of package manifests, lockfiles and related package configuration files anywhere on that base, the `setup` and `check` commands from the base config with local overrides applied, the sandbox name, and the cache format version. Any change to a tracked file included in the fingerprint can trigger a fill.
+When a session needs a sandbox, Isengard fills the package cache if there is no usable copy or its fingerprint has changed, subject to the retry rules below. It uses the last fetched `origin/<base>` or the local base branch if there is no `origin`. In projects with feature branches, `<base>` is the project's own base branch. Isengard reads the `setup` and `check` commands from the config committed on that base, then applies `.isengard/config.local.json`. Put any commands the fill needs in one of those files.
+
+The fingerprint includes those commands, the sandbox name, the package cache format version, and the paths and Git blob IDs of package manifests, lockfiles and related package configuration files anywhere on that base. A rename or any content change to one of those files can trigger a fill, including a change to the version field in `package.json`.
 
 Isengard logs why it is filling and runs `setup` and then the check from the base commit in a fresh sandbox with no agent. The first fill and later refills can delay the start of work by several minutes. A failed `setup` command fails the fill. If a check command fails, Isengard still runs the remaining check commands and warns that the package cache may be incomplete.
 
@@ -63,7 +65,7 @@ Custom download locations and settings or sign-in files outside those folders ar
 
 Isengard keeps the archives and fill state in the project folder at `.isengard/package-cache/`, which is ignored by Git. Each sandbox unpacks the read-only archives into its own private home before `setup`. Changes to that copy disappear when the sandbox closes. If an archive cannot be unpacked, Isengard warns and the sandbox downloads what it needs for that tool.
 
-If a fill fails, Isengard warns with the reason and continues with the previous package cache if available. Otherwise the sandbox downloads what it needs. Isengard records the failure and waits for the fingerprint to change before trying again. To retry sooner, delete the project's entire `.isengard/package-cache/` folder, including its recorded failure. The next session that needs a sandbox fills it again. Deleting the folder also lets you refill a package cache that may be incomplete after a failed check.
+If a fill fails, Isengard warns with the reason and continues with the previous package cache if available. Otherwise the sandbox downloads what it needs. Once Isengard records a failure, it skips further attempts with the same fingerprint. To retry sooner, delete the project's entire `.isengard/package-cache/` folder, including its recorded failure. The next eligible session that needs a sandbox fills it again. Deleting the folder also lets you refill a package cache that may be incomplete after a failed check.
 
 ### Docker checks
 
