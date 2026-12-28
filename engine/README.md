@@ -40,6 +40,33 @@ An optional `.isengard/config.local.json` holds settings for one machine, for ex
 
 To set up the Docker sandbox, follow the guide: https://github.com/FredericoGon/palantir/blob/main/docs/agents/docker-sandbox.md
 
+### Package cache
+
+Add `"packageCache": true` to `.isengard/config.json` to reuse packages downloaded by the project's `setup` and check. `packageCache` is an optional boolean and defaults to `false`. A value in `.isengard/config.local.json` overrides the project setting on that machine. The package cache works with `bwrap` and Docker. In other sandboxes, Isengard logs that the setting has no effect and continues. If there are neither `setup` commands nor a check to run for the fill, Isengard logs that there is nothing to fill and continues.
+
+The package cache ships in a minor Isengard release. Before adding the key, upgrade Isengard on every machine that runs the project because older versions reject the key. Docker images built from the template already include `tar` and need no rebuild for this release.
+
+When a session needs a sandbox, Isengard fills the package cache if there is no usable copy or its fingerprint has changed, subject to the retry rules below. It uses the last fetched `origin/<base>` or the local base branch if there is no `origin`. In projects with feature branches, `<base>` is the project's own base branch. Isengard reads the `setup` and `check` commands from the config committed on that base, then applies `.isengard/config.local.json`. Put any commands the fill needs in one of those files.
+
+The fingerprint includes those commands, the sandbox name, the package cache format version, and the paths and Git blob IDs of package manifests, lockfiles and related package configuration files anywhere on that base. A rename or any content change to one of those files can trigger a fill, including a change to the version field in `package.json`.
+
+Isengard logs why it is filling and runs `setup` and then the check from the base commit in a fresh sandbox with no agent. The first fill and later refills can delay the start of work by several minutes. A failed `setup` command fails the fill. If a check command fails, Isengard still runs the remaining check commands and warns that the package cache may be incomplete.
+
+The fill keeps only these folders relative to the sandbox's home:
+
+| Tool   | Folders                                             |
+| ------ | --------------------------------------------------- |
+| uv     | `.cache/uv`                                         |
+| Maven  | `.m2/repository`, `.m2/wrapper`                     |
+| Gradle | `.gradle/caches/modules-2`, `.gradle/wrapper/dists` |
+| npm    | `.npm/_cacache`                                     |
+
+Custom download locations and settings or sign-in files outside those folders are excluded. Missing folders and symbolic links to download folders are skipped. Gradle's `*.lock` files and `gc.properties` are left out. Maven version folders whose `_remote.repositories` file lists no remote repository are excluded, which keeps out artifacts installed locally with `mvn install`. The total limit is 2 GB per project, measured before packing.
+
+Isengard keeps the archives and fill state in the project folder at `.isengard/package-cache/`, which is ignored by Git. Each sandbox unpacks the read-only archives into its own private home before `setup`. Changes to that copy disappear when the sandbox closes. If an archive cannot be unpacked, Isengard warns and the sandbox downloads what it needs for that tool.
+
+If a fill fails, Isengard warns with the reason and continues with the previous package cache if available. Otherwise the sandbox downloads what it needs. Once Isengard records a failure, it skips further attempts with the same fingerprint. To retry sooner, delete the project's entire `.isengard/package-cache/` folder, including its recorded failure. The next eligible session that needs a sandbox fills it again. Deleting the folder also lets you refill a package cache that may be incomplete after a failed check.
+
 ### Docker checks
 
 With `"sandbox": "docker"`, `run`, `answer`, `plan`, `merge`, `fix` and `watch` check Docker once an agent is about to start, before any branch is cut, agent started or record written. They stop at the first problem, with a message that says what is missing and how to fix it:
@@ -173,7 +200,7 @@ It takes the Codex hold (see "The Codex sandbox"), checks that `codex` is on you
 
 ### Maven and Gradle downloads in `bwrap`
 
-`bwrap` runs each command in a new sandbox and keeps only the sandbox's home (`$HOME`) between them. Java takes its home from the user database, so Isengard directs both tools to the sandbox's persistent home. These settings apply only to `bwrap` and keep writes out of your own home directory. Downloads last until the sandbox closes, and each new sandbox starts with an empty cache.
+`bwrap` runs each command in a new sandbox and keeps only the sandbox's home (`$HOME`) between them. Java takes its home from the user database, so Isengard directs both tools to the sandbox's persistent home. These settings apply only to `bwrap` and keep writes out of your own home directory. Downloads last until the sandbox closes. By default, each new sandbox starts with an empty cache. With the optional [package cache](#package-cache), each sandbox gets a private copy of the retained downloads before `setup`.
 
 Before the project's `setup` commands, Isengard writes a `~/.mavenrc` that adds `-Duser.home=$HOME` to `MAVEN_OPTS`, keeping Maven's downloads in `~/.m2/repository`. Your own `MAVEN_OPTS` is kept and takes precedence, and `MAVEN_SKIP_RC=1` in `.sandcastle/.env` turns off the startup file.
 
