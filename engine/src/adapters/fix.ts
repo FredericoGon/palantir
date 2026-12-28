@@ -46,7 +46,7 @@ import {
 } from "./fix-refusals.ts";
 import { checkDocker, type DockerRunner } from "./docker-ready.ts";
 import { checkDockerGlossary, checkGlossary } from "./glossary.ts";
-import { latestFailingCheck } from "./fix-check.ts";
+import { latestFixFailures } from "./fix-check.ts";
 import { askedFix, earlierFixes, type AskedFix, type EarlierFixes } from "./fix-handled.ts";
 import { runFixer, type FixerRun, type FixResume, type FixRunParams } from "./fix-run.ts";
 import { prepareSessionPackageCache } from "./package-cache-fill.ts";
@@ -544,6 +544,7 @@ async function conclude(params: {
   before: string;
   /** The status the ticket has on origin's branch, to put back after the fixer's Question; set when the fix is a resumed one. */
   restoreStatus?: string;
+  refusedCommit: string | undefined;
   ran: FixerRun;
   log: (line: string) => void;
   warn: (line: string) => void;
@@ -597,7 +598,11 @@ async function publishFixSummary(
     warn: params.warn,
   });
   if (uncommitted) params.warn(`Warning: ${uncommitted}`);
-  const checkFailed = ran.check === "failed" || ran.analysis?.outcome === "refused";
+  const analysisRefused =
+    ran.analysis === undefined
+      ? params.refusedCommit === ran.after
+      : ran.analysis.outcome === "refused";
+  const checkFailed = ran.check === "failed" || analysisRefused;
   const draftWarning = await settleDraft({
     options,
     pr: params.pr,
@@ -740,10 +745,16 @@ function checkInputs(
   ticket: Ticket,
   note: string | null,
   ready: Ready,
-): { failingCheck: string | null; checkFailed: boolean; labels: string[] } {
-  const failingCheck = latestFailingCheck(cwd, ticket.id);
+  includeAnalysis: boolean,
+) {
+  const { findings: failingCheck, refusedCommit } = latestFixFailures(
+    cwd,
+    ticket.id,
+    includeAnalysis,
+  );
   return {
     failingCheck,
+    refusedCommit,
     checkFailed: ready.resume
       ? ready.resume.saved.checkFailed
       : lastTicketRecords(cwd).get(ticket.id)?.outcome === "check-failed",
@@ -772,7 +783,7 @@ function resumeOf(ready: Ready): FixResume | undefined {
 function fixInputs(cwd: string, config: Config, ticket: Ticket, ready: Ready, note: string | null) {
   const base = config.baseBranch;
   return {
-    ...checkInputs(cwd, ticket, note, ready),
+    ...checkInputs(cwd, ticket, note, ready, config.analysis !== undefined),
     ticketBlob: blobOnBase(cwd, base, ticket),
     originStatus: ready.resume
       ? (statusOnBranch(cwd, `origin/${ticket.branch}`, ticket) ?? "")
@@ -895,7 +906,19 @@ async function fixStarted(
     live: status,
   });
   const restoreStatus = config.analysis === undefined ? inputs.originStatus : undefined;
-  const concluding = { options, pr, ticket, note, labels, comments, before, ran, log, warn };
+  const concluding = {
+    options,
+    pr,
+    ticket,
+    note,
+    labels,
+    comments,
+    before,
+    ran,
+    log,
+    warn,
+    refusedCommit: inputs.refusedCommit,
+  };
   const ended = await conclude({
     ...concluding,
     ...(restoreStatus !== undefined ? { restoreStatus } : {}),

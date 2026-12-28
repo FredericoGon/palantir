@@ -18,3 +18,5 @@ Extend `latestFailingCheck` in `engine/src/adapters/fix-check.ts` to supply the 
 ## Comments
 
 After an answer, the fixer restores the ticket status before checking the revision that analysis will see. An analysis fix-up Question keeps the original fix report, which already covers the comments and note, along with the used budget and redacted attempts. The analysis tests run a local shell script on real commits and use a fake publisher to observe publication order.
+
+A follow-up fix that leaves the same refused commit keeps the pull request in draft without repeating Analysis. Removing the `analysis` setting restores the usual fixer behavior and excludes historical analysis findings from `K`.

@@ -19,8 +19,16 @@ function ticketOfLine(line: string, ticketId: string): Record<string, unknown> |
   }
 }
 
-/** A refused Analysis contributes only its redacted findings. An unrecognized record leaves K as it was. */
-function analysisFindings(analysis: unknown): string | null | undefined {
+interface AnalysisRefusal {
+  readonly commit: string | undefined;
+  readonly findings: string;
+}
+
+/** An unrecognized record leaves the last applicable Analysis as it was. */
+function analysisRefusal(record: Record<string, unknown>): AnalysisRefusal | null | undefined {
+  // A fix that asked kept its commits local and may later put them back.
+  if (record.outcome === "asked" && isObject(record.fix)) return undefined;
+  const analysis = record.analysis;
   if (!isObject(analysis) || !Array.isArray(analysis.attempts)) return undefined;
   const last: unknown = analysis.attempts.at(-1);
   if (!isObject(last) || !Array.isArray(last.commands)) return undefined;
@@ -29,27 +37,45 @@ function analysisFindings(analysis: unknown): string | null | undefined {
   const output = last.commands.flatMap((command: unknown) =>
     isObject(command) && typeof command.output === "string" ? [command.output.trimEnd()] : [],
   );
-  return ["Analysis refused this change.", ...output].join("\n\n");
+  return {
+    commit: typeof last.commit === "string" ? last.commit : undefined,
+    findings: ["Analysis refused this change.", ...output].join("\n\n"),
+  };
 }
 
 /** The findings from the ticket's latest applicable Check and Analysis, if either failed. */
-export function latestFailingCheck(projectDir: string, ticketId: string): string | null {
+export function latestFailingCheck(
+  projectDir: string,
+  ticketId: string,
+  includeAnalysis = true,
+): string | null {
+  return latestFixFailures(projectDir, ticketId, includeAnalysis).findings;
+}
+
+export function latestFixFailures(
+  projectDir: string,
+  ticketId: string,
+  includeAnalysis: boolean,
+): { findings: string | null; refusedCommit: string | undefined } {
   let text: string;
   try {
     text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
   } catch {
-    return null;
+    return { findings: null, refusedCommit: undefined };
   }
-  let check: string | null = null;
-  let analysis: string | null = null;
+  let check: CheckRecord | undefined;
+  let analysis: AnalysisRefusal | null = null;
   for (const line of text.split("\n")) {
     const record = ticketOfLine(line, ticketId);
     if (!record) continue;
-    // A fix that asked kept its commits local and may later put them back.
-    if (record.outcome === "asked" && isObject(record.fix)) continue;
-    if (isObject(record.check)) check = failingCheckText(record.check as unknown as CheckRecord);
-    const findings = analysisFindings(record.analysis);
-    if (findings !== undefined) analysis = findings;
+    if (isObject(record.check)) check = record.check as unknown as CheckRecord;
+    const refusal = includeAnalysis ? analysisRefusal(record) : undefined;
+    if (refusal !== undefined) analysis = refusal;
   }
-  return [check, analysis].filter((findings) => findings !== null).join("\n\n") || null;
+  return {
+    findings:
+      [check ? failingCheckText(check) : null, analysis?.findings].filter(Boolean).join("\n\n") ||
+      null,
+    refusedCommit: analysis?.commit,
+  };
 }
