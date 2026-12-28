@@ -96,7 +96,7 @@ it.each([false, true])("uses run's fill when a replacement fails: %s", async (re
   configure({ pipeline: ["implementer"] });
   const opts = options();
   const done = `test -f setup-saw-copy && rm setup-saw-copy || exit 1;
-    sed -i 's/ready-for-agent/done/' ${TICKET}; git commit -qam done`;
+    perl -pi -e 's/ready-for-agent/done/' ${TICKET}; git commit -qam done`;
   const result = await run({
     ...opts,
     dryRun: false,
@@ -178,7 +178,7 @@ it("refuses a fix with an unavailable sandbox before starting a fill", async () 
 });
 
 const ask = `printf '\\n## Questions\\n\\n### Question 1\\n\\n**What**: Which name?\\n' >> ${TICKET};
-  sed -i '/Status/s/done/needs-info/' ${TICKET}; git commit -qam ask`;
+  perl -pi -e 's/done/needs-info/ if /Status/' ${TICKET}; git commit -qam ask`;
 
 async function askFirst() {
   const result = await fix({
