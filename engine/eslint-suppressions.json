@@ -161,13 +161,13 @@
   },
   "src/records.ts": {
     "@typescript-eslint/no-unsafe-argument": {
-      "count": 9
+      "count": 5
     },
     "@typescript-eslint/no-unsafe-assignment": {
-      "count": 11
+      "count": 10
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 33
+      "count": 23
     },
     "@typescript-eslint/restrict-template-expressions": {
       "count": 1

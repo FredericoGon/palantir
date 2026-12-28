@@ -274,7 +274,8 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
         throw new Error(`${subject} has no open Question on branch ${ticket.branch}; the records and the branch disagree.`);
       }
       const now = options.now ? options.now() : new Date();
-      writeFileSync(file, withAnswer(current, open.number, text, now.toISOString().slice(0, 10), onSpec ? ANSWERED_PLAN_STATUS : ANSWERED_STATUS));
+      const readyStatus = asked.publicationStatus ?? (onSpec ? ANSWERED_PLAN_STATUS : ANSWERED_STATUS);
+      writeFileSync(file, withAnswer(current, open.number, text, now.toISOString().slice(0, 10), readyStatus));
       git(worktree, "add", "--", ticket.path);
       git(worktree, "commit", "--quiet", "-m", answerCommitMessage(config, ticket, open.number));
       commit = git(worktree, "rev-parse", "HEAD");

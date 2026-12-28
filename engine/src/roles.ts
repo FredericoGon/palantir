@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { AnalysisResult } from "./core/analysis.ts";
 import { failedCommandsSection, type FailedCommandForPrompt } from "./core/base-check.ts";
 import { commitKeyLine } from "./core/commit-key.ts";
 import { glossaryContext, withGlossaryContext } from "./core/glossary.ts";
@@ -44,6 +45,22 @@ export function buildCheckFixUpPrompt(ticket: Ticket, failures: readonly FailedC
     ...lines,
     "Make the check pass: fix the cause, run the failing commands again, and commit. Do not loosen the project's standards to make a check pass: do not edit the standards' configuration, grow a baseline, add an ignore or relax a rule. Keep the ticket's status as it is when you finish, or ask a Question if you cannot go on.",
   ].join("\n\n");
+}
+
+export function buildAnalysisFixUpPrompt(ticket: Ticket, result: AnalysisResult): string {
+  const findings = result.commands.flatMap(({ output }) => output ? [output] : []);
+  return [
+    `Isengard ran the project's analysis on branch \`${ticket.branch}\` for \`${ticket.path}\` before opening the pull request. The analyzer refused the change.`,
+    ...findings,
+    "Fix the cause of the findings and commit. Do not silence findings, exclude files or lower thresholds. Write tests that verify behaviour instead of merely executing lines. Isengard runs the analysis. Leave the ticket's status as it is when you finish. Ask a Question if a finding needs a human decision.",
+  ].join("\n\n");
+}
+
+export function buildAnalysisAnswerPrompt(ticket: Ticket, question: number, glossary?: string): string {
+  return withGlossaryContext(
+    `A human answered Question ${String(question)} in \`${ticket.path}\` on branch \`${ticket.branch}\`. Read the answer and continue the analysis fix-up. Leave the ticket's restored status as it is when you finish. Ask a new Question if a decision still needs a human.`,
+    glossary,
+  );
 }
 
 export const PROVIDERS = ["claude-code", "codex", "copilot", "cursor", "opencode", "pi", "antigravity"] as const;

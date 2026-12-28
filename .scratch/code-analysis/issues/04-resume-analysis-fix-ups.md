@@ -8,15 +8,17 @@ Use the check fix-up's quota behavior to pause before an analysis fix-up or when
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] An immediate refusal starts the last role's analysis fix-up with only redacted findings and the specified instructions. The check's original fix-up does not consume the analysis budget. A no-commit fix-up consumes one role run and starts no analysis command.
-- [ ] A pass after either permitted fix-up records `fixed` and reports the analyzed commit. If the change is still refused after the two fix-ups, the draft ends `check-failed`. If a post-fix-up check fails, the documented second-attempt ordering and ordinary check-failed fallback apply.
-- [ ] Low quota and a limit during the role preserve the branch and resume position. The pause and Question records preserve the used count so a continuation or answer cannot restart it at zero. After an answer and a passing analysis, the ticket still takes its original `done` or `ready-for-human` publication route.
-- [ ] Use the fake agents in the existing session/check tests and the local analysis script. Test passes after one and two fix-ups, refusal after two, a fix-up without commits, check failure after each attempt, quota pause before the second fix-up, a limit during a fix-up and a Question before the second fix-up. Assert the order of role, check, analysis and publication calls and the persisted budget across new invocations.
+- [x] An immediate refusal starts the last role's analysis fix-up with only redacted findings and the specified instructions. The check's original fix-up does not consume the analysis budget. A no-commit fix-up consumes one role run and starts no analysis command.
+- [x] A pass after either permitted fix-up records `fixed` and reports the analyzed commit. If the change is still refused after the two fix-ups, the draft ends `check-failed`. If a post-fix-up check fails, the documented second-attempt ordering and ordinary check-failed fallback apply.
+- [x] Low quota and a limit during the role preserve the branch and resume position. The pause and Question records preserve the used count so a continuation or answer cannot restart it at zero. After an answer and a passing analysis, the ticket still takes its original `done` or `ready-for-human` publication route.
+- [x] Use the fake agents in the existing session/check tests and the local analysis script. Test passes after one and two fix-ups, refusal after two, a fix-up without commits, check failure after each attempt, quota pause before the second fix-up, a limit during a fix-up and a Question before the second fix-up. Assert the order of role, check, analysis and publication calls and the persisted budget across new invocations.
 
 ## Comments
 
 Use the existing session and record seams rather than expanding the baselined role loop with a second implementation. A no-commit fix-up uses one role run but creates no new analysis attempt.
 
 `answer` sets the status to `ready-for-agent` before resuming the asking role. Carry the pre-Question publication status across the resume so an analysis fix-up can leave the status alone as instructed and the ticket can still reach its original publication route when a Question is resolved.
+
+An analysis fix-up uses its allowance when the role starts. A quota pause before the role starts preserves that allowance. The answer commit restores the pre-Question publication status, and the asking role continues the same fix-up with the answer.

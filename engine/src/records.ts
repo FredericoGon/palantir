@@ -81,16 +81,14 @@ export interface TicketPause {
   readonly question?: number;
   /** Set when the ticket paused before or during the check fix-up: continuing runs the check first. */
   readonly checkFixUp?: true;
+  /** Present while the ticket is in the Analysis phase, even before its first fix-up. */
+  readonly analysisFixUpsUsed?: number;
 }
 
 /** A ticket's active pause state, derived from its latest ticket record. */
-export interface PausedTicketRecord {
-  readonly role: string;
-  readonly provider: string;
+export interface PausedTicketRecord extends TicketPause {
   readonly limit: string | null;
   readonly resetsAt: string | null;
-  readonly question?: number;
-  readonly checkFixUp?: true;
   readonly failure?: RunFailure;
   readonly lowLimit?: RecordedLowLimit;
 }
@@ -147,6 +145,8 @@ export interface RunRecord {
   startReason?: string;
   /** True for the one run that fixes a failing check. */
   checkFixUp?: true;
+  /** True for an Analysis fix-up, including one spent on the Check or resumed after an answer. */
+  analysisFixUp?: true;
   /** The agent session the run used, when the provider reported one. */
   agentSession?: string;
   tokens: Tokens;
@@ -188,13 +188,21 @@ export interface TicketRecord {
   /** The verdict shown when a ticket's pipeline with a reviewer opened its pull request. */
   review?: { readonly verdict: ReviewVerdict | "none"; readonly reason?: string };
   /** The Question the pipeline stopped on, when the outcome is `asked`. */
-  question?: { number: number; text: string; role: string };
+  question?: RecordedQuestion;
   /** Why the pull request was not merged or the ticket not fixed, when the outcome is `not-merged` or `not-fixed`. */
   reason?: string;
   /** What a merge's own check did, when Isengard ran it; not the same as `check`. */
   merge?: MergeRecord;
   /** What a fix did; present on the ticket record of an `isengard fix`. */
   fix?: FixRecord;
+}
+
+export interface RecordedQuestion {
+  readonly number: number;
+  readonly text: string;
+  readonly role: string;
+  readonly analysisFixUpsUsed?: number;
+  readonly publicationStatus?: "done" | "ready-for-human";
 }
 
 /** A comment sent to the fixer, as the record keeps it. */
@@ -359,6 +367,30 @@ export interface LatestTicketSummary {
   readonly pullRequest: string | null;
   /** The ticket's latest fix: set by a `fixed` or `not-fixed` record and cleared by any later record of another outcome. */
   readonly lastFix: LastFixSummary | null;
+  /** Analysis history and Question metadata for continuing an unfinished Analysis phase. */
+  readonly analysis?: AnalysisRecord;
+  readonly analysisQuestion?: RecordedQuestion;
+}
+
+function storedAnalysis(raw: unknown): AnalysisRecord | undefined {
+  if (!isJsonObject(raw) || !Array.isArray(raw.attempts)) return undefined;
+  if (!raw.attempts.every(isJsonObject)) return undefined;
+  if (raw.outcome !== "passed" && raw.outcome !== "fixed" && raw.outcome !== "refused" && raw.outcome !== "not-analyzed") {
+    return undefined;
+  }
+  return raw as unknown as AnalysisRecord;
+}
+
+function storedQuestion(raw: unknown): RecordedQuestion | undefined {
+  if (!isJsonObject(raw) || typeof raw.number !== "number" || typeof raw.text !== "string" || typeof raw.role !== "string") {
+    return undefined;
+  }
+  const { number, text, role, analysisFixUpsUsed, publicationStatus } = raw;
+  return {
+    number, text, role,
+    ...(typeof analysisFixUpsUsed === "number" ? { analysisFixUpsUsed } : {}),
+    ...(publicationStatus === "done" || publicationStatus === "ready-for-human" ? { publicationStatus } : {}),
+  };
 }
 
 /** The ticket's latest fix after `parsed`: a `not-fixed` one is added to the state, a `fixed` one is the state. */
@@ -390,7 +422,13 @@ function summaryAfter(
   const lastFix = lastFixAfter(parsed);
   if (outcome === "not-fixed") return { outcome: null, pullRequest: null, ...before, lastFix };
   const pullRequest = typeof parsed.pullRequest === "string" ? parsed.pullRequest : null;
-  return { outcome, pullRequest, lastFix };
+  const analysis = outcome === "paused" || outcome === "asked" ? storedAnalysis(parsed.analysis) : undefined;
+  const question = outcome === "asked" ? storedQuestion(parsed.question) : undefined;
+  return {
+    outcome, pullRequest, lastFix,
+    ...(analysis ? { analysis } : {}),
+    ...(question?.publicationStatus !== undefined ? { analysisQuestion: question } : {}),
+  };
 }
 
 /**
@@ -427,8 +465,8 @@ export function lastTicketRecords(projectDir: string): Map<string, LatestTicketS
  * The Question each ticket has open, by ticket id: an `asked` ticket record with no later `answer` record for the
  * same ticket and number. Lines that can't be read are ignored.
  */
-export function openQuestionRecords(projectDir: string): Map<string, { number: number; text: string; role: string }> {
-  const open = new Map<string, { number: number; text: string; role: string }>();
+export function openQuestionRecords(projectDir: string): Map<string, RecordedQuestion> {
+  const open = new Map<string, RecordedQuestion>();
   let text: string;
   try {
     text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
@@ -438,10 +476,11 @@ export function openQuestionRecords(projectDir: string): Map<string, { number: n
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
-      const record = JSON.parse(line);
-      if (typeof record?.ticket !== "string") continue;
-      if (record.kind === "ticket" && record.outcome === "asked" && record.question) {
-        open.set(record.ticket, record.question);
+      const record: unknown = JSON.parse(line);
+      if (!isJsonObject(record) || typeof record.ticket !== "string") continue;
+      if (record.kind === "ticket" && record.outcome === "asked") {
+        const question = storedQuestion(record.question);
+        if (question) open.set(record.ticket, question);
       } else if (record.kind === "answer" && open.get(record.ticket)?.number === record.question) {
         open.delete(record.ticket);
       }
@@ -720,6 +759,7 @@ function parsePausedTicketRecord(record: Record<string, unknown>): PausedTicketR
     ...meta,
     ...(typeof pause.question === "number" ? { question: pause.question } : {}),
     ...(pause.checkFixUp === true ? { checkFixUp: true as const } : {}),
+    ...(typeof pause.analysisFixUpsUsed === "number" ? { analysisFixUpsUsed: pause.analysisFixUpsUsed } : {}),
   };
 }
 

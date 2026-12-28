@@ -35,10 +35,11 @@ import {
   analysisRefusedPullRequestBody,
   buildAnalysisRecord,
   withAnalysisSummary,
-  type AnalysisRecord,
+  type AnalysisResult,
 } from "./core/analysis.ts";
 import {
   buildCheckRecord,
+  failingCommands,
   type CheckAttempt,
   checkFailedPullRequestBody,
   withCheckResults,
@@ -57,7 +58,7 @@ import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
 import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "./core/project-lessons.ts";
 import { warnOnUnkeyedCommits } from "./adapters/commit-subjects.ts";
-import { buildAnswerPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
+import { buildAnalysisAnswerPrompt, buildAnalysisFixUpPrompt, buildAnswerPrompt, buildCheckFixUpPrompt, buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { StatusWriter, type WatchSection } from "./status.ts";
 import { tryHoldCodexForWork, type CodexHoldHandle } from "./adapters/codex-hold.ts";
 import { claimProject, refuseIfHeld } from "./adapters/project-claim.ts";
@@ -684,27 +685,36 @@ function pauseForLimitFailure(
   provider: ProviderName,
   runCount: number,
   runFailure: RunFailure,
+  analysisFixUpsUsed: number | undefined,
 ): TicketPause | undefined {
   if (runFailure.kind !== "limit-reached") return undefined;
   if (runCount === 1 && ticket.resume === undefined && ticket.pause === undefined) return undefined;
-  const question = runCount === 1 ? (ticket.resume?.question ?? ticket.pause?.question) : undefined;
-  return { ...pauseAt(step, provider), ...(question !== undefined ? { question } : {}) };
+  const question = runCount === 1 && !step.analysisFixUp ? (ticket.resume?.question ?? ticket.pause?.question) : undefined;
+  return { ...pauseAt(step, provider, analysisFixUpsUsed), ...(question !== undefined ? { question } : {}) };
 }
 
 /** Where a ticket pauses at a step: a fix-up pause continues with the check. */
-function pauseAt(step: PipelineStep, provider: ProviderName): TicketPause {
+function pauseAt(step: PipelineStep, provider: ProviderName, analysisFixUpsUsed: number | undefined): TicketPause {
+  if (step.analysisFixUp) return { role: step.role, provider, analysisFixUpsUsed: analysisFixUpsUsed ?? 0 };
   return { role: step.role, provider, ...(step.fixUp !== undefined ? { checkFixUp: true as const } : {}) };
 }
 
-/** A ticket paused at the fix-up continues with the check, not a role. */
+function continuedFixUpRole(pause: Ticket["pause"]): string | undefined {
+  if (pause?.checkFixUp || pause?.analysisFixUpsUsed !== undefined) return pause.role;
+  return undefined;
+}
+
 function initialSteps(roles: readonly string[], ticket: Ticket): PipelineStep[] {
-  return ticket.pause?.checkFixUp ? [CHECK_STEP] : [...roles.map((role) => ({ role })), CHECK_STEP];
+  if (continuedFixUpRole(ticket.pause) !== undefined) return [CHECK_STEP];
+  const resume = ticket.resume;
+  if (resume?.analysisQuestion !== undefined) return [{ role: resume.role, analysisFixUp: true }, CHECK_STEP];
+  return [...roles.map((role) => ({ role })), CHECK_STEP];
 }
 
 /** The agent session a continued fix-up resumes: the last role's latest run on the ticket. */
 function sessionsForContinuedFixUp(cwd: string, ticket: Ticket, provider: ProviderName): Map<string, string> {
   const sessions = new Map<string, string>();
-  const role = ticket.pause?.checkFixUp ? ticket.pause.role : undefined;
+  const role = continuedFixUpRole(ticket.pause);
   const found = role === undefined ? undefined : lastRoleSession(cwd, ticket.id, role, provider);
   if (role !== undefined && found !== undefined) sessions.set(role, found);
   return sessions;
@@ -1035,19 +1045,54 @@ export function removeIfEmpty(cwd: string, branch: string, baseBranch: string): 
 interface PipelineStep {
   readonly role: string;
   readonly fixUp?: string;
+  readonly analysisFixUp?: true;
   readonly check?: true;
 }
 
 const CHECK_STEP: PipelineStep = { role: "", check: true };
 
-const readyForPullRequest = (status: string | undefined): boolean => status === "done" || status === "ready-for-human";
+const readyForPullRequest = (status: string | undefined): status is "done" | "ready-for-human" =>
+  status === "done" || status === "ready-for-human";
 
-/** The one fix-up by the pipeline's last role, then a second check, after a first check that failed; none otherwise. */
-function fixUpSteps(attempts: readonly CheckAttempt[], roles: readonly string[], ticket: Ticket): PipelineStep[] {
-  const lastRole = roles.at(-1);
+const MAX_ANALYSIS_FIX_UPS = 2;
+
+function analysisFixUpSteps(role: string | undefined, used: number, prompt: string): PipelineStep[] {
+  if (role === undefined || used >= MAX_ANALYSIS_FIX_UPS) return [];
+  return [{ role, fixUp: prompt, analysisFixUp: true }, CHECK_STEP];
+}
+
+function checkFailureSteps(params: {
+  attempts: readonly CheckAttempt[];
+  role: string | undefined;
+  ticket: Ticket;
+  analysisFixUpsUsed: number | undefined;
+  log: (line: string) => void;
+}): PipelineStep[] {
+  const { attempts, role, ticket, analysisFixUpsUsed, log } = params;
+  const latest = attempts.at(-1);
+  if (latest === undefined || role === undefined) return [];
+  if (analysisFixUpsUsed !== undefined) {
+    return analysisFixUpSteps(role, analysisFixUpsUsed, buildCheckFixUpPrompt(ticket, failingCommands(latest)));
+  }
   const prompt = checkFixUpPrompt(attempts, ticket);
-  if (prompt === undefined || lastRole === undefined) return [];
-  return [{ role: lastRole, fixUp: prompt }, CHECK_STEP];
+  if (prompt === undefined) return [];
+  log(`Check failed for ${ticket.path}; running ${role} once more to fix it.`);
+  return [{ role, fixUp: prompt }, CHECK_STEP];
+}
+
+function fixUpRecord(step: PipelineStep): Pick<RunRecord, "checkFixUp" | "analysisFixUp"> {
+  if (step.analysisFixUp) return { analysisFixUp: true };
+  return step.fixUp !== undefined ? { checkFixUp: true } : {};
+}
+
+function questionAnalysisProgress(
+  step: PipelineStep,
+  status: string | undefined,
+  used: number | undefined,
+): Pick<NonNullable<TicketRecord["question"]>, "analysisFixUpsUsed" | "publicationStatus"> {
+  return step.analysisFixUp && readyForPullRequest(status)
+    ? { analysisFixUpsUsed: used ?? 0, publicationStatus: status }
+    : {};
 }
 
 const sessionOf = (sessions: ReadonlyMap<string, string>, role: string): string | undefined => {
@@ -1082,13 +1127,14 @@ function followUpFor(
   }
   const { resume, provider } = context;
   if (resume === undefined) return undefined;
+  const answerPrompt = step.analysisFixUp ? buildAnalysisAnswerPrompt : buildAnswerPrompt;
   const stale =
     resume.provider !== undefined && resume.provider !== provider
       ? (resumeProvider(context.providers, resume).staleReason ?? `the provider that asked (${resume.provider}) is not ${provider}`)
       : undefined;
   return {
-    prompt: buildAnswerPrompt(ticket, resume.question, context.glossary),
-    freshSuffix: buildAnswerPrompt(ticket, resume.question),
+    prompt: answerPrompt(ticket, resume.question, context.glossary),
+    freshSuffix: answerPrompt(ticket, resume.question),
     session: resume.agentSession,
     unresumable: stale,
     missing: "no agent session was captured for the run that asked",
@@ -1105,19 +1151,20 @@ function ticketPullRequestIntro(ticketPath: string, humanCheck: boolean): string
   ].join("\n");
 }
 
-async function analyzeTicketIfConfigured(params: {
+function analyzeTicketCommit(params: {
   readonly options: RunOptions;
-  readonly config: Config;
+  readonly config: Config & { readonly analysis: NonNullable<Config["analysis"]> };
+  readonly commit: string;
   readonly ticket: Ticket;
   readonly live: StatusWriter;
   readonly log: (line: string) => void;
   readonly warn: (line: string) => void;
-}): Promise<AnalysisRecord | undefined> {
-  const { options, config, ticket, live, log, warn } = params;
-  if (config.analysis === undefined) return undefined;
-  const result = await runProjectAnalysis({
+}): Promise<AnalysisResult> {
+  const { options, config, commit, ticket, live, log, warn } = params;
+  return runProjectAnalysis({
     cwd: options.cwd,
-    config: { ...config, analysis: config.analysis },
+    config,
+    commit,
     branch: ticket.branch,
     baseBranch: config.baseBranch,
     ticketPath: ticket.path,
@@ -1131,7 +1178,6 @@ async function analyzeTicketIfConfigured(params: {
       : {}),
     ...(options.signal ? { signal: options.signal } : {}),
   });
-  return buildAnalysisRecord([result]);
 }
 
 export async function runTicket(
@@ -1203,10 +1249,37 @@ export async function runTicket(
   let pausedLowLimit: RecordedLowLimit | undefined;
   let pausedFailure: RunFailure | undefined;
   let failureEndedAt: Date | undefined;
-  let branchStatus: string | undefined;
+  let branchStatus: string | undefined = resume?.analysisQuestion?.publicationStatus;
   let checkRecord: CheckRecord | undefined;
-  let analysisRecord: AnalysisRecord | undefined;
+  let analysisRecord = config.analysis === undefined ? undefined : ticket.analysis;
+  let analysisFixUpsUsed = pause?.analysisFixUpsUsed ?? resume?.analysisQuestion?.analysisFixUpsUsed;
+  let lastAnalyzedHead: string | undefined;
   const checkAttempts: CheckAttempt[] = [];
+  const lastRole = roles.at(-1);
+  const branchHead = () => git(cwd, "rev-parse", `refs/heads/${ticket.branch}`);
+  const unchangedSinceAnalysis = () =>
+    lastAnalyzedHead !== undefined && checkRecord?.outcome !== "failed" && branchHead() === lastAnalyzedHead;
+  const nextAnalysisFixUp = (): PipelineStep[] => {
+    const attempt = analysisRecord?.attempts.at(-1);
+    if (attempt?.outcome !== "refused") return [];
+    analysisFixUpsUsed ??= 0;
+    return analysisFixUpSteps(lastRole, analysisFixUpsUsed, buildAnalysisFixUpPrompt(ticket, attempt));
+  };
+  const analysisSteps = async (): Promise<PipelineStep[]> => {
+    if (config.analysis === undefined) return [];
+    const commit = branchHead();
+    if (commit !== lastAnalyzedHead) {
+      const attempt = await analyzeTicketCommit({
+        options, config: { ...config, analysis: config.analysis }, commit, ticket, live, log, warn,
+      });
+      const record = buildAnalysisRecord([...(analysisRecord?.attempts ?? []), attempt]);
+      analysisRecord = analysisFixUpsUsed === 0 && record.outcome === "fixed"
+        ? { ...record, outcome: "passed" }
+        : record;
+      lastAnalyzedHead = commit;
+    }
+    return nextAnalysisFixUp();
+  };
   const reviews = ticketReviewReports(cwd, ticket, pipeline);
   const lastSessions = sessionsForContinuedFixUp(cwd, ticket, provider);
   const idle = options.idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds: options.idleTimeoutSeconds } : {};
@@ -1225,7 +1298,9 @@ export async function runTicket(
       const checkStep = async (): Promise<PipelineStep[]> => {
         if (pausedAt || question || !anyCommits || ticket.plan) return [];
         branchStatus = statusOnBranch(cwd, ticket.branch, ticket);
-        if (!config.check || !readyForPullRequest(branchStatus)) return [];
+        if (!readyForPullRequest(branchStatus)) return [];
+        if (unchangedSinceAnalysis()) return nextAnalysisFixUp();
+        if (!config.check) return analysisSteps();
         const attempt = await runProjectCheck({
           sandbox,
           commands: config.check,
@@ -1237,9 +1312,10 @@ export async function runTicket(
         });
         checkAttempts.push(attempt);
         checkRecord = buildCheckRecord(checkAttempts);
-        const fixUp = fixUpSteps(checkAttempts, roles, ticket);
-        if (fixUp.length > 0) log(`Check failed for ${ticket.path}; running ${roles.at(-1) ?? ""} once more to fix it.`);
-        return fixUp;
+        if (checkRecord.outcome === "failed") {
+          return checkFailureSteps({ attempts: checkAttempts, role: lastRole, ticket, analysisFixUpsUsed, log });
+        }
+        return analysisSteps();
       };
       const steps = initialSteps(roles, ticket);
       for (const step of steps) {
@@ -1259,11 +1335,12 @@ export async function runTicket(
           now: clock(),
         });
         if (lowLimit) {
-          pausedAt = pauseAt(step, provider);
+          pausedAt = pauseAt(step, provider, analysisFixUpsUsed);
           pausedLowLimit = lowLimit;
           break;
         }
         runCount++;
+        if (step.analysisFixUp && step.fixUp !== undefined) analysisFixUpsUsed = (analysisFixUpsUsed ?? 0) + 1;
         const baseAgent = agentFor(role);
         const stream = withSessionId(baseAgent);
         const signals = withFailureSignals(stream.agent);
@@ -1349,7 +1426,7 @@ export async function runTicket(
             signals: signals.signals(),
             ...(options.readQuota ? { readQuota: options.readQuota } : {}),
           });
-          pausedAt = pauseForLimitFailure(ticket, step, provider, runCount, runFailure);
+          pausedAt = pauseForLimitFailure(ticket, step, provider, runCount, runFailure, analysisFixUpsUsed);
           pausedFailure = pausedAt ? runFailure : undefined;
           ticketFailure = pausedAt ? undefined : runFailure;
           rethrowUnless(pausedAt !== undefined, error);
@@ -1400,7 +1477,7 @@ export async function runTicket(
             ...(asked ? { question: asked.number } : {}),
             start,
             ...(startReason ? { startReason } : {}),
-            ...(step.fixUp !== undefined ? { checkFixUp: true as const } : {}),
+            ...fixUpRecord(step),
             ...(sessionId || stream.sessionId() ? { agentSession: sessionId || stream.sessionId() } : {}),
             tokens: runTokens,
             commits,
@@ -1413,7 +1490,7 @@ export async function runTicket(
         if (commits.length > 0) anyCommits = true;
         if (asked) {
           anyCommits = true;
-          question = { number: asked.number, text: asked.text, role };
+          question = { number: asked.number, text: asked.text, role, ...questionAnalysisProgress(step, branchStatus, analysisFixUpsUsed) };
           break;
         }
       }
@@ -1482,7 +1559,6 @@ export async function runTicket(
       outcome = "check-failed";
       return { outcome, pullRequest };
     }
-    analysisRecord = await analyzeTicketIfConfigured({ options, config, ticket, live, log, warn });
     if (analysisRecord?.outcome === "refused") {
       const description = reviews.describe(
         analysisRefusedPullRequestBody(ticket.path, analysisRecord, checkRecord),

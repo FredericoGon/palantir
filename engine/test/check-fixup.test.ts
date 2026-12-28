@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answer } from "../src/answer.ts";
 import type { PullRequestRequest } from "../src/publisher.ts";
 import type { RunRecord, TicketRecord } from "../src/records.ts";
@@ -18,6 +18,7 @@ const TICKET = ".scratch/f/issues/01-a.md";
 const BRANCH = "sandcastle/f/01-a";
 const SESSION = "6f1c0d0e-52d1-4a4e-9a57-3c2f4c1d9b10";
 const MARKER = "Isengard ran the project's check";
+const ANALYSIS_MARKER = "Isengard ran the project's analysis";
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -63,6 +64,8 @@ interface Call {
 interface Scripts {
   implementer: string;
   fixUp: string;
+  analysisFixUp?: () => string;
+  afterAnswer?: string;
   /** The reviewer's ordinary runs; `true` when absent. */
   reviewer?: string;
   /** Provider cannot resume. */
@@ -91,12 +94,7 @@ function agentFor(role: string, scripts: Scripts, stream: string): AgentProvider
     sessionStorage: STORAGE,
     buildPrintCommand: ({ prompt, resumeSession }) => {
       calls.push({ role, prompt, resumeSession });
-      const script =
-        role === "implementer"
-          ? scripts.implementer
-          : prompt.includes(MARKER)
-            ? scripts.fixUp
-            : (scripts.reviewer ?? "true");
+      const script = agentScript(role, scripts, prompt);
       const tail = scripts.noSession ? "" : `; cat '${stream}'`;
       return { command: `sh -c '${`${script}${tail}`.replaceAll("'", "'\\''")}'` };
     },
@@ -104,6 +102,15 @@ function agentFor(role: string, scripts: Scripts, stream: string): AgentProvider
   const mutable: { sessionStorage?: AgentProvider["sessionStorage"] | undefined } = agent;
   if (scripts.noResume) mutable.sessionStorage = undefined;
   return agent;
+}
+
+function agentScript(role: string, scripts: Scripts, prompt: string): string {
+  if (role === "implementer") return scripts.implementer;
+  if (scripts.analysisFixUp && prompt.startsWith("Your report is incomplete")) return "true";
+  if (prompt.includes(MARKER)) return scripts.fixUp;
+  if (prompt.includes(ANALYSIS_MARKER)) return scripts.analysisFixUp?.() ?? "true";
+  if (scripts.afterAnswer && prompt.startsWith("A human answered")) return scripts.afterAnswer;
+  return scripts.reviewer ?? "true";
 }
 
 async function runOnce(scripts: Scripts, extra: Record<string, unknown> = {}) {
@@ -116,10 +123,15 @@ async function runOnce(scripts: Scripts, extra: Record<string, unknown> = {}) {
     dryRun: false,
     log: (line) => void logs.push(line),
     warn: (line) => void logs.push(line),
-    agent: (role: string) => agentFor(role, scripts, stream),
-    sandbox: noSandbox(),
+    agent: (role, settings) => {
+      if (scripts.analysisFixUp) expect(settings.provider).toBe("claude-code");
+      return agentFor(role, scripts, stream);
+    },
+    ...(scripts.analysisFixUp ? { provider: "claude-code", providerRefusal: () => undefined } : {}),
+    sandbox: scripts.analysisFixUp === undefined ? noSandbox() : undefined,
     publisher: {
       openPullRequest(request) {
+        if (scripts.analysisFixUp) recordPublication();
         requests.push(request);
         git(request.cwd, "push", "-u", "origin", request.branch);
         return Promise.resolve(`https://example.test/pull/${String(requests.length)}`);
@@ -199,6 +211,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const d of [dir, remote, home]) rmSync(d, { recursive: true, force: true });
 });
 
@@ -350,6 +363,331 @@ function fixTheBranch(): void {
   git(dir, "commit", "-qm", "human fix");
   git(dir, "checkout", "-q", "main");
 }
+
+const TOKEN = "test-analysis-token";
+const ANALYSIS_PASS = "touch accepted && git add accepted && git commit -qm accepted";
+const ANALYSIS_EDIT = "touch edited && git add edited && git commit -qm edited";
+const BREAK_CHECK = "touch broken && git add broken && git commit -qm broken";
+const REPAIR_CHECK = "git rm broken && " + ANALYSIS_PASS;
+
+function logStep(step: string): string {
+  return `echo '${step}' >> '${join(home, "order")}'`;
+}
+
+function analysisFixture(steps: string[], status = "done", initialCheckFails = false): Scripts {
+  vi.stubEnv("ANALYZER_TOKEN", TOKEN);
+  const command = "sh scripts/analyze.sh";
+  mkdirSync(join(dir, "scripts"));
+  writeFileSync(join(dir, ".gitignore"), ".sandcastle/\n");
+  writeFileSync(
+    join(dir, "scripts/analyze.sh"),
+    `#!/bin/sh
+${logStep("analysis")}
+printf 'coverage finding %s\n' "$ANALYZER_TOKEN"
+test -f accepted || test -f '${join(home, "accept")}'
+`,
+  );
+  git(dir, "add", ".gitignore", "scripts");
+  git(dir, "commit", "-qm", "add analysis script");
+  writeConfig({
+    sandbox: "no-sandbox",
+    providers: [
+      {
+        name: "copilot",
+        agents: {
+          implementer: { model: "m" },
+          reviewer: { model: "m" },
+          planner: { model: "m" },
+          merger: { model: "m" },
+        },
+      },
+      { name: "claude-code" },
+    ],
+    retro: false,
+    check: [
+      `${logStep("check")}; ${initialCheckFails ? "test -f fixed.flag && " : ""}test ! -f broken`,
+    ],
+    analysis: { commands: [command], env: ["ANALYZER_TOKEN"] },
+  });
+  return {
+    implementer: `${logStep("implementer")} && ${setStatus(status)}`,
+    reviewer: logStep("reviewer"),
+    fixUp: `${logStep("check fix-up")} && ${FIX}`,
+    analysisFixUp: () =>
+      `${logStep("analysis fix-up")} && test -z "$ANALYZER_TOKEN" && ${steps.shift() ?? "true"}`,
+    afterAnswer: logStep("answer"),
+  };
+}
+
+const analysisRuns = () => records().filter((r) => r.kind === "run" && r.analysisFixUp === true);
+const order = () => readFileSync(join(home, "order"), "utf8").trim().split("\n");
+
+function recordPublication(): void {
+  execFileSync("sh", ["-c", logStep("publish")]);
+}
+
+const initialOrder = ["implementer", "reviewer", "check", "analysis"];
+const fixAndAnalyze = ["analysis fix-up", "check", "analysis"];
+
+it.each([
+  { steps: [ANALYSIS_PASS], order: fixAndAnalyze, attempts: 2 },
+  {
+    steps: [ANALYSIS_EDIT, ANALYSIS_PASS],
+    order: [...fixAndAnalyze, ...fixAndAnalyze],
+    attempts: 3,
+  },
+])("records a pass after $attempts analysis attempts", async (scenario) => {
+  const scripts = analysisFixture([...scenario.steps], "done", true);
+  const { requests, result } = await runOnce(scripts);
+  expect(result.results.at(0)?.outcome).toBe("done");
+  expect(order()).toEqual([
+    ...initialOrder.slice(0, -1),
+    "check fix-up",
+    "check",
+    "analysis",
+    ...scenario.order,
+    "publish",
+  ]);
+  expect(fixUpRuns()).toHaveLength(1);
+  expect(analysisRuns()).toHaveLength(scenario.steps.length);
+  expect(analysisRuns().at(0)).toMatchObject({ role: "reviewer", start: "resumed" });
+  const prompt = calls.find((call) => call.prompt.includes(ANALYSIS_MARKER))?.prompt;
+  expect(prompt).toContain("coverage finding ***");
+  expect(prompt).not.toContain(TOKEN);
+  expect(prompt).not.toContain("sh scripts/analyze.sh");
+  expect(prompt).toMatch(/silence.*exclude.*lower/);
+  expect(prompt).toMatch(/behaviour.*lines/);
+  expect(prompt).toMatch(/status.*Question/);
+  const analysis = ticketRecord().analysis;
+  expect(analysis?.outcome).toBe("fixed");
+  expect(analysis?.attempts).toHaveLength(scenario.attempts);
+  expect(analysis?.attempts.at(-1)?.commit).toBe(git(dir, "rev-parse", BRANCH));
+  expect(firstRequest(requests).body).toContain(
+    `Analysis passed on commit \`${git(dir, "rev-parse", "--short", BRANCH)}\` after a fix-up.`,
+  );
+});
+
+it("uses the second fix-up after a no-commit run without repeating analysis", async () => {
+  const { result } = await runOnce(analysisFixture(["true", ANALYSIS_PASS]));
+  expect(order()).toEqual([...initialOrder, "analysis fix-up", ...fixAndAnalyze, "publish"]);
+  expect(analysisRuns().at(0)?.outcome).toBe("no-commits");
+  expect(ticketRecord().analysis?.attempts).toHaveLength(2);
+  expect(ticketRecord().analysis?.outcome).toBe("fixed");
+  expect(result.results.at(0)?.outcome).toBe("done");
+});
+
+it("opens a draft after two fix-ups leave refused commits", async () => {
+  const secondEdit = "touch second && git add second && git commit -qm second";
+  const { requests, result } = await runOnce(analysisFixture([ANALYSIS_EDIT, secondEdit]));
+  expect(order()).toEqual([...initialOrder, ...fixAndAnalyze, ...fixAndAnalyze, "publish"]);
+  expect(result.results.at(0)?.outcome).toBe("check-failed");
+  expect(firstRequest(requests)).toMatchObject({ draft: true });
+  expect(ticketRecord().analysis).toMatchObject({ outcome: "refused" });
+  expect(ticketRecord().analysis?.attempts.at(-1)?.commit).toBe(git(dir, "rev-parse", BRANCH));
+});
+
+it("spends the second analysis fix-up on a failing check after the first", async () => {
+  const scripts = analysisFixture([BREAK_CHECK]);
+  const { requests } = await runOnce({
+    ...scripts,
+    fixUp: `${logStep("check fix-up")} && ${REPAIR_CHECK}`,
+  });
+  expect(order()).toEqual([
+    ...initialOrder,
+    "analysis fix-up",
+    "check",
+    "check fix-up",
+    "check",
+    "analysis",
+    "publish",
+  ]);
+  expect(analysisRuns()).toHaveLength(2);
+  expect(fixUpRuns()).toHaveLength(0);
+  expect(firstRequest(requests).body).toContain(
+    `Analysis passed on commit \`${git(dir, "rev-parse", "--short", BRANCH)}\` after a fix-up.`,
+  );
+});
+
+it("opens an ordinary failed-check draft when the check fails after the second fix-up", async () => {
+  const { requests, result } = await runOnce(analysisFixture([ANALYSIS_EDIT, BREAK_CHECK]));
+  expect(order()).toEqual([
+    ...initialOrder,
+    ...fixAndAnalyze,
+    "analysis fix-up",
+    "check",
+    "publish",
+  ]);
+  expect(result.results.at(0)?.outcome).toBe("check-failed");
+  expect(firstRequest(requests).draft).toBe(true);
+  expect(ticketRecord().check?.outcome).toBe("failed");
+  expect(ticketRecord().analysis?.attempts).toHaveLength(2);
+});
+
+const analysisQuota = (remaining: number) => ({
+  provider: "claude-code",
+  limits: [
+    {
+      label: "5-hour",
+      remaining,
+      resetsAt: RESET,
+      readAt: NOW.toISOString(),
+    },
+  ],
+});
+
+it("rechecks and analyzes after a pause before the first fix-up", async () => {
+  const scripts = analysisFixture([]);
+  const paused = await runOnce(scripts, {
+    now: () => NOW,
+    readQuota: () => analysisQuota(calls.some(({ role }) => role === "reviewer") ? 0.04 : 0.8),
+  });
+  expect(paused.requests).toHaveLength(0);
+  expect(ticketRecord().pause).toMatchObject({
+    role: "reviewer",
+    provider: "claude-code",
+    analysisFixUpsUsed: 0,
+  });
+  expect(order()).toEqual(initialOrder);
+  writeFileSync(join(home, "accept"), "");
+  const resumed = await runOnce(scripts, { now: () => AFTER_RESET, ignoreQuota: true });
+  expect(resumed.result.results.at(0)?.outcome).toBe("done");
+  expect(order()).toEqual([...initialOrder, "check", "analysis", "publish"]);
+  expect(analysisRuns()).toHaveLength(0);
+  expect(ticketRecord().analysis?.outcome).toBe("passed");
+});
+
+it("keeps the first attempt when quota pauses before the second fix-up", async () => {
+  const scripts = analysisFixture([ANALYSIS_EDIT, BREAK_CHECK]);
+  const paused = await runOnce(scripts, {
+    now: () => NOW,
+    readQuota: () =>
+      analysisQuota(calls.some((call) => call.prompt.includes(ANALYSIS_MARKER)) ? 0.04 : 0.8),
+  });
+  expect(paused.requests).toHaveLength(0);
+  expect(ticketRecord().pause).toMatchObject({
+    role: "reviewer",
+    provider: "claude-code",
+    analysisFixUpsUsed: 1,
+  });
+  expect(order()).toEqual([...initialOrder, ...fixAndAnalyze]);
+  const resumed = await runOnce(scripts, { now: () => AFTER_RESET, ignoreQuota: true });
+  expect(resumed.result.results.at(0)?.outcome).toBe("check-failed");
+  expect(order()).toEqual([
+    ...initialOrder,
+    ...fixAndAnalyze,
+    "check",
+    "analysis",
+    "analysis fix-up",
+    "check",
+    "publish",
+  ]);
+  expect(analysisRuns()).toHaveLength(2);
+  expect(analysisRuns().at(-1)?.start).toBe("resumed");
+  expect(ticketRecord().analysis?.attempts).toHaveLength(3);
+});
+
+it("preserves the branch and spent budget when a provider limit stops a fix-up", async () => {
+  const event = readFileSync(
+    new URL("./fixtures/antigravity/claude-code-limit-event.jsonl", import.meta.url),
+    "utf8",
+  )
+    .trim()
+    .replace('"status":"allowed_warning"', '"status":"rejected"');
+  const scripts = analysisFixture([ANALYSIS_EDIT, `printf '%s\\n' '${event}'; exit 1`]);
+  const paused = await runOnce(scripts, { ignoreQuota: true });
+  expect(paused.requests).toHaveLength(0);
+  expect(ticketRecord()).toMatchObject({
+    outcome: "paused",
+    failure: { kind: "limit-reached" },
+    pause: { role: "reviewer", provider: "claude-code", analysisFixUpsUsed: 2 },
+  });
+  expect(git(dir, "rev-parse", BRANCH)).toBe(ticketRecord().analysis?.attempts.at(-1)?.commit);
+  const resumed = await runOnce(scripts, { ignoreQuota: true });
+  expect(resumed.result.results.at(0)?.outcome).toBe("check-failed");
+  expect(order()).toEqual([
+    ...initialOrder,
+    ...fixAndAnalyze,
+    "analysis fix-up",
+    "check",
+    "analysis",
+    "publish",
+  ]);
+  expect(analysisRuns()).toHaveLength(2);
+});
+
+async function answerAnalysisQuestion(scripts: Scripts): Promise<PullRequestRequest[]> {
+  const requests: PullRequestRequest[] = [];
+  const answered = await answer({
+    cwd: dir,
+    ticket: "f/01",
+    text: "Proceed with the fix.",
+    ignoreQuota: true,
+    providerRefusal: () => undefined,
+    log: () => undefined,
+    agent: (role, settings) => {
+      expect(settings.provider).toBe("claude-code");
+      return agentFor(role, scripts, join(home, "stream"));
+    },
+    publisher: {
+      openPullRequest(request) {
+        recordPublication();
+        requests.push(request);
+        return Promise.resolve("https://example.test/pull/1");
+      },
+    },
+  });
+  expect(answered.resumed).toBe(true);
+  return requests;
+}
+
+it.each(["done", "ready-for-human"])(
+  "resumes the asking role and restores %s after an answer",
+  async (status) => {
+    const scripts = analysisFixture([ASK, ANALYSIS_PASS], status);
+    const asked = await runOnce(scripts);
+    expect(asked.requests).toHaveLength(0);
+    expect(ticketRecord().question).toMatchObject({ role: "reviewer", analysisFixUpsUsed: 1 });
+    expect(order()).toEqual([...initialOrder, "analysis fix-up"]);
+    const requests = await answerAnalysisQuestion(scripts);
+    expect(order()).toEqual([
+      ...initialOrder,
+      "analysis fix-up",
+      "answer",
+      "check",
+      "analysis",
+      ...fixAndAnalyze,
+      "publish",
+    ]);
+    expect(calls.find((call) => call.prompt.startsWith("A human answered"))).toMatchObject({
+      role: "reviewer",
+      resumeSession: SESSION,
+    });
+    expect(firstRequest(requests).draft).toBe(status === "done" ? undefined : true);
+    expect(ticketRecord().outcome).toBe(status);
+    expect(git(dir, "show", `${BRANCH}:${TICKET}`)).toContain(`**Status:** ${status}`);
+    expect(ticketRecord().analysis?.outcome).toBe("fixed");
+    expect(ticketRecord().analysis?.attempts).toHaveLength(3);
+    expect(analysisRuns()).toHaveLength(3);
+  },
+);
+
+it("has only one analysis fix-up left after answering the first fix-up's Question", async () => {
+  const scripts = analysisFixture([ASK, ANALYSIS_EDIT, ANALYSIS_PASS]);
+  await runOnce(scripts);
+  const requests = await answerAnalysisQuestion(scripts);
+  expect(order()).toEqual([
+    ...initialOrder,
+    "analysis fix-up",
+    "answer",
+    "check",
+    "analysis",
+    ...fixAndAnalyze,
+    "publish",
+  ]);
+  expect(firstRequest(requests).draft).toBe(true);
+  expect(ticketRecord().outcome).toBe("check-failed");
+  expect(analysisRuns()).toHaveLength(3);
+});
 
 describe("a low quota before the fix-up", () => {
   it("pauses at the last role with the failed attempt recorded, no fix-up run and no pull request", async () => {
