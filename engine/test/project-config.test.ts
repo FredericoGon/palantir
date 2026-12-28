@@ -524,6 +524,18 @@ describe("analysis credential preflight", () => {
     vi.unstubAllEnvs();
   });
 
+  it("refuses a credential with a null byte before starting an agent and keeps its value out of the error", async () => {
+    appendFileSync(join(dir, ".gitignore"), `/${ANALYZER_ENV}\n`);
+    writeConfig({ analysis: ANALYSIS });
+    writeFileSync(join(dir, ANALYZER_ENV), "TEST_ANALYZER_TOKEN=fixture\0value\n");
+    vi.stubEnv("TEST_ANALYZER_TOKEN", undefined);
+    const agent = vi.fn(() => fakeAgent("true"));
+    await expect(run({ cwd: dir, dryRun: false, agent, sandbox: noSandbox(), publisher })).rejects.toThrow(
+      /^Analysis credential TEST_ANALYZER_TOKEN in \.isengard\/analysis\.env contains a null byte\.$/,
+    );
+    expect(agent).not.toHaveBeenCalled();
+  });
+
   it.each(["run", "watch", "answer", "fix", "merge", "finish"] as const)("%s refuses missing credentials before any agent or remote operation", async (command) => {
     writeConfig({ analysis: ANALYSIS, featureBranch: "feature/{feature}" });
     git(dir, "switch", "-c", "feature/f");

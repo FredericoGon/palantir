@@ -72,6 +72,9 @@ export function resolveAnalysisEnv(
         `Missing Analysis credential ${name}. Set it in the environment or in ${ENV_FILE}.`,
       );
     }
+    if (value.includes("\0")) {
+      throw new Error(`Analysis credential ${name} in ${ENV_FILE} contains a null byte.`);
+    }
     entries.set(name, value);
   }
   return Object.fromEntries(entries);

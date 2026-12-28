@@ -20,3 +20,5 @@ Wire preflight into `run` in `engine/src/session.ts`, `watch.ts`, `answer.ts`, `
 Use the command's project folder for per-machine files, as with `loadFeatureConfig`. The watch's fetched checkout supplies work to run. The spec separately requires credential preflight for `finish` and lets `--skip-analysis` bypass the analysis and second fetch. Ticket 07 keeps that preflight on the skip path and preserves the order of the existing finish refusals.
 
 Credential preflight runs before any feature-branch lookup that could contact `origin`. An empty environment value falls back to the file. The file must be a regular file, and Isengard reads everything after the first `=` as the value.
+
+Preflight refuses a resolved value containing a null byte. Process environments cannot carry that byte, and a process launcher may include the value in its error.
