@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
+import { serverPort } from "./server-ready.mjs";
 import { mkdtemp, mkdir, writeFile, cp, rm, chmod, symlink, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,12 +13,6 @@ const PAUSED_ROOT = fileURLToPath(new URL("./fixtures/paused/projects/", import.
 const OLD_ROOT = fileURLToPath(new URL("./fixtures/planner/projects/", import.meta.url));
 
 let tmp, projects, port, child;
-
-const spare = () => new Promise((resolve, reject) => {
-  const s = createServer();
-  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
-  s.on("error", reject);
-});
 
 const LOW_QUOTA_MSG = "antigravity's Claude / GPT Models: Five Hour Limit Remaining is at 4% (minimum 10%), resets 2026-12-15 20:57";
 
@@ -93,23 +87,18 @@ before(async () => {
     JSON.stringify({ ...watchStatus, session: "", skipped: [] }),
   );
 
-  port = await spare();
   // Start server with its DEFAULT wait times (do NOT override PALANTIR_EARLY_EXIT_MS or PALANTIR_MERGE_WAIT_MS).
   child = spawn(process.execPath, [SERVER], {
     env: {
       ...process.env,
-      PORT: String(port),
+      PORT: "0",
       PROJECTS_DIR: projects,
       PALANTIR_CONFIG: join(tmp, "none.json"),
       ISENGARD_HOME: join(tmp, "no-home"),
     },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (c) => reject(new Error(`server exited ${c}`)));
-    child.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); });
-  });
+  port = await serverPort(child);
 });
 
 after(async () => {

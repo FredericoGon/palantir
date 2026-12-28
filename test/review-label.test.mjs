@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
+import { serverPort } from "./server-ready.mjs";
 import { mkdtemp, mkdir, writeFile, readFile, rm, chmod, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,11 +11,6 @@ const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
 const INDEX = fileURLToPath(new URL("../index.html", import.meta.url));
 let tmp, projects, port, child;
 
-const spare = () => new Promise((resolve, reject) => {
-  const s = createServer();
-  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
-  s.on("error", reject);
-});
 const getJson = async (path) => (await fetch(`http://127.0.0.1:${port}${path}`)).json();
 
 // Ticket records in the form Isengard (schema 11) writes them, copied from a run of the engine's own tests.
@@ -68,16 +63,11 @@ before(async () => {
   await chmod(cli, 0o755);
   await symlink("../@fredericogon/isengard/dist/cli.js", join(dir, "node_modules", ".bin", "isengard"));
   await writeFile(join(dir, ".isengard", "runs.jsonl"), RECORDS.map((r) => JSON.stringify(r)).join("\n") + "\n");
-  port = await spare();
   child = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
+    env: { ...process.env, PORT: "0", PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (c) => reject(new Error(`server exited ${c}`)));
-    child.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); });
-  });
+  port = await serverPort(child);
 });
 after(async () => { child?.removeAllListeners("exit"); child?.kill(); await rm(tmp, { recursive: true, force: true }); });
 

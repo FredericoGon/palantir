@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
+import { serverPort } from "./server-ready.mjs";
 import { mkdtemp, mkdir, cp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,12 +12,6 @@ const INDEX = fileURLToPath(new URL("../index.html", import.meta.url));
 const REAL_FIXTURE = fileURLToPath(new URL("./fixtures/role-hash/projects/hash-trial/", import.meta.url));
 
 let tmp, projects, port, child;
-
-const spare = () => new Promise((resolve, reject) => {
-  const s = createServer();
-  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
-  s.on("error", reject);
-});
 
 const get = async (path) => (await fetch(`http://127.0.0.1:${port}${path}`)).json();
 
@@ -147,16 +141,11 @@ before(async () => {
   await cp(REAL_FIXTURE, join(projects, "real-hash"), { recursive: true });
   await writeText("real-hash", ".scratch/n/issues/01-wc.md", "# 01: Count words in files\n\nBody.\n");
 
-  port = await spare();
   child = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
+    env: { ...process.env, PORT: "0", PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (c) => reject(new Error(`server exited ${c}`)));
-    child.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); });
-  });
+  port = await serverPort(child);
 });
 
 after(async () => {

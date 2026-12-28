@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
+import { serverPort } from "./server-ready.mjs";
 import { mkdtemp, mkdir, cp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,28 +11,17 @@ const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
 const FIXTURE = fileURLToPath(new URL("./fixtures/planner/projects/plan-trial/", import.meta.url));
 let tmp, port, child;
 
-const spare = () => new Promise((resolve, reject) => {
-  const s = createServer();
-  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
-  s.on("error", reject);
-});
-
 before(async () => {
   tmp = await mkdtemp(join(tmpdir(), "palantir-plan-state-"));
   const projects = join(tmp, "projects");
   await mkdir(join(projects, "plan-trial"), { recursive: true });
   await cp(join(FIXTURE, ".isengard"), join(projects, "plan-trial", ".isengard"), { recursive: true });
   await cp(join(FIXTURE, ".sandcastle"), join(projects, "plan-trial", ".sandcastle"), { recursive: true });
-  port = await spare();
   child = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
+    env: { ...process.env, PORT: "0", PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (c) => reject(new Error(`server exited ${c}`)));
-    child.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); });
-  });
+  port = await serverPort(child);
 });
 after(async () => { child?.removeAllListeners("exit"); child?.kill(); await rm(tmp, { recursive: true, force: true }); });
 

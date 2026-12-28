@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
+import { serverPort } from "./server-ready.mjs";
 import { cp, mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,23 +13,13 @@ const FIXTURES = fileURLToPath(new URL("./fixtures/retros/", import.meta.url));
 
 let tmp, projects, home, children = [];
 
-const spare = () => new Promise((resolve, reject) => {
-  const s = createServer();
-  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
-  s.on("error", reject);
-});
-
 async function stateWith(env) {
-  const port = await spare();
   const child = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ...env },
+    env: { ...process.env, PORT: "0", PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ...env },
     stdio: ["ignore", "pipe", "inherit"],
   });
   children.push(child);
-  await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); });
-  });
+  const port = await serverPort(child);
   return (await fetch(`http://127.0.0.1:${port}/state`)).json();
 }
 

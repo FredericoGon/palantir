@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
+import { serverPort } from "./server-ready.mjs";
 import { mkdtemp, mkdir, readFile, writeFile, utimes, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,12 +11,6 @@ const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
 const INDEX = fileURLToPath(new URL("../index.html", import.meta.url));
 
 let tmp, projects, port, child;
-
-const spare = () => new Promise((resolve, reject) => {
-  const s = createServer();
-  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
-  s.on("error", reject);
-});
 
 async function writeLog(project, file, text, ageMs = 0) {
   const dir = join(projects, project, ".sandcastle", "logs");
@@ -69,16 +63,11 @@ before(async () => {
   const config = join(tmp, "palantir.config.json");
   await writeFile(config, JSON.stringify({ places: { alpha: "shire" }, roles: { implementer: "sam" } }));
 
-  port = await spare();
   child = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: config, ISENGARD_HOME: join(tmp, "no-home") },
+    env: { ...process.env, PORT: "0", PROJECTS_DIR: projects, PALANTIR_CONFIG: config, ISENGARD_HOME: join(tmp, "no-home") },
     stdio: ["ignore", "pipe", "inherit"],
   });
-  await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (c) => reject(new Error(`server exited ${c}`)));
-    child.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); });
-  });
+  port = await serverPort(child);
 });
 
 after(async () => {
@@ -332,11 +321,10 @@ test("a version 1 record is matched to its log too, with unknown tokens", async 
 test("retros from real version 3 records and their -retro logs", async () => {
   const fixtures = fileURLToPath(new URL("./fixtures/retros/projects", import.meta.url));
   const tmp2 = await mkdtemp(join(tmpdir(), "palantir-retro-"));
-  const p2 = await spare();
   const cfg = join(tmp2, "none.json");
-  const srv = spawn(process.execPath, [SERVER], { env: { ...process.env, PORT: String(p2), PROJECTS_DIR: fixtures, PALANTIR_CONFIG: cfg }, stdio: ["ignore", "pipe", "inherit"] });
+  const srv = spawn(process.execPath, [SERVER], { env: { ...process.env, PORT: "0", PROJECTS_DIR: fixtures, PALANTIR_CONFIG: cfg }, stdio: ["ignore", "pipe", "inherit"] });
   try {
-    await new Promise((resolve, reject) => { srv.once("error", reject); srv.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); }); });
+    const p2 = await serverPort(srv);
     const s = await (await fetch(`http://127.0.0.1:${p2}/state`)).json();
     const trial = s.projects.find((p) => p.name === "retro-trial");
     const pal = s.projects.find((p) => p.name === "palantir");
@@ -371,10 +359,9 @@ test("version 1 and 2 records have no retro", async () => {
 test("open Questions from real version 4 records; answered ones drop out", async () => {
   const fixtures = fileURLToPath(new URL("./fixtures/questions/projects", import.meta.url));
   const tmp3 = await mkdtemp(join(tmpdir(), "palantir-questions-"));
-  const p3 = await spare();
-  const srv = spawn(process.execPath, [SERVER], { env: { ...process.env, PORT: String(p3), PROJECTS_DIR: fixtures, PALANTIR_CONFIG: join(tmp3, "none.json"), ISENGARD_HOME: join(tmp3, "no-home") }, stdio: ["ignore", "pipe", "inherit"] });
+  const srv = spawn(process.execPath, [SERVER], { env: { ...process.env, PORT: "0", PROJECTS_DIR: fixtures, PALANTIR_CONFIG: join(tmp3, "none.json"), ISENGARD_HOME: join(tmp3, "no-home") }, stdio: ["ignore", "pipe", "inherit"] });
   try {
-    await new Promise((resolve, reject) => { srv.once("error", reject); srv.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); }); });
+    const p3 = await serverPort(srv);
     const s = await (await fetch(`http://127.0.0.1:${p3}/state`)).json();
     const p = s.projects.find((x) => x.name === "questions-trial");
     // services/01 and /03 were answered; only /02 is open
@@ -420,10 +407,9 @@ test("version 3 and older tickets have no Question", async () => {
 test("each run's roleHash from real version 6 records; older records have none", async () => {
   const fixtures = fileURLToPath(new URL("./fixtures/role-hash/projects", import.meta.url));
   const tmp4 = await mkdtemp(join(tmpdir(), "palantir-rolehash-"));
-  const p4 = await spare();
-  const srv = spawn(process.execPath, [SERVER], { env: { ...process.env, PORT: String(p4), PROJECTS_DIR: fixtures, PALANTIR_CONFIG: join(tmp4, "none.json"), ISENGARD_HOME: join(tmp4, "no-home") }, stdio: ["ignore", "pipe", "inherit"] });
+  const srv = spawn(process.execPath, [SERVER], { env: { ...process.env, PORT: "0", PROJECTS_DIR: fixtures, PALANTIR_CONFIG: join(tmp4, "none.json"), ISENGARD_HOME: join(tmp4, "no-home") }, stdio: ["ignore", "pipe", "inherit"] });
   try {
-    await new Promise((resolve, reject) => { srv.once("error", reject); srv.stdout.on("data", (d) => { if (String(d).includes("Palantír:")) resolve(); }); });
+    const p4 = await serverPort(srv);
     const s = await (await fetch(`http://127.0.0.1:${p4}/state`)).json();
     const p = s.projects.find((x) => x.name === "hash-trial");
     assert.deepEqual(p.tickets[0].runs.map((r) => [r.role, r.schemaVersion, r.roleHash]), [["implementer", 6, "5812b4d53758"], ["reviewer", 6, "e35b317bf4ac"]]);

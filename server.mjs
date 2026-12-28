@@ -578,11 +578,12 @@ const readBody = async (req, limit = 1_000_000) => {
 // Answering acts on a project, so only Palantír's own page may ask for it. Requiring a JSON content type makes a
 // browser on any other site send a preflight first, which this server never approves; checking Host and Origin
 // also turns away other sites and DNS-rebinding tricks that point another name at 127.0.0.1.
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"].map((h) => `${h}:${PORT}`));
+const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 function fromLocalHost(req) {
-  if (!LOCAL_HOSTS.has(String(req.headers.host ?? "").toLowerCase())) return "the request must be addressed to this Palantír on localhost";
+  const localAddress = (address) => LOCAL_HOSTS.some((host) => address === `${host}:${req.socket.localPort}`);
+  if (!localAddress(String(req.headers.host ?? "").toLowerCase())) return "the request must be addressed to this Palantír on localhost";
   const origin = req.headers.origin;
-  if (origin !== undefined && !LOCAL_HOSTS.has(origin.toLowerCase().replace(/^http:\/\//, ""))) return "the request must come from Palantír's own page";
+  if (origin !== undefined && !localAddress(origin.toLowerCase().replace(/^http:\/\//, ""))) return "the request must come from Palantír's own page";
   return null;
 }
 function fromOwnPage(req) {
@@ -1479,11 +1480,12 @@ async function handle(req, res) {
   res.end(await readFile(html));
 }
 
-createServer((req, res) => {
+const server = createServer((req, res) => {
   // One request that fails must not stop the server.
   handle(req, res).catch((e) => {
     console.error(`${req.method} ${req.url.split("?")[0]} failed: ${e?.stack ?? e}`);
     if (res.headersSent) res.destroy();
     else reply(res, 500, { error: "Palantír could not answer this request" });
   });
-}).listen(PORT, "127.0.0.1", () => console.log(`Palantír: http://localhost:${PORT}  (scanning ${ROOT})`));
+});
+server.listen(PORT, "127.0.0.1", () => console.log(`Palantír: http://localhost:${server.address().port}  (scanning ${ROOT})`));

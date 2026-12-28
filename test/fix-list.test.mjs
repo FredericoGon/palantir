@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
+import { serverPort } from "./server-ready.mjs";
 import { mkdtemp, mkdir, writeFile, readFile, rm, chmod, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,11 +12,6 @@ const INDEX = fileURLToPath(new URL("../index.html", import.meta.url));
 const FIXTURE = fileURLToPath(new URL("./fixtures/fixer/fix-list.json", import.meta.url));
 let tmp, projects, port, child, saved;
 
-const spare = () => new Promise((resolve, reject) => {
-  const s = createServer();
-  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
-  s.on("error", reject);
-});
 const get = async (path) => { const r = await fetch(`http://127.0.0.1:${port}${path}`); return { status: r.status, body: await r.json() }; };
 
 // A stub isengard that answers `fix <ticket> --list --json` with the engine's saved output, and exits 1 with a message for feat/09.
@@ -47,9 +42,8 @@ before(async () => {
   await makeProject("v17", "0.17.0");
   await makeProject("v16", "0.16.0");
   await makeProject("bare");
-  port = await spare();
-  child = spawn(process.execPath, [SERVER], { env: { ...process.env, PORT: String(port), PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") }, stdio: "ignore" });
-  for (let i = 0; i < 100; i++) { try { await fetch(`http://127.0.0.1:${port}/state`); break; } catch { await new Promise((r) => setTimeout(r, 50)); } }
+  child = spawn(process.execPath, [SERVER], { env: { ...process.env, PORT: "0", PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") }, stdio: ["ignore", "pipe", "inherit"] });
+  port = await serverPort(child);
   saved = JSON.parse(await readFile(FIXTURE, "utf8"));
 });
 after(async () => { child?.kill(); await rm(tmp, { recursive: true, force: true }); });
