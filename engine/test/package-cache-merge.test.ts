@@ -197,7 +197,7 @@ it.each(["ready", "low quota", "stopped"])(
     pushBranch();
     pushPlan();
     const firstBase = moveBase("base.txt", "first base\n");
-    const planHead = () => git(remote, "rev-parse", PLAN_BRANCH);
+    const planHead = () => git(remote, "--git-dir", remote, "rev-parse", PLAN_BRANCH);
     const before = planHead();
     configure({ minQuotaPercent: 10, ...(scenario === "stopped" ? { setup: [STOP_FILL] } : {}) });
     const observed = capture();
