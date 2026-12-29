@@ -16,10 +16,10 @@ Also add to the Analysis section of `engine/README.md`:
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Tests cover a different value and an empty value in the file: one warning, naming the variable, with neither value in the output. They fail on the old code
-- [ ] Tests cover every case under "No warning"
-- [ ] A test shows that one command which runs analysis twice warns once
-- [ ] `engine/README.md` has the three additions
-- [ ] The project's checks pass
+- [x] Tests cover a different value and an empty value in the file: one warning, naming the variable, with neither value in the output. They fail on the old code
+- [x] Tests cover every case under "No warning"
+- [x] A test shows that one command which runs analysis twice warns once
+- [x] `engine/README.md` has the three additions
+- [x] The project's checks pass

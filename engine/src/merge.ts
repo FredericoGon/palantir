@@ -23,7 +23,7 @@ import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
 import { glossarySandboxPath, withGlossaryContext } from "./core/glossary.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { loadFeatureConfig, type Feature } from "./adapters/feature-config.ts";
-import { resolveAnalysisEnv } from "./adapters/analysis-env.ts";
+import { analysisEnvPreflight, resolveAnalysisEnv } from "./adapters/analysis-env.ts";
 import { shortAnalyzedCommit } from "./adapters/analysis.ts";
 import { analysisSummaryFromRecord, type AnalysisRecord } from "./core/analysis.ts";
 import { logIfReadyToFinish } from "./adapters/feature-state.ts";
@@ -611,17 +611,18 @@ export async function merge(options: MergeOptions): Promise<MergeResult> {
   const log = options.log ?? console.log;
   const { cwd } = options;
   const id = normalizeId(options.ticket);
+  const delegated = options.claim !== undefined || options.watch !== undefined;
   const { config, feature } = loadFeatureConfig(cwd, {
     rolesDir: options.rolesDir,
     named: featureOfTicketId(id),
     branch: options.watch?.featureBranch,
-    preflight: resolveAnalysisEnv,
+    preflight: delegated ? resolveAnalysisEnv : analysisEnvPreflight(options.warn),
   });
   const planFeature = id.match(/^(.+)\/plan$/)?.[1];
   const ticket = planFeature ? planTicket(config, planFeature) : findMergeTicket(cwd, config, id, options.watch !== undefined);
   if (!ticket) throw new Error(`No ticket ${id}. Use <feature>/<NN> or <feature>/plan, as in the records.`);
   refuseUnlistedProvider(options, config);
-  return underClaim(cwd, "merge", log, options.claim !== undefined || options.watch !== undefined, () => mergeClaimed(options, config, ticket, feature));
+  return underClaim(cwd, "merge", log, delegated, () => mergeClaimed(options, config, ticket, feature));
 }
 
 /** Refuses a `--provider` that names no listed provider, before the claim and whether or not a merger is needed. */

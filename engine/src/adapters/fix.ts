@@ -17,7 +17,7 @@ import { resumeProvider } from "../choice.ts";
 import type { Config } from "../config.ts";
 import { featureOfTicketId } from "../core/feature-branch.ts";
 import { loadFeatureConfig, type FeatureConfig } from "./feature-config.ts";
-import { resolveAnalysisEnv } from "./analysis-env.ts";
+import { analysisEnvPreflight, resolveAnalysisEnv } from "./analysis-env.ts";
 import { shortAnalyzedCommit } from "./analysis.ts";
 import { git, gitOk } from "../git.ts";
 import { ghPublisher, type OpenPullRequest, type Publisher } from "../publisher.ts";
@@ -128,22 +128,17 @@ export interface FixResult {
 export async function fix(options: FixOptions): Promise<FixResult> {
   const log = options.log ?? console.log;
   const { cwd } = options;
+  const delegated = options.claim !== undefined || options.watch !== undefined;
   const loaded = loadFeatureConfig(cwd, {
     rolesDir: options.rolesDir,
     named: featureOfTicketId(options.ticket),
     branch: options.watch?.featureBranch,
-    preflight: resolveAnalysisEnv,
+    preflight: delegated ? resolveAnalysisEnv : analysisEnvPreflight(options.warn),
   });
   const base = join(cwd, RECORDS_DIR, "base");
   const checkout = options.watch !== undefined && existsSync(base) ? base : cwd;
   const ticket = findFixableTicket(cwd, loaded.config, options.ticket, checkout);
-  return underClaim(
-    cwd,
-    "fix",
-    log,
-    options.claim !== undefined || options.watch !== undefined,
-    () => fixClaimed(options, loaded, ticket),
-  );
+  return underClaim(cwd, "fix", log, delegated, () => fixClaimed(options, loaded, ticket));
 }
 
 /** What a refused fix found: everything the run needs. */

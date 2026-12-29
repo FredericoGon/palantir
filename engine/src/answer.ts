@@ -11,7 +11,7 @@ import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import type { QuotaReader } from "./adapters/run-failure.ts";
 import { resumeProvider } from "./choice.ts";
 import { loadFeatureConfig } from "./adapters/feature-config.ts";
-import { resolveAnalysisEnv } from "./adapters/analysis-env.ts";
+import { analysisEnvPreflight } from "./adapters/analysis-env.ts";
 import type { Config } from "./config.ts";
 import { featureOfTicketId } from "./core/feature-branch.ts";
 import { commitPrefix } from "./core/commit-key.ts";
@@ -215,7 +215,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
     pipeline: onSpec ? PLAN_PIPELINE : undefined,
     named: onSpec ? id : featureOfTicketId(id),
     fromWatch: true,
-    preflight: resolveAnalysisEnv,
+    preflight: analysisEnvPreflight(options.warn),
   });
   const watchBase = join(cwd, RECORDS_DIR, "base");
   const lookupDirs =

@@ -24,7 +24,7 @@ import { basename } from "node:path";
 import type { Config } from "./config.ts";
 import { loadFeatureConfig, type FeatureConfig } from "./adapters/feature-config.ts";
 import { runProjectAnalysis, shortAnalyzedCommit } from "./adapters/analysis.ts";
-import { resolveAnalysisEnv } from "./adapters/analysis-env.ts";
+import { analysisEnvPreflight, resolveAnalysisEnv } from "./adapters/analysis-env.ts";
 import { fetchBaseBranch, logIfReadyToFinish } from "./adapters/feature-state.ts";
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
@@ -205,6 +205,12 @@ function featureOfTicket(ticket: string | undefined): string | undefined {
   return ticket === undefined ? undefined : normalizeId(ticket).replace(/\/[^/]*$/, "");
 }
 
+function preflightAnalysisEnv(options: RunOptions, warn: (line: string) => void) {
+  return options.watch === undefined && options.claim === undefined
+    ? analysisEnvPreflight(warn)
+    : resolveAnalysisEnv;
+}
+
 export async function run(options: RunOptions): Promise<RunResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
@@ -213,7 +219,7 @@ export async function run(options: RunOptions): Promise<RunResult> {
     named: featureOfTicket(options.ticket),
     branch: options.watch?.featureBranch,
     checkOrigin: options.watch === undefined,
-    preflight: resolveAnalysisEnv,
+    preflight: preflightAnalysisEnv(options, warn),
   });
   const { config } = loaded;
   const checkout = options.checkout ?? options.cwd;
