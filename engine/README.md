@@ -449,7 +449,7 @@ trap 'rm -f "$out"' EXIT
 sonar-scanner -Dsonar.scm.disabled=true "$@" >"$out" 2>&1
 status=$?
 cat "$out"
-if [ "$status" -ne 0 ] && grep -qiE 'not authorized|401|403' "$out"; then
+if [ "$status" -ne 0 ] && grep -qi 'not authorized' "$out"; then
   exit 75
 fi
 exit "$status"
