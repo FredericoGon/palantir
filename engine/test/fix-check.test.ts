@@ -320,6 +320,9 @@ describe("isengard fix and the project's check", () => {
     expect(result.outcome).toBe("fixed");
     expect(calls.kinds).toEqual(["work", "retro"]);
     expect(comments[0]?.body).toContain("The project's check passed.");
+    expect(comments[0]?.body).toContain(
+      "Isengard ran the check on the host for this fix, separately from the project's CI.",
+    );
     expect(records().at(-1)).toMatchObject({ check: { outcome: "passed" } });
   });
 

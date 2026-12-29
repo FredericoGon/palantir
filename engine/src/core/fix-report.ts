@@ -1,4 +1,4 @@
-import { failingCommands, type CheckRecord } from "./check.ts";
+import { checkExecutionNote, failingCommands, type CheckRecord } from "./check.ts";
 import { withMarker } from "./pull-request-marker.ts";
 
 export const FIX_RESULTS = ["changed", "no-change", "disagreed"] as const;
@@ -121,6 +121,7 @@ export function buildSummary(params: {
   labels: readonly string[];
   note: string | null;
   check: FixCheck;
+  sandbox: string;
   /** The commands that failed, named in the check's line when the check still fails. */
   failing?: readonly string[];
   /** The URL of each comment by its label; a comment's entry links to it. */
@@ -146,6 +147,9 @@ export function buildSummary(params: {
       ...entries,
       "### Check",
       checkLine(params.check, params.failing ?? []),
+      ...(params.check === "none" || params.check === "not-run"
+        ? []
+        : [checkExecutionNote(params.sandbox, "for this fix")]),
       ...(params.analysis === undefined ? [] : [params.analysis]),
     ].join("\n\n"),
   );

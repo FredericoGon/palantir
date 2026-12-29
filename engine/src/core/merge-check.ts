@@ -1,8 +1,8 @@
 import {
   buildCheckRecord,
+  checkExecutionNote,
   commandResultWord,
   failingCommands,
-  MERGE_CHECK_SANDBOX_NOTE,
   type CheckAttempt,
   type CheckRecord,
 } from "./check.ts";
@@ -88,13 +88,18 @@ export interface LookAgainCommentParams {
   readonly ticketId: string;
   readonly message: string;
   readonly laterCommits: readonly string[];
+  readonly sandbox: string;
   readonly check?: CheckRecord | undefined;
   readonly analysis?: string | undefined;
   readonly plan?: boolean | undefined;
   readonly hasReviewReport?: boolean | undefined;
 }
 
-function mergeCheckLines(check: CheckRecord | undefined, plan: boolean): readonly string[] {
+function mergeCheckLines(
+  check: CheckRecord | undefined,
+  plan: boolean,
+  sandbox: string,
+): readonly string[] {
   if (check === undefined) {
     return [
       plan
@@ -107,7 +112,7 @@ function mergeCheckLines(check: CheckRecord | undefined, plan: boolean): readonl
     "Check commands:",
     ...commands.map((result) => `- \`${result.command}\`: ${commandResultWord(result)}`),
     "",
-    MERGE_CHECK_SANDBOX_NOTE,
+    checkExecutionNote(sandbox, "for this update"),
   ];
 }
 
@@ -117,6 +122,7 @@ export function formatLookAgainComment(params: LookAgainCommentParams): string {
     ticketId,
     message,
     laterCommits,
+    sandbox,
     check,
     analysis,
     plan = false,
@@ -129,7 +135,7 @@ export function formatLookAgainComment(params: LookAgainCommentParams): string {
         ? ["", "Other commits in this update:", ...laterCommits.map((line) => `- ${line}`)]
         : []),
       "",
-      ...mergeCheckLines(check, plan),
+      ...mergeCheckLines(check, plan, sandbox),
       ...(analysis !== undefined ? ["", analysis] : []),
       ...(hasReviewReport ? ["", STALE_REVIEW_REPORT_NOTE] : []),
       "",

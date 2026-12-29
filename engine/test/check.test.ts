@@ -340,8 +340,8 @@ describe("failing check: multiple commands and timeouts", () => {
   });
 });
 
-const SANDBOX_NOTE =
-  "These commands ran in Isengard's sandbox before this pull request opened, and are not the project's CI.";
+const HOST_NOTE =
+  "Isengard ran the check on the host before this pull request opened, separately from the project's CI.";
 
 /** The opened pull request's body, checked to hold no command output. */
 function bodyWithoutOutput(requests: PullRequestRequest[], secret: string): string {
@@ -351,14 +351,17 @@ function bodyWithoutOutput(requests: PullRequestRequest[], secret: string): stri
 }
 
 describe("check results in the pull request body", () => {
-  it("lists every command of a passed check as passed, with the sandbox sentence", async () => {
-    writeConfig({ check: ["printf 'pass%s' -secret", "printf 'pass%s' -secret >&2"] });
-    const { requests } = await runTicketOnce(setStatus("done"));
+  it("lists each passed command and says the check ran on the host with no-sandbox", async () => {
+    writeConfig({
+      sandbox: "no-sandbox",
+      check: ["printf 'pass%s' -secret", "printf 'pass%s' -secret >&2"],
+    });
+    const { requests } = await runTicketOnce(setStatus("done"), { sandbox: undefined });
     const body = bodyWithoutOutput(requests, "pass-secret");
     expect(body).toContain("The agent marked the ticket done.");
     expect(body).toContain("- `printf 'pass%s' -secret`: passed");
     expect(body).toContain("- `printf 'pass%s' -secret >&2`: passed");
-    expect(body).toContain(SANDBOX_NOTE);
+    expect(body).toContain(HOST_NOTE);
     expect(body).not.toContain("fix-up");
   });
 
@@ -368,7 +371,7 @@ describe("check results in the pull request body", () => {
     const body = requirePr(requests).body;
     expect(body).toContain("a check only a human can do");
     expect(body).toContain("- `true`: passed");
-    expect(body).toContain(SANDBOX_NOTE);
+    expect(body).toContain(HOST_NOTE);
   });
 
   it("lists the last attempt as passed and says a fixed check passed only after a fix-up", async () => {
@@ -383,7 +386,7 @@ describe("check results in the pull request body", () => {
     expect(body).toContain(`- \`${command}\`: passed`);
     expect(body).not.toContain(": failed");
     expect(body).toContain("The check passed only after a fix-up.");
-    expect(body).toContain(SANDBOX_NOTE);
+    expect(body).toContain(HOST_NOTE);
   });
 
   it("lists failed, passed and timed out commands in a check-failed draft body", async () => {
@@ -403,7 +406,7 @@ describe("check results in the pull request body", () => {
     expect(body).toContain(`- \`${failing}\`: failed`);
     expect(body).toContain("- `true`: passed");
     expect(body).toContain(`- \`${slow}\`: timed out`);
-    expect(body).toContain(SANDBOX_NOTE);
+    expect(body).toContain(HOST_NOTE);
     expect(body).toContain(".isengard/runs.jsonl");
   });
 

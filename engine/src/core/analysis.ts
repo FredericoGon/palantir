@@ -91,14 +91,15 @@ export function withAnalysisSummary(
 export function analysisRefusedPullRequestBody(
   ticketPath: string,
   analysis: AnalysisRecord,
-  check?: CheckRecord,
+  check: CheckRecord | undefined,
+  sandbox: string,
 ): string {
   const intro = [
     `Implements \`${ticketPath}\`.`,
     "",
     "This pull request was opened as a draft.",
   ].join("\n");
-  return withAnalysisSummary(withCheckResults(intro, check), analysis);
+  return withAnalysisSummary(withCheckResults(intro, check, sandbox), analysis);
 }
 
 export function incompleteAnalysisReason(

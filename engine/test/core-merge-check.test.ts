@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  buildCheckRecord,
-  CHECK_SANDBOX_NOTE,
-  MERGE_CHECK_SANDBOX_NOTE,
-  type CheckCommandResult,
-} from "../src/core/check.ts";
+import { buildCheckRecord, type CheckCommandResult } from "../src/core/check.ts";
 import {
   baseMovedAgainReason,
   combineMergeRecords,
@@ -37,6 +32,7 @@ describe("formatLookAgainComment with check results", () => {
       ticketId: "f/01",
       message: "Merge main into branch",
       laterCommits: ["1a2b3c4 Fix tests"],
+      sandbox: "bwrap",
       check,
     });
     expect(comment).toBe(
@@ -50,14 +46,14 @@ describe("formatLookAgainComment with check results", () => {
         "- `npm run lint`: passed",
         "- `npm test`: passed",
         "",
-        MERGE_CHECK_SANDBOX_NOTE,
+        "Isengard ran the check in its sandbox for this update, separately from the project's CI.",
         "",
         "This update holds code you haven't seen. Look again, then merge once more with `isengard merge f/01`.",
         "",
         ISENGARD_MARKER,
       ].join("\n"),
     );
-    expect(comment).not.toContain(CHECK_SANDBOX_NOTE);
+    expect(comment).not.toContain("before this pull request opened");
   });
 
   it("uses only the last check attempt and never includes command output", () => {
@@ -69,6 +65,7 @@ describe("formatLookAgainComment with check results", () => {
       ticketId: "f/01",
       message: "",
       laterCommits: [],
+      sandbox: "bwrap",
       check,
     });
     expect(comment).toContain("The base was merged into the branch of f/01.");
@@ -85,6 +82,7 @@ describe("formatLookAgainComment without check and with reviewer's report", () =
       ticketId: "f/01",
       message: "Merge main",
       laterCommits: [],
+      sandbox: "bwrap",
     });
     expect(ticketComment).toContain(
       "This project has no `check`, so Isengard didn't check this update.",
@@ -95,6 +93,7 @@ describe("formatLookAgainComment without check and with reviewer's report", () =
       ticketId: "f/plan",
       message: "Merge main",
       laterCommits: [],
+      sandbox: "bwrap",
       plan: true,
     });
     expect(planComment).toContain(
@@ -108,6 +107,7 @@ describe("formatLookAgainComment without check and with reviewer's report", () =
       ticketId: "f/01",
       message: "Merge main",
       laterCommits: [],
+      sandbox: "bwrap",
       hasReviewReport: true,
     });
     expect(withReport).toContain(STALE_REVIEW_REPORT_NOTE);
@@ -116,6 +116,7 @@ describe("formatLookAgainComment without check and with reviewer's report", () =
       ticketId: "f/01",
       message: "Merge main",
       laterCommits: [],
+      sandbox: "bwrap",
       hasReviewReport: false,
     });
     expect(withoutReport).not.toContain(STALE_REVIEW_REPORT_NOTE);
@@ -126,6 +127,7 @@ describe("formatLookAgainComment without check and with reviewer's report", () =
       ticketId: "f/01",
       message: "Merge main",
       laterCommits: [],
+      sandbox: "bwrap",
       analysis: "Analysis passed on commit `1a2b3c4`.",
     });
     expect(withPassed).toContain("Analysis passed on commit `1a2b3c4`.");
@@ -133,6 +135,7 @@ describe("formatLookAgainComment without check and with reviewer's report", () =
       ticketId: "f/01",
       message: "Merge main",
       laterCommits: [],
+      sandbox: "bwrap",
       analysis: "Analysis was not completed.",
     });
     expect(withNotAnalyzed).toContain("Analysis was not completed.");
