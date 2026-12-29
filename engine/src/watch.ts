@@ -4,7 +4,7 @@ import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
 import { join } from "node:path";
 import type { Config } from "./config.ts";
 import { loadFeatureConfig, type Feature } from "./adapters/feature-config.ts";
-import { resolveAnalysisEnv } from "./adapters/analysis-env.ts";
+import { analysisEnvPreflight } from "./adapters/analysis-env.ts";
 import { fetchBaseBranch } from "./adapters/feature-state.ts";
 import { git, gitOk } from "./git.ts";
 import type { PullRequestOpener } from "./publisher.ts";
@@ -139,7 +139,7 @@ export function prepareBaseWorktree(cwd: string, ref: string): string {
  */
 export async function watch(options: WatchOptions): Promise<WatchResult> {
   const { cwd } = options;
-  const { config, feature } = loadFeatureConfig(cwd, { checkOrigin: true, preflight: resolveAnalysisEnv });
+  const { config, feature } = loadFeatureConfig(cwd, { checkOrigin: true, preflight: analysisEnvPreflight(options.warn) });
   positive("--interval", options.intervalMinutes);
   positive("--max-tickets-per-day", options.maxTicketsPerDay);
   // One claim from start to stop, between checks included; the sessions the watch runs work under it.

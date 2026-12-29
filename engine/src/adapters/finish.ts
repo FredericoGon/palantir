@@ -16,7 +16,7 @@ import { specPath } from "../core/ticket-paths.ts";
 import { git, gitOk } from "../git.ts";
 import { ghPublisher, type OpenPullRequest, type Publisher } from "../publisher.ts";
 import { ticketsOnBranch, type BranchTicket } from "../tickets.ts";
-import { resolveAnalysisEnv } from "./analysis-env.ts";
+import { analysisEnvPreflight } from "./analysis-env.ts";
 import { runAnalysis } from "./analysis.ts";
 import { loadFeatureConfig, type Feature } from "./feature-config.ts";
 import { commitsBehind } from "./feature-state.ts";
@@ -364,7 +364,7 @@ async function finishWithSignal(
   const { config, feature } = loadFeatureConfig(cwd, {
     rolesDir: options.rolesDir,
     checkOrigin: true,
-    preflight: resolveAnalysisEnv,
+    preflight: analysisEnvPreflight(recordWarn),
   });
   if (feature === undefined) {
     throw new Error(

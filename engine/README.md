@@ -397,6 +397,8 @@ Before starting any agent or remote operation, `isengard run`, `watch`, `answer`
 
 For each listed name, Isengard checks its own environment first (a non-empty value takes precedence) and then falls back to `.isengard/analysis.env` in the project's main folder (including under `isengard watch`, which runs from `.isengard/base/`). That file must be a regular file with one `NAME=value` entry per line (split on the first `=`; null bytes are refused). Only names listed in `analysis.env` are read from it.
 
+When a listed name has a non-empty value in the environment and `.isengard/analysis.env` also has a line for that name whose value is different or empty, Isengard warns once at command start (`isengard watch` warns when it starts, not for every ticket): it names the variable, states that the environment's value is used and `.isengard/analysis.env` is ignored, and suggests `env -u <NAME> isengard ...` or removing the line from the file (never printing a value, part of one or its length). There is no warning when only one place has the name, when both values are the same, or when `analysis` is not set.
+
 Those commands, and `isengard plan` (which never needs a credential), refuse to start when:
 
 - `.isengard/analysis.env` is tracked by Git or not ignored by Git (add `/.isengard/analysis.env` to `.gitignore`);
@@ -426,6 +428,8 @@ Commands run in order from the repository root with a fixed 20-minute limit per 
 
 Results from `check` are not carried over between sandboxes: analysis commands that need a coverage report must produce their own coverage output. Have analysis commands print their findings at the end of their output, because Isengard keeps only the last 12,000 characters of stdout and stderr combined (many analyzers print only a link by default).
 
+A scanner that reads Git history (such as Sonar's blame step) can fail in the analysis worktree with a missing Git object; for Sonar, passing `-Dsonar.scm.disabled=true` avoids it.
+
 One analysis ends in one of three outcomes:
 
 | Outcome        | When                                                                                                                     |
@@ -435,6 +439,22 @@ One analysis ends in one of three outcomes:
 | `refused`      | A command exited with any other non-zero exit code.                                                                      |
 
 Isengard cannot recognise an analyzer outage on its own: without `unreachableExitCode`, an unreachable analyzer that exits with an ordinary non-zero code counts as `refused`.
+
+An authorization error from the analyzer has the same problem: the scanner usually exits with the same non-zero code as a failed quality gate, so Isengard counts it as `refused` and sends it to an agent that cannot fix it. A small script around the scanner can recognise that error and exit with `unreachableExitCode`, making the outcome `not-analyzed` instead:
+
+```sh
+#!/bin/sh
+set -u
+out=$(mktemp)
+trap 'rm -f "$out"' EXIT
+sonar-scanner -Dsonar.scm.disabled=true "$@" >"$out" 2>&1
+status=$?
+cat "$out"
+if [ "$status" -ne 0 ] && grep -qiE 'not authorized|401|403' "$out"; then
+  exit 75
+fi
+exit "$status"
+```
 
 ### Analysis fix-ups, outcomes and public disposition
 
