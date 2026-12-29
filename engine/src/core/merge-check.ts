@@ -27,6 +27,8 @@ export interface MergeRecord {
   readonly baseCheck?: CheckRecord;
   /** Whether the merger ran. */
   readonly agent: boolean;
+  /** True when the merge pushed an analyzed update to origin. */
+  readonly pushed?: true;
 }
 
 /** The ticket record's `merge` after the first check on the updated branch. */

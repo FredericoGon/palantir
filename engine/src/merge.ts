@@ -1104,26 +1104,44 @@ async function finishMerge(
   return "done";
 }
 
+function clearMergePushed(flow: MergeFlow): void {
+  const record = flow.mergeRecord;
+  if (record?.pushed !== true) return;
+  flow.mergeRecord = {
+    ...(record.check ? { check: record.check } : {}),
+    ...(record.baseCheck ? { baseCheck: record.baseCheck } : {}),
+    agent: record.agent,
+  };
+}
+
 async function applyCheckedUpdate(
   flow: MergeFlow,
   checked: CheckedUpdate,
   baseCommit: string,
 ): Promise<"done" | "base-moved"> {
   flow.mergeRecord = combineMergeRecords(flow.mergeRecord, checked.record);
-  if ("analysis" in checked && checked.analysis !== undefined) flow.analysis = checked.analysis;
   if ("asked" in checked) {
     flow.question = { number: checked.asked.number, text: checked.asked.text, role: "merger" };
     flow.outcome = "asked";
     return "done";
   }
-  if ("baseMoved" in checked) return "base-moved";
+  if ("baseMoved" in checked) {
+    flow.analysis = undefined;
+    flow.status.setAnalysis(null);
+    return "base-moved";
+  }
+  if ("analysis" in checked && checked.analysis !== undefined) flow.analysis = checked.analysis;
   if (!checked.pushed) {
+    clearMergePushed(flow);
     flow.outcome = "not-merged";
     flow.reason = checked.reason;
     return "done";
   }
   const beforePush = flow.originHead;
   notePushed(flow, checked.commit);
+  if (flow.analysis !== undefined) {
+    flow.mergeRecord = { agent: flow.role === "merger", ...flow.mergeRecord, pushed: true };
+  }
   if (!checked.lookAgain) return finishMerge(flow, checked.commit, true, baseCommit);
   flow.outcome = "look-again";
   const hasReport = await pullRequestHasReviewReport(
@@ -1251,6 +1269,7 @@ async function runMergerRoute(flow: MergeFlow, round: MergeRound): Promise<Merge
         {
           ...checkParamsFor(flow),
           update,
+          originHead: flow.originHead,
           ticketPath: ticket.path,
           fix: checkFixFor(flow, baseCommit, { agentSession: ran.agentSession }),
         },

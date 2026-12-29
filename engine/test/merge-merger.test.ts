@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Publisher } from "../src/publisher.ts";
 import type { ProviderQuota } from "../src/quota.ts";
 import { MERGE_ANALYSIS_REFUSED, MERGE_ANALYSIS_STOPPED } from "../src/core/merge-check.ts";
+import { latestFailingCheck } from "../src/adapters/fix-check.ts";
+import { appendRecord, RECORD_SCHEMA_VERSION } from "../src/records.ts";
 import { readStatus } from "../src/status.ts";
 import {
   ANALYSIS_FINDING,
@@ -821,6 +823,14 @@ function expectCleanPublicText(text: string, command: string): void {
   expect(text).not.toContain("could not be reached");
 }
 
+function expectCleanPublicComments(
+  comments: readonly { readonly body: string }[],
+  command: string,
+): void {
+  expect(comments.length).toBeGreaterThan(0);
+  for (const comment of comments) expectCleanPublicText(comment.body, command);
+}
+
 async function analyzesPassingConflictResolution(before: string): Promise<void> {
   const fixture = writeMergeAnalysis({ exitCode: 0, check: "test -f work.txt" });
   const prompts: string[] = [];
@@ -844,11 +854,11 @@ async function analyzesPassingConflictResolution(before: string): Promise<void> 
     "check",
     "analysis",
   ]);
-  const body = comments.at(0)?.body ?? "";
-  expect(body).toContain(
+  expect(comments).toHaveLength(1);
+  expect(comments.at(0)?.body).toContain(
     `Analysis passed on commit \`${git(dir, "rev-parse", "--short", pushed)}\`.`,
   );
-  expectCleanPublicText(body, fixture.command);
+  expectCleanPublicComments(comments, fixture.command);
   expect(lastTicketRecord().analysis?.outcome).toBe("passed");
   expect(readStatus(dir)?.finished.at(0)?.analysis).toEqual({ state: "passed" });
 }
@@ -879,10 +889,11 @@ async function analyzesConflictCheckFixUp(before: string): Promise<void> {
   expect(passed.outcome).toBe("look-again");
   const pushed = remoteHead();
   expect(readMergerAnalysisReport(passedFixture.reportPath).commit).toBe(pushed);
+  expect(next.comments).toHaveLength(1);
   expect(next.comments.at(0)?.body).toContain(
     `Analysis passed on commit \`${git(dir, "rev-parse", "--short", pushed)}\`.`,
   );
-  expectCleanPublicText(next.comments.at(0)?.body ?? "", passedFixture.command);
+  expectCleanPublicComments(next.comments, passedFixture.command);
 }
 
 describe("isengard merge analyzes conflict resolutions and check fix-ups", () => {
@@ -938,12 +949,13 @@ async function reportsNoCheckLookAgainDisposition(): Promise<void> {
   const first = fakePublisher();
   expect((await goFixing(first.publisher, RESOLVE_CONFLICT)).outcome).toBe("look-again");
   const firstPushed = remoteHead();
+  expect(first.comments).toHaveLength(1);
   const firstBody = first.comments.at(0)?.body ?? "";
   expect(firstBody).toContain("This project has no `check`");
   expect(firstBody).toContain(
     `Analysis passed on commit \`${git(dir, "rev-parse", "--short", firstPushed)}\`.`,
   );
-  expectCleanPublicText(firstBody, passedFixture.command);
+  expectCleanPublicComments(first.comments, passedFixture.command);
 
   moveBase("work.txt", "base version 2\n");
   const unavailableFixture = writeMergeAnalysis({ exitCode: 75 });
@@ -954,9 +966,57 @@ async function reportsNoCheckLookAgainDisposition(): Promise<void> {
   });
   expect(secondResult.outcome).toBe("look-again");
   expect(warnings.some((w) => w.includes("analysis could not be completed"))).toBe(true);
-  const secondBody = second.comments.at(0)?.body ?? "";
-  expect(secondBody).toContain("Analysis was not completed.");
-  expectCleanPublicText(secondBody, unavailableFixture.command);
+  expect(second.comments).toHaveLength(1);
+  expect(second.comments.at(0)?.body).toContain("Analysis was not completed.");
+  expectCleanPublicComments(second.comments, unavailableFixture.command);
+}
+
+async function clearsEarlierRefusalAfterPushedNotMergedPass(before: string): Promise<void> {
+  appendRecord(dir, {
+    schemaVersion: RECORD_SCHEMA_VERSION,
+    kind: "ticket",
+    session: "s0",
+    project: "p",
+    ticket: "f/01",
+    ticketPath: ".scratch/f/issues/01-first.md",
+    branch: BRANCH,
+    startedAt: "2026-12-24T12:00:00.000Z",
+    ticketBlob: null,
+    startedBy: "run",
+    endedAt: "2026-12-24T12:01:00.000Z",
+    outcome: "check-failed",
+    pullRequest: "https://example.test/pull/7",
+    analysis: {
+      outcome: "refused",
+      attempts: [
+        {
+          outcome: "refused",
+          commit: before,
+          commands: [
+            {
+              command: "sh ./analyze.sh",
+              exitCode: 1,
+              timedOut: false,
+              durationMs: 5,
+              output: "earlier published finding",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  expect(latestFailingCheck(dir, "f/01")).toContain("earlier published finding");
+  writeMergeAnalysis({ exitCode: 0 });
+  const { publisher } = fakePublisher({}, "branch protection blocked merge");
+  const result = await goFixing(publisher, MERGE);
+  expect(result.outcome).toBe("not-merged");
+  expect(remoteHead()).not.toBe(before);
+  expect(lastTicketRecord()).toMatchObject({
+    outcome: "not-merged",
+    merge: { agent: true, pushed: true },
+    analysis: { outcome: "passed" },
+  });
+  expect(latestFailingCheck(dir, "f/01")).toBeNull();
 }
 
 describe("isengard merge analyzes merger commits on the no-check route", () => {
@@ -1025,6 +1085,9 @@ describe("isengard merge analyzes merger commits on the no-check route", () => {
     "reports the analysis disposition on a no-check look-again comment without private details",
     reportsNoCheckLookAgainDisposition,
   );
+
+  it("clears an earlier analysis refusal when a pushed merger update passes analysis but GitHub refuses the merge", () =>
+    clearsEarlierRefusalAfterPushedNotMergedPass(before));
 });
 
 describe("isengard merge skips analysis on failed no-check runs and cleans up on stop", () => {

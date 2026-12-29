@@ -784,3 +784,65 @@ it("ignores unpublished not-merged analysis refusals in latestFailingCheck", () 
   });
   expect(latestFailingCheck(dir, "f/01")).toBeNull();
 });
+
+it("clears an earlier analysis refusal after a pushed not-merged pass, but not an unpushed one", () => {
+  pushBranch();
+  const refusedAttempt = {
+    outcome: "refused",
+    commit: "1111111111111111111111111111111111111111",
+    commands: [
+      {
+        command: "sh ./analyze.sh",
+        exitCode: 1,
+        timedOut: false,
+        durationMs: 5,
+        output: "earlier published finding",
+      },
+    ],
+  };
+  const passedAttempt = {
+    outcome: "passed",
+    commit: "2222222222222222222222222222222222222222",
+    commands: [{ command: "sh ./analyze.sh", exitCode: 0, timedOut: false, durationMs: 5 }],
+  };
+  const earlierRefusal = {
+    kind: "ticket",
+    ticket: "f/01",
+    outcome: "check-failed",
+    analysis: { outcome: "refused", attempts: [refusedAttempt] },
+  };
+  seed(earlierRefusal, {
+    kind: "ticket",
+    ticket: "f/01",
+    outcome: "not-merged",
+    merge: { agent: true },
+    analysis: { outcome: "passed", attempts: [passedAttempt] },
+  });
+  expect(latestFailingCheck(dir, "f/01")).toContain("earlier published finding");
+  seed(earlierRefusal, {
+    kind: "ticket",
+    ticket: "f/01",
+    outcome: "not-merged",
+    merge: { agent: true, pushed: true },
+    analysis: {
+      outcome: "not-analyzed",
+      attempts: [
+        {
+          outcome: "not-analyzed",
+          reason: "The analyzer could not be reached.",
+          commit: "2222222222222222222222222222222222222222",
+          commands: [{ command: "sh ./analyze.sh", exitCode: 75, timedOut: false, durationMs: 5 }],
+        },
+      ],
+    },
+  });
+  expect(latestFailingCheck(dir, "f/01")).toContain("earlier published finding");
+  seed(earlierRefusal, {
+    kind: "ticket",
+    ticket: "f/01",
+    outcome: "not-merged",
+    merge: { agent: true, pushed: true },
+    analysis: { outcome: "passed", attempts: [passedAttempt] },
+  });
+  expect(latestFailingCheck(dir, "f/01")).toBeNull();
+});

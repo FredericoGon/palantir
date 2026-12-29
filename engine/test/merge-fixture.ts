@@ -346,7 +346,7 @@ interface CheckedTicketRecord {
   kind?: string;
   outcome?: string;
   reason?: string;
-  merge?: { agent: boolean; check?: CheckedRecord; baseCheck?: CheckedRecord };
+  merge?: { agent: boolean; check?: CheckedRecord; baseCheck?: CheckedRecord; pushed?: true };
   analysis?: AnalysisRecord;
 }
 

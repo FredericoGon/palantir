@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { git } from "../git.ts";
+import { git, gitRaw } from "../git.ts";
 import { worktrees } from "./pull-request-branch.ts";
 
 /** The tree of Git's own merge of `baseCommit` into `head`, or undefined when that merge conflicts; changes nothing. */
@@ -68,6 +68,22 @@ export function isPlainMerge(
   after: string,
 ): boolean {
   return mergeTreeOf(cwd, before, baseCommit) === git(cwd, "rev-parse", `${after}^{tree}`);
+}
+
+/** Whether `after` differs from Git's own merge of `baseCommit` into `before` at most in `ticketPath`. */
+export function isPlainMergeExcept(
+  cwd: string,
+  before: string,
+  baseCommit: string,
+  after: string,
+  ticketPath: string,
+): boolean {
+  const tree = mergeTreeOf(cwd, before, baseCommit);
+  if (tree === undefined) return false;
+  const changed = gitRaw(cwd, "diff-tree", "-r", "--name-only", "-z", tree, after)
+    .split("\0")
+    .filter((file) => file !== "");
+  return changed.every((file) => file === ticketPath);
 }
 
 /** Fetches `origin/<base>` and returns whether it moved away from `expected`. */

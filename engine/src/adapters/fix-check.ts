@@ -7,13 +7,13 @@ import { RECORDS_DIR, RECORDS_FILE } from "../records.ts";
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Skip fixes and merges whose results were never published. */
+/** Skip fixes whose results were never published. */
 function ticketOfLine(line: string, ticketId: string): Record<string, unknown> | undefined {
   try {
     const parsed: unknown = JSON.parse(line);
     if (!isObject(parsed) || parsed.kind !== "ticket" || parsed.ticket !== ticketId)
       return undefined;
-    if (parsed.outcome === "not-fixed" || parsed.outcome === "not-merged") return undefined;
+    if (parsed.outcome === "not-fixed") return undefined;
     if (parsed.outcome === "asked" && isObject(parsed.fix)) return undefined;
     return parsed;
   } catch {
@@ -26,20 +26,29 @@ interface AnalysisRefusal {
   readonly findings: string;
 }
 
+const isPushedMerge = (record: Record<string, unknown>): boolean =>
+  isObject(record.merge) && record.merge.pushed === true;
+
+function commandOutputs(commands: readonly unknown[]): string[] {
+  return commands.flatMap((command) =>
+    isObject(command) && typeof command.output === "string" ? [command.output.trimEnd()] : [],
+  );
+}
+
 /** An unrecognized record leaves the last applicable Analysis as it was. */
 function analysisRefusal(record: Record<string, unknown>): AnalysisRefusal | null | undefined {
   const analysis = record.analysis;
   if (!isObject(analysis) || !Array.isArray(analysis.attempts)) return undefined;
   const last: unknown = analysis.attempts.at(-1);
   if (!isObject(last) || !Array.isArray(last.commands)) return undefined;
+  if (record.outcome === "not-merged") {
+    return isPushedMerge(record) && last.outcome === "passed" ? null : undefined;
+  }
   if (last.outcome === "passed" || last.outcome === "not-analyzed") return null;
   if (last.outcome !== "refused") return undefined;
-  const output = last.commands.flatMap((command: unknown) =>
-    isObject(command) && typeof command.output === "string" ? [command.output.trimEnd()] : [],
-  );
   return {
     commit: typeof last.commit === "string" ? last.commit : undefined,
-    findings: ["Analysis refused this change.", ...output].join("\n\n"),
+    findings: ["Analysis refused this change.", ...commandOutputs(last.commands)].join("\n\n"),
   };
 }
 
@@ -68,7 +77,9 @@ export function latestFixFailures(
   for (const line of text.split("\n")) {
     const record = ticketOfLine(line, ticketId);
     if (!record) continue;
-    if (isObject(record.check)) check = record.check as unknown as CheckRecord;
+    if (record.outcome !== "not-merged" && isObject(record.check)) {
+      check = record.check as unknown as CheckRecord;
+    }
     const refusal = includeAnalysis ? analysisRefusal(record) : undefined;
     if (refusal !== undefined) analysis = refusal;
   }

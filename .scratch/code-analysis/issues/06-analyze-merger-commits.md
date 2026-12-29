@@ -17,4 +17,4 @@ On refusal follow the existing failed-merger-check path, with no push or merge a
 
 Cover three pre-push paths in `adapters/merge-check.ts`: `checkAndPushMergerUpdate`, `pushUncheckedMergerUpdate`, and the successful `fixWithMerger` path reached after a Git-only update fails its check. A successful Git-only update reaches the same publishing infrastructure without analysis. Exercise the late merger path in the merge-check tests.
 
-Decision: `adapters/fix-check.ts` now skips `not-merged` ticket records alongside `not-fixed`, so an unpublished refused merger Analysis recorded on a `not-merged` ticket record does not leak into a later `isengard fix` on the unchanged pull request.
+Decision: `adapters/fix-check.ts` skips the analysis of a `not-merged` ticket record unless `merge.pushed` is true and the analysis passed, so an unpublished refusal does not leak into a later `isengard fix` while a pushed passing merger update whose merge GitHub refused clears an older refusal.

@@ -166,11 +166,16 @@ export class StatusWriter {
     this.write();
   }
 
-  setAnalysis(analysis: LiveAnalysisStatus): void {
+  /** Sets or, with `null`, clears the analysis status on the ticket currently at work. */
+  setAnalysis(analysis: LiveAnalysisStatus | null): void {
     const current = this.status.current;
     if (!current) return;
-    current.analysis = analysis;
-    if (analysis.state === "running") current.role = "analysis";
+    if (analysis === null) {
+      delete current.analysis;
+    } else {
+      current.analysis = analysis;
+      if (analysis.state === "running") current.role = "analysis";
+    }
     this.write();
   }
 

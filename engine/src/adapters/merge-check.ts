@@ -20,6 +20,7 @@ import { closeDiscarding, openCheckSandbox, type CheckSandboxParams } from "./ch
 import {
   hasBaseMoved,
   isPlainMerge,
+  isPlainMergeExcept,
   makeMergeCommit,
   pushMergeCommit,
   type GitUpdate,
@@ -51,6 +52,8 @@ export interface CheckFix {
 export interface MergeCheckParams extends CheckSandboxParams {
   /** The branch and the two commits it started from. */
   readonly update: MergeHeads;
+  /** The remote head before this merge started, when `update.head` holds local resume commits. */
+  readonly originHead?: string | undefined;
   /** The project's check commands. */
   readonly commands: readonly string[];
   readonly ticketPath: string;
@@ -79,7 +82,6 @@ export type CheckedUpdate =
       readonly pushed: false;
       readonly baseMoved: true;
       readonly record: MergeRecord;
-      readonly analysis?: AnalysisRecord;
     }
   | {
       readonly pushed: false;
@@ -235,7 +237,7 @@ function pushCheckedCommit(
   if (!lookAgain) {
     try {
       if (hasBaseMoved(params.cwd, params.fix.baseBranch, params.update.baseCommit)) {
-        return { pushed: false, baseMoved: true, record, ...withAnalysis };
+        return { pushed: false, baseMoved: true, record };
       }
     } catch (error) {
       return { pushed: false, reason: (error as Error).message, record, ...withAnalysis };
@@ -373,6 +375,23 @@ export function checkAndPushMergerUpdate(
   return checkAndPushUpdate(params, commit, resuming ? "resume" : "resolution");
 }
 
+function shouldAnalyzeUpdate(
+  params: MergeCheckParams,
+  commit: string,
+  start: "git" | "resolution" | "resume",
+): boolean {
+  if (start === "resolution") return true;
+  if (start !== "resume") return false;
+  const originHead = params.originHead ?? params.update.head;
+  return !isPlainMergeExcept(
+    params.cwd,
+    originHead,
+    params.update.baseCommit,
+    commit,
+    params.ticketPath,
+  );
+}
+
 async function checkAndPushUpdate(
   params: MergeCheckParams,
   commit: string,
@@ -390,7 +409,13 @@ async function checkAndPushUpdate(
     const { head, baseCommit } = params.update;
     const lookAgain =
       start === "resume" || (agent && !isPlainMerge(params.cwd, head, baseCommit, commit));
-    return analyzeAndPush(params, commit, record, lookAgain, agent);
+    return analyzeAndPush(
+      params,
+      commit,
+      record,
+      lookAgain,
+      shouldAnalyzeUpdate(params, commit, start),
+    );
   }
   return afterFailedCheck(params, commit, ran.attempt, record, start === "resume");
 }
