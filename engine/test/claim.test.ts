@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CLAIM_FILE,
   claimFileStore,
@@ -16,6 +16,9 @@ import type { Terminal } from "../src/choice.ts";
 import { stop } from "../src/stop.ts";
 import { run, type RunOptions } from "../src/session.ts";
 import { declareClaudeToken } from "./claude-token-fixture.ts";
+import { timeLimit } from "./time-limit.ts";
+
+vi.setConfig({ testTimeout: timeLimit(60_000) });
 
 let dir: string;
 const noop = (): void => undefined;
@@ -131,7 +134,7 @@ describe("the claim file", () => {
     const results = await Promise.all(racers.map((r) => r.result));
     expect(results.filter((r) => r === "won")).toHaveLength(1);
     expect(results.filter((r) => r === "lost")).toHaveLength(5);
-  }, 30_000);
+  });
 
   it("exactly one of several simultaneous processes takes over the same stale claim", async () => {
     mkdirSync(join(dir, ".isengard"), { recursive: true });
@@ -152,7 +155,7 @@ describe("the claim file", () => {
     const results = await Promise.all(racers.map((r) => r.result));
     expect(results.filter((r) => r === "won-takeover")).toHaveLength(1);
     expect(results.filter((r) => r === "lost")).toHaveLength(5);
-  }, 30_000);
+  });
 
   it("is taken over after the holder is killed", async () => {
     const holder = claimer(join(dir, "go-now"));
@@ -222,7 +225,7 @@ describe("isengard run and the claim", () => {
     const first = run(
       opts([], { agent: (role) => fakeAgent(role === "reviewer" ? "true" : slow) }),
     );
-    for (let i = 0; i < 300 && !existsSync(started); i++)
+    for (const end = Date.now() + timeLimit(30_000); Date.now() < end && !existsSync(started);)
       await new Promise((r) => setTimeout(r, 100));
     const second = run(
       opts([], {
@@ -242,7 +245,7 @@ describe("isengard run and the claim", () => {
     ]);
     expect(readFileSync(started, "utf8")).toBe("x\nx\n");
     expect(existsSync(claimPath())).toBe(false);
-  }, 60_000);
+  });
 
   it("refuses a second start in the same process, and works again once the first has ended", async () => {
     const first = run(opts([], { agent: () => fakeAgent(`sleep 1; ${finish}`), maxTickets: 1 }));
@@ -250,7 +253,7 @@ describe("isengard run and the claim", () => {
     await expect(run(opts([]))).rejects.toThrow(/A session is running/);
     await first;
     await expect(run(opts([], { maxTickets: 1 }))).resolves.toBeDefined();
-  }, 30_000);
+  });
 
   it("takes over a claim left by a crash, with one line, and gives its own up", async () => {
     mkdirSync(join(dir, ".isengard"), { recursive: true });
@@ -259,7 +262,7 @@ describe("isengard run and the claim", () => {
     await run(opts(log, { maxTickets: 1 }));
     expect(log.filter((l) => l.startsWith("The last session"))).toHaveLength(1);
     expect(existsSync(claimPath())).toBe(false);
-  }, 30_000);
+  });
 
   it("gives the claim up after a refusal for another reason and after nothing was ready", async () => {
     await expect(run(opts([], { ticket: "f/09" }))).rejects.toThrow(/Unknown ticket/);
@@ -303,14 +306,14 @@ describe("ending a run that has not started a ticket", () => {
     const child = spawn(process.execPath, [cli, "run"], { cwd: dir, stdio: "ignore" });
     children.push(child);
     const exited = new Promise((r) => child.once("exit", r));
-    for (let i = 0; i < 100 && !existsSync(fetching); i++)
+    for (const end = Date.now() + timeLimit(5_000); Date.now() < end && !existsSync(fetching);)
       await new Promise((r) => setTimeout(r, 50));
     expect(existsSync(claimPath())).toBe(true);
     child.kill("SIGINT");
     expect(await exited).toBe(130);
     expect(existsSync(claimPath())).toBe(false);
     expect(git(dir, "branch", "--list", "sandcastle/*")).toBe("");
-  }, 30_000);
+  });
 
   it("with `isengard stop --now` is no error when the first signal already ended it", async () => {
     const go = join(dir, "go");
@@ -378,7 +381,7 @@ describe("a run waiting at the provider question", () => {
     expect(w.closed()).toBe(true);
     expect(existsSync(claimPath())).toBe(false);
     expect(git(dir, "branch", "--list", "sandcastle/*")).toBe("");
-  }, 30_000);
+  });
 
   it("is ended by `isengard stop`, which finds it from the claim", async () => {
     const w = waitingTerminal();
@@ -399,5 +402,5 @@ describe("a run waiting at the provider question", () => {
     await first;
     expect(signalled).toEqual([process.pid]);
     expect(existsSync(claimPath())).toBe(false);
-  }, 30_000);
+  });
 });

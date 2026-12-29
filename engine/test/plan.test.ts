@@ -31,6 +31,7 @@ import {
   restoreIsengardHome,
   useScratchIsengardHome,
 } from "./codex-hold-fixture.ts";
+import { timeLimit } from "./time-limit.ts";
 
 let dir: string;
 let remote: string;
@@ -548,7 +549,7 @@ describe("isengard plan", () => {
     const { promise } = go(planner, "true", {
       statusRefreshMs: 20,
     });
-    for (let i = 0; i < 100 && statuses.length === 0; i++) {
+    for (const end = Date.now() + timeLimit(5_000); Date.now() < end && statuses.length === 0; ) {
       await new Promise((r) => setTimeout(r, 50));
       try {
         const status = JSON.parse(readFileSync(join(dir, ".isengard/status.json"), "utf8"));
@@ -562,7 +563,7 @@ describe("isengard plan", () => {
     expect(JSON.parse(readFileSync(join(dir, ".isengard/status.json"), "utf8")).state).toBe("ended");
     expect(records().find((r) => r.kind === "ticket")).toMatchObject({ ticket: "f/plan", outcome: "failed" });
     expect(git(dir, "branch", "--list", BRANCH)).toBe("");
-  }, 30_000);
+  });
 
   it("`isengard retry <feature>/plan` clears a failed plan, and refuses an unknown feature", async () => {
     await go("true").promise;
@@ -724,7 +725,7 @@ describe("isengard plan on Codex: the hold", () => {
 
   it("frees Codex when the plan is stopped", async () => {
     const promise = planOnCodex("sleep 5");
-    for (let i = 0; i < 100 && !existsSync(join(dir, ".isengard/status.json")); i++) {
+    for (const end = Date.now() + timeLimit(5_000); Date.now() < end && !existsSync(join(dir, ".isengard/status.json")); ) {
       await new Promise((r) => setTimeout(r, 50));
     }
     await new Promise((r) => setTimeout(r, 200));
@@ -1529,5 +1530,5 @@ describe("isengard plan: Ctrl-C at the provider question", () => {
     expect(existsSync(join(dir, ".isengard/status.json"))).toBe(false);
     expect(existsSync(join(dir, ".isengard/runs.jsonl"))).toBe(false);
     expect(git(dir, "branch", "--list", "sandcastle/*")).toBe("");
-  }, 30_000);
+  });
 });

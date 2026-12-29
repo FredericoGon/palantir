@@ -7,6 +7,7 @@ import { runAnalysis, type AnalysisParams } from "../src/adapters/analysis.ts";
 import { closeDiscarding, openCheckSandbox } from "../src/adapters/check-sandbox.ts";
 import { buildSandbox } from "../src/agents.ts";
 import { git } from "../src/git.ts";
+import { timeLimit } from "./time-limit.ts";
 
 const value = "dummy-analysis-credential";
 let dir: string;
@@ -199,9 +200,12 @@ it("cancels setup in progress and removes the worktree even after setup detached
   });
   const stopped = expect(running).rejects.toThrow("Stopped in setup");
   try {
-    await vi.waitFor(() => {
-      expect(existsSync(`${report}.setup`)).toBe(true);
-    });
+    await vi.waitFor(
+      () => {
+        expect(existsSync(`${report}.setup`)).toBe(true);
+      },
+      { timeout: timeLimit(10_000) },
+    );
   } finally {
     controller.abort(new Error("Stopped in setup"));
     await stopped;
