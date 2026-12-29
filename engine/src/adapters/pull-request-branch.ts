@@ -171,14 +171,7 @@ export function commitStatus(cwd: string, ticket: Ticket, status: string, messag
         { cause: error },
       );
     }
-    const file = join(worktree, ticket.path);
-    writeFileSync(
-      file,
-      readFileSync(file, "utf8").replace(
-        /^(\*{0,2}Status(?::\*{0,2}|\*{1,2}:)[ \t]*)(.*)$/im,
-        (_all, prefix: string) => `${prefix}${status}`,
-      ),
-    );
+    writeStatus(worktree, ticket, status);
     git(worktree, "--literal-pathspecs", "add", "--", ticket.path);
     git(worktree, "commit", "--quiet", "-m", message);
     return git(worktree, "rev-parse", "HEAD");
@@ -187,6 +180,44 @@ export function commitStatus(cwd: string, ticket: Ticket, status: string, messag
       rmSync(worktree, { recursive: true, force: true });
     gitOk(cwd, "worktree", "prune");
   }
+}
+
+/** Changes the status without committing the rest of the index in an active worktree. */
+export function commitStatusInWorktree(
+  worktree: string,
+  ticket: Ticket,
+  status: string,
+  message: string,
+): string {
+  if (git(worktree, "--literal-pathspecs", "status", "--porcelain", "--", ticket.path) !== "") {
+    throw new Error(
+      `The ticket ${ticket.path} has uncommitted changes; its status could not be restored.`,
+    );
+  }
+  writeStatus(worktree, ticket, status);
+  git(
+    worktree,
+    "--literal-pathspecs",
+    "commit",
+    "--quiet",
+    "--only",
+    "-m",
+    message,
+    "--",
+    ticket.path,
+  );
+  return git(worktree, "rev-parse", "HEAD");
+}
+
+function writeStatus(worktree: string, ticket: Ticket, status: string): void {
+  const file = join(worktree, ticket.path);
+  writeFileSync(
+    file,
+    readFileSync(file, "utf8").replace(
+      /^(\*{0,2}Status(?::\*{0,2}|\*{1,2}:)[ \t]*)(.*)$/im,
+      (_all, prefix: string) => `${prefix}${status}`,
+    ),
+  );
 }
 
 /** Removes every worktree that has the branch checked out, then puts the branch back on `commit`. */

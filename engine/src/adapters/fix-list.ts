@@ -159,7 +159,7 @@ export async function listFix(options: ListOptions): Promise<FixList> {
       ...rest,
       ...(path !== null ? { path, line } : {}),
     })),
-    checkFailing: latestFailingCheck(cwd, ticket.id) !== null,
+    checkFailing: latestFailingCheck(cwd, ticket.id, config.analysis !== undefined) !== null,
     refusal: refusalOf(options, config, ticket, comments.length, resume),
   };
 }

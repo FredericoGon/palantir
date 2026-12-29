@@ -34,6 +34,7 @@ import { ticketReviewReports } from "./adapters/review-report-run.ts";
 import {
   analysisRefusedPullRequestBody,
   buildAnalysisRecord,
+  MAX_ANALYSIS_FIX_UPS,
   withAnalysisSummary,
   type AnalysisResult,
 } from "./core/analysis.ts";
@@ -1053,8 +1054,6 @@ const CHECK_STEP: PipelineStep = { role: "", check: true };
 
 const readyForPullRequest = (status: string | undefined): status is "done" | "ready-for-human" =>
   status === "done" || status === "ready-for-human";
-
-const MAX_ANALYSIS_FIX_UPS = 2;
 
 function analysisFixUpSteps(role: string | undefined, used: number, prompt: string): PipelineStep[] {
   if (role === undefined || used >= MAX_ANALYSIS_FIX_UPS) return [];

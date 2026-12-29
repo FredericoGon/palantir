@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import type { HandledThread, LabelledComment } from "../core/fix-comments.ts";
+import type { AnalysisRecord } from "../core/analysis.ts";
+import type { CheckRecord } from "../core/check.ts";
+import { storedFixReport, type FixReport } from "../core/fix-report.ts";
 import { join } from "node:path";
-import { RECORDS_DIR, RECORDS_FILE } from "../records.ts";
+import { RECORDS_DIR, RECORDS_FILE, storedAnalysis } from "../records.ts";
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -65,6 +68,12 @@ export interface AskedFix {
   checkFailed: boolean;
   /** The ticket branch's commit the fix that asked started from. */
   startCommit: string;
+  analysisProgress?: {
+    used: number;
+    record: AnalysisRecord;
+    report: FixReport;
+    checkRecord?: CheckRecord;
+  };
 }
 
 const asString = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -107,11 +116,33 @@ function savedThread(t: unknown): HandledThread[] {
   ];
 }
 
+function savedFailedCheck(raw: unknown): CheckRecord | undefined {
+  if (!isObject(raw) || raw.outcome !== "failed" || !Array.isArray(raw.attempts)) return undefined;
+  const last: unknown = raw.attempts.at(-1);
+  if (!isObject(last) || !Array.isArray(last.commands) || !last.commands.every(isObject)) {
+    return undefined;
+  }
+  return raw as unknown as CheckRecord;
+}
+
+function analysisProgressOf(
+  parsed: Record<string, unknown>,
+  question: Record<string, unknown>,
+  fix: Record<string, unknown>,
+): AskedFix["analysisProgress"] {
+  const record = storedAnalysis(parsed.analysis);
+  const used = question.analysisFixUpsUsed;
+  if (!record || typeof used !== "number") return undefined;
+  const checkRecord = savedFailedCheck(parsed.check);
+  return { used, record, report: storedFixReport(fix.report), ...(checkRecord && { checkRecord }) };
+}
+
 function askedFixOf(parsed: Record<string, unknown>): AskedFix | undefined {
   const { question, fix } = parsed;
   if (!isObject(question) || typeof question.number !== "number" || !isObject(fix))
     return undefined;
   if (typeof fix.startCommit !== "string") return undefined;
+  const analysisProgress = analysisProgressOf(parsed, question, fix);
   return {
     question: { number: question.number, text: asString(question.text) },
     note: typeof fix.note === "string" ? fix.note : null,
@@ -122,6 +153,7 @@ function askedFixOf(parsed: Record<string, unknown>): AskedFix | undefined {
     earlierCheckFailed: fix.earlierCheckFailed === true,
     checkFailed: fix.checkFailed === true,
     startCommit: fix.startCommit,
+    ...(analysisProgress && { analysisProgress }),
   };
 }
 

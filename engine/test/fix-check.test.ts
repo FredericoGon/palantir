@@ -1,12 +1,18 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { latestFailingCheck } from "../src/adapters/fix-check.ts";
 import { tickets } from "../src/overview.ts";
 import { readWatchTicketStates } from "../src/adapters/watch-history.ts";
 import type { ReviewComments } from "../src/core/fix-comments.ts";
 import {
   useFixFixture,
+  ANALYSIS_FINDINGS,
+  ANALYSIS_TOKEN,
+  ASK_FIX_QUESTION,
   BRANCH,
+  BREAK_CHECK,
+  CHECK_FOR_BREAK,
   CHECK_FAILED_LINE,
   COMMIT,
   K_DONE,
@@ -15,6 +21,7 @@ import {
   NOTE_DONE,
   PR_URL,
   TICKET,
+  answerFix,
   dir,
   failedRefs,
   fakeFixer,
@@ -37,9 +44,235 @@ import {
   threadOf,
   type Calls,
   writeConfig,
+  writeAnalysis,
 } from "./fix-fixture.ts";
 
 useFixFixture();
+afterEach(() => vi.unstubAllEnvs());
+
+describe("the fixer's check and analysis", () => {
+  it("skips analysis without commits or after a failed check", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    const trace = writeAnalysis(1, "false");
+    const { publisher } = fakePublisher();
+    expect((await go(publisher, { agent: fakeFixer({ work: "true" }) })).outcome).toBe("fixed");
+    expect(existsSync(trace)).toBe(false);
+    expect((await go(publisher, { agent: fakeFixer({}) })).outcome).toBe("check-failed");
+    expect(readFileSync(trace, "utf8")).not.toContain("analysis ");
+  });
+
+  it("uses the second analysis fix-up on a check broken by the first", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    const trace = writeAnalysis(1, "test ! -f broken");
+    const { publisher, comments } = fakePublisher();
+    const breakCheck = "touch broken; git add broken; git commit -qm broken";
+    const repair = `git rm broken; ${MAKE_PASS}`;
+    const calls: Calls = { kinds: [], prompts: [] };
+    const result = await go(publisher, {
+      agent: fakeFixer({ analysisFixUp: () => breakCheck, fixUp: repair }, calls),
+    });
+    expect(result.outcome).toBe("fixed");
+    const head = remoteHead();
+    expect(readFileSync(trace, "utf8").match(/^(check|analysis)/gm)).toEqual([
+      "check",
+      "analysis",
+      "check",
+      "check",
+      "analysis",
+    ]);
+    expect(readFileSync(trace, "utf8")).toContain(`check ${head}\nanalysis ${head}\n`);
+    expect(records().filter((r) => r.analysisFixUp === true)).toHaveLength(2);
+    expect(records().filter((r) => r.checkFixUp === true)).toHaveLength(0);
+    expect(comments.at(-1)?.body).toContain(
+      `Analysis passed on commit \`${git(dir, "rev-parse", "--short", head)}\` after a fix-up.`,
+    );
+  });
+
+  it("gives the next fixer the local refusal under K and clears it after a pass", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    writeAnalysis(1);
+    const { publisher } = fakePublisher();
+    expect((await go(publisher, { agent: fakeFixer({}) })).outcome).toBe("check-failed");
+    expect(latestFailingCheck(dir, "f/01")).toContain(`${ANALYSIS_FINDINGS} ***`);
+    const text = report({
+      N: { result: "changed", explanation: "Updated the helper." },
+      K: { result: "changed", explanation: "Fixed the finding." },
+    });
+    const calls: Calls = { kinds: [], prompts: [] };
+    expect(
+      (await go(publisher, { agent: fakeFixer({ work: MAKE_PASS, text }, calls) })).outcome,
+    ).toBe("fixed");
+    expect(calls.prompts.at(0)).toContain("(`K`)");
+    expect(calls.prompts.at(0)).toContain(`${ANALYSIS_FINDINGS} ***`);
+    expect(calls.prompts.at(0)).not.toContain(ANALYSIS_TOKEN);
+    expect(latestFailingCheck(dir, "f/01")).toBeNull();
+  });
+});
+
+it("keeps an unchanged refused revision in draft without running analysis again", async () => {
+  pushBranch();
+  vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+  const trace = writeAnalysis(1);
+  const { publisher, events, isDraft } = fakePublisher();
+  expect((await go(publisher, { agent: fakeFixer({}) })).outcome).toBe("check-failed");
+  const head = remoteHead();
+  const text = report({
+    N: { result: "no-change", explanation: "Reviewed the requested change." },
+    K: { result: "no-change", explanation: "The branch still needs a change." },
+  });
+  const followUp = await go(publisher, { agent: fakeFixer({ work: "true", text }) });
+  expect(followUp.outcome).toBe("check-failed");
+  expect(isDraft()).toBe(true);
+  expect(events).toEqual([`comment at ${head}`, "draft", `comment at ${head}`]);
+  expect(readFileSync(trace, "utf8")).toBe(`analysis ${head}\n`);
+});
+
+it.each([
+  { exit: 0, check: "true", outcome: "fixed", summary: "Analysis passed on commit" },
+  { exit: 1, check: "true", outcome: "check-failed", summary: "Analysis refused this change" },
+  { exit: 1, check: undefined, outcome: "check-failed", summary: "Analysis refused this change" },
+  { exit: 75, check: "true", outcome: "fixed", summary: "Analysis was not completed" },
+])(
+  "analyzes an unchanged newer tip after a refusal with exit $exit and check $check",
+  async ({ exit, check, outcome, summary }) => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    const trace = writeAnalysis(1, CHECK_FOR_BREAK);
+    const { publisher, comments, isDraft } = fakePublisher();
+    expect((await go(publisher, { agent: fakeFixer({}) })).outcome).toBe("check-failed");
+    const refused = remoteHead();
+    const text = report({
+      N: { result: "no-change", explanation: "Reviewed the change." },
+      K: { result: "no-change", explanation: "Reviewed the findings." },
+    });
+    expect((await go(publisher, { agent: fakeFixer({ work: BREAK_CHECK, text }) })).outcome).toBe(
+      "check-failed",
+    );
+    const head = remoteHead();
+    expect(head).not.toBe(refused);
+    const priorTrace = readFileSync(trace, "utf8");
+    expect(priorTrace).not.toContain(`analysis ${head}`);
+
+    writeAnalysis(exit, check);
+    const calls: Calls = { kinds: [], prompts: [] };
+    const result = await go(publisher, { agent: fakeFixer({ work: "true", text }, calls) });
+    const checked = check === undefined ? "" : `check ${head}\n`;
+    expect(readFileSync(trace, "utf8")).toBe(`${priorTrace}${checked}analysis ${head}\n`);
+    expect(calls.kinds).not.toContain("analysis");
+    expect(remoteHead()).toBe(head);
+    expect(result.outcome).toBe(outcome);
+    expect(isDraft()).toBe(outcome === "check-failed");
+    expect(comments.at(-1)?.body).toContain(summary);
+    if (exit === 1) {
+      expect(latestFailingCheck(dir, "f/01")).toContain(ANALYSIS_FINDINGS);
+    } else {
+      expect(latestFailingCheck(dir, "f/01")).toBeNull();
+    }
+  },
+);
+
+it("keeps historical analysis findings out of the fix when analysis is removed", async () => {
+  pushBranch();
+  vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+  const trace = writeAnalysis(1);
+  const { publisher, comments, isDraft } = fakePublisher();
+  expect((await go(publisher, { agent: fakeFixer({}) })).outcome).toBe("check-failed");
+  const head = remoteHead();
+  writeConfig({});
+  const calls: Calls = { kinds: [], prompts: [] };
+  const result = await go(publisher, { agent: fakeFixer({ work: "true" }, calls) });
+  expect(result.outcome).toBe("fixed");
+  expect(isDraft()).toBe(false);
+  expect(calls.prompts.at(0)).not.toContain("(`K`)");
+  expect(comments.at(-1)?.body).not.toContain("Analysis");
+  expect(readFileSync(trace, "utf8")).toBe(`analysis ${head}\n`);
+});
+
+describe("an analysis fix-up that cannot finish", () => {
+  it("keeps an unsuccessful fix-up's commits locally and skips its findings for K", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    writeAnalysis(1);
+    const before = remoteHead();
+    const { publisher, events } = fakePublisher();
+    const result = await go(publisher, {
+      agent: fakeFixer({ analysisFixUp: () => `${MAKE_PASS}; exit 1` }),
+    });
+    expect(result.outcome).toBe("not-fixed");
+    putBack(before);
+    expect(events).toEqual([]);
+    expect(git(dir, "show", `${failedRefs()}:ok.txt`)).toBe("");
+    expect(latestFailingCheck(dir, "f/01")).toBeNull();
+    expect(lastTicket()).toMatchObject({ analysis: { outcome: "refused" } });
+  });
+
+  it("stops without publishing if interrupted as analysis starts", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    writeAnalysis(1);
+    const before = remoteHead();
+    const { publisher, events } = fakePublisher();
+    const stop = new AbortController();
+    const result = await go(publisher, {
+      agent: fakeFixer({}),
+      signal: stop.signal,
+      log: (line) => {
+        if (line.startsWith("Running analysis")) stop.abort();
+      },
+    });
+    expect(result).toMatchObject({
+      outcome: "not-fixed",
+      reason: "The fix was stopped; nothing was pushed.",
+    });
+    putBack(before);
+    expect(events).toEqual([]);
+    expect(git(dir, "branch", "--list", "isengard/analysis-*")).toBe("");
+  });
+});
+
+describe("check findings after putting back an answered analysis fix-up", () => {
+  it("keeps the published check failure when the local check passed before asking", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    writeAnalysis(1, "test -f fixed.txt");
+    seed(CHECK_FAILED_LINE("The published revision failed."));
+    const before = remoteHead();
+    const { publisher } = fakePublisher();
+    const text = report({
+      N: { result: "changed", explanation: "Updated the helper." },
+      K: { result: "changed", explanation: "Addressed the check failure." },
+    });
+    const asked = await go(publisher, {
+      agent: fakeFixer({ text, analysisFixUp: () => ASK_FIX_QUESTION }),
+    });
+    expect(asked.outcome).toBe("asked");
+    expect(lastTicket()).toMatchObject({ check: { outcome: "passed" } });
+    await answerFix(publisher, fakeFixer({ work: "true", fail: true }));
+    expect(lastTicket()).toMatchObject({ outcome: "not-fixed" });
+    putBack(before);
+    expect(latestFailingCheck(dir, "f/01")).toContain("The published revision failed.");
+  });
+
+  it("keeps a local check failure out of K when the published check passed", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    writeAnalysis(1, CHECK_FOR_BREAK);
+    const before = remoteHead();
+    const { publisher } = fakePublisher();
+    const asked = await go(publisher, {
+      agent: fakeFixer({ analysisFixUp: () => BREAK_CHECK, fixUp: ASK_FIX_QUESTION }),
+    });
+    expect(asked.outcome).toBe("asked");
+    expect(lastTicket()).toMatchObject({ check: { outcome: "failed" } });
+    await answerFix(publisher, fakeFixer({ work: "true", fail: true }));
+    expect(lastTicket()).toMatchObject({ outcome: "not-fixed" });
+    putBack(before);
+    expect(latestFailingCheck(dir, "f/01")).toBeNull();
+  });
+});
 
 describe("isengard fix and the project's check", () => {
   const CHECK = { check: ["test -f ok.txt"] };

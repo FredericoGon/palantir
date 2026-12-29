@@ -8,9 +8,15 @@ Extend `latestFailingCheck` in `engine/src/adapters/fix-check.ts` to supply the 
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Only fixes with committed work and a successful or absent check reach analysis. The check and analysis order, commit selection and two-attempt budget match ticket runs.
-- [ ] A refusal that persists pushes the commit, posts its safe summary, then makes the pull request a draft and writes `check-failed`. Passing after a fix-up and `not-analyzed` use the corresponding summary on the existing push path.
-- [ ] The next fixer gets refused findings under `K` from the local ticket record. Old findings do not reappear after a newer applicable pass. Without `analysis`, the existing summary and fixer behavior stay byte-for-byte identical.
-- [ ] Extend `engine/test/fix-work.test.ts` and `engine/test/fix-check.test.ts` with the fake fixer, fake publisher and local analysis script. Cover committed work and no-commit work, refused push/comment/draft ordering, successful fix-up, later `K` findings and a subsequent pass clearing the refusal. Cover a Question in an analysis fix-up and an answer that continues the same fix with the used budget intact. Assert that the public comment omits analysis commands, output, reason and the dummy token.
+- [x] Only fixes with committed work and a successful or absent check reach analysis. The check and analysis order, commit selection and two-attempt budget match ticket runs.
+- [x] A refusal that persists pushes the commit, posts its safe summary, then makes the pull request a draft and writes `check-failed`. Passing after a fix-up and `not-analyzed` use the corresponding summary on the existing push path.
+- [x] The next fixer gets refused findings under `K` from the local ticket record. Old findings do not reappear after a newer applicable pass. Without `analysis`, the existing summary and fixer behavior stay byte-for-byte identical.
+- [x] Extend `engine/test/fix-work.test.ts` and `engine/test/fix-check.test.ts` with the fake fixer, fake publisher and local analysis script. Cover committed work and no-commit work, refused push/comment/draft ordering, successful fix-up, later `K` findings and a subsequent pass clearing the refusal. Cover a Question in an analysis fix-up and an answer that continues the same fix with the used budget intact. Assert that the public comment omits analysis commands, output, reason and the dummy token.
+
+## Comments
+
+After an answer, the fixer restores the ticket status before checking the revision that analysis will see. An analysis fix-up Question keeps the original fix report, which already covers the comments and note, along with the used budget and redacted attempts. The analysis tests run a local shell script on real commits and use a fake publisher to observe publication order.
+
+A follow-up fix that leaves the same refused commit keeps the pull request in draft without repeating Analysis. Removing the `analysis` setting restores the usual fixer behavior and excludes historical analysis findings from `K`.

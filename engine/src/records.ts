@@ -372,7 +372,7 @@ export interface LatestTicketSummary {
   readonly analysisQuestion?: RecordedQuestion;
 }
 
-function storedAnalysis(raw: unknown): AnalysisRecord | undefined {
+export function storedAnalysis(raw: unknown): AnalysisRecord | undefined {
   if (!isJsonObject(raw) || !Array.isArray(raw.attempts)) return undefined;
   if (!raw.attempts.every(isJsonObject)) return undefined;
   if (raw.outcome !== "passed" && raw.outcome !== "fixed" && raw.outcome !== "refused" && raw.outcome !== "not-analyzed") {

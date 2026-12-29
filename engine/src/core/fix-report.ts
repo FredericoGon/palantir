@@ -55,12 +55,17 @@ export function parseFixReport(stdout: string): { report: FixReport; problem?: s
   }
   if (!isObject(value))
     return { report: {}, problem: "the <fix-report> JSON must be an object keyed by label" };
+  return { report: storedFixReport(value) };
+}
+
+export function storedFixReport(value: unknown): FixReport {
+  if (!isObject(value)) return {};
   const report: Record<string, FixReportEntry> = {};
   for (const [label, entry] of Object.entries(value)) {
     const valid = entryOf(entry);
     if (valid) report[label] = valid;
   }
-  return { report };
+  return report;
 }
 
 /** The labels with no valid entry in the report, in the order given. */
@@ -120,6 +125,7 @@ export function buildSummary(params: {
   failing?: readonly string[];
   /** The URL of each comment by its label; a comment's entry links to it. */
   commentUrls?: ReadonlyMap<string, string>;
+  analysis?: string | undefined;
 }): string {
   const byLabel = new Map(Object.entries(params.report));
   const entries = params.labels.flatMap((label) => {
@@ -135,9 +141,13 @@ export function buildSummary(params: {
     ];
   });
   return withMarker(
-    ["## Fix summary", ...entries, "### Check", checkLine(params.check, params.failing ?? [])].join(
-      "\n\n",
-    ),
+    [
+      "## Fix summary",
+      ...entries,
+      "### Check",
+      checkLine(params.check, params.failing ?? []),
+      ...(params.analysis === undefined ? [] : [params.analysis]),
+    ].join("\n\n"),
   );
 }
 
