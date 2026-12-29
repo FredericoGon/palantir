@@ -17,7 +17,7 @@ If Docker is available, [the Docker sandbox guide](docker-sandbox.md) avoids the
 }
 ```
 
-Include `"providers": [{ "name": "claude-code" }]` when `.isengard/config.json` lists `antigravity` or `codex`, because both require `"sandbox": "bwrap"`.
+Include `"providers": [{ "name": "claude-code" }]` when `.isengard/config.json` lists `antigravity` or `codex`, because both require `"sandbox": "bwrap"`. If the project's top-level `agents` names models or settings for another provider, override `agents` in `.isengard/config.local.json` too, because otherwise Claude Code is given that model.
 
 ### What is lost with `no-sandbox`
 
@@ -34,7 +34,7 @@ With `no-sandbox`, Sandcastle does not pass `--dangerously-skip-permissions` to 
 
 Add `permissions.allow` rules in Claude Code's settings (your user settings in `~/.claude/settings.json`, the project's `.claude/settings.json`, or a gitignored `.claude/settings.local.json` copied into each worktree via `copyToWorktree` below) covering the operations that would otherwise prompt:
 
-- reading, editing and writing files in the project;
+- editing and writing files in the project (and reading any file outside the project that agents must access, such as a shared glossary);
 - running the project's shell commands, including `git` commands used to inspect history, stage and commit, and the project's build, format, lint and test commands.
 
 For example:
@@ -43,9 +43,7 @@ For example:
 {
   "permissions": {
     "allow": [
-      "Read",
-      "Edit",
-      "Write",
+      "Edit(./**)",
       "Bash(git *)",
       "Bash(npm run *)",
       "Bash(npm test)"
@@ -53,6 +51,8 @@ For example:
   }
 }
 ```
+
+Claude Code reads files in its working directory without a rule, and `Edit(<path>)` rules also cover the `Write` tool (a `Write(<path>)` rule is never matched); using the bare names `"Read"`, `"Edit"` and `"Write"` would pre-approve every path on the computer, whereas `"Edit(./**)"` stays within the current worktree. A file agents must read outside the project, such as a [shared glossary](../../engine/README.md#shared-glossary), needs its own `Read(...)` rule, where an absolute path starts with two slashes (for example `"Read(//absolute/path/glossary.md)"`).
 
 Allow rules only prevent unattended approval prompts (they are not a security boundary); any deny rules enforced by the organisation continue to apply. If the organisation enables `allowManagedPermissionRulesOnly`, Claude Code ignores allow rules in user, project and local settings files — the rules must then come from the organisation's managed settings, so ask whoever administers them.
 
@@ -76,12 +76,12 @@ A new worktree starts with tracked files only. If your project keeps agent instr
 
 ## Early connectivity check with `setup`
 
-`setup` commands run from the repository root before any agent starts, one at a time and in order. The first failure stops the rest and ends the run before any agent starts or tokens are spent (see [Config](../../engine/README.md#config)).
+`setup` commands run from the repository root before any agent starts, one at a time and in order. The first failure stops the rest and fails that ticket's run before its agents start or spend tokens; a command that runs several tickets goes on to the next one, which runs `setup` again (see [Config](../../engine/README.md#config)).
 
-On a managed computer behind a proxy, VPN or TLS inspection, add a fast probe to `setup` in `.isengard/config.local.json` so network, proxy or certificate failures surface immediately:
+On a managed computer behind a proxy, VPN or TLS inspection, add fast probes to `setup` in `.isengard/config.local.json` so network, proxy or certificate failures surface immediately:
 
-- a command that reaches the model's address and checks the answer came from that endpoint, not a proxy block page (a plain `curl -o /dev/null` exits `0` when a proxy completes TLS and returns a `403` block page). Compare the HTTP status (`-w '%{http_code}'`) or response text with what the endpoint returns without credentials (never put a credential in the command), and exit nonzero otherwise — for example `code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' https://<model-host>/<probe-path>) && [ "$code" = "<expected-status>" ]` (or match expected response text with `grep -q` if the status alone is not distinct). Run the `curl` once by hand on a working connection to learn the expected value;
-- a command that downloads one package from the project's registry (for example running the project's dependency install such as `npm install`, or fetching one small package into a temporary directory and removing it so no untracked files remain in the worktree).
+- A command that reaches the model's address and checks the answer came from that endpoint, not a proxy block page (a plain `curl -o /dev/null` exits `0` when a proxy completes TLS and returns a `403` block page). Compare the HTTP status (`-w '%{http_code}'`) or response text with what the endpoint returns without credentials (never put a credential in the command), and exit nonzero otherwise — for example `code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' https://<model-host>/<probe-path>) && [ "$code" = "<expected-status>" ]` (or match expected response text with `grep -q` if the status alone is not distinct). Run the `curl` once by hand on a working connection to learn the expected value.
+- A command that must contact the project's package registry rather than passing from a local cache (for example, `npm install` can succeed from the local npm cache while the registry is unreachable; for npm, use `npm ping` or `npm view <package> version --prefer-online` as the probe and keep `npm install` only as the project's ordinary setup). In other ecosystems, fetch one small package from the registry into a temporary directory and remove it so no untracked files remain in the worktree.
 
 A combined `.isengard/config.local.json` looks like this:
 
@@ -93,6 +93,7 @@ A combined `.isengard/config.local.json` looks like this:
   "projectLessons": "inbox",
   "setup": [
     "code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' https://<model-host>/<probe-path>) && [ \"$code\" = \"<expected-status>\" ]",
+    "npm ping",
     "npm install"
   ]
 }
