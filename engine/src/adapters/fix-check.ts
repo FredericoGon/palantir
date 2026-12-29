@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { AnalysisRecord } from "../core/analysis.ts";
 import type { CheckRecord } from "../core/check.ts";
 import { failingCheckText } from "../core/fix-report.ts";
-import { RECORDS_DIR, RECORDS_FILE } from "../records.ts";
+import { RECORDS_DIR, RECORDS_FILE, storedAnalysis } from "../records.ts";
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -24,6 +25,7 @@ function ticketOfLine(line: string, ticketId: string): Record<string, unknown> |
 interface AnalysisRefusal {
   readonly commit: string | undefined;
   readonly findings: string;
+  readonly record: AnalysisRecord | undefined;
 }
 
 const isPushedMerge = (record: Record<string, unknown>): boolean =>
@@ -49,6 +51,7 @@ function analysisRefusal(record: Record<string, unknown>): AnalysisRefusal | nul
   return {
     commit: typeof last.commit === "string" ? last.commit : undefined,
     findings: ["Analysis refused this change.", ...commandOutputs(last.commands)].join("\n\n"),
+    record: storedAnalysis(analysis),
   };
 }
 
@@ -65,12 +68,16 @@ export function latestFixFailures(
   projectDir: string,
   ticketId: string,
   includeAnalysis: boolean,
-): { findings: string | null; refusedCommit: string | undefined } {
+): {
+  findings: string | null;
+  refusedCommit: string | undefined;
+  refusedAnalysis: AnalysisRecord | undefined;
+} {
   let text: string;
   try {
     text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
   } catch {
-    return { findings: null, refusedCommit: undefined };
+    return { findings: null, refusedCommit: undefined, refusedAnalysis: undefined };
   }
   let check: CheckRecord | undefined;
   let analysis: AnalysisRefusal | null = null;
@@ -83,10 +90,12 @@ export function latestFixFailures(
     const refusal = includeAnalysis ? analysisRefusal(record) : undefined;
     if (refusal !== undefined) analysis = refusal;
   }
+  const { commit: refusedCommit, record: refusedAnalysis } = analysis ?? {};
   return {
     findings:
       [check ? failingCheckText(check) : null, analysis?.findings].filter(Boolean).join("\n\n") ||
       null,
-    refusedCommit: analysis?.commit,
+    refusedCommit,
+    refusedAnalysis,
   };
 }

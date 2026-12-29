@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answer } from "../src/answer.ts";
 import type { PullRequestRequest } from "../src/publisher.ts";
 import type { RunRecord, TicketRecord } from "../src/records.ts";
+import { retry } from "../src/retry.ts";
 import { run } from "../src/session.ts";
 
 let dir: string;
@@ -222,6 +223,7 @@ describe("the fix-up after a failing check", () => {
     expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
     expect(firstRequest(requests).draft).toBeUndefined();
     const record = ticketRecord();
+    expect(record.commit).toBe(git(dir, "rev-parse", BRANCH));
     expect(record.check?.outcome).toBe("fixed");
     expect(record.check?.attempts).toHaveLength(2);
 
@@ -249,6 +251,7 @@ describe("the fix-up after a failing check", () => {
     expect(pr.body).not.toContain("boom-output\n");
     const record = ticketRecord();
     expect(record.outcome).toBe("check-failed");
+    expect(record.commit).toBe(git(dir, "rev-parse", BRANCH));
     expect(record.check?.outcome).toBe("failed");
     expect(record.check?.attempts).toHaveLength(2);
     expect(calls.filter((c) => c.prompt.includes(MARKER))).toHaveLength(1);
@@ -415,7 +418,7 @@ test -f accepted || test -f '${join(home, "accept")}'
     fixUp: `${logStep("check fix-up")} && ${FIX}`,
     analysisFixUp: () =>
       `${logStep("analysis fix-up")} && test -z "$ANALYZER_TOKEN" && ${steps.shift() ?? "true"}`,
-    afterAnswer: logStep("answer"),
+    afterAnswer: `git show HEAD:${TICKET} | grep -qF 'Proceed with the fix.' && ${logStep("answer")}`,
   };
 }
 
@@ -591,14 +594,18 @@ it("keeps the first attempt when quota pauses before the second fix-up", async (
   expect(ticketRecord().analysis?.attempts).toHaveLength(3);
 });
 
-it("preserves the branch and spent budget when a provider limit stops a fix-up", async () => {
+function hitAnalysisLimit(): string {
   const event = readFileSync(
     new URL("./fixtures/antigravity/claude-code-limit-event.jsonl", import.meta.url),
     "utf8",
   )
     .trim()
     .replace('"status":"allowed_warning"', '"status":"rejected"');
-  const scripts = analysisFixture([ANALYSIS_EDIT, `printf '%s\\n' '${event}'; exit 1`]);
+  return `printf '%s\\n' '${event}'; exit 1`;
+}
+
+it("preserves the branch and spent budget when a provider limit stops a fix-up", async () => {
+  const scripts = analysisFixture([ANALYSIS_EDIT, hitAnalysisLimit()]);
   const paused = await runOnce(scripts, { ignoreQuota: true });
   expect(paused.requests).toHaveLength(0);
   expect(ticketRecord()).toMatchObject({
@@ -626,6 +633,7 @@ async function answerAnalysisQuestion(scripts: Scripts): Promise<PullRequestRequ
     cwd: dir,
     ticket: "f/01",
     text: "Proceed with the fix.",
+    now: () => NOW,
     ignoreQuota: true,
     providerRefusal: () => undefined,
     log: () => undefined,
@@ -644,6 +652,106 @@ async function answerAnalysisQuestion(scripts: Scripts): Promise<PullRequestRequ
   expect(answered.resumed).toBe(true);
   return requests;
 }
+
+const AFTER_ANALYSIS_LIMIT = new Date("2026-12-18T19:00:00.000Z");
+
+it("resends the answer and keeps the fix-up budget after a provider limit", async () => {
+  const scripts = analysisFixture([ASK, ANALYSIS_EDIT, ANALYSIS_PASS], "ready-for-human");
+  await runOnce(scripts);
+  expect(await answerAnalysisQuestion({ ...scripts, afterAnswer: hitAnalysisLimit() })).toEqual([]);
+  const paused = ticketRecord();
+  expect(paused).toMatchObject({
+    outcome: "paused",
+    failure: { kind: "limit-reached" },
+    pause: { role: "reviewer", question: 1, analysisFixUpsUsed: 1 },
+  });
+  calls.length = 0;
+  const continued = await runOnce(scripts, {
+    now: () => AFTER_ANALYSIS_LIMIT,
+    readQuota: enoughQuota,
+  });
+  expect(calls.at(0)).toMatchObject({ role: "reviewer", resumeSession: SESSION });
+  expect(calls.at(0)?.prompt).toContain("A human answered Question 1");
+  expect(firstRequest(continued.requests).draft).toBe(true);
+  expect(ticketRecord().outcome).toBe("check-failed");
+  expect(git(dir, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** ready-for-human");
+  expect(order()).toEqual([
+    ...initialOrder,
+    "analysis fix-up",
+    "answer",
+    "check",
+    "analysis",
+    ...fixAndAnalyze,
+    "publish",
+  ]);
+});
+
+it("continues at the check when a later fix-up hits a limit after an answer", async () => {
+  const scripts = analysisFixture([ASK, hitAnalysisLimit()]);
+  await runOnce(scripts);
+  expect(await answerAnalysisQuestion(scripts)).toEqual([]);
+  expect(ticketRecord()).toMatchObject({ outcome: "paused", pause: { analysisFixUpsUsed: 2 } });
+  expect(ticketRecord().pause).not.toHaveProperty("question");
+  calls.length = 0;
+  const continued = await runOnce(scripts, {
+    now: () => AFTER_ANALYSIS_LIMIT,
+    readQuota: enoughQuota,
+  });
+  expect(continued.result.results.at(0)?.outcome).toBe("check-failed");
+  expect(calls).toEqual([]);
+});
+
+const crashAfterAnswer = () => `${logStep("crash")} && ${ANALYSIS_EDIT}; exit 1`;
+
+it.each(["done", "ready-for-human"])(
+  "resumes a %s ticket after the answered fix-up crashes",
+  async (status) => {
+    const scripts = analysisFixture([ASK, ANALYSIS_PASS], status);
+    await runOnce(scripts);
+    expect(await answerAnalysisQuestion({ ...scripts, afterAnswer: crashAfterAnswer() })).toEqual(
+      [],
+    );
+    expect(ticketRecord().outcome).toBe("failed");
+    expect(git(dir, "log", "-1", "--format=%s", BRANCH)).toBe("edited");
+    calls.length = 0;
+    const resumed = await runOnce(scripts);
+    expect(calls.at(0)).toMatchObject({ role: "reviewer", resumeSession: SESSION });
+    expect(calls.at(0)?.prompt).toContain("A human answered Question 1");
+    expect(resumed.result.results.at(0)?.outcome).toBe(status);
+    expect(resumed.result.results.at(0)?.ticket.resume?.analysisQuestion).toMatchObject({
+      number: 1,
+      analysisFixUpsUsed: 1,
+      publicationStatus: status,
+    });
+    expect(git(dir, "show", `${BRANCH}:${TICKET}`)).toContain(`**Status:** ${status}`);
+    expect(ticketRecord().analysis?.attempts).toHaveLength(3);
+    expect(order()).toEqual([
+      ...initialOrder,
+      "analysis fix-up",
+      "crash",
+      "answer",
+      "check",
+      "analysis",
+      ...fixAndAnalyze,
+      "publish",
+    ]);
+    calls.length = 0;
+    expect((await runOnce(scripts)).result.results).toEqual([]);
+    expect(calls).toEqual([]);
+  },
+);
+
+it("starts over when the developer retries a crashed answered analysis fix-up", async () => {
+  const scripts = analysisFixture([ASK, ANALYSIS_PASS]);
+  await runOnce(scripts);
+  await answerAnalysisQuestion({ ...scripts, afterAnswer: crashAfterAnswer() });
+  expect(ticketRecord().outcome).toBe("failed");
+  retry({ cwd: dir, ticket: "f/01", log: () => undefined });
+  calls.length = 0;
+  await runOnce(scripts);
+  expect(calls.at(0)?.role).toBe("implementer");
+  expect(calls.some(({ prompt }) => prompt.includes("A human answered"))).toBe(false);
+});
 
 it.each(["done", "ready-for-human"])(
   "resumes the asking role and restores %s after an answer",

@@ -1199,7 +1199,7 @@ describe("CLI options and usage texts for --ignore-quota", () => {
       "isengard plan <feature> [--provider <name>|alternate] [--ignore-quota]",
     );
     expect(topUsage.stderr).toContain(
-      "isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--provider <name>] [--ignore-quota]",
+      "isengard merge <feature>/<NN | plan> [--checked] [--accept-failure] [--head <sha>] [--provider <name>] [--ignore-quota]",
     );
     expect(topUsage.stderr).toContain(
       "isengard answer <ticket | feature> <text> [--file <path>] [--no-resume] [--ignore-quota]",
@@ -1227,11 +1227,15 @@ describe("CLI options and usage texts for --ignore-quota", () => {
     expect(planBad.status).toBe(1);
     expect(planBad.stderr).toContain("missing has no spec");
 
-    const mergeBad = spawnSync(process.execPath, [CLI, "merge", "f/01", "--ignore-quota"], {
-      cwd: dir,
-      env: { ...process.env, ISENGARD_HOME: home },
-      encoding: "utf8",
-    });
+    const mergeBad = spawnSync(
+      process.execPath,
+      [CLI, "merge", "f/01", "--ignore-quota", "--accept-failure"],
+      {
+        cwd: dir,
+        env: { ...process.env, ISENGARD_HOME: home },
+        encoding: "utf8",
+      },
+    );
     expect(mergeBad.status).toBe(1);
     expect(mergeBad.stderr).toContain("No ticket f/01");
 
@@ -1257,7 +1261,7 @@ describe("CLI options for `isengard merge --provider`", () => {
     const res = mergeCli();
     expect(res.status).toBe(2);
     expect(res.stderr).toContain(
-      "Usage: isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--provider <name>] [--ignore-quota]",
+      "Usage: isengard merge <feature>/<NN | plan> [--checked] [--accept-failure] [--head <sha>] [--provider <name>] [--ignore-quota]",
     );
   });
 

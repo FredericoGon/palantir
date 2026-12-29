@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { latestFailingCheck } from "../src/adapters/fix-check.ts";
+import { merge } from "../src/merge.ts";
 import { tickets } from "../src/overview.ts";
 import { readWatchTicketStates } from "../src/adapters/watch-history.ts";
 import type { ReviewComments } from "../src/core/fix-comments.ts";
@@ -112,6 +113,30 @@ describe("the fixer's check and analysis", () => {
   });
 });
 
+it.each([
+  { second: MAKE_PASS, outcome: "fixed" },
+  { second: "true", outcome: "check-failed" },
+])("uses both analysis fix-ups after no commit and ends $outcome", async ({ second, outcome }) => {
+  pushBranch();
+  vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+  const trace = writeAnalysis(1, "true");
+  const { publisher, isDraft } = fakePublisher();
+  const calls: Calls = { kinds: [], prompts: [] };
+  const steps = ["true", second];
+  const result = await go(publisher, {
+    agent: fakeFixer({ analysisFixUp: () => steps.shift() ?? "false" }, calls),
+  });
+  const head = remoteHead();
+  const initial = outcome === "fixed" ? git(dir, "rev-parse", `${head}^`) : head;
+  const initialTrace = `check ${initial}\nanalysis ${initial}\n`;
+  const repairTrace = outcome === "fixed" ? `check ${head}\nanalysis ${head}\n` : "";
+  expect(result.outcome).toBe(outcome);
+  expect(isDraft()).toBe(outcome === "check-failed");
+  expect(calls.kinds).toEqual(["work", "retro", "analysis", "analysis"]);
+  expect(readFileSync(trace, "utf8")).toBe(initialTrace + repairTrace);
+  expect(lastTicket()).toMatchObject({ commit: head });
+});
+
 it("keeps an unchanged refused revision in draft without running analysis again", async () => {
   pushBranch();
   vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
@@ -125,9 +150,16 @@ it("keeps an unchanged refused revision in draft without running analysis again"
   });
   const followUp = await go(publisher, { agent: fakeFixer({ work: "true", text }) });
   expect(followUp.outcome).toBe("check-failed");
+  expect(lastTicket()).toMatchObject({ commit: head, analysis: { outcome: "refused" } });
   expect(isDraft()).toBe(true);
   expect(events).toEqual([`comment at ${head}`, "draft", `comment at ${head}`]);
   expect(readFileSync(trace, "utf8")).toBe(`analysis ${head}\n`);
+  const before = records();
+  await expect(merge({ cwd: dir, ticket: "f/01", publisher, log: quiet })).rejects.toThrow(
+    /recorded analysis failure/,
+  );
+  expect(isDraft()).toBe(true);
+  expect(records()).toEqual(before);
 });
 
 it.each([
@@ -322,6 +354,7 @@ describe("isengard fix and the project's check", () => {
     expect(remoteHead()).not.toBe(before);
     expect(records().at(-1)).toMatchObject({
       outcome: "check-failed",
+      commit: remoteHead(),
       check: { outcome: "failed" },
     });
   });

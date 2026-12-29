@@ -35,6 +35,7 @@ import { ghPublisher, type OpenPullRequest, type Publisher } from "./publisher.t
 import {
   appendRecord,
   openQuestionRecords,
+  recordedFailureAtHead,
   RECORD_SCHEMA_VERSION,
   RECORDS_DIR,
   sumUsage,
@@ -76,6 +77,8 @@ export interface MergeOptions {
   head?: string;
   /** The developer did the check a `ready-for-human` ticket leaves to them. */
   checked?: boolean;
+  /** The developer accepts a recorded check or analysis failure on this head. */
+  acceptFailure?: boolean;
   /** `--ignore-quota`: skip the quota check before starting the merger, including limits just hit. */
   ignoreQuota?: boolean;
   /** `--provider`: the listed provider a needed merger runs on, never replaced; a resumed merger keeps its own. */
@@ -169,6 +172,17 @@ function refusal(
   const failed = pr.checks.find((check) => check.state === "failed");
   if (failed) return `The check ${failed.name} on the pull request failed.`;
   return undefined;
+}
+
+/** Applies after the ordinary refusals, before a merge route starts work. */
+function acceptRecordedFailure(options: MergeOptions, config: Config, ticket: Ticket, head: string, resuming: boolean): boolean {
+  if (ticket.plan || resuming) return false;
+  const failure = recordedFailureAtHead(options.cwd, ticket.id, head);
+  if (failure === undefined) return false;
+  if (failure === "check" && config.check !== undefined &&
+      !gitOk(options.cwd, "merge-base", "--is-ancestor", `origin/${config.baseBranch}`, head)) return false;
+  if (options.acceptFailure) return true;
+  throw new Error(`${ticket.id} has a recorded ${failure} failure at this head. Run \`isengard fix ${ticket.id}\` or \`isengard merge ${ticket.id} --accept-failure\`.`);
 }
 
 /**
@@ -1348,6 +1362,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
     pullRequestBaseRefusal(config, pr) ??
     refusal(cwd, ticket, pr, options.head, options.checked === true, resuming);
   if (why || !pr) throw new Error(why);
+  const acceptedFailure = acceptRecordedFailure(options, config, ticket, pr.head, resuming !== undefined);
 
   const startedAt = Date.now();
   const session = randomUUID();
@@ -1460,6 +1475,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
       endedAt: new Date().toISOString(),
       outcome: flow.outcome,
       pullRequest: pr.url,
+      ...(acceptedFailure ? { acceptedFailure: true } : {}),
       ...(flow.question ? { question: flow.question } : {}),
       ...(flow.reason ? { reason: flow.reason } : {}),
       ...(flow.mergeRecord ? { merge: flow.mergeRecord } : {}),

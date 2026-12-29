@@ -690,7 +690,9 @@ function pauseForLimitFailure(
 ): TicketPause | undefined {
   if (runFailure.kind !== "limit-reached") return undefined;
   if (runCount === 1 && ticket.resume === undefined && ticket.pause === undefined) return undefined;
-  const question = runCount === 1 && !step.analysisFixUp ? (ticket.resume?.question ?? ticket.pause?.question) : undefined;
+  const question = runCount === 1 && step.fixUp === undefined
+    ? (ticket.resume?.question ?? ticket.pause?.question)
+    : undefined;
   return { ...pauseAt(step, provider, analysisFixUpsUsed), ...(question !== undefined ? { question } : {}) };
 }
 
@@ -706,9 +708,9 @@ function continuedFixUpRole(pause: Ticket["pause"]): string | undefined {
 }
 
 function initialSteps(roles: readonly string[], ticket: Ticket): PipelineStep[] {
-  if (continuedFixUpRole(ticket.pause) !== undefined) return [CHECK_STEP];
   const resume = ticket.resume;
   if (resume?.analysisQuestion !== undefined) return [{ role: resume.role, analysisFixUp: true }, CHECK_STEP];
+  if (continuedFixUpRole(ticket.pause) !== undefined) return [CHECK_STEP];
   return [...roles.map((role) => ({ role })), CHECK_STEP];
 }
 
@@ -1243,6 +1245,7 @@ export async function runTicket(
   let pullRequest: string | undefined;
   let review: TicketRecord["review"];
   let question: TicketRecord["question"];
+  let failedAnalysisQuestion: TicketRecord["analysisQuestion"];
   let ticketFailure: RunFailure | undefined;
   let pausedAt: TicketPause | undefined;
   let pausedLowLimit: RecordedLowLimit | undefined;
@@ -1432,6 +1435,7 @@ export async function runTicket(
           pausedAt = pauseForLimitFailure(ticket, step, provider, runCount, runFailure, analysisFixUpsUsed);
           pausedFailure = pausedAt ? runFailure : undefined;
           ticketFailure = pausedAt ? undefined : runFailure;
+          failedAnalysisQuestion = runCount === 1 ? resume?.analysisQuestion : undefined;
           rethrowUnless(pausedAt !== undefined, error);
         } finally {
           const { record: retro, output } = await runRetro({
@@ -1671,6 +1675,7 @@ export async function runTicket(
       startedBy: options.startedBy ?? "run",
       endedAt: clock().toISOString(),
       outcome,
+      ...(outcome === "done" || outcome === "check-failed" ? { commit: branchHead() } : {}),
       ...(outcome === "failed" && ticketFailure ? { failure: ticketFailure } : {}),
       ...(outcome === "paused" && pausedFailure ? { failure: pausedFailure } : {}),
       ...(outcome === "paused" && pausedLowLimit ? { lowLimit: pausedLowLimit } : {}),
@@ -1680,6 +1685,7 @@ export async function runTicket(
       pullRequest: pullRequest ?? null,
       ...(review ? { review } : {}),
       ...(question ? { question } : {}),
+      ...(outcome === "failed" && failedAnalysisQuestion ? { analysisQuestion: failedAnalysisQuestion } : {}),
     });
   }
 }

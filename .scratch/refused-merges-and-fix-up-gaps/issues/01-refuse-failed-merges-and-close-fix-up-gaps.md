@@ -56,15 +56,22 @@ Update `engine/README.md`: the refusals, flag and record fields of `isengard mer
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Part 1: tests cover the refusal after a failed check and after refused analysis, each on an up-to-date branch. They check that the pull request stays a draft and no record is written, and they fail on the old code
-- [ ] Part 1: a test covers that refused analysis also stops the merge of a branch that is behind, and one that a failed check on a behind branch still goes on to the merge's own check
-- [ ] Part 1: tests cover every case under "Not refused"
-- [ ] Part 1: tests cover that `--accept-failure` merges and is recorded, and that it lifts no other refusal
-- [ ] Part 2: a test covers a limit just after the answer: the next run sends the answer to the asking role, with the same fix-up count and ready status. It fails on the old code
-- [ ] Part 3: a test covers a crash just after the answer in the same way, for a `done` and a `ready-for-human` ticket. It fails on the old code
-- [ ] Part 4: tests cover a fix whose first analysis fix-up makes no commit and whose second one passes, and one where neither makes a commit, with the number of agent, check and analysis runs. They fail on the old code
-- [ ] Part 5: the `finish` test fails when the base doesn't move
-- [ ] `engine/README.md` and the usage texts describe the new behaviour
-- [ ] The project's checks pass
+- [x] Part 1: tests cover the refusal after a failed check and after refused analysis, each on an up-to-date branch. They check that the pull request stays a draft and no record is written, and they fail on the old code
+- [x] Part 1: a test covers that refused analysis also stops the merge of a branch that is behind, and one that a failed check on a behind branch still goes on to the merge's own check
+- [x] Part 1: tests cover every case under "Not refused"
+- [x] Part 1: tests cover that `--accept-failure` merges and is recorded, and that it lifts no other refusal
+- [x] Part 2: a test covers a limit just after the answer: the next run sends the answer to the asking role, with the same fix-up count and ready status. It fails on the old code
+- [x] Part 3: a test covers a crash just after the answer in the same way, for a `done` and a `ready-for-human` ticket. It fails on the old code
+- [x] Part 4: tests cover a fix whose first analysis fix-up makes no commit and whose second one passes, and one where neither makes a commit, with the number of agent, check and analysis runs. They fail on the old code
+- [x] Part 5: the `finish` test fails when the base doesn't move
+- [x] `engine/README.md` and the usage texts describe the new behaviour
+- [x] The project's checks pass
+
+## Comments
+
+- An unchanged fix carries the earlier refused Analysis forward on the same head. The merge regression reads the ticket record produced by that fix.
+- The failed ticket record carries the analysis Question only when its answer was being used by the interrupted run. An explicit retry still starts the kept work over and saves its commits in a failed-branch ref.
+- The strengthened `finish` assertion failed with the callback's base update disabled and passed with the update restored.
+- When a newer commit fails the check after an analysis fix-up, the recorded analysis refusal still blocks the merge. With `--accept-failure`, a behind branch can continue to the merge's check.

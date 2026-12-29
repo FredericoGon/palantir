@@ -744,6 +744,11 @@ function analysisRepairPrompt(
     : buildAnalysisFixUpPrompt(params.ticket, last);
 }
 
+function latestCheckFailure(state: AnalysisFixState): CheckAttempt | undefined {
+  const latest = state.checks.at(-1);
+  return latest && !attemptPassed(latest) ? latest : undefined;
+}
+
 /** Returns the result when publication can proceed or the fixer has to stop. */
 async function analysisFixStep(
   params: FixRunParams,
@@ -753,9 +758,10 @@ async function analysisFixStep(
   canRepair: boolean,
 ): Promise<FixChecks | undefined> {
   const commit = branchHead(params);
-  const latestCheck = state.checks.at(-1);
-  const failedCheck = latestCheck && !attemptPassed(latestCheck) ? latestCheck : undefined;
-  if (!failedCheck) state.attempts.push(await analyzeFix(params, state.analysis, commit));
+  const failedCheck = latestCheckFailure(state);
+  if (!failedCheck && state.attempts.at(-1)?.commit !== commit) {
+    state.attempts.push(await analyzeFix(params, state.analysis, commit));
+  }
   const outcome = fixCheckResults(state.checked, state.checks, state.attempts);
   if (!canRepair) return outcome;
   const prompt = analysisRepairPrompt(params, state, failedCheck);
@@ -770,9 +776,9 @@ async function analysisFixStep(
   writeRunRecord(params, run, { ...NO_RETRO, reason: ANALYSIS_FIX_UP_NO_RETRO }, "analysis");
   if (run.failure) return { ...outcome, failure: run.failure };
   if (run.asked) return { ...outcome, asked: run.asked, analysisFixUpsUsed: state.used };
-  if (branchHead(params) === commit) return outcome;
-  restoreAnalyzedStatus(params, sandbox);
   state.session = run.sessionId ?? state.session;
+  if (branchHead(params) === commit) return undefined;
+  restoreAnalyzedStatus(params, sandbox);
   await recheckFix(params, sandbox, state.checks);
   return undefined;
 }

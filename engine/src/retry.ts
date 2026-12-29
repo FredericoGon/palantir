@@ -4,9 +4,9 @@ import { deleteRemoteBranch, dropBranch, localBranchExists, newestFailedRef } fr
 import { loadFeatureConfig } from "./adapters/feature-config.ts";
 import { featureOfTicketId } from "./core/feature-branch.ts";
 import { specPath } from "./core/ticket-paths.ts";
-import { tickets } from "./overview.ts";
+import { tickets, type TicketEntry } from "./overview.ts";
 import { realProcesses } from "./adapters/claim-files.ts";
-import { appendRecord, RECORD_SCHEMA_VERSION } from "./records.ts";
+import { appendRecord, lastTicketRecords, RECORD_SCHEMA_VERSION } from "./records.ts";
 import { BASE_WORKTREE } from "./watch.ts";
 import { readStatus } from "./status.ts";
 import { listTickets, normalizeId } from "./tickets.ts";
@@ -21,8 +21,8 @@ export interface RetryOptions {
 
 /**
  * Appends a `retry` record, which lifts the watch's skip of a ticket whose last attempt needed a human. Works
- * whether or not a watch is running. On a `branch-kept` ticket it first moves the branch's commits to a
- * failed-branch ref and removes the branch and its worktrees, then deletes the branch from `origin` too when it was
+ * whether or not a watch is running. For a kept branch or a crashed analysis answer it first moves the branch's
+ * commits to a failed-branch ref and removes the branch and its worktrees, then deletes the branch from `origin` too when it was
  * pushed. The record is appended once the branches are gone; a failed remote delete throws before the record, with
  * the commits safe in the failed-branch ref. Every other state's branch is left alone.
  */
@@ -39,7 +39,7 @@ export function retry(options: RetryOptions): { ticket: string } {
     dirs.some((dir) => listTickets(dir, config).some((t) => t.id === id));
   if (!known) throw new Error(`No ticket ${id}. Use <feature>/<NN> or <feature>/plan, as in the records.`);
   const overview = tickets({ cwd });
-  const kept = overview.features.flatMap((f) => f.tickets).find((t) => t.id === id && t.state === "branch-kept");
+  const kept = keptBranchForRetry(cwd, id, overview);
   let startedOver: string | undefined;
   if (kept) {
     refuseWhileWorkedOn(cwd, id);
@@ -56,6 +56,14 @@ export function retry(options: RetryOptions): { ticket: string } {
   if (startedOver) log(startedOver);
   else log(`Recorded a retry of ${id}. The next watch check, or the next \`isengard run\`, may start it.`);
   return { ticket: id };
+}
+
+function keptBranchForRetry(cwd: string, id: string, overview: ReturnType<typeof tickets>): TicketEntry | undefined {
+  const entry = overview.features.flatMap((f) => f.tickets).find((t) => t.id === id);
+  if (entry?.state === "branch-kept") return entry;
+  if (entry?.state !== "answered") return undefined;
+  const last = lastTicketRecords(cwd).get(id);
+  return last?.outcome === "failed" && last.analysisQuestion !== undefined ? entry : undefined;
 }
 
 /** Throws when a live session or watch is working on the ticket; an ended or stale status never blocks. */
