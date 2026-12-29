@@ -54,7 +54,13 @@ For example:
 
 Claude Code reads files in its working directory without a rule, and `Edit(<path>)` rules also cover the `Write` tool (a `Write(<path>)` rule is never matched); using the bare names `"Read"`, `"Edit"` and `"Write"` would pre-approve every path on the computer, whereas `"Edit(./**)"` stays within the current worktree. A file agents must read outside the project, such as a [shared glossary](../../engine/README.md#shared-glossary), needs its own `Read(...)` rule, where an absolute path starts with two slashes (for example `"Read(//absolute/path/glossary.md)"`).
 
+**If a run ends with `no commits, branch removed`,** check these rules first. When Claude Code denies an agent's edits, the agent has nothing to commit, and Isengard's message doesn't name the cause. Look in the run's log for denied edits, then add `"Edit(./**)"` as above.
+
 Allow rules only prevent unattended approval prompts (they are not a security boundary); any deny rules enforced by the organisation continue to apply. If the organisation enables `allowManagedPermissionRulesOnly`, Claude Code ignores allow rules in user, project and local settings files — the rules must then come from the organisation's managed settings, so ask whoever administers them.
+
+## Typing a token without showing it
+
+`read -rs <NAME>` reads a token without printing it or leaving it in the shell's history. It needs a real terminal tab: in the message box of an app such as Claude Code, there is no terminal to type into. Never paste a token into a chat with an agent. For the analysis token, see [Analysis](../../engine/README.md#analysis).
 
 ## Ignored instruction files
 
