@@ -7,6 +7,7 @@ import { codexAuthFile, codexHome } from "../src/home.ts";
 import { readQuotas } from "../src/quota.ts";
 import { restoreIsengardHome, useScratchIsengardHome } from "./codex-hold-fixture.ts";
 import { fakeCodexAppServer, trialLimits, trialReadAt, trialReply } from "./codex-quota-fixture.ts";
+import { timeLimit } from "./time-limit.ts";
 
 let previousHome: string | undefined;
 beforeEach(() => {
@@ -65,7 +66,7 @@ it("stops the app-server when its reply stream closes", async () => {
   const report = await readQuotas(["codex"], trialReadAt);
   expect(report.quotas.at(0)?.unknown).toBe("Codex app-server did not return usable limits");
   expect(codexHoldHolder()).toBeUndefined();
-}, 12_000);
+});
 
 it("releases the hold when the caller stops a pre-role quota check", async () => {
   const trace = fakeCodexAppServer(trialReply, "hang");
@@ -79,9 +80,12 @@ it("releases the hold when the caller stops a pre-role quota check", async () =>
     signal: abort.signal,
   });
   try {
-    await vi.waitFor(() => {
-      expect(existsSync(trace)).toBe(true);
-    });
+    await vi.waitFor(
+      () => {
+        expect(existsSync(trace)).toBe(true);
+      },
+      { timeout: timeLimit(10_000) },
+    );
     expect(codexHoldHolder()?.kind).toBe("quota");
   } finally {
     abort.abort();

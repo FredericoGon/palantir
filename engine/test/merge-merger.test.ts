@@ -57,6 +57,9 @@ import {
   baseCheckBranches,
   CHECK_WRITES,
 } from "./merge-fixture.ts";
+import { timeLimit } from "./time-limit.ts";
+
+vi.setConfig({ testTimeout: timeLimit(60_000) });
 
 useMergeFixture();
 
@@ -257,7 +260,7 @@ function registerUnsuccessfulMergerTests(): void {
     process.emit("SIGINT");
     check(await stopping);
     expect(merges).toEqual([]);
-  }, 60_000);
+  });
 }
 
 function registerMergerStopAndWaitTests(): void {
@@ -281,7 +284,7 @@ function registerMergerStopAndWaitTests(): void {
         expect(existsSync(retroStarted)).toBe(true);
       },
       {
-        timeout: 20_000,
+        timeout: timeLimit(20_000),
         interval: 50,
       },
     );
@@ -293,7 +296,7 @@ function registerMergerStopAndWaitTests(): void {
     expect(remoteHead()).toBe(before);
     expect(git(dir, "rev-parse", BRANCH)).toBe(before);
     expect(git(dir, "worktree", "list")).not.toContain("sandcastle");
-  }, 60_000);
+  });
 
   it("merges after the checks pass on the pushed commit", async () => {
     pushBranch();

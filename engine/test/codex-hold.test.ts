@@ -240,5 +240,5 @@ describe("codex hold release and contention", () => {
     const results = await Promise.all(racers.map((r) => r.result));
     expect(results.filter((r) => r === "won")).toHaveLength(1);
     expect(results.filter((r) => r === "lost")).toHaveLength(4);
-  }, 30_000);
+  });
 });

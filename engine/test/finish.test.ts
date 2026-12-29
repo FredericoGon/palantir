@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { finish } from "../src/adapters/finish.ts";
 import { TICKET_LIST_END, TICKET_LIST_START } from "../src/core/final-pull-request.ts";
 import type { OpenPullRequest, Publisher, PullRequestRequest } from "../src/publisher.ts";
+import { timeLimit } from "./time-limit.ts";
 
 let dir: string;
 let remote: string;
@@ -1044,9 +1045,12 @@ it("awaits cleanup and opens nothing on Ctrl-C during sandbox setup", async () =
   const running = finishWith(state);
   const stopped = expect(running).rejects.toThrow("Finish interrupted");
   try {
-    await vi.waitFor(() => {
-      expect(existsSync(started)).toBe(true);
-    });
+    await vi.waitFor(
+      () => {
+        expect(existsSync(started)).toBe(true);
+      },
+      { timeout: timeLimit(10_000) },
+    );
   } finally {
     process.emit("SIGINT");
     await stopped;

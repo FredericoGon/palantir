@@ -21,6 +21,7 @@ import { retry } from "../src/retry.ts";
 import { claimHolder } from "../src/adapters/project-claim.ts";
 import { watch, type WatchOptions } from "../src/watch.ts";
 import { holdClaim } from "./hold-claim.ts";
+import { timeLimit } from "./time-limit.ts";
 
 let dir: string;
 let remote: string;
@@ -313,7 +314,7 @@ describe("isengard watch", () => {
     expect(requests).toEqual([]);
     expect(result.sessions[0].results.map((r) => r.outcome)).toEqual(["failed"]);
     expect(readStatus().watch).toBeUndefined();
-  }, 40_000);
+  }, timeLimit(40_000));
 
   describe("run and answer while a watch is alive", () => {
     const SESSION = "6f1c0d0e-52d1-4a4e-9a57-3c2f4c1d9b10";

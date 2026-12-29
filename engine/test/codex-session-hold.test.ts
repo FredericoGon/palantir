@@ -21,6 +21,7 @@ import { codexHome } from "../src/home.ts";
 import { RECORDS_DIR, RECORDS_FILE } from "../src/records.ts";
 import { run } from "../src/session.ts";
 import { readStatus } from "../src/status.ts";
+import { timeLimit } from "./time-limit.ts";
 
 let scratchRoot: string;
 let homeDir: string;
@@ -182,7 +183,7 @@ function resumableAgent(
   };
 }
 
-function waitForFile(path: string, timeoutMs = 15_000): Promise<void> {
+function waitForFile(path: string, timeoutMs = timeLimit(15_000)): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   return new Promise((resolve, reject) => {
     const check = (): void => {
@@ -256,7 +257,10 @@ afterEach(() => {
 
 const cli = join(import.meta.dirname, "../src/cli.ts");
 const startQuotaCommand = (cwd: string) =>
-  promisify(execFile)(process.execPath, [cli, "quota", "--json"], { cwd, timeout: 15_000 });
+  promisify(execFile)(process.execPath, [cli, "quota", "--json"], {
+    cwd,
+    timeout: timeLimit(15_000),
+  });
 
 describe("Codex quota and ticket work across projects", () => {
   it("lets a ticket take the hold when a live app-server answers in another process", async () => {
@@ -334,7 +338,7 @@ describe("Codex quota and ticket work across projects", () => {
     expect(performance.now() - started).toBeGreaterThanOrEqual(10_000);
     expect(codexHoldHolder()).toBeUndefined();
     expect(readFileSync(trace, "utf8")).toBe("initialize\ninitialized\naccount/rateLimits/read\n");
-  }, 16_000);
+  });
 });
 
 describe("isengard run: Codex hold contention across projects", () => {

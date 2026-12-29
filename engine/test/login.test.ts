@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CODEX_HOLD_FILE, CODEX_HOLD_SCHEMA_VERSION } from "../src/adapters/codex-hold.ts";
 import { processStart } from "../src/adapters/claim-files.ts";
 import { CODEX_CONFIG_TOML } from "../src/home.ts";
+import { timeLimit } from "./time-limit.ts";
 
 const cli = join(import.meta.dirname, "../src/cli.ts");
 let dir: string;
@@ -104,7 +105,7 @@ async function deadPid(): Promise<number> {
 }
 
 async function waitForFile(path: string): Promise<void> {
-  for (let i = 0; i < 200 && !existsSync(path); i++) {
+  for (const end = Date.now() + timeLimit(5_000); Date.now() < end && !existsSync(path); ) {
     await new Promise((r) => setTimeout(r, 25));
   }
   if (!existsSync(path)) throw new Error(`timed out waiting for ${path}`);

@@ -35,6 +35,7 @@ import {
   holdForOtherProject,
   holderNow,
 } from "./codex-hold-fixture.ts";
+import { timeLimit } from "./time-limit.ts";
 
 const ticket = ".scratch/f/issues/01-a.md";
 const branch = "sandcastle/f/01-a";
@@ -503,7 +504,7 @@ it.each([
   "aborts a fill on the first SIGINT during $phase under $owner",
   async ({ owner, phase }) => {
     const stop = `${inFill}
-    if test ! -f "${join(dir, "resume")}"; then echo stop-during-fill; exec sleep 15; fi ;;
+    if test ! -f "${join(dir, "resume")}"; then echo stop-during-fill; exec sleep 60; fi ;;
   esac`;
     configure({ [phase]: [stop, phase === "setup" ? setup : check] });
     commit();
@@ -536,5 +537,5 @@ it.each([
     expect(active()?.archives).toEqual(["npm.tar"]);
     expect(lastTicketOutcomes(project).get("f/01")).toBe("done");
   },
-  10_000,
+  timeLimit(10_000),
 );

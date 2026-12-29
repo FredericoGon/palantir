@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { answer } from "../src/answer.ts";
 import { type FixOptions } from "../src/adapters/fix.ts";
 import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
@@ -56,6 +56,9 @@ import {
   type Script,
   writeConfig,
 } from "./fix-fixture.ts";
+import { timeLimit } from "./time-limit.ts";
+
+vi.setConfig({ testTimeout: timeLimit(60_000) });
 
 useFixFixture();
 
@@ -489,7 +492,7 @@ describe("isengard run and a watch resuming a fixer", () => {
     const count = records().length;
     await watch({ cwd: dir, maxChecks: 2, sleep, ...answerOptions(noAgent, withDocs().publisher) });
     expect(records()).toHaveLength(count);
-  }, 60_000);
+  });
 });
 
 describe("a resumed fixer that fails", () => {

@@ -11,6 +11,7 @@ import { sumUsage } from "../src/records.ts";
 import { NO_REVIEW_REPORT, type ReviewReport } from "../src/core/review-report.ts";
 import { run } from "../src/session.ts";
 import { holdClaim } from "./hold-claim.ts";
+import { timeLimit } from "./time-limit.ts";
 
 let dir: string;
 let remote: string;
@@ -222,7 +223,7 @@ describe("Ctrl-C in isengard run", () => {
     expect(Date.now() - started).toBeLessThan(30_000);
     expect(result.results.map((r) => r.outcome)).toEqual(["failed"]);
     expect(logs.join("\n")).toContain("Stopping at once.");
-  }, 40_000);
+  }, timeLimit(40_000));
 
   it("leaves no branch or worktree when stopped at once with uncommitted work, so the ticket can run again", async () => {
     const timer = setTimeout(() => {
@@ -244,7 +245,7 @@ describe("Ctrl-C in isengard run", () => {
     expect(git(dir, "worktree", "list")).not.toContain(BRANCH);
     const again = await run({ cwd: dir, dryRun: true, log: () => {}, warn: () => {} });
     expect(again.ready.map((t) => t.id)).toEqual(["f/01"]);
-  }, 40_000);
+  }, timeLimit(40_000));
 });
 
 describe("isengard run", () => {

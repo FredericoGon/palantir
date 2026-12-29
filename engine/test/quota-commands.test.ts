@@ -27,6 +27,7 @@ import { watch } from "../src/watch.ts";
 import { restoreIsengardHome, signInCodexForTest } from "./codex-hold-fixture.ts";
 import { fakeCodexAppServer, trialReply } from "./codex-quota-fixture.ts";
 import { declareClaudeToken } from "./claude-token-fixture.ts";
+import { timeLimit } from "./time-limit.ts";
 
 let dir: string;
 let remote: string;
@@ -321,7 +322,7 @@ it("prints live Codex quota and gives its saved percentages, reset times and rea
     spawnSync(process.execPath, [CLI, "quota", ...args], {
       cwd: dir,
       encoding: "utf8",
-      timeout: 15_000,
+      timeout: timeLimit(15_000),
     });
   try {
     const reset = Math.floor(Date.now() / 1000) + 3600;
@@ -1294,7 +1295,7 @@ function runQuotaJson(env: NodeJS.ProcessEnv = process.env): QuotaReport {
     cwd: dir,
     env,
     encoding: "utf8",
-    timeout: 15_000,
+    timeout: timeLimit(15_000),
   });
   expect(res.status).toBe(0);
   return JSON.parse(res.stdout) as QuotaReport;

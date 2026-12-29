@@ -51,6 +51,9 @@ import {
   useMergeFixture,
   answerWithMerger,
 } from "./merge-fixture.ts";
+import { timeLimit } from "./time-limit.ts";
+
+vi.setConfig({ testTimeout: timeLimit(60_000) });
 
 useMergeFixture();
 
@@ -370,7 +373,7 @@ function registerResumeFailureAndStopTests(): void {
       ...options(merger(TICKET), fakePublisher().publisher),
     });
     expect(watched()).toEqual(["not-merged", "look-again"]);
-  }, 60_000);
+  });
 
   it("holds back the tickets after it when isengard run is stopped during the resumed merge", async () => {
     pushBranch();
@@ -391,7 +394,7 @@ function registerResumeFailureAndStopTests(): void {
         expect(existsSync(started)).toBe(true);
       },
       {
-        timeout: 20_000,
+        timeout: timeLimit(20_000),
         interval: 50,
       },
     );
@@ -405,7 +408,7 @@ function registerResumeFailureAndStopTests(): void {
     });
     expect(records().filter((r) => r.ticket === "f/02")).toEqual([]);
     expect(process.listenerCount("SIGINT")).toBe(listeners);
-  }, 60_000);
+  });
 }
 
 function registerPlanQuestionTest(): void {
