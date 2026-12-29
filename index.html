@@ -877,7 +877,7 @@ function confirmText(p, action, ticket, d, feature) {
   if (action === "run") {
     const ready = all.filter((t) => t.ready), max = limitsOf(p).maxTickets;
     const lines = ready.map((t) => (twoProviders && keepsProvider(t) && t.provider ? `${t.id} (${t.provider})` : t.id));
-    return `Run the ready tickets in ${p.name}?\n\n${lines.length ? lines.join("\n") : "(the ready tickets are worked out by Isengard when it starts)"}${max ? `\n\nAt most ${max} tickets (--max-tickets from .isengard/config.json).` : ""}\n\nAgents will start and spend tokens.`;
+    return `Run the ready tickets in ${p.name}?\n\n${lines.length ? lines.join("\n") : "(the ready tickets are worked out by Isengard when it starts)"}${max ? `\n\nAt most ${max} tickets (project setting).` : ""}\n\nAgents will start and spend tokens.`;
   }
   if (action === "watch") { const l = limitsOf(p); return `Start a watch in ${p.name}?\n\nIt checks every ${l.intervalMinutes} minutes and starts at most ${l.maxTicketsPerDay} tickets a day.\n\nAgents will start and spend tokens.`; }
   return null;

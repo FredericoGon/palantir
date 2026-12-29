@@ -871,13 +871,20 @@ const EARLY_EXIT_MS = Number(process.env.PALANTIR_EARLY_EXIT_MS ?? 8000);
 const MERGE_WAIT_MS = Number(process.env.PALANTIR_MERGE_WAIT_MS ?? 15000);
 const PLAN_RUNNABLE = new Set(["ready", "paused", "answered"]);
 const TICKET_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*\/\d+$/;
-async function readProjectConfig(projectPath) {
+async function readProjectConfigFile(projectPath, file) {
   try {
-    const c = JSON.parse(await readFile(join(projectPath, ".isengard", "config.json"), "utf8"));
-    return c && typeof c === "object" ? c : {};
+    const c = JSON.parse(await readFile(join(projectPath, ".isengard", file), "utf8"));
+    return c && typeof c === "object" && !Array.isArray(c) ? c : {};
   } catch {
     return {};
   }
+}
+async function readProjectConfig(projectPath) {
+  const [committed, local] = await Promise.all([
+    readProjectConfigFile(projectPath, "config.json"),
+    readProjectConfigFile(projectPath, "config.local.json"),
+  ]);
+  return { ...committed, ...local };
 }
 // The limits a project's configuration sets, with Isengard's defaults for the watch, for the confirmations.
 function projectLimits(c = {}) {

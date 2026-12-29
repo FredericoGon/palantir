@@ -61,6 +61,8 @@ before(async () => {
   projects = join(tmp, "projects");
   await mkdir(projects);
   await makeProject("new", { version: "0.6.0", config: { maxTickets: 3, watch: { intervalMinutes: 15 } } });
+  const localLimits = await makeProject("local-limits", { config: { maxTickets: 3, watch: { intervalMinutes: 15 } } });
+  await writeFile(join(localLimits, ".isengard", "config.local.json"), JSON.stringify({ maxTickets: 1 }));
   await makeProject("older", { version: "0.5.0" });
   await makeProject("planning", { version: "0.8.0" });
   await makeProject("seven", { version: "0.7.0" });
@@ -164,6 +166,7 @@ test("/state carries the version and the limits for the confirmations", async ()
   const p = state.projects.find((x) => x.name === "new");
   assert.equal(p.isengardVersion, "0.6.0");
   assert.deepEqual(p.limits, { maxTickets: 3, intervalMinutes: 15, maxTicketsPerDay: 10 });
+  assert.deepEqual(state.projects.find((x) => x.name === "local-limits").limits, { maxTickets: 1, intervalMinutes: 15, maxTicketsPerDay: 10 });
   assert.deepEqual(state.projects.find((x) => x.name === "bare").limits, { maxTickets: null, intervalMinutes: 5, maxTicketsPerDay: 10 });
 });
 
