@@ -60,28 +60,33 @@ export function replaceTicketList(
 ): string {
   const eol = lineEnding(body);
   const list = formatTicketList(tickets, eol);
-  return (
-    replaceMarkedSection(body, TICKET_LIST_START, TICKET_LIST_END, list) ??
-    appendSection(body, list, eol)
-  );
+  const range = markedSection(body, TICKET_LIST_START, TICKET_LIST_END);
+  return range === undefined ? appendSection(body, list, eol) : replaceSection(body, range, list);
 }
 
 function lineEnding(body: string): string {
   return body.includes("\r\n") ? "\r\n" : "\n";
 }
 
-function replaceMarkedSection(
+interface SectionRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+function markedSection(
   body: string,
   startMarker: string,
   endMarker: string,
-  section: string,
-): string | undefined {
+): SectionRange | undefined {
   const firstStart = body.indexOf(startMarker);
   if (firstStart === -1) return undefined;
   const end = body.indexOf(endMarker, firstStart + startMarker.length);
   if (end === -1) return undefined;
-  const start = body.lastIndexOf(startMarker, end);
-  return `${body.slice(0, start)}${section}${body.slice(end + endMarker.length)}`;
+  return { start: body.lastIndexOf(startMarker, end), end: end + endMarker.length };
+}
+
+function replaceSection(body: string, { start, end }: SectionRange, text: string): string {
+  return body.slice(0, start) + text + body.slice(end);
 }
 
 function appendSection(body: string, section: string, eol: string): string {
@@ -90,19 +95,29 @@ function appendSection(body: string, section: string, eol: string): string {
   return `${body}${separator}${section}`;
 }
 
-/** Replaces the Analysis section or the legacy sentence, using only the public disposition. */
-export function replaceAnalysisSection(body: string, analysis?: PublicAnalysisSummary): string {
-  if (analysis === undefined) return body;
-  const eol = lineEnding(body);
-  const section = [
+function formatAnalysisSection(analysis: PublicAnalysisSummary, eol: string): string {
+  return [
     ANALYSIS_START,
     analysisSummaryLine(analysis),
     "Review the combined diff.",
     ANALYSIS_END,
   ].join(eol);
-  const marked = replaceMarkedSection(body, ANALYSIS_START, ANALYSIS_END, section);
-  if (marked !== undefined) return marked;
-  const legacy = body.indexOf(LEGACY_CHECKS);
+}
+
+/** Replaces the Analysis section or the legacy sentence, using only the public disposition. */
+export function replaceAnalysisSection(body: string, analysis?: PublicAnalysisSummary): string {
+  if (analysis === undefined) return body;
+  const eol = lineEnding(body);
+  const section = formatAnalysisSection(analysis, eol);
+  // Ticket titles can quote the legacy sentence or the markers. Keep offsets into the original body.
+  const tickets = markedSection(body, TICKET_LIST_START, TICKET_LIST_END);
+  const searchable =
+    tickets === undefined
+      ? body
+      : replaceSection(body, tickets, " ".repeat(tickets.end - tickets.start));
+  const marked = markedSection(searchable, ANALYSIS_START, ANALYSIS_END);
+  if (marked !== undefined) return replaceSection(body, marked, section);
+  const legacy = searchable.indexOf(LEGACY_CHECKS);
   if (legacy === -1) return appendSection(body, section, eol);
   const before = body.slice(0, legacy);
   const after = body.slice(legacy + LEGACY_CHECKS.length);
@@ -116,7 +131,12 @@ export function finalPullRequestBody(
   tickets: readonly FinalPullRequestTicket[],
   analysis?: PublicAnalysisSummary,
 ): string {
-  const body = [
+  const ticketChecks = "Each ticket was reviewed and checked on its own on the feature branch.";
+  const checks =
+    analysis === undefined
+      ? `${ticketChecks} ${LEGACY_CHECKS}`
+      : `${ticketChecks}\n\n${formatAnalysisSection(analysis, "\n")}`;
+  return [
     `Spec: \`${specPath}\``,
     "",
     "## Tickets",
@@ -125,11 +145,10 @@ export function finalPullRequestBody(
     "",
     "## Checks",
     "",
-    `Each ticket was reviewed and checked on its own on the feature branch. ${LEGACY_CHECKS}`,
+    checks,
     "",
     "## Merging",
     "",
     'Merge with a squash or a merge commit. Do not use "Rebase and merge".',
   ].join("\n");
-  return replaceAnalysisSection(body, analysis);
 }

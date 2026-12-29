@@ -968,6 +968,26 @@ const ticketSection = `${TICKET_LIST_START}\n- \`csv-export/01\`: 01: First tick
 const oldList = `${TICKET_LIST_START}\nObsolete ticket list\n${TICKET_LIST_END}`;
 const skippedSection = `${analysisStart}\nAnalysis was skipped.\n${review}\n${analysisEnd}`;
 
+it("keeps a ticket title that quotes the legacy sentence when opening and refreshing", async () => {
+  configureAnalysis();
+  pushRemoteCommit(featureBranch, [
+    [".scratch/csv-export/issues/01-first.md", ticketText(legacyChecks, "done")],
+  ]);
+  const state = fakePublisher();
+  await finishWith(state, { skipAnalysis: true });
+  const opened = state.opened.at(0)?.body;
+  expect(opened).toContain(`- \`csv-export/01\`: ${legacyChecks}\n`);
+  expect(opened).toContain(
+    `## Checks\n\nEach ticket was reviewed and checked on its own on the feature branch.\n\n${skippedSection}`,
+  );
+
+  const existing = withExistingBody(`${oldList}\n\n## Checks\n\n${legacyChecks}\n\nFooter`);
+  await finishWith(existing, { skipAnalysis: true });
+  expect(existing.updated.at(0)?.body).toBe(
+    `${ticketSection.replace("01: First ticket", legacyChecks)}\n\n## Checks\n\n${skippedSection}\n\nFooter`,
+  );
+});
+
 it.each([
   [
     `Intro  \n${analysisStart}\nOld summary\n${analysisEnd}\nFooter \t\n${oldList}\n`,
