@@ -46,6 +46,21 @@ export interface LowLimit {
 export type QuotaCheckResult =
   { readonly ok: true } | { readonly ok: false; readonly low: LowLimit };
 
+/** Low fixer-model quota detected from a provider's known quota readings. */
+export interface FixerAdvisory {
+  readonly model: string;
+  readonly limit: string;
+  readonly remainingPercent: number;
+}
+
+export interface FixerAdvisoryInput {
+  readonly provider: string;
+  readonly model: string | undefined;
+  readonly minQuotaPercent: number;
+  readonly now: Date;
+  readonly quota: ProviderQuotaReading | undefined;
+}
+
 interface LowCandidate {
   readonly label: string;
   readonly remaining: number;
@@ -244,5 +259,26 @@ export function checkQuota(input: QuotaCheckInput): QuotaCheckResult {
       resetsAt: chosen.resetsAt,
       reason,
     },
+  };
+}
+
+/**
+ * Evaluates a provider's known quota reading against its resolved fixer model and project minimum.
+ * Returns an advisory when a fresh known applicable limit is below the minimum, or undefined otherwise.
+ */
+export function evaluateFixerAdvisory(input: FixerAdvisoryInput): FixerAdvisory | undefined {
+  if (input.model === undefined || input.model === "") return undefined;
+  const checked = checkQuota({
+    provider: input.provider,
+    model: input.model,
+    minQuotaPercent: input.minQuotaPercent,
+    now: input.now,
+    quota: input.quota,
+  });
+  if (checked.ok) return undefined;
+  return {
+    model: input.model,
+    limit: checked.low.limit,
+    remainingPercent: checked.low.remainingPercent,
   };
 }

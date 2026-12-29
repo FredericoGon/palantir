@@ -3,11 +3,14 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { codexQuota } from "./adapters/codex-quota.ts";
+import { withFixerAdvisories } from "./adapters/fixer-advisory.ts";
 import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
 import type { ProviderSuggestion } from "./choice.ts";
 import { loadConfig } from "./config.ts";
-import { formatLocalDateTime } from "./core/quota.ts";
+import { formatLocalDateTime, type FixerAdvisory } from "./core/quota.ts";
 import { antigravityEnv, antigravityHome, antigravityTokenFile, isengardHome } from "./home.ts";
+
+export type { FixerAdvisory } from "./core/quota.ts";
 
 /** One limit of a provider. `remaining` is the part left, from 0 to 1, or null when unknown; times are ISO. */
 export interface Limit {
@@ -28,6 +31,8 @@ export interface ProviderQuota {
   unknown?: string;
   /** For an unknown figure: when the last one was seen, if ever. */
   lastSeenAt?: string;
+  /** Present when a known limit on this provider's configured fixer model is below the project's quota minimum. */
+  fixerAdvisory?: FixerAdvisory;
 }
 
 export interface QuotaReport {
@@ -173,6 +178,7 @@ export async function projectQuotas(cwd: string, now: Date = new Date()): Promis
   const report = await readQuotas(config.providers, now);
   return {
     ...report,
+    quotas: withFixerAdvisories(report.quotas, config, now),
     suggestion: resolveProviderSuggestion({ cwd, config, quotas: report.quotas, now }),
   };
 }

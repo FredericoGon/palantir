@@ -4,6 +4,7 @@ import {
   antigravityLimitGroup,
   antigravityModelGroup,
   checkQuota,
+  evaluateFixerAdvisory,
   formatLocalDateTime,
   type HitLimit,
   type ProviderQuotaReading,
@@ -642,5 +643,124 @@ describe("checkQuota: Antigravity hit limits", () => {
       hitLimits: [unnamedHit],
     });
     expect(withNewer).toEqual({ ok: true });
+  });
+});
+
+const AGY_LOW_THIRD_PARTY = reading("antigravity", [
+  limit({
+    label: "Gemini Models: Weekly Limit Remaining",
+    group: "Gemini Models",
+    remaining: 0.94,
+    resetsAt: FUTURE_LATE,
+  }),
+  limit({
+    label: "Claude and GPT models: Five Hour Limit Remaining",
+    group: "Claude and GPT models",
+    remaining: 0.04,
+    resetsAt: FUTURE_EARLY,
+  }),
+  limit({
+    label: "Claude and GPT models: Weekly Limit Remaining",
+    group: "Claude and GPT models",
+    remaining: 0.08,
+    resetsAt: FUTURE_LATE,
+  }),
+]);
+
+describe("evaluateFixerAdvisory: low limits", () => {
+  it("returns the model, binding limit and display percentage when below minimum", () => {
+    expect(
+      evaluateFixerAdvisory({
+        provider: "antigravity",
+        model: "claude-opus-5-5-medium",
+        minQuotaPercent: 10,
+        now: NOW,
+        quota: AGY_LOW_THIRD_PARTY,
+      }),
+    ).toEqual({
+      model: "claude-opus-5-5-medium",
+      limit: "Claude and GPT models: Weekly Limit Remaining",
+      remainingPercent: 8,
+    });
+  });
+
+  it("uses checkQuota display rounding for values just below the minimum", () => {
+    expect(
+      evaluateFixerAdvisory({
+        provider: "claude-code",
+        model: "opus",
+        minQuotaPercent: 10,
+        now: NOW,
+        quota: reading("claude-code", [limit({ label: "5-hour", remaining: 0.096 })]),
+      }),
+    ).toEqual({
+      model: "opus",
+      limit: "5-hour",
+      remainingPercent: 9,
+    });
+  });
+});
+
+describe("evaluateFixerAdvisory: no advisory cases", () => {
+  it("returns undefined at the minimum, for zero minimum, or without a model", () => {
+    const lowClaude = reading("claude-code", [limit({ label: "5-hour", remaining: 0.05 })]);
+    const atMinClaude = reading("claude-code", [limit({ label: "5-hour", remaining: 0.1 })]);
+
+    expect(
+      evaluateFixerAdvisory({
+        provider: "claude-code",
+        model: "opus",
+        minQuotaPercent: 10,
+        now: NOW,
+        quota: atMinClaude,
+      }),
+    ).toBeUndefined();
+    expect(
+      evaluateFixerAdvisory({
+        provider: "claude-code",
+        model: "opus",
+        minQuotaPercent: 0,
+        now: NOW,
+        quota: lowClaude,
+      }),
+    ).toBeUndefined();
+    expect(
+      evaluateFixerAdvisory({
+        provider: "claude-code",
+        model: undefined,
+        minQuotaPercent: 10,
+        now: NOW,
+        quota: lowClaude,
+      }),
+    ).toBeUndefined();
+  });
+
+  it("returns undefined for unrelated model groups, unknown, unavailable, or expired readings", () => {
+    const cases: [string | undefined, ProviderQuotaReading | undefined][] = [
+      ["gemini-4-neon-high", AGY_LOW_THIRD_PARTY],
+      [
+        "claude-opus-5-5-medium",
+        reading("antigravity", [limit({ group: "Claude and GPT models", remaining: null })]),
+      ],
+      ["claude-opus-5-5-medium", reading("antigravity", [], "not signed in")],
+      ["claude-opus-5-5-medium", undefined],
+      [
+        "claude-opus-5-5-medium",
+        reading("antigravity", [
+          limit({ group: "Claude and GPT models", remaining: 0.05, resetsAt: PAST }),
+        ]),
+      ],
+    ];
+    for (const [model, quota] of cases) {
+      expect(
+        evaluateFixerAdvisory({
+          provider: "antigravity",
+          model,
+          minQuotaPercent: 10,
+          now: NOW,
+          quota,
+        }),
+      ).toBeUndefined();
+    }
   });
 });

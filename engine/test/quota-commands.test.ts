@@ -7,7 +7,9 @@ import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { answer } from "../src/answer.ts";
 import { holdCodex } from "../src/adapters/codex-hold.ts";
+import { fixerAdvisoryForProvider, withFixerAdvisories } from "../src/adapters/fixer-advisory.ts";
 import { antigravity } from "../src/antigravity.ts";
+import { loadConfig } from "../src/config.ts";
 import { formatLocalDateTime } from "../src/core/quota.ts";
 import { merge } from "../src/merge.ts";
 import { plan } from "../src/plan.ts";
@@ -1409,5 +1411,362 @@ describe("isengard quota --json: shared provider suggestion", () => {
     } finally {
       restoreIsengardHome(savedHome);
     }
+  });
+});
+
+interface AgyUsageFixture {
+  command: {
+    data: {
+      groups: {
+        name: string;
+        buckets: {
+          id: string;
+          name: string;
+          remaining_fraction?: number | null;
+          reset_time?: string;
+        }[];
+      }[];
+    };
+  };
+}
+
+interface BucketPatch {
+  remaining?: number | null;
+  resetTime?: string;
+}
+
+const AGY_USAGE_FIXTURE = join(import.meta.dirname, "fixtures/antigravity/usage.json");
+
+function makeAgyUsage(patches: Readonly<Record<string, BucketPatch>>): string {
+  const usage = JSON.parse(readFileSync(AGY_USAGE_FIXTURE, "utf8")) as AgyUsageFixture;
+  const patchMap = new Map(Object.entries(patches));
+  for (const group of usage.command.data.groups) {
+    for (const bucket of group.buckets) {
+      const patch = patchMap.get(bucket.id);
+      if (!patch) continue;
+      if ("remaining" in patch) bucket.remaining_fraction = patch.remaining;
+      if ("resetTime" in patch) bucket.reset_time = patch.resetTime;
+    }
+  }
+  return JSON.stringify(usage);
+}
+
+function setupFakeAgy(usageJson: string | null): { env: NodeJS.ProcessEnv; callsFile: string } {
+  const agyTokenDir = join(home, "antigravity", ".gemini", "antigravity-cli");
+  mkdirSync(agyTokenDir, { recursive: true });
+  writeFileSync(join(agyTokenDir, "antigravity-oauth-token"), "dummy");
+  const binDir = join(scratch, `agy-bin-${String(streamSeq++)}`);
+  mkdirSync(binDir, { recursive: true });
+  const callsFile = join(binDir, "calls.log");
+  if (usageJson === null) {
+    writeFileSync(
+      join(binDir, "agy"),
+      `#!/bin/sh\necho call >> "${callsFile}"\necho "usage unavailable" >&2\nexit 1\n`,
+      { mode: 0o755 },
+    );
+  } else {
+    const usageFile = join(binDir, "usage.json");
+    writeFileSync(usageFile, usageJson);
+    writeFileSync(
+      join(binDir, "agy"),
+      `#!/bin/sh\necho call >> "${callsFile}"\ncat "${usageFile}"\n`,
+      { mode: 0o755 },
+    );
+  }
+  return {
+    env: { ...process.env, ISENGARD_HOME: home, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+    callsFile,
+  };
+}
+
+function runQuotaText(env: NodeJS.ProcessEnv): string {
+  const res = spawnSync(process.execPath, [CLI, "quota"], {
+    cwd: dir,
+    env,
+    encoding: "utf8",
+    timeout: timeLimit(15_000),
+  });
+  expect(res.status).toBe(0);
+  return res.stdout;
+}
+
+function futureIso(hoursAhead: number): string {
+  return new Date(Date.now() + hoursAhead * 3_600_000).toISOString();
+}
+
+function pastIso(hoursAgo: number): string {
+  return new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
+}
+
+function findProviderQuota(report: QuotaReport, provider: string): ProviderQuota {
+  const entry = report.quotas.find((q) => q.provider === provider);
+  if (!entry) throw new Error(`missing quota entry for ${provider}`);
+  return entry;
+}
+
+function recordLimitHit(provider: string, model: string, resetsAt: string): void {
+  appendRecord(dir, {
+    schemaVersion: RECORD_SCHEMA_VERSION,
+    kind: "run",
+    session: "s-hit",
+    project: "p",
+    ticket: "f/01",
+    ticketPath: T1,
+    branch: B1,
+    role: "fixer",
+    roleHash: "000000000000",
+    provider,
+    model,
+    startedAt: NOW.toISOString(),
+    endedAt: NOW.toISOString(),
+    outcome: "failed",
+    failure: { kind: "limit-reached", message: "limit hit", limit: "5-hour", resetsAt },
+    tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+    start: "new",
+    commits: [],
+    retro: {
+      outcome: "skipped",
+      tokens: { input: null, output: null, cacheRead: null, cacheWrite: null },
+      commits: [],
+      findings: [],
+    },
+  });
+}
+
+describe("isengard quota --json: fixer advisory", () => {
+  it("reports an 8% default fixer limit while implementer is healthy, reads once, and keeps text output unchanged", () => {
+    writeConfig({
+      sandbox: "bwrap",
+      providers: [
+        { name: "antigravity", agents: { implementer: { model: "gemini-4-neon-high" } } },
+      ],
+    });
+    const earlyReset = futureIso(2);
+    const weeklyReset = futureIso(48);
+    const usage = makeAgyUsage({
+      "gemini-weekly": { remaining: 0.94, resetTime: weeklyReset },
+      "gemini-5h": { remaining: 1, resetTime: earlyReset },
+      "3p-weekly": { remaining: 0.08, resetTime: weeklyReset },
+      "3p-5h": { remaining: 1, resetTime: earlyReset },
+    });
+    const { env, callsFile } = setupFakeAgy(usage);
+
+    const report = runQuotaJson(env);
+    expect(report.schemaVersion).toBe(1);
+    const agy = findProviderQuota(report, "antigravity");
+    expect(agy.limits).toHaveLength(4);
+    expect(agy.fixerAdvisory).toEqual({
+      model: "claude-opus-5-5-medium",
+      limit: "Claude and GPT models: Weekly Limit Remaining",
+      remainingPercent: 8,
+    });
+    expect(readFileSync(callsFile, "utf8").trim().split("\n")).toHaveLength(1);
+
+    const text = runQuotaText(env);
+    expect(text).toContain("Claude and GPT models: Weekly Limit Remaining: 8% left");
+    expect(text).not.toMatch(/fixer|advisory/i);
+  });
+
+  it("omits the advisory at the 10% minimum and picks the binding limit when multiple fixer limits are low", () => {
+    writeConfig({
+      sandbox: "bwrap",
+      providers: [
+        { name: "antigravity", agents: { implementer: { model: "gemini-4-neon-high" } } },
+      ],
+    });
+    const earlyReset = futureIso(2);
+    const weeklyReset = futureIso(48);
+
+    const atMin = setupFakeAgy(
+      makeAgyUsage({
+        "gemini-weekly": { remaining: 0.94, resetTime: weeklyReset },
+        "gemini-5h": { remaining: 1, resetTime: earlyReset },
+        "3p-weekly": { remaining: 0.1, resetTime: weeklyReset },
+        "3p-5h": { remaining: 1, resetTime: earlyReset },
+      }),
+    );
+    const atMinAgy = findProviderQuota(runQuotaJson(atMin.env), "antigravity");
+    expect("fixerAdvisory" in atMinAgy).toBe(false);
+
+    const twoLow = setupFakeAgy(
+      makeAgyUsage({
+        "gemini-weekly": { remaining: 0.94, resetTime: weeklyReset },
+        "gemini-5h": { remaining: 1, resetTime: earlyReset },
+        "3p-weekly": { remaining: 0.08, resetTime: weeklyReset },
+        "3p-5h": { remaining: 0.03, resetTime: earlyReset },
+      }),
+    );
+    const twoLowAgy = findProviderQuota(runQuotaJson(twoLow.env), "antigravity");
+    expect(twoLowAgy.fixerAdvisory).toEqual({
+      model: "claude-opus-5-5-medium",
+      limit: "Claude and GPT models: Weekly Limit Remaining",
+      remainingPercent: 8,
+    });
+  });
+});
+
+describe("isengard quota --json: fixer advisory omissions", () => {
+  it("omits the advisory for an unrelated model group, unknown, unavailable, expired readings, or limit hits alone", () => {
+    writeConfig({
+      sandbox: "bwrap",
+      providers: [
+        { name: "antigravity", agents: { implementer: { model: "gemini-4-neon-high" } } },
+      ],
+    });
+    const earlyReset = futureIso(2);
+    const weeklyReset = futureIso(48);
+    recordLimitHit("antigravity", "claude-opus-5-5-medium", weeklyReset);
+
+    const scenarios: (string | null)[] = [
+      makeAgyUsage({
+        "gemini-weekly": { remaining: 0.08, resetTime: weeklyReset },
+        "gemini-5h": { remaining: 0.08, resetTime: earlyReset },
+        "3p-weekly": { remaining: 0.98, resetTime: weeklyReset },
+        "3p-5h": { remaining: 1, resetTime: earlyReset },
+      }),
+      makeAgyUsage({
+        "gemini-weekly": { remaining: 0.94, resetTime: weeklyReset },
+        "gemini-5h": { remaining: 1, resetTime: earlyReset },
+        "3p-weekly": { remaining: null, resetTime: weeklyReset },
+        "3p-5h": { remaining: null, resetTime: earlyReset },
+      }),
+      null,
+      makeAgyUsage({
+        "gemini-weekly": { remaining: 0.94, resetTime: weeklyReset },
+        "gemini-5h": { remaining: 1, resetTime: earlyReset },
+        "3p-weekly": { remaining: 0.05, resetTime: pastIso(2) },
+        "3p-5h": { remaining: 0.05, resetTime: pastIso(1) },
+      }),
+    ];
+
+    for (const usage of scenarios) {
+      const { env } = setupFakeAgy(usage);
+      const agy = findProviderQuota(runQuotaJson(env), "antigravity");
+      expect(agy.fixerAdvisory).toBeUndefined();
+    }
+  });
+});
+
+describe("isengard quota --json: fixer advisory config and independence", () => {
+  it("omits the advisory when a provider has a known low reading but no resolved fixer model", () => {
+    writeConfig({ agents: { fixer: { provider: "copilot" } } });
+    const futureSec = Math.floor(Date.now() / 1000) + 3600;
+    writeClaudeQuotaFile(0.95, futureSec);
+
+    const report = runQuotaJson({ ...process.env, ISENGARD_HOME: home });
+    const cc = findProviderQuota(report, "claude-code");
+    expect(cc.limits.at(0)?.remaining).toBe(0.05);
+    expect("fixerAdvisory" in cc).toBe(false);
+  });
+
+  it("applies custom minimums, zero minimum, and explicit fixer model overrides", () => {
+    const weeklyReset = futureIso(48);
+    const earlyReset = futureIso(2);
+    const usage = makeAgyUsage({
+      "gemini-weekly": { remaining: 0.2, resetTime: weeklyReset },
+      "gemini-5h": { remaining: 1, resetTime: earlyReset },
+      "3p-weekly": { remaining: 0.98, resetTime: weeklyReset },
+      "3p-5h": { remaining: 1, resetTime: earlyReset },
+    });
+    const { env } = setupFakeAgy(usage);
+
+    writeConfig({
+      sandbox: "bwrap",
+      minQuotaPercent: 25,
+      providers: [{ name: "antigravity", agents: { fixer: { model: "gemini-4-neon-high" } } }],
+    });
+    expect(findProviderQuota(runQuotaJson(env), "antigravity").fixerAdvisory).toEqual({
+      model: "gemini-4-neon-high",
+      limit: "Gemini Models: Weekly Limit Remaining",
+      remainingPercent: 20,
+    });
+
+    writeConfig({
+      sandbox: "bwrap",
+      minQuotaPercent: 20,
+      providers: [{ name: "antigravity", agents: { fixer: { model: "gemini-4-neon-high" } } }],
+    });
+    expect(findProviderQuota(runQuotaJson(env), "antigravity").fixerAdvisory).toBeUndefined();
+
+    writeConfig({
+      sandbox: "bwrap",
+      minQuotaPercent: 0,
+      providers: [{ name: "antigravity", agents: { fixer: { model: "gemini-4-neon-high" } } }],
+    });
+    expect(findProviderQuota(runQuotaJson(env), "antigravity").fixerAdvisory).toBeUndefined();
+  });
+});
+
+describe("isengard quota --json: fixer advisory independence and shared evaluation", () => {
+  it("keeps provider suggestions independent of a low fixer advisory", () => {
+    writeConfig({
+      sandbox: "bwrap",
+      providers: [
+        { name: "claude-code", reserve: true },
+        { name: "antigravity", agents: { implementer: { model: "gemini-4-neon-high" } } },
+      ],
+    });
+    const { env } = setupFakeAgy(
+      makeAgyUsage({
+        "gemini-weekly": { remaining: 0.94, resetTime: futureIso(48) },
+        "gemini-5h": { remaining: 1, resetTime: futureIso(2) },
+        "3p-weekly": { remaining: 0.08, resetTime: futureIso(48) },
+        "3p-5h": { remaining: 1, resetTime: futureIso(2) },
+      }),
+    );
+
+    const report = runQuotaJson(env);
+    expect(findProviderQuota(report, "antigravity").fixerAdvisory).toEqual({
+      model: "claude-opus-5-5-medium",
+      limit: "Claude and GPT models: Weekly Limit Remaining",
+      remainingPercent: 8,
+    });
+    expect(findProviderQuota(report, "claude-code").fixerAdvisory).toBeUndefined();
+    expect(report.suggestion).toEqual({ providers: ["antigravity"] });
+  });
+
+  it("exposes shared fixer advisory evaluation for manual run paths, respecting ignoreQuota and missing models", () => {
+    writeConfig({
+      sandbox: "no-sandbox",
+      providers: [
+        {
+          name: "copilot",
+          agents: {
+            implementer: { model: "m" },
+            reviewer: { model: "m" },
+            planner: { model: "m" },
+            merger: { model: "m" },
+          },
+        },
+        { name: "claude-code" },
+      ],
+    });
+    const config = loadConfig(dir);
+    const lowCopilot: ProviderQuota = {
+      provider: "copilot",
+      limits: [{ label: "5-hour", remaining: 0.04, resetsAt: RESET, readAt: NOW.toISOString() }],
+    };
+    const lowClaude = claudeQuota(0.08);
+
+    expect(
+      fixerAdvisoryForProvider({ config, provider: "copilot", quota: lowCopilot, now: NOW }),
+    ).toBeUndefined();
+    expect(
+      fixerAdvisoryForProvider({
+        config,
+        provider: "claude-code",
+        quota: lowClaude,
+        now: NOW,
+        ignoreQuota: true,
+      }),
+    ).toBeUndefined();
+
+    const evaluated = withFixerAdvisories([lowCopilot, lowClaude], config, NOW);
+    expect(evaluated.at(0)?.fixerAdvisory).toBeUndefined();
+    expect(evaluated.at(1)?.fixerAdvisory).toEqual({
+      model: "opus",
+      limit: "5-hour",
+      remainingPercent: 8,
+    });
   });
 });
