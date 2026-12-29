@@ -14,7 +14,7 @@ Covers the checks by eye of stories 1 to 17.
 - [x] A live run is followed from its start to its retro, and on to the next agent
 - [x] Long commands are readable, and text shown as the wrong kind is rare enough not to matter
 - [x] The terminal opens on Linux, and `README.md` has its example
-- [ ] The terminal opens on macOS, and `README.md` has its example
+- [x] The terminal opens on macOS, and `README.md` has its example
 
 ## Comments
 
@@ -26,3 +26,4 @@ Covers the checks by eye of stories 1 to 17.
   - Found: the hover label and the panel's header can show the last line of a multi-line command as if it were the agent's text. They read the log through `parseRun`, which only skips indented lines, while the panel's list uses `parseActivity`.
   - Found: with the agent at the right edge, the hover label's border goes under the page's scrollbar, because `placeHoverLabel` measures `window.innerWidth`.
 - 2026-12-27, by eye: the developer confirmed the first three checks after running five tickets from Palantír that day. The two display problems found above are fixed (PR 326). Only the macOS terminal is left, and it is on the list in #200.
+- 2026-12-29, macOS: **Open in terminal** opened Terminal.app following a finished run's log, with Palantír started from a terminal with `npm start`. Terminal.app can't take a command on its command line, so `terminal` points at a small script that writes a `.command` file and opens it. `README.md` has the script. A Palantír started from a sandboxed tool may not be allowed to run `open`. All boxes are done.

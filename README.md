@@ -123,6 +123,30 @@ This one has been tried, with Xfce's terminal on Linux and Palantír running as 
 
 By default, stopping or restarting a systemd service also stops every program it started. The `systemd-run` part puts the terminal outside Palantír's service, so the window stays open.
 
+This one has also been tried, with Terminal.app on macOS and Palantír started from a terminal with `npm start`. Terminal.app can't take a command on its command line, so the script writes a small `.command` file that goes to the project's folder and runs the command, then opens it:
+
+```json
+"terminal": ["/path/to/open-in-terminal.sh", "{command}"]
+```
+
+```bash
+#!/bin/bash
+folder=$(mktemp -d "${TMPDIR:-/tmp}/palantir-terminal.XXXXXX")
+launcher="$folder/run.command"
+{
+  printf '#!/bin/bash\n'
+  printf 'rm -rf %q\n' "$folder"
+  printf 'cd %q || exit 1\n' "$PWD"
+  printf 'exec'
+  printf ' %q' "$@"
+  printf '\n'
+} > "$launcher"
+chmod +x "$launcher"
+exec open -a Terminal "$launcher"
+```
+
+Make the script executable. A Palantír started from a sandboxed tool may not be allowed to run `open`.
+
 ## Art
 
 All tiles and sprites are original pixel art drawn in code in `index.html` (`PLACES`, `TILES`, `CHARACTERS`). Fonts: Press Start 2P and VT323 from Google Fonts. This is an unofficial fan project; Middle-earth names belong to their owners.
