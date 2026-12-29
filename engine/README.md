@@ -444,8 +444,7 @@ An authorization error from the analyzer has the same problem: the scanner usual
 
 ```sh
 #!/bin/sh
-set -u
-out=$(mktemp)
+out=$(mktemp) || exit 1
 trap 'rm -f "$out"' EXIT
 sonar-scanner -Dsonar.scm.disabled=true "$@" >"$out" 2>&1
 status=$?
