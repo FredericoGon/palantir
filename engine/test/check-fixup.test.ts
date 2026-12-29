@@ -334,11 +334,11 @@ const AFTER_RESET = new Date("2026-12-15T19:00:00.000Z");
 const REVIEW = "echo r > review.txt && git add -A && git commit -qm review";
 const PAUSING: Scripts = { implementer: setStatus("done"), reviewer: REVIEW, fixUp: FIX };
 
-/** Reads at the start and before the reviewer find the quota; the one before the fix-up finds it low. */
+/** Reads for the advisory, before the implementer and before the reviewer find quota; the one before the fix-up finds it low. */
 function lowBeforeFixUp(reads: { count: number }) {
   return () => {
     reads.count++;
-    const remaining = reads.count >= 3 ? 0.04 : 0.8;
+    const remaining = reads.count >= 4 ? 0.04 : 0.8;
     return {
       provider: "claude-code",
       limits: [{ label: "5-hour", remaining, resetsAt: RESET, readAt: "2026-12-15T14:50:00.000Z" }],

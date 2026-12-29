@@ -16,6 +16,7 @@ import {
   ticketsNeedingChoice,
   type Terminal,
 } from "../src/choice.ts";
+import { CLAIM_FILE } from "../src/adapters/claim-files.ts";
 import { mergerOrder } from "../src/adapters/merger-provider.ts";
 import { resolveProviderSuggestion } from "../src/adapters/provider-suggestion.ts";
 import { loadConfig } from "../src/config.ts";
@@ -593,6 +594,311 @@ describe("isengard run: fixer quota in the provider picker", () => {
     expect(atInputs.at(0)).toContain(`  ${FIXER_LIMIT}: 8% left`);
     expect(printed.join("\n")).not.toMatch(/fixer/i);
     expect(latestTicketProvider(dir, "f/01")).toBe("claude-code");
+  });
+
+  it("does not duplicate the picker warning in session run output", async () => {
+    configureFixerChoice();
+    const logs: string[] = [];
+    const { terminal, printed } = terminalAtInputs("");
+    await runCommand(["--max-tickets", "1"], dir, terminal, reserveRunOverrides([], {
+      log: (line) => logs.push(line),
+      readQuota: fixerChoiceQuota,
+    }));
+
+    expect(printed.join("\n")).toContain("Low fixer quota for antigravity");
+    expect(logs.join("\n")).not.toMatch(/Low fixer quota/i);
+  });
+});
+
+function expectedFixerWarning(provider: ProviderName): string {
+  return `Low fixer quota for ${provider} (${FIXER_MODEL}). ${FIXER_LIMIT} had 8% remaining when read.`;
+}
+
+function seedPausedOn(provider: ProviderName): void {
+  git(dir, "branch", BRANCH1);
+  appendRecord(dir, {
+    schemaVersion: RECORD_SCHEMA_VERSION,
+    kind: "run",
+    session: "s-pause",
+    project: "p",
+    ticket: "f/01",
+    ticketPath: T1,
+    branch: BRANCH1,
+    role: "implementer",
+    roleHash: "h",
+    provider,
+    model: "opus",
+    startedAt: RESERVE_NOW.toISOString(),
+    endedAt: RESERVE_NOW.toISOString(),
+    outcome: "committed",
+    start: "new",
+    tokens: UNKNOWN_TOKENS,
+    commits: ["abc"],
+    retro: { outcome: "skipped", reason: "test", tokens: UNKNOWN_TOKENS, commits: [], findings: [] },
+  });
+  appendRecord(dir, {
+    schemaVersion: RECORD_SCHEMA_VERSION,
+    kind: "ticket",
+    session: "s-pause",
+    project: "p",
+    ticket: "f/01",
+    ticketPath: T1,
+    branch: BRANCH1,
+    ticketBlob: null,
+    startedAt: RESERVE_NOW.toISOString(),
+    endedAt: RESERVE_NOW.toISOString(),
+    startedBy: "run",
+    outcome: "paused",
+    pause: { role: "reviewer", provider },
+    pullRequest: null,
+  });
+}
+
+describe("isengard run: fixer advisories on assigned providers", () => {
+  it("warns once before the first agent starts for --provider <name> across multiple new tickets", async () => {
+    configureFixerChoice();
+    const events: string[] = [];
+    const logs: string[] = [];
+    const built: string[] = [];
+    const readQuota = vi.fn<NonNullable<RunOptions["readQuota"]>>(fixerChoiceQuota);
+
+    await runCommand(["--provider", "antigravity"], dir, undefined, reserveRunOverrides(built, {
+      log: (line) => {
+        logs.push(line);
+        events.push(`log:${line}`);
+      },
+      agent: (role, settings) => {
+        events.push(`agent:${role}:${settings.provider}`);
+        return recordingAgents(built)(role, settings);
+      },
+      readQuota,
+    }));
+
+    const warning = expectedFixerWarning("antigravity");
+    expect(logs.filter((line) => line === warning)).toHaveLength(1);
+    expect(events.indexOf(`log:${warning}`)).toBeLessThan(
+      events.findIndex((entry) => entry.startsWith("agent:")),
+    );
+    expect(implementerProviders(built)).toEqual(["antigravity", "antigravity"]);
+    // 1 advisory read + 2 fresh role preflight reads per ticket.
+    expect(readQuota.mock.calls.map(([provider]) => provider)).toEqual([
+      "antigravity",
+      "antigravity",
+      "antigravity",
+      "antigravity",
+      "antigravity",
+    ]);
+  });
+
+  it("scopes --provider alternate advisories to the selected batch and warns before agent start", async () => {
+    configureFixerChoice();
+    const limitedLogs: string[] = [];
+    const limitedReads: string[] = [];
+    await runCommand(["--provider", "alternate", "--max-tickets", "1"], dir, undefined, reserveRunOverrides([], {
+      log: (line) => limitedLogs.push(line),
+      readQuota: (provider) => {
+        limitedReads.push(provider);
+        return fixerChoiceQuota(provider);
+      },
+    }));
+    expect(limitedLogs.join("\n")).not.toMatch(/Low fixer quota/i);
+    expect(limitedReads).toEqual(["claude-code", "claude-code", "claude-code"]);
+
+    const events: string[] = [];
+    const logs: string[] = [];
+    const built: string[] = [];
+    await runCommand(["--provider", "alternate"], dir, undefined, reserveRunOverrides(built, {
+      log: (line) => {
+        logs.push(line);
+        events.push(`log:${line}`);
+      },
+      agent: (role, settings) => {
+        events.push(`agent:${role}:${settings.provider}`);
+        return recordingAgents(built)(role, settings);
+      },
+      readQuota: fixerChoiceQuota,
+    }));
+    const warning = expectedFixerWarning("antigravity");
+    expect(logs.filter((line) => line === warning)).toHaveLength(1);
+    expect(events.indexOf(`log:${warning}`)).toBeLessThan(
+      events.findIndex((entry) => entry.startsWith("agent:")),
+    );
+    expect(implementerProviders(built)).toEqual(["antigravity"]);
+  });
+});
+
+describe("isengard run: reusing alternate quota readings for fixer advisories", () => {
+  it("reuses quota readings already taken for --provider alternate with reserves", async () => {
+    const gemini = { model: "gemini-4-neon-high" };
+    writeProviders([
+      { name: "claude-code", reserve: true },
+      { name: "antigravity", agents: { implementer: gemini, reviewer: gemini } },
+    ]);
+    const events: string[] = [];
+    const logs: string[] = [];
+    const built: string[] = [];
+    const readQuota = vi.fn<NonNullable<RunOptions["readQuota"]>>((provider) => {
+      events.push(`quota:${provider}`);
+      return fixerChoiceQuota(provider);
+    });
+
+    await runCommand(["--provider", "alternate"], dir, undefined, reserveRunOverrides(built, {
+      log: (line) => {
+        logs.push(line);
+        events.push(`log:${line}`);
+      },
+      agent: (role, settings) => {
+        events.push(`agent:${role}:${settings.provider}`);
+        return recordingAgents(built)(role, settings);
+      },
+      readQuota,
+    }));
+
+    const warning = expectedFixerWarning("antigravity");
+    expect(logs.filter((line) => line === warning)).toHaveLength(1);
+    expect(events.indexOf(`log:${warning}`)).toBeLessThan(
+      events.findIndex((entry) => entry.startsWith("agent:")),
+    );
+    const beforeWarning = events.slice(0, events.indexOf(`log:${warning}`));
+    // Alternate reads both providers once; the advisory reuses antigravity's reading without re-reading.
+    expect(beforeWarning.filter((entry) => entry.startsWith("quota:"))).toEqual([
+      "quota:claude-code",
+      "quota:antigravity",
+    ]);
+    expect(implementerProviders(built)).toEqual(["antigravity", "antigravity"]);
+  });
+});
+
+describe("isengard run: assigned advisories in mixed and resume-only sessions", () => {
+  it("warns for new tickets in a mixed session while paused tickets keep their provider", async () => {
+    configureFixerChoice();
+    seedPausedOn("claude-code");
+    const events: string[] = [];
+    const logs: string[] = [];
+    const built: string[] = [];
+    await runCommand(["--provider", "antigravity"], dir, undefined, reserveRunOverrides(built, {
+      log: (line) => {
+        logs.push(line);
+        events.push(`log:${line}`);
+      },
+      agent: (role, settings) => {
+        events.push(`agent:${role}:${settings.provider}`);
+        return recordingAgents(built)(role, settings);
+      },
+      readQuota: fixerChoiceQuota,
+    }));
+
+    const warning = expectedFixerWarning("antigravity");
+    expect(logs.filter((line) => line === warning)).toHaveLength(1);
+    expect(events.indexOf(`log:${warning}`)).toBeLessThan(
+      events.findIndex((entry) => entry.startsWith("agent:")),
+    );
+    expect(built).toContain("reviewer claude-code sonnet -");
+    expect(implementerProviders(built)).toEqual(["antigravity"]);
+  });
+
+  it("ignores a paused ticket's low-fixer provider when new tickets use another provider", async () => {
+    configureFixerChoice();
+    seedPausedOn("antigravity");
+    const logs: string[] = [];
+    const built: string[] = [];
+    const readsBeforeFirstAgent: string[] = [];
+    await runCommand(["--provider", "claude-code"], dir, undefined, reserveRunOverrides(built, {
+      log: (line) => logs.push(line),
+      agent: recordingAgents(built),
+      readQuota: (provider) => {
+        if (built.length === 0) readsBeforeFirstAgent.push(provider);
+        return fixerChoiceQuota(provider);
+      },
+    }));
+
+    expect(logs.join("\n")).not.toMatch(/Low fixer quota/i);
+    // Advisory reads only claude-code (new ticket), then f/01's reviewer preflight reads antigravity.
+    expect(readsBeforeFirstAgent).toEqual(["claude-code", "antigravity"]);
+    expect(built).toContain("reviewer antigravity gemini-4-neon-high -");
+    expect(implementerProviders(built)).toEqual(["claude-code"]);
+  });
+
+  it("emits no warning and performs no advisory-only read in a resume-only session", async () => {
+    configureFixerChoice();
+    seedPausedOn("antigravity");
+    const logs: string[] = [];
+    const built: string[] = [];
+    const reads: string[] = [];
+    await runCommand(["f/01", "--provider", "antigravity"], dir, undefined, reserveRunOverrides(built, {
+      log: (line) => logs.push(line),
+      agent: recordingAgents(built),
+      readQuota: (provider) => {
+        reads.push(provider);
+        return fixerChoiceQuota(provider);
+      },
+    }));
+
+    expect(logs.join("\n")).not.toMatch(/Low fixer quota/i);
+    expect(reads).toEqual(["antigravity"]);
+    expect(built).toEqual(["reviewer antigravity gemini-4-neon-high -"]);
+  });
+});
+
+describe("isengard run: assigned advisory guards, unknown readings and stops", () => {
+  it.each([
+    { label: "--ignore-quota", args: ["--provider", "antigravity", "--ignore-quota"], minimum: 10 },
+    { label: "zero minimum", args: ["--provider", "antigravity"], minimum: 0 },
+    { label: "--dry-run", args: ["--provider", "antigravity", "--dry-run"], minimum: 10 },
+  ])("performs no advisory-only read or warning for $label", async ({ args, minimum }) => {
+    configureFixerChoice(minimum);
+    const logs: string[] = [];
+    const built: string[] = [];
+    await runCommand(args, dir, undefined, reserveRunOverrides(built, {
+      log: (line) => logs.push(line),
+      readQuota: () => {
+        throw new Error("should not read quota");
+      },
+    }));
+
+    expect(logs.join("\n")).not.toMatch(/Low fixer quota/i);
+    expect(implementerProviders(built)).toEqual(args.includes("--dry-run") ? [] : ["antigravity", "antigravity"]);
+  });
+
+  it("continues cleanly into usual preflight when the advisory reading is unavailable", async () => {
+    configureFixerChoice();
+    const logs: string[] = [];
+    const built: string[] = [];
+    await runCommand(["--provider", "antigravity", "--max-tickets", "1"], dir, undefined, reserveRunOverrides(built, {
+      log: (line) => logs.push(line),
+      readQuota: () => ({ provider: "antigravity", limits: [], unknown: "offline" }),
+    }));
+
+    expect(logs.join("\n")).not.toMatch(/Low fixer quota/i);
+    expect(implementerProviders(built)).toEqual(["antigravity"]);
+  });
+
+  it("stops before starting any ticket and releases the claim when interrupted during an advisory read", async () => {
+    configureFixerChoice();
+    const claimPath = join(dir, ".isengard", CLAIM_FILE);
+    let markReading: () => void = quiet;
+    const readingStarted = new Promise<void>((resolve) => {
+      markReading = resolve;
+    });
+    const logs: string[] = [];
+    const built: string[] = [];
+    const pending = runCommand(["--provider", "antigravity"], dir, undefined, reserveRunOverrides(built, {
+      log: (line) => logs.push(line),
+      readQuota: () => {
+        markReading();
+        return new Promise<ProviderQuota | undefined>(() => undefined);
+      },
+    }));
+
+    await readingStarted;
+    expect(existsSync(claimPath)).toBe(true);
+    process.emit("SIGINT");
+    await pending;
+
+    expect(built).toEqual([]);
+    expect(logs.join("\n")).not.toMatch(/Low fixer quota/i);
+    expect(existsSync(claimPath)).toBe(false);
+    expect(git(dir, "branch", "--list", "sandcastle/*")).toBe("");
   });
 });
 

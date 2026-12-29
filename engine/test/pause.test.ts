@@ -253,7 +253,7 @@ describe("pausing when a later role's quota is low", () => {
       publisher,
     });
 
-    expect(quotaReads).toBe(2);
+    expect(quotaReads).toBe(3);
     expect(rolesRun).toEqual(["implementer"]);
     expect(result.results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/01", "paused"]]);
     expect(requests).toHaveLength(0);
@@ -471,7 +471,7 @@ describe("continuing a paused ticket", () => {
       now: () => NOW,
       readQuota: () => {
         reads++;
-        return reads === 1 ? claudeQuota(0.8) : claudeQuota(0.05);
+        return reads <= 2 ? claudeQuota(0.8) : claudeQuota(0.05);
       },
       log: noop,
       warn: noop,
@@ -732,7 +732,7 @@ describe("continuing a paused ticket with --ignore-quota and single-ticket run",
       now: () => NOW,
       readQuota: () => {
         reads++;
-        return reads === 1 ? claudeQuota(0.8) : claudeQuota(0.03);
+        return reads <= 2 ? claudeQuota(0.8) : claudeQuota(0.03);
       },
       log: noop,
       warn: noop,
@@ -831,7 +831,7 @@ describe("continuing a paused ticket: provider choice and human commits", () => 
       now: () => NOW,
       readQuota: () => {
         reads++;
-        return reads === 1 ? agyQuota(0.9, 0.9) : agyQuota(0.04, 0.04);
+        return reads <= 2 ? agyQuota(0.9, 0.9) : agyQuota(0.04, 0.04);
       },
       log: noop,
       warn: noop,
@@ -900,7 +900,7 @@ describe("continuing a paused ticket with human commits", () => {
       now: () => NOW,
       readQuota: () => {
         reads++;
-        return reads === 1 ? claudeQuota(0.8) : claudeQuota(0.05);
+        return reads <= 2 ? claudeQuota(0.8) : claudeQuota(0.05);
       },
       log: noop,
       warn: noop,
@@ -1079,7 +1079,7 @@ describe("paused tickets with open pull requests, deleted branches, and watch", 
       now: () => NOW,
       readQuota: () => {
         reads++;
-        return reads === 1 ? claudeQuota(0.8) : claudeQuota(0.05);
+        return reads <= 2 ? claudeQuota(0.8) : claudeQuota(0.05);
       },
       log: noop,
       warn: noop,
@@ -1152,7 +1152,7 @@ describe("paused tickets with a deleted branch or under a watch", () => {
       now: () => NOW,
       readQuota: () => {
         reads++;
-        return reads === 1 ? claudeQuota(0.8) : claudeQuota(0.05);
+        return reads <= 2 ? claudeQuota(0.8) : claudeQuota(0.05);
       },
       log: noop,
       warn: noop,
@@ -1196,7 +1196,7 @@ describe("paused tickets under a watch: known reset time", () => {
       now: () => NOW,
       readQuota: () => {
         reads++;
-        return reads === 1 ? claudeQuota(0.8) : claudeQuota(0.05);
+        return reads <= 2 ? claudeQuota(0.8) : claudeQuota(0.05);
       },
       log: noop,
       warn: noop,
@@ -1255,7 +1255,7 @@ describe("paused tickets under a watch: unknown reset time", () => {
       now: () => NOW,
       readQuota: () => {
         reads++;
-        return reads === 1 ? claudeQuota(0.8) : claudeQuota(0.05, null);
+        return reads <= 2 ? claudeQuota(0.8) : claudeQuota(0.05, null);
       },
       log: noop,
       warn: noop,
