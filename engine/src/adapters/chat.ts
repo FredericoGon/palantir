@@ -1,4 +1,11 @@
-import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
+import {
+  claudeCode,
+  claudeHostSessionPath,
+  encodeProjectPath,
+  findClaudeSessionOnHost,
+  transferClaudeSession,
+  type AgentProvider,
+} from "@ai-hero/sandcastle";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -9,7 +16,11 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  statSync,
+  writeFileSync,
+  type Dirent,
 } from "node:fs";
 import { homedir, constants as osConstants } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -48,7 +59,7 @@ export interface ListChatOptions {
   readonly ticket: string;
   /** Override `PATH` when checking for provider programs (defaults to `process.env.PATH`). */
   readonly pathEnv?: string | undefined;
-  /** Override the developer's home directory when checking Antigravity follow-up copies. */
+  /** Override the developer's home directory when locating Claude Code sessions and Antigravity copies. */
   readonly homeDir?: string | undefined;
   /** Override session storage lookup (defaults to each provider's own `sessionStorage`). */
   readonly sessionStorageFor?: ((provider: string) => AgentProvider["sessionStorage"]) | undefined;
@@ -113,10 +124,32 @@ function ticketExistsOnDisk(cwd: string, config: Config, id: string): boolean {
   return dirs.some((dir) => listTickets(dir, config).some((ticket) => ticket.id === id));
 }
 
-function defaultSessionStorage(provider: string): AgentProvider["sessionStorage"] {
-  if (provider === "claude-code") return claudeCode("sonnet").sessionStorage;
-  if (provider === "antigravity") return antigravity("claude-sonnet-5-5-medium").sessionStorage;
-  return undefined;
+function claudeProjectsDir(homeDir: string): string {
+  return join(homeDir, ".claude", "projects");
+}
+
+function isPlainFileName(id: string): boolean {
+  return (
+    id !== "" &&
+    id !== "." &&
+    id !== ".." &&
+    !id.includes("/") &&
+    !id.includes("\\") &&
+    !id.includes("\0")
+  );
+}
+
+function defaultSessionStorage(
+  homeDir: string,
+): (provider: string) => AgentProvider["sessionStorage"] {
+  const hostProjectsDir = claudeProjectsDir(homeDir);
+  return (provider) => {
+    if (provider === "claude-code") {
+      return claudeCode("sonnet", { sessionStorage: { hostProjectsDir } }).sessionStorage;
+    }
+    if (provider === "antigravity") return antigravity("claude-sonnet-5-5-medium").sessionStorage;
+    return undefined;
+  };
 }
 
 function safeRealpath(dir: string): string {
@@ -243,17 +276,117 @@ function copyAntigravityConversation(
   }
 }
 
+function entryCwd(entry: Record<string, unknown>): string | undefined {
+  if (typeof entry.cwd === "string" && entry.cwd !== "") return entry.cwd;
+  if (
+    entry.type === "session_meta" &&
+    isJsonObject(entry.payload) &&
+    typeof entry.payload.cwd === "string" &&
+    entry.payload.cwd !== ""
+  ) {
+    return entry.payload.cwd;
+  }
+  return undefined;
+}
+
+function sourceCwdFromSession(jsonl: string, sourceDirName: string): string | undefined {
+  let fallback: string | undefined;
+  for (const line of jsonl.split("\n")) {
+    if (line === "") continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!isJsonObject(parsed)) continue;
+    const cwd = entryCwd(parsed);
+    if (cwd === undefined) continue;
+    if (encodeProjectPath(cwd) === sourceDirName) return cwd;
+    fallback ??= cwd;
+  }
+  return fallback;
+}
+
+function rewriteClaudeSessionCwd(jsonl: string, sourceDirName: string, targetCwd: string): string {
+  const fromCwd = sourceCwdFromSession(jsonl, sourceDirName);
+  if (fromCwd === undefined || fromCwd === targetCwd) return jsonl;
+  return transferClaudeSession(jsonl, fromCwd, targetCwd);
+}
+
+function statMtimeNs(filePath: string): bigint | undefined {
+  try {
+    const stat = statSync(filePath, { bigint: true });
+    return stat.isFile() ? stat.mtimeNs : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function findOtherClaudeSession(
+  id: string,
+  projectsDir: string,
+  mainDirName: string,
+): { readonly path: string; readonly mtimeNs: bigint } | undefined {
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(projectsDir, { withFileTypes: true });
+  } catch {
+    return undefined;
+  }
+  const fileName = `${id}.jsonl`;
+  let newest: { readonly path: string; readonly mtimeNs: bigint } | undefined;
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name === mainDirName) continue;
+    const candidate = join(projectsDir, entry.name, fileName);
+    const mtimeNs = statMtimeNs(candidate);
+    if (mtimeNs !== undefined && (newest === undefined || mtimeNs > newest.mtimeNs)) {
+      newest = { path: candidate, mtimeNs };
+    }
+  }
+  return newest;
+}
+
+function writeClaudeSessionCopy(source: string, target: string, targetCwd: string): void {
+  const raw = readFileSync(source, "utf8");
+  const content = rewriteClaudeSessionCwd(raw, basename(dirname(source)), targetCwd);
+  const dir = dirname(target);
+  mkdirSync(dir, { recursive: true });
+  const temp = join(dir, `.${basename(target)}.tmp-${String(process.pid)}-${randomUUID()}`);
+  let renamed = false;
+  try {
+    writeFileSync(temp, content, "utf8");
+    renameSync(temp, target);
+    renamed = true;
+  } finally {
+    if (!renamed) {
+      try {
+        rmSync(temp, { force: true });
+      } catch {
+        // Best-effort cleanup of the temporary file.
+      }
+    }
+  }
+}
+
 async function sessionFileExists(
   storageFor: (provider: string) => AgentProvider["sessionStorage"],
   hostRepoDir: string,
   provider: string | null,
   id: string | null,
+  projectsDir: string,
 ): Promise<boolean> {
   if (provider === null || id === null) return false;
+  if (provider === "claude-code" && !isPlainFileName(id)) return false;
   const storage = storageFor(provider);
   if (!storage) return false;
   try {
-    return await storage.existsOnHost(hostRepoDir, id);
+    if (await storage.existsOnHost(hostRepoDir, id)) return true;
+    if (provider !== "claude-code") return false;
+    const hostPath = storage.hostSessionFilePath(hostRepoDir, id);
+    const root = hostPath !== undefined ? dirname(dirname(hostPath)) : projectsDir;
+    const found = await findClaudeSessionOnHost(id, root);
+    return found.path !== undefined;
   } catch {
     return false;
   }
@@ -276,7 +409,8 @@ export async function listChat(options: ListChatOptions): Promise<ChatList> {
   const logs = new LogReader(cwd);
   const hostRepoDir = safeRealpath(cwd);
   const devHome = developerHomeDir(options);
-  const storageFor = options.sessionStorageFor ?? defaultSessionStorage;
+  const claudeProjects = claudeProjectsDir(devHome);
+  const storageFor = options.sessionStorageFor ?? defaultSessionStorage(devHome);
   const programCache = new Map<string, boolean>();
   const isProgramOnPath = (provider: string | null): boolean => {
     const program = providerProgram(provider);
@@ -295,6 +429,7 @@ export async function listChat(options: ListChatOptions): Promise<ChatList> {
       hostRepoDir,
       record.provider,
       record.agentSession,
+      claudeProjects,
     );
     const reason = cannotOpenReason({
       id: record.agentSession,
@@ -450,17 +585,37 @@ function childEnvFor(options: OpenChatOptions): NodeJS.ProcessEnv {
   };
 }
 
+function prepareClaudeConversation(chosen: ChatConversation, options: OpenChatOptions): void {
+  if (chosen.provider !== "claude-code" || chosen.id === null) return;
+  if (!isPlainFileName(chosen.id)) {
+    throw new Error(`Invalid Claude Code conversation id: ${chosen.id}`);
+  }
+  const hostRepoDir = safeRealpath(options.cwd);
+  const devHome = developerHomeDir(options);
+  const storageFor = options.sessionStorageFor ?? defaultSessionStorage(devHome);
+  const target =
+    storageFor("claude-code")?.hostSessionFilePath(hostRepoDir, chosen.id) ??
+    claudeHostSessionPath(hostRepoDir, chosen.id, claudeProjectsDir(devHome));
+  const mainDir = dirname(target);
+  const source = findOtherClaudeSession(chosen.id, dirname(mainDir), basename(mainDir));
+  if (source === undefined) return;
+  const targetMtimeNs = statMtimeNs(target);
+  if (targetMtimeNs !== undefined && source.mtimeNs <= targetMtimeNs) return;
+  writeClaudeSessionCopy(source.path, target, hostRepoDir);
+}
+
 function prepareAntigravityConversation(
   chosen: ChatConversation,
   options: OpenChatOptions,
 ): ChatConversation {
   if (chosen.provider !== "antigravity" || chosen.id === null) return chosen;
-  const storageFor = options.sessionStorageFor ?? defaultSessionStorage;
+  const devHome = developerHomeDir(options);
+  const storageFor = options.sessionStorageFor ?? defaultSessionStorage(devHome);
   const source = storageFor("antigravity")?.hostSessionFilePath(
     safeRealpath(options.cwd),
     chosen.id,
   );
-  const target = antigravityDeveloperConversationPath(developerHomeDir(options), chosen.id);
+  const target = antigravityDeveloperConversationPath(devHome, chosen.id);
   if (source === undefined || target === undefined) {
     throw new Error(`Invalid Antigravity conversation id: ${chosen.id}`);
   }
@@ -490,6 +645,7 @@ export async function openChat(options: OpenChatOptions): Promise<number> {
       ? resolveChatSelection(list, { role: options.role, conversation: options.conversation })
       : await askConversation(options.terminal, list);
   if (chosen === undefined) return 128 + osConstants.signals.SIGINT;
+  prepareClaudeConversation(chosen, options);
   const prepared = prepareAntigravityConversation(chosen, options);
   const spec = chatLaunchSpec(prepared, options.model);
   options.terminal.print(formatChatOpening(prepared, spec.model));

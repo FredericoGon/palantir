@@ -22,12 +22,17 @@ Update the follow-up chat section of `engine/README.md`.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A test lists a `no-sandbox` session as one that can be opened and shows that listing created no file. It fails on the old code
-- [ ] A test opens it with a fake `claude` program: the copy is under the main folder's path with `cwd` pointing there, and the original is byte for byte the same
-- [ ] A test opens it again after the original grew, and the copy has the new entries
-- [ ] Tests cover a session found nowhere, and an id containing a path separator
-- [ ] The existing chat tests pass unchanged
-- [ ] `engine/README.md` describes the behaviour
-- [ ] The project's checks pass
+- [x] A test lists a `no-sandbox` session as one that can be opened and shows that listing created no file. It fails on the old code
+- [x] A test opens it with a fake `claude` program: the copy is under the main folder's path with `cwd` pointing there, and the original is byte for byte the same
+- [x] A test opens it again after the original grew, and the copy has the new entries
+- [x] Tests cover a session found nowhere, and an id containing a path separator
+- [x] The existing chat tests pass unchanged
+- [x] `engine/README.md` describes the behaviour
+- [x] The project's checks pass
+
+## Comments
+
+- **Rewriting `cwd` without the worktree on disk:** because `encodeProjectPath` is lossy and the worktree may already be deleted, `sourceCwdFromSession` scans the session JSONL for the entry `cwd` whose `encodeProjectPath(cwd)` matches the source folder name (falling back to the first `cwd` entry), then delegates rewriting to Sandcastle's `transferClaudeSession`.
+- **Refreshing an existing copy:** `--list` uses Sandcastle's `findClaudeSessionOnHost` under the effective `homeDir` when the session is absent from the main folder's path. When opening, `findOtherClaudeSession` searches sibling folders under `~/.claude/projects` excluding the main folder's encoded directory so an existing copy cannot hide a newer original, and atomically replaces the copy (temp file + `renameSync`) only when the copy is absent or older (`mtimeNs`) than the original.
