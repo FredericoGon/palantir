@@ -530,6 +530,7 @@ function restoreOriginStatus(params: {
 /** What happens once the fixer has run: nothing is pushed unless it succeeded; then the push, the comment, the draft state. */
 async function conclude(params: {
   options: FixOptions;
+  sandbox: string;
   pr: OpenPullRequest;
   ticket: Ticket;
   note: string | null;
@@ -621,6 +622,7 @@ function fixSummary(params: Parameters<typeof conclude>[0]): string {
     labels: params.labels,
     note: params.note,
     check: ran.check,
+    sandbox: params.options.sandbox?.name ?? params.sandbox,
     failing: failingCommandNames(ran.checkRecord),
     commentUrls: new Map(params.comments.map((c) => [c.label, c.url])),
     analysis: analysis
@@ -922,6 +924,7 @@ async function fixStarted(
   const restoreStatus = config.analysis === undefined ? inputs.originStatus : undefined;
   const concluding = {
     options,
+    sandbox: config.sandbox,
     pr,
     ticket,
     note,

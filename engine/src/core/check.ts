@@ -93,13 +93,11 @@ export function formatCheckTimeoutOutput(
   return tailCheckOutput(partialOutput, redact(notice), maxLength);
 }
 
-/** The sentence that tells a reviewer where the listed check commands ran. */
-export const CHECK_SANDBOX_NOTE =
-  "These commands ran in Isengard's sandbox before this pull request opened, and are not the project's CI.";
-
-/** The sentence that tells a reviewer where a merge update's listed check commands ran. */
-export const MERGE_CHECK_SANDBOX_NOTE =
-  "These commands ran in Isengard's sandbox on this update, and are not the project's CI.";
+/** Describes where Isengard ran the check in public pull request text. */
+export function checkExecutionNote(sandbox: string, context: string): string {
+  const location = sandbox === "no-sandbox" ? "on the host" : "in its sandbox";
+  return `Isengard ran the check ${location} ${context}, separately from the project's CI.`;
+}
 
 /** A check command's result in words: `passed`, `failed` or `timed out`. */
 export function commandResultWord(result: CheckCommandResult): string {
@@ -108,30 +106,38 @@ export function commandResultWord(result: CheckCommandResult): string {
 }
 
 /** Lines for a pull request body: each command of the last attempt with its result. Never includes command output. */
-export function checkResultLines(record: CheckRecord): readonly string[] {
+export function checkResultLines(record: CheckRecord, sandbox: string): readonly string[] {
   const commands = record.attempts.at(-1)?.commands ?? [];
   return [
     "Check commands:",
     ...commands.map((result) => `- \`${result.command}\`: ${commandResultWord(result)}`),
     ...(record.outcome === "fixed" ? ["", "The check passed only after a fix-up."] : []),
     "",
-    CHECK_SANDBOX_NOTE,
+    checkExecutionNote(sandbox, "before this pull request opened"),
   ];
 }
 
 /** Appends the check results to a pull request body when the check ran. */
-export function withCheckResults(body: string, record: CheckRecord | undefined): string {
-  return record ? [body, "", ...checkResultLines(record)].join("\n") : body;
+export function withCheckResults(
+  body: string,
+  record: CheckRecord | undefined,
+  sandbox: string,
+): string {
+  return record ? [body, "", ...checkResultLines(record, sandbox)].join("\n") : body;
 }
 
 /** Builds the draft pull request body when the check fails. Never includes command output. */
-export function checkFailedPullRequestBody(ticketPath: string, record: CheckRecord): string {
+export function checkFailedPullRequestBody(
+  ticketPath: string,
+  record: CheckRecord,
+  sandbox: string,
+): string {
   return [
     `Implements \`${ticketPath}\`.`,
     "",
     "The project's check failed after one fix-up, so this pull request was opened as a draft.",
     "",
-    ...checkResultLines(record),
+    ...checkResultLines(record, sandbox),
     "",
     "See the local ticket record in `.isengard/runs.jsonl` for the command output.",
   ].join("\n");

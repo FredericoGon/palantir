@@ -113,12 +113,12 @@ describe("check output tail", () => {
 });
 
 const SANDBOX_NOTE =
-  "These commands ran in Isengard's sandbox before this pull request opened, and are not the project's CI.";
+  "Isengard ran the check in its sandbox before this pull request opened, separately from the project's CI.";
 
 describe("check results in a pull request body", () => {
   it("lists every command of a passed check as passed, with the sandbox sentence", () => {
     const record = buildCheckRecord([{ commands: [passed("npm run lint"), passed("npm test")] }]);
-    expect(checkResultLines(record)).toEqual([
+    expect(checkResultLines(record, "bwrap")).toEqual([
       "Check commands:",
       "- `npm run lint`: passed",
       "- `npm test`: passed",
@@ -132,7 +132,7 @@ describe("check results in a pull request body", () => {
       { commands: [failed("npm test", 1, "first-secret")] },
       { commands: [passed("npm test")] },
     ]);
-    const lines = checkResultLines(record);
+    const lines = checkResultLines(record, "bwrap");
     expect(lines).toContain("- `npm test`: passed");
     expect(lines).not.toContain("- `npm test`: failed");
     expect(lines).toContain("The check passed only after a fix-up.");
@@ -144,7 +144,7 @@ describe("check results in a pull request body", () => {
       { commands: [failed("a"), passed("b"), timedOut("c")] },
       { commands: [failed("a", 2, "last-secret"), passed("b"), timedOut("c")] },
     ]);
-    const lines = checkResultLines(record);
+    const lines = checkResultLines(record, "bwrap");
     expect(lines.slice(1, 4)).toEqual(["- `a`: failed", "- `b`: passed", "- `c`: timed out"]);
     expect(lines).not.toContain("The check passed only after a fix-up.");
     expect(lines.join("\n")).not.toContain("last-secret");
@@ -152,9 +152,9 @@ describe("check results in a pull request body", () => {
 
   it("appends the list to a body only when there is a check record", () => {
     const record = buildCheckRecord([{ commands: [passed("npm test")] }]);
-    expect(withCheckResults("Body.", undefined)).toBe("Body.");
-    expect(withCheckResults("Body.", record)).toBe(
-      ["Body.", "", ...checkResultLines(record)].join("\n"),
+    expect(withCheckResults("Body.", undefined, "bwrap")).toBe("Body.");
+    expect(withCheckResults("Body.", record, "bwrap")).toBe(
+      ["Body.", "", ...checkResultLines(record, "bwrap")].join("\n"),
     );
   });
 });
@@ -164,7 +164,7 @@ describe("check-failed pull request body", () => {
     const record = buildCheckRecord([
       { commands: [failed("npm run lint", 1, "lint-secret"), passed("npm test")] },
     ]);
-    const body = checkFailedPullRequestBody(".scratch/f/issues/01-a.md", record);
+    const body = checkFailedPullRequestBody(".scratch/f/issues/01-a.md", record, "bwrap");
     expect(body).toContain("Implements `.scratch/f/issues/01-a.md`.");
     expect(body).toMatch(/check failed/i);
     expect(body).toContain("- `npm run lint`: failed");

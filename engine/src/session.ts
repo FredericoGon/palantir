@@ -1633,8 +1633,9 @@ export async function runTicket(
       outcome = "blocked";
       return { outcome, status };
     }
+    const checkSandbox = options.sandbox?.name ?? config.sandbox;
     if (checkRecord?.outcome === "failed") {
-      const description = reviews.describe(checkFailedPullRequestBody(ticket.path, checkRecord), status, checkRecord);
+      const description = reviews.describe(checkFailedPullRequestBody(ticket.path, checkRecord, checkSandbox), status, checkRecord);
       pullRequest = await (options.publisher ?? ghPublisher).openPullRequest({
         cwd,
         branch: ticket.branch,
@@ -1650,7 +1651,7 @@ export async function runTicket(
     }
     if (analysisRecord?.outcome === "refused") {
       const description = reviews.describe(
-        analysisRefusedPullRequestBody(ticket.path, analysisRecord, checkRecord),
+        analysisRefusedPullRequestBody(ticket.path, analysisRecord, checkRecord, checkSandbox),
         status,
         checkRecord,
         analysisRecord,
@@ -1671,7 +1672,7 @@ export async function runTicket(
     const shortCommit = analysisRecord ? shortAnalyzedCommit(cwd, analysisRecord) : undefined;
     const description = reviews.describe(
       withAnalysisSummary(
-        withCheckResults(ticketPullRequestIntro(ticket.path, humanCheck), checkRecord),
+        withCheckResults(ticketPullRequestIntro(ticket.path, humanCheck), checkRecord, checkSandbox),
         analysisRecord,
         shortCommit,
       ),

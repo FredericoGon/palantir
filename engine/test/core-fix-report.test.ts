@@ -53,25 +53,45 @@ describe("buildSummary", () => {
   const report = { N: { result: "disagreed", explanation: "Kept the old name." } } as const;
 
   it("builds the note's entry from the report, the check's result and the marker last", () => {
-    const text = buildSummary({ report, labels: ["N"], note: "Rename it please", check: "fixed" });
+    const text = buildSummary({
+      report,
+      labels: ["N"],
+      note: "Rename it please",
+      check: "fixed",
+      sandbox: "bwrap",
+    });
     expect(text).toContain(
       "### From the developer's note\n\nDone, with a disagreement. Kept the old name.",
     );
     expect(text).toContain("passed after one fix-up");
+    expect(text).toContain("Isengard ran the check in its sandbox for this fix");
     expect(text.endsWith(`\n\n${ISENGARD_MARKER}`)).toBe(true);
   });
 
   it("replaces an explanation that quotes the note, and never prints the note", () => {
     const note = "Rename the helper to say what it does";
     const quoting = { N: { result: "changed", explanation: `As you said, ${note}.` } } as const;
-    const text = buildSummary({ report: quoting, labels: ["N"], note, check: "none" });
+    const text = buildSummary({
+      report: quoting,
+      labels: ["N"],
+      note,
+      check: "none",
+      sandbox: "no-sandbox",
+    });
     expect(text).toContain(AS_ASKED);
     expect(text).not.toContain(note);
+    expect(text).not.toContain("Isengard ran the check");
   });
 
   it("has no entry for a label the fix did not have", () => {
-    expect(buildSummary({ report: {}, labels: [], note: null, check: "not-run" })).not.toContain(
-      "From the developer's note",
-    );
+    const text = buildSummary({
+      report: {},
+      labels: [],
+      note: null,
+      check: "not-run",
+      sandbox: "no-sandbox",
+    });
+    expect(text).not.toContain("From the developer's note");
+    expect(text).not.toContain("Isengard ran the check");
   });
 });

@@ -118,7 +118,12 @@ describe("public analysis summaries", () => {
 
   it("builds a refused draft pull request body with optional check commands and no analysis internals", () => {
     const analysis = buildAnalysisRecord([refused(SHA, "private-finding")]);
-    const withoutCheck = analysisRefusedPullRequestBody(".scratch/f/issues/01-a.md", analysis);
+    const withoutCheck = analysisRefusedPullRequestBody(
+      ".scratch/f/issues/01-a.md",
+      analysis,
+      undefined,
+      "no-sandbox",
+    );
     expect(withoutCheck).toContain("Implements `.scratch/f/issues/01-a.md`.");
     expect(withoutCheck).toContain("draft");
     expect(withoutCheck).toContain(".isengard/runs.jsonl");
@@ -126,7 +131,12 @@ describe("public analysis summaries", () => {
     expect(withoutCheck).not.toContain("private-finding");
 
     const check = buildCheckRecord([{ commands: [okCmd("npm test")] }]);
-    const withCheck = analysisRefusedPullRequestBody(".scratch/f/issues/01-a.md", analysis, check);
+    const withCheck = analysisRefusedPullRequestBody(
+      ".scratch/f/issues/01-a.md",
+      analysis,
+      check,
+      "no-sandbox",
+    );
     expect(withCheck).toContain("- `npm test`: passed");
     expect(withCheck).toContain(".isengard/runs.jsonl");
     expect(withCheck).not.toContain("analyze.sh");

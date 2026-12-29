@@ -461,6 +461,22 @@ describe("ticket analysis refusal", () => {
   });
 });
 
+it("says the check ran on the host in a draft opened after Analysis refused", async () => {
+  writeConfig({
+    sandbox: "no-sandbox",
+    pipeline: ["implementer", "reviewer"],
+    check: ["true"],
+    analysis: { commands: ["exit 8"] },
+  });
+  const { requests, result } = await runTicketOnce(setStatus("done"));
+  expect(result.results.map((r) => r.outcome)).toEqual(["check-failed"]);
+  const pr = requirePr(requests);
+  expect(pr.draft).toBe(true);
+  expect(pr.body).toContain("Analysis refused this change.");
+  expect(pr.body).toContain("- `true`: passed");
+  expect(pr.body).toContain("Isengard ran the check on the host before this pull request opened");
+});
+
 describe("ticket analysis unreachable analyzer and ready-for-human", () => {
   it("opens the normal pull request when the analyzer is unreachable and omits the reason from public text", async () => {
     vi.stubEnv("ANALYZER_TOKEN", TOKEN);

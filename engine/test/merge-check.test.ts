@@ -59,7 +59,6 @@ import {
   baseCheckBranches,
   answerWithMerger,
 } from "./merge-fixture.ts";
-import { MERGE_CHECK_SANDBOX_NOTE } from "../src/core/check.ts";
 import { MERGE_ANALYSIS_REFUSED, STALE_REVIEW_REPORT_NOTE } from "../src/core/merge-check.ts";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { readStatus, STATUS_SCHEMA_VERSION, type LiveStatus } from "../src/status.ts";
@@ -461,6 +460,9 @@ describe("the line about check", () => {
   });
 });
 
+const MERGE_HOST_NOTE =
+  "Isengard ran the check on the host for this update, separately from the project's CI.";
+
 describe("the look-again comment", () => {
   let restoreHome: () => void;
   beforeEach(() => {
@@ -471,9 +473,12 @@ describe("the look-again comment", () => {
     restoreHome();
   });
 
-  it("lists each check command as passed and notes Isengard's sandbox in a project with check", async () => {
+  it("lists each passed check command and says the check ran on the host with no-sandbox", async () => {
     moveBase("work.txt", "base version\n");
-    writeConfig({ check: ["grep -qx resolved work.txt", "test -f work.txt"] });
+    writeConfig({
+      sandbox: "no-sandbox",
+      check: ["grep -qx resolved work.txt", "test -f work.txt"],
+    });
     const { comments, publisher } = fakePublisher();
     const result = await goFixing(publisher, RESOLVE_CONFLICT);
     expect(result.outcome).toBe("look-again");
@@ -481,7 +486,7 @@ describe("the look-again comment", () => {
     expect(body).toContain(
       "Check commands:\n- `grep -qx resolved work.txt`: passed\n- `test -f work.txt`: passed",
     );
-    expect(body).toContain(MERGE_CHECK_SANDBOX_NOTE);
+    expect(body).toContain(MERGE_HOST_NOTE);
     expect(body).not.toContain("before this pull request opened");
     expect(body).not.toContain(STALE_REVIEW_REPORT_NOTE);
   });
@@ -495,7 +500,7 @@ describe("the look-again comment", () => {
     const body = comments.at(0)?.body ?? "";
     expect(body).toContain(`- \`${BROKEN_BY_MERGE}\`: passed`);
     expect(body).toContain("- `test -f work.txt`: passed");
-    expect(body).toContain(MERGE_CHECK_SANDBOX_NOTE);
+    expect(body).toContain(MERGE_HOST_NOTE);
     expect(body).not.toContain("broke-here");
     expect(lastTicketRecord().merge?.check?.attempts.at(0)?.commands.at(0)?.output).toContain(
       "broke-here",
@@ -512,7 +517,7 @@ describe("the look-again comment", () => {
     expect(result.outcome).toBe("look-again");
     const body = comments.at(0)?.body ?? "";
     expect(body).toContain(`- \`${FAILS_ON_RESOLUTION}\`: passed`);
-    expect(body).toContain(MERGE_CHECK_SANDBOX_NOTE);
+    expect(body).toContain(MERGE_HOST_NOTE);
     expect(body).not.toContain("resolution-failed");
     expect(lastTicketRecord().merge?.check?.attempts.at(0)?.commands.at(0)?.output).toContain(
       "resolution-failed",

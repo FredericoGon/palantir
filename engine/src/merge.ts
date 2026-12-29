@@ -564,6 +564,7 @@ function lookAgainComment(params: {
   before: string;
   baseCommit: string;
   after: string;
+  sandbox: string;
   check?: CheckRecord | undefined;
   analysis?: AnalysisRecord | undefined;
   hasReviewReport: boolean;
@@ -580,6 +581,7 @@ function lookAgainComment(params: {
     ticketId: ticket.id,
     message,
     laterCommits,
+    sandbox: params.sandbox,
     check: params.check,
     analysis:
       params.analysis === undefined
@@ -1172,6 +1174,7 @@ async function applyCheckedUpdate(
     before: beforePush,
     baseCommit,
     after: checked.commit,
+    sandbox: flow.options.sandbox?.name ?? flow.config.sandbox,
     check: checked.record?.check,
     analysis: checked.analysis,
     hasReviewReport: hasReport,
