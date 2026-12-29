@@ -8,6 +8,7 @@ import {
   type ProviderSuggestion,
   type Terminal,
 } from "./choice.ts";
+import { withFixerAdvisories } from "./adapters/fixer-advisory.ts";
 import { readChoiceQuotas, runStoppableChoice } from "./adapters/provider-choice.ts";
 import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
 import { formatQuotas, withQuotaRecording, type QuotaReport } from "./quota.ts";
@@ -872,7 +873,9 @@ async function chooseInteractively(
   if (options.signal?.aborted) return undefined;
   const suggested = await suggestForSession(options, config, report);
   const assigned = assignFromCycle(suggested.providers, needing.length);
-  return askProviders(terminal, config.providers, needing, assigned, formatQuotas(report, suggested.reason), suggested.reason);
+  const quotas = withFixerAdvisories(report.quotas, config, now, options.ignoreQuota);
+  const display = formatQuotas({ ...report, quotas }, suggested.reason, { showFixerAdvisories: true });
+  return askProviders(terminal, config.providers, needing, assigned, display, suggested.reason);
 }
 
 /** Which provider each ticket needing a choice runs on: from `--provider`, the caller's choice, or the question. */

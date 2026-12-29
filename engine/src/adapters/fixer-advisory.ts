@@ -68,3 +68,7 @@ export function withFixerAdvisories(
     return fixerAdvisory === undefined ? quota : { ...quota, fixerAdvisory };
   });
 }
+
+export function formatFixerAdvisory(provider: string, advisory: FixerAdvisory): string {
+  return `Low fixer quota for ${provider} (${advisory.model}). ${advisory.limit} had ${String(advisory.remainingPercent)}% remaining when read.`;
+}
