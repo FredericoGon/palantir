@@ -21,18 +21,18 @@ Include `"providers": [{ "name": "claude-code" }]` when `.isengard/config.json` 
 
 ### What is lost with `no-sandbox`
 
-With `no-sandbox`, there is no container or OS sandbox around the agent:
+`no-sandbox` removes Isengard's outer container or OS sandbox. Claude Code's own enforced sandbox can still restrict its shell commands, so an allowed command may still fail when it writes outside the permitted folders. Otherwise, agents run directly on the host with your rights:
 
-- Agents run directly on the host with your own rights, files, network access, environment variables and Claude Code sign-in (Isengard skips its `.sandcastle/.env` token check; see [Credentials](../../engine/README.md#credentials)).
+- Agents run with your account, files, network access, environment variables and Claude Code sign-in (Isengard skips its `.sandcastle/.env` token check; see [Credentials](../../engine/README.md#credentials)).
 - Agents can read any local file or exported variable that you can read, including ignored files outside the worktree.
 - A [shared glossary](../../engine/README.md#shared-glossary) is read in place without a read-only mount; only the prompt tells agents not to edit it.
 - The [package cache](../../engine/README.md#package-cache) has no effect in `no-sandbox`.
 
 ## Claude Code allow rules
 
-With `no-sandbox`, Sandcastle does not pass `--dangerously-skip-permissions` to Claude Code. Because Isengard runs agents unattended with nobody at the terminal to approve prompts, any operation not covered by an allow rule is denied automatically.
+With `no-sandbox`, Sandcastle does not pass `--dangerously-skip-permissions` to Claude Code. Because Isengard runs agents unattended with nobody at the terminal to approve prompts, any operation that would otherwise ask for approval is denied automatically. Claude Code allows some operations without a rule — read-only ones and, when its own sandbox is on with automatic approval of sandboxed commands, shell commands that run inside that sandbox.
 
-Add `permissions.allow` rules in Claude Code's settings (your user settings in `~/.claude/settings.json`, the project's `.claude/settings.json`, or a gitignored `.claude/settings.local.json` copied into each worktree via `copyToWorktree` below) covering:
+Add `permissions.allow` rules in Claude Code's settings (your user settings in `~/.claude/settings.json`, the project's `.claude/settings.json`, or a gitignored `.claude/settings.local.json` copied into each worktree via `copyToWorktree` below) covering the operations that would otherwise prompt:
 
 - reading, editing and writing files in the project;
 - running the project's shell commands, including `git` commands used to inspect history, stage and commit, and the project's build, format, lint and test commands.
@@ -54,7 +54,7 @@ For example:
 }
 ```
 
-Keep the `Bash(...)` rules scoped to the commands the project actually needs rather than allowing arbitrary shell commands. Any deny rules enforced by the organisation continue to apply.
+Allow rules only prevent unattended approval prompts (they are not a security boundary); any deny rules enforced by the organisation continue to apply. If the organisation enables `allowManagedPermissionRulesOnly`, Claude Code ignores allow rules in user, project and local settings files — the rules must then come from the organisation's managed settings, so ask whoever administers them.
 
 ## Ignored instruction files
 
@@ -80,7 +80,7 @@ A new worktree starts with tracked files only. If your project keeps agent instr
 
 On a managed computer behind a proxy, VPN or TLS inspection, add a fast probe to `setup` in `.isengard/config.local.json` so network, proxy or certificate failures surface immediately:
 
-- a command that reaches the model's address (for example `curl -sS --max-time 10 -o /dev/null https://<model-host>`, which fails on DNS, proxy, firewall or TLS certificate errors even when the root path does not return `200`), or
+- a command that reaches the model's address and checks the answer came from that endpoint, not a proxy block page (a plain `curl -o /dev/null` exits `0` when a proxy completes TLS and returns a `403` block page). Compare the HTTP status (`-w '%{http_code}'`) or response text with what the endpoint returns without credentials (never put a credential in the command), and exit nonzero otherwise — for example `code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' https://<model-host>/<probe-path>) && [ "$code" = "<expected-status>" ]` (or match expected response text with `grep -q` if the status alone is not distinct). Run the `curl` once by hand on a working connection to learn the expected value;
 - a command that downloads one package from the project's registry (for example running the project's dependency install such as `npm install`, or fetching one small package into a temporary directory and removing it so no untracked files remain in the worktree).
 
 A combined `.isengard/config.local.json` looks like this:
@@ -92,7 +92,7 @@ A combined `.isengard/config.local.json` looks like this:
   "copyToWorktree": ["CLAUDE.md", "docs/agents/lessons.md"],
   "projectLessons": "inbox",
   "setup": [
-    "curl -sS --max-time 10 -o /dev/null https://<model-host>",
+    "code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' https://<model-host>/<probe-path>) && [ \"$code\" = \"<expected-status>\" ]",
     "npm install"
   ]
 }
