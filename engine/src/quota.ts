@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { codexQuota } from "./adapters/codex-quota.ts";
-import { withFixerAdvisories } from "./adapters/fixer-advisory.ts";
+import { formatFixerAdvisory, withFixerAdvisories } from "./adapters/fixer-advisory.ts";
 import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
 import type { ProviderSuggestion } from "./choice.ts";
 import { loadConfig } from "./config.ts";
@@ -191,7 +191,11 @@ const unknownText = (unknown: string, reason: string | undefined) =>
   reason?.includes(unknown.trim().replace(/\.+$/, "")) ? "see the reason below" : unknown;
 
 /** A short text form, small enough to print above a question. `reason` is the suggestion's reason, when it is shown below. */
-export function formatQuotas(report: QuotaReport, reason?: string): string {
+export function formatQuotas(
+  report: QuotaReport,
+  reason?: string,
+  options?: { readonly showFixerAdvisories: boolean },
+): string {
   const lines: string[] = [];
   for (const q of report.quotas) {
     lines.push(q.provider);
@@ -203,6 +207,9 @@ export function formatQuotas(report: QuotaReport, reason?: string): string {
       const left = l.remaining === null ? `unknown${l.note ? ` (${l.note})` : ""}` : `${Math.round(l.remaining * 100)}% left`;
       const reset = l.resetsAt === null ? "reset unknown" : `resets ${localTime(l.resetsAt)}`;
       lines.push(`  ${l.label}: ${left}, ${reset}${l.readAt ? `, read ${localTime(l.readAt)}` : ""}`);
+    }
+    if (options?.showFixerAdvisories && q.fixerAdvisory !== undefined) {
+      lines.push(`  ${formatFixerAdvisory(q.provider, q.fixerAdvisory)}`);
     }
   }
   return lines.join("\n");

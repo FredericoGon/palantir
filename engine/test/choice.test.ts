@@ -254,6 +254,20 @@ describe("run(): a ticket resumed after a Question", () => {
     expect(resumed.startReason ?? "").not.toMatch(/no longer listed/);
   });
 
+  it("warns for the new ticket's choice while the answered ticket resumes on its provider", async () => {
+    configureFixerChoice();
+    await askOn("claude-code");
+    const built: string[] = [];
+    const { terminal, atInputs } = terminalAtInputs("");
+    await runCommand([], dir, terminal, reserveRunOverrides(built, { readQuota: fixerChoiceQuota }));
+
+    expect(atInputs.at(0)).toContain("Low fixer quota for antigravity");
+    expect(atInputs.at(0)).toContain("1. f/02  antigravity");
+    expect(atInputs.at(0)).not.toMatch(/\d+\. f\/01 /);
+    expect(implementerProviders(built)).toEqual(["claude-code", "antigravity"]);
+    expect(latestTicketProvider(dir, "f/02")).toBe("antigravity");
+  });
+
   it("starts fresh on the primary, saying why, when the provider that asked is no longer listed", async () => {
     await askOn("antigravity");
     config("claude-code");
@@ -441,7 +455,10 @@ const RESERVE_NOW = new Date("2026-12-25T10:00:00.000Z");
 const RESERVE_RESET = "2026-12-25T15:00:00.000Z";
 const quiet = (): void => undefined;
 
-const writeProviders = (providers: readonly { name: ProviderName; reserve?: boolean }[], minQuotaPercent = 10): void => {
+const writeProviders = (
+  providers: readonly { name: ProviderName; reserve?: boolean; agents?: Record<string, { model: string }> }[],
+  minQuotaPercent = 10,
+): void => {
   mkdirSync(join(dir, ".isengard"), { recursive: true });
   writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ sandbox: "bwrap", minQuotaPercent, providers }));
 };
@@ -479,6 +496,104 @@ const reserveRunOverrides = (built: string[], extra: Partial<RunOptions> = {}): 
   publisher,
   now: () => RESERVE_NOW,
   ...extra,
+});
+
+const FIXER_LIMIT = "Claude and GPT models: Weekly Limit Remaining";
+const FIXER_MODEL = "claude-opus-5-5-medium";
+
+function configureFixerChoice(minQuotaPercent = 10): void {
+  const gemini = { model: "gemini-4-neon-high" };
+  writeProviders([
+    { name: "claude-code" },
+    { name: "antigravity", agents: { implementer: gemini, reviewer: gemini } },
+  ], minQuotaPercent);
+}
+
+function fixerChoiceQuota(provider: string): ProviderQuota | undefined {
+  if (provider === "claude-code") return quotaOf(provider, 0.9);
+  if (provider !== "antigravity") return undefined;
+  return {
+    provider,
+    limits: [
+      {
+        label: "Gemini Models: Weekly Limit Remaining",
+        group: "Gemini Models",
+        remaining: 0.94,
+        resetsAt: RESERVE_RESET,
+        readAt: RESERVE_NOW.toISOString(),
+      },
+      {
+        label: FIXER_LIMIT,
+        group: "Claude and GPT models",
+        remaining: 0.08,
+        resetsAt: RESERVE_RESET,
+        readAt: RESERVE_NOW.toISOString(),
+      },
+    ],
+  };
+}
+
+function terminalAtInputs(...answers: string[]) {
+  const printed: string[] = [];
+  const atInputs: string[] = [];
+  const terminal: Terminal = {
+    print: (line) => printed.push(line),
+    ask: () => {
+      atInputs.push(printed.join("\n"));
+      return Promise.resolve(answers.shift() ?? "");
+    },
+  };
+  return { terminal, printed, atInputs };
+}
+
+describe("isengard run: fixer quota in the provider picker", () => {
+  it("warns beside the provider before input, once even when choosing again, and runs on the chosen providers", async () => {
+    configureFixerChoice();
+    const built: string[] = [];
+    const { terminal, atInputs, printed } = terminalAtInputs("1", "");
+    const readQuota = vi.fn<NonNullable<RunOptions["readQuota"]>>(fixerChoiceQuota);
+    const answerInput = terminal.ask;
+    terminal.ask = (prompt) => {
+      expect(readQuota.mock.calls).toEqual([
+        ["claude-code", RESERVE_NOW],
+        ["antigravity", RESERVE_NOW],
+      ]);
+      return answerInput(prompt);
+    };
+
+    await runCommand([], dir, terminal, reserveRunOverrides(built, { readQuota }));
+
+    expect(atInputs).toHaveLength(2);
+    const first = atInputs.at(0) ?? "";
+    expect(first).toContain(`  ${FIXER_LIMIT}: 8% left`);
+    const warning = first.split("\n").find((line) => /fixer/i.test(line));
+    if (warning === undefined) throw new Error("Missing fixer warning before the first input");
+    for (const detail of ["antigravity", FIXER_MODEL, FIXER_LIMIT, "8%", "when read"]) {
+      expect(warning).toContain(detail);
+    }
+    expect(first.indexOf("\nantigravity\n")).toBeLessThan(first.indexOf(warning));
+    expect(first.indexOf(warning)).toBeLessThan(first.indexOf("Providers for the tickets"));
+    expect(first).toContain("1. f/01  claude-code");
+    expect(atInputs.at(1)).toContain("1. f/01  antigravity");
+    expect(printed.join("\n").match(/fixer/gi)).toHaveLength(1);
+    expect(latestTicketProvider(dir, "f/01")).toBe("antigravity");
+    expect(latestTicketProvider(dir, "f/02")).toBe("antigravity");
+  });
+
+  it.each([
+    { label: "--ignore-quota", args: ["--ignore-quota"], minimum: 10 },
+    { label: "a zero minimum", args: [], minimum: 0 },
+  ])("omits the warning with $label and still shows the quotas", async ({ args, minimum }) => {
+    configureFixerChoice(minimum);
+    const { terminal, atInputs, printed } = terminalAtInputs("");
+    await runCommand([...args, "--max-tickets", "1"], dir, terminal, reserveRunOverrides([], {
+      readQuota: fixerChoiceQuota,
+    }));
+
+    expect(atInputs.at(0)).toContain(`  ${FIXER_LIMIT}: 8% left`);
+    expect(printed.join("\n")).not.toMatch(/fixer/i);
+    expect(latestTicketProvider(dir, "f/01")).toBe("claude-code");
+  });
 });
 
 const THREE: readonly ProviderName[] = ["claude-code", "antigravity", "codex"];
@@ -748,6 +863,34 @@ describe("run(): manual selection and continuations with reserve providers", () 
     const terminal: Terminal = { print: quiet, ask: () => Promise.reject(new Error("asked")) };
     await runCommand(["f/01"], dir, terminal, reserveRunOverrides(built, { readQuota: () => undefined }));
     expect(implementerProviders(built)).toEqual(["claude-code"]);
+  });
+});
+
+describe("isengard run: fixer advisories with paused tickets", () => {
+  it("warns for the new ticket's choice while the paused ticket keeps its provider", async () => {
+    configureFixerChoice();
+    seedPausedReserveTicket();
+    const built: string[] = [];
+    const { terminal, atInputs } = terminalAtInputs("");
+    await runCommand([], dir, terminal, reserveRunOverrides(built, { readQuota: fixerChoiceQuota }));
+
+    expect(atInputs.at(0)).toContain("Low fixer quota for antigravity");
+    expect(atInputs.at(0)).toContain("1. f/02  antigravity");
+    expect(atInputs.at(0)).not.toMatch(/\d+\. f\/01 /);
+    expect(built).toContain("reviewer claude-code sonnet -");
+    expect(latestTicketProvider(dir, "f/02")).toBe("antigravity");
+  });
+
+  it("shows no picker or fixer advisory when only the paused ticket continues", async () => {
+    configureFixerChoice();
+    seedPausedReserveTicket();
+    const built: string[] = [];
+    const { terminal, atInputs, printed } = terminalAtInputs();
+    await runCommand(["f/01"], dir, terminal, reserveRunOverrides(built, { readQuota: fixerChoiceQuota }));
+
+    expect(atInputs).toEqual([]);
+    expect(printed).toEqual([]);
+    expect(built).toEqual(["reviewer claude-code sonnet -"]);
   });
 });
 

@@ -6,13 +6,15 @@ Use the existing `ticketsNeedingChoice` selection, which excludes tickets resumi
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The provider's warning is visible before input and printed once for the choice, even with multiple new tickets or repeated prompts after changing a selection. Healthy providers have no warning.
-- [ ] A developer can choose the warned provider and the new ticket starts on it when its first role has enough quota. Resumed or paused tickets retain their provider in a mixed session.
-- [ ] The advisory is absent when the project disables quota checks, the developer uses `--ignore-quota`, or no new ticket enters the picker.
-- [ ] Extend `engine/test/choice.test.ts` through `runCommand` or `run` with an injected fixed quota reader, fake terminal and fake agent. Assert warning order at the first input, deduplication, selection and the provider that actually starts. Run the focused choice tests and `npm run check` in `engine/`.
+- [x] The provider's warning is visible before input and printed once for the choice, even with multiple new tickets or repeated prompts after changing a selection. Healthy providers have no warning.
+- [x] A developer can choose the warned provider and the new ticket starts on it when its first role has enough quota. Resumed or paused tickets retain their provider in a mixed session.
+- [x] The advisory is absent when the project disables quota checks, the developer uses `--ignore-quota`, or no new ticket enters the picker.
+- [x] Extend `engine/test/choice.test.ts` through `runCommand` or `run` with an injected fixed quota reader, fake terminal and fake agent. Assert warning order at the first input, deduplication, selection and the provider that actually starts. Run the focused choice tests and `npm run check` in `engine/`.
 
 ## Comments
 
 Stories 1, 5 and 7–10. The quota block is printed once by `askProviders`, ahead of its input loop.
+
+The Run picker opts in to advisory formatting with the same quota report and reading time it already uses. Ticket 03 can reuse `formatFixerAdvisory` for the assigned-run output. The focused choice, quota and Plan tests, the full engine check and the root tests passed.
