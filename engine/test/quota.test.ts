@@ -3,9 +3,9 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { checkQuota, formatLocalDateTime } from "../src/core/quota.ts";
-import { formatQuotas, readQuotas, withQuotaRecording, type ProviderQuota, type QuotaReport } from "../src/quota.ts";
+import { formatQuotas, readProviderQuota, readQuotas, withQuotaRecording, type ProviderQuota, type QuotaReport } from "../src/quota.ts";
 
 const cli = join(import.meta.dirname, "../src/cli.ts");
 const FIXTURES = join(import.meta.dirname, "fixtures/antigravity");
@@ -119,6 +119,26 @@ describe("isengard quota: Antigravity", () => {
     expect(out.status).toBe(0);
     expect(json().quotas[0].unknown).toContain("token expired");
   });
+});
+
+it("stops an in-flight Antigravity quota command when the caller aborts", async () => {
+  signIn();
+  const started = join(dir, "usage-started");
+  fakeAgy(`touch "${started}"\nexec sleep 2`);
+  vi.stubEnv("ISENGARD_HOME", home);
+  vi.stubEnv("PATH", `${bin}:${process.env.PATH ?? ""}`);
+  const controller = new AbortController();
+  try {
+    const reading = readProviderQuota("antigravity", new Date(), controller.signal);
+    await vi.waitFor(() => {
+      expect(existsSync(started)).toBe(true);
+    });
+    controller.abort();
+    expect(await reading).toEqual({ provider: "antigravity", limits: [], unknown: "Antigravity quota reading stopped" });
+  } finally {
+    controller.abort();
+    vi.unstubAllEnvs();
+  }
 });
 
 describe("isengard quota: Claude Code", () => {

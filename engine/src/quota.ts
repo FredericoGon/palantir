@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile, type ExecException } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
@@ -113,24 +113,36 @@ function claudeCodeQuota(now: Date): ProviderQuota {
 
 const SIGN_IN = "run `isengard login antigravity`";
 
-function antigravityQuota(now: Date): ProviderQuota {
-  const unknown = (reason: string): ProviderQuota => ({ provider: "antigravity", limits: [], unknown: reason });
-  if (!existsSync(antigravityTokenFile())) return unknown(`not signed in: ${SIGN_IN}`);
-  const result = spawnSync("agy", ["usage", "--json"], { cwd: antigravityHome(), env: antigravityEnv(), encoding: "utf8", timeout: 30_000 });
-  if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return unknown("agy was not found on your PATH");
-  if (result.error) return unknown(`agy usage failed: ${result.error.message}`);
-  if (result.status !== 0) {
-    const detail = `${result.stderr ?? ""}`.trim().split("\n")[0] ?? "";
-    return unknown(`agy usage failed (exit ${result.status ?? "none"})${detail ? `: ${detail}` : ""}; if you are not signed in, ${SIGN_IN}`);
-  }
+const unknownAntigravity = (reason: string): ProviderQuota => ({ provider: "antigravity", limits: [], unknown: reason });
+
+function antigravityUsageFailure(error: ExecException, stderr: string): ProviderQuota {
+  if (error.code === "ABORT_ERR") return unknownAntigravity("Antigravity quota reading stopped");
+  if (error.code === "ENOENT") return unknownAntigravity("agy was not found on your PATH");
+  if (typeof error.code === "string") return unknownAntigravity(`agy usage failed: ${error.message}`);
+  if (error.killed) return unknownAntigravity("agy usage timed out");
+  const detail = stderr.trim().split("\n")[0] ?? "";
+  return unknownAntigravity(`agy usage failed (exit ${error.code ?? "none"})${detail ? `: ${detail}` : ""}; if you are not signed in, ${SIGN_IN}`);
+}
+
+async function antigravityQuota(now: Date, signal?: AbortSignal): Promise<ProviderQuota> {
+  if (!existsSync(antigravityTokenFile())) return unknownAntigravity(`not signed in: ${SIGN_IN}`);
+  const { error, stdout, stderr } = await new Promise<{ error: ExecException | null; stdout: string; stderr: string }>((resolve) => {
+    execFile("agy", ["usage", "--json"], { cwd: antigravityHome(), env: antigravityEnv(), encoding: "utf8", timeout: 30_000, signal }, (error, stdout, stderr) => {
+      resolve({ error, stdout, stderr });
+    });
+  });
+  return error ? antigravityUsageFailure(error, stderr) : parseAntigravityQuota(stdout, now);
+}
+
+function parseAntigravityQuota(stdout: string, now: Date): ProviderQuota {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(result.stdout);
+    parsed = JSON.parse(stdout);
   } catch {
-    return unknown("agy usage printed output Isengard could not read");
+    return unknownAntigravity("agy usage printed output Isengard could not read");
   }
   const groups = isRecord(parsed) && isRecord(parsed.command) && isRecord(parsed.command.data) ? parsed.command.data.groups : undefined;
-  if (!Array.isArray(groups)) return unknown("agy usage had no groups of limits");
+  if (!Array.isArray(groups)) return unknownAntigravity("agy usage had no groups of limits");
   const readAt = now.toISOString();
   const limits: Limit[] = [];
   for (const group of groups) {
@@ -148,7 +160,7 @@ function antigravityQuota(now: Date): ProviderQuota {
       });
     }
   }
-  return limits.length === 0 ? unknown("agy usage had no limits") : { provider: "antigravity", limits };
+  return limits.length === 0 ? unknownAntigravity("agy usage had no limits") : { provider: "antigravity", limits };
 }
 
 /** What is left on each of the given providers. Never throws: a quota that can't be read is unknown with its reason. */
@@ -164,7 +176,7 @@ export async function readQuotas(providers: readonly string[], now: Date = new D
 export async function readProviderQuota(provider: string, now: Date, signal?: AbortSignal): Promise<ProviderQuota> {
   try {
     if (provider === CLAUDE_CODE) return claudeCodeQuota(now);
-    if (provider === "antigravity") return antigravityQuota(now);
+    if (provider === "antigravity") return await antigravityQuota(now, signal);
     if (provider === "codex") return await codexQuota(now, signal);
     return { provider, limits: [], unknown: "Isengard cannot read this provider's limits" };
   } catch (error) {
