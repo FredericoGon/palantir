@@ -74,4 +74,4 @@ Update `engine/README.md`: the refusals, flag and record fields of `isengard mer
 - An unchanged fix carries the earlier refused Analysis forward on the same head. The merge regression reads the ticket record produced by that fix.
 - The failed ticket record carries the analysis Question only when its answer was being used by the interrupted run. An explicit retry still starts the kept work over and saves its commits in a failed-branch ref.
 - The strengthened `finish` assertion failed with the callback's base update disabled and passed with the update restored.
-- When a newer commit fails the check after an analysis fix-up, an earlier analysis refusal stays in the record as history. The merge applies the check failure rules to the new head.
+- When a newer commit fails the check after an analysis fix-up, the recorded analysis refusal still blocks the merge. With `--accept-failure`, a behind branch can continue to the merge's check.

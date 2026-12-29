@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import type { AnalysisResult } from "../src/core/analysis.ts";
@@ -115,16 +115,26 @@ it("runs the project's own check for a behind head with a failed check", async (
   expect(records().at(-1)).toMatchObject({ merge: { check: { outcome: "passed" } } });
 });
 
-it("runs the check when analysis refused an earlier commit and the behind head failed the check", async () => {
+it("refuses a behind head that failed the check after analysis refused an earlier commit", async () => {
   pushBranch();
   moveBase("base.txt", "moved");
-  writeConfig({ sandbox: "no-sandbox", check: ["test -f base.txt"] });
+  const checked = join(dir, "merge-checked");
+  writeConfig({ sandbox: "no-sandbox", check: [`touch '${checked}' && test -f base.txt`] });
   const commit = remoteHead();
   const earlier = git(dir, "rev-parse", `${commit}^`);
   seed({ commit, check, ...analysisFailure(earlier) });
 
-  expect((await goChecked(fakePublisher({ draft: true }).publisher)).outcome).toBe("merged");
-  expect(records().at(-1)).toMatchObject({ merge: { check: { outcome: "passed" } } });
+  await refuseWithoutChanges("analysis");
+  expect(existsSync(checked)).toBe(false);
+
+  const draft = fakePublisher({ draft: true });
+  expect((await goChecked(draft.publisher, acceptFailure)).outcome).toBe("merged");
+  expect(existsSync(checked)).toBe(true);
+  expect(draft.merges).toHaveLength(1);
+  expect(records().at(-1)).toMatchObject({
+    acceptedFailure: true,
+    merge: { check: { outcome: "passed" } },
+  });
 });
 
 it("refuses a failed check on a behind head when the project has removed its check", async () => {
