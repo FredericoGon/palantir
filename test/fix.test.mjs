@@ -256,6 +256,21 @@ test("the Fix button is hidden while work is alive, and disabled before Isengard
   assert.match(old, /data-act="fix"[^>]* disabled title="needs Isengard 0.17.0; installed 0.16.0"/);
 });
 
+test("action buttons without Isengard name the missing file and how to install it, without the project path", async () => {
+  const { pullHtml, ticketActionsHtml } = await buttons();
+  const expected = "No Isengard installed (node_modules/.bin/isengard). Run npm install in the project&#39;s folder.";
+  const escExpected = expected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const bare = proj({ isengardInstalled: false, isengardVersion: null });
+  const pull = pullHtml(bare, "b", null, "shire/02");
+  assert.match(pull, new RegExp(`data-act="fix"[^>]* disabled title="${escExpected}"`));
+  assert.match(pull, new RegExp(`data-act="merge"[^>]* disabled title="${escExpected}"`));
+  assert.match(pull, new RegExp(`<span class="muted why">${escExpected}</span>`));
+  const actions = ticketActionsHtml(bare, { id: "shire/06", state: "check-failed", ready: true });
+  assert.match(actions, new RegExp(`data-act="run-ticket"[^>]* disabled title="${escExpected}"`));
+  assert.match(actions, new RegExp(`data-act="fix"[^>]* disabled title="${escExpected}"`));
+  assert.doesNotMatch(actions, /\/home\//);
+});
+
 test("both files gate fix at 0.17.0", async () => {
   const html = await readFile(INDEX, "utf8"), server = await readFile(SERVER, "utf8");
   assert.match(html.match(/const ACTION_NEEDS = .*\n/)[0], /fix: "0\.17\.0"/);
