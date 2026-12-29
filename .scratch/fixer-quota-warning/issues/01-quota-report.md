@@ -6,12 +6,12 @@ Share the model resolution used by `fixerSettings` in `engine/src/adapters/fix-r
 
 **Blocked by:** None
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] With the default 10% minimum, a known applicable fixer limit at 8% produces an advisory with the fixer model, binding limit and 8% remaining even when implementer quota is healthy. A limit at the minimum produces no advisory.
-- [ ] A low limit for an unrelated model group, an unknown, unavailable or expired reading, and a provider with no resolved fixer model produce no advisory. The fixer model from provider defaults is used when no override is set. A custom minimum applies to the fixer and a zero minimum omits the advisory.
-- [ ] Quota JSON remains additive and suggestions stay independent of the advisory. Advisory evaluation introduces no second provider quota read. The standalone text form of `isengard quota` retains its existing output.
-- [ ] Extend the `isengard quota --json` tests in `engine/test/quota-commands.test.ts` using fixed readings based on `engine/test/fixtures/antigravity/usage.json` for distinct model groups. For the absent-model case, supply a known low reading for a provider with no resolved fixer model, so dropping the model guard would fail the test. Without a `providers` list, a project can use Claude Code for the implementer and name Copilot in `agents.fixer.provider`. Run the focused quota-command and fixer tests and `npm run check` in `engine/`.
+- [x] With the default 10% minimum, a known applicable fixer limit at 8% produces an advisory with the fixer model, binding limit and 8% remaining even when implementer quota is healthy. A limit at the minimum produces no advisory.
+- [x] A low limit for an unrelated model group, an unknown, unavailable or expired reading, and a provider with no resolved fixer model produce no advisory. The fixer model from provider defaults is used when no override is set. A custom minimum applies to the fixer and a zero minimum omits the advisory.
+- [x] Quota JSON remains additive and suggestions stay independent of the advisory. Advisory evaluation introduces no second provider quota read. The standalone text form of `isengard quota` retains its existing output.
+- [x] Extend the `isengard quota --json` tests in `engine/test/quota-commands.test.ts` using fixed readings based on `engine/test/fixtures/antigravity/usage.json` for distinct model groups. For the absent-model case, supply a known low reading for a provider with no resolved fixer model, so dropping the model guard would fail the test. Without a `providers` list, a project can use Claude Code for the implementer and name Copilot in `agents.fixer.provider`. Run the focused quota-command and fixer tests and `npm run check` in `engine/`.
 
 ## Comments
 
