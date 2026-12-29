@@ -8,8 +8,8 @@ Describe the two analysis fix-ups, the draft and `check-failed` route, and the l
 
 **Blocked by:** 05, 06, 07
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The section and all five named cross-references describe the shipped behavior, including the skip option, upgrade order and failure outcomes.
-- [ ] The examples contain only placeholders and explain credential placement, scope, redaction and the limits of `no-sandbox`.
-- [ ] Read the instructions against the CLI usage and the ticket, fix, merge and finish tests. Run Prettier in write mode on `engine/README.md` and run the engine's `npm run check`.
+- [x] The section and all five named cross-references describe the shipped behavior, including the skip option, upgrade order and failure outcomes.
+- [x] The examples contain only placeholders and explain credential placement, scope, redaction and the limits of `no-sandbox`.
+- [x] Read the instructions against the CLI usage and the ticket, fix, merge and finish tests. Run Prettier in write mode on `engine/README.md` and run the engine's `npm run check`.
