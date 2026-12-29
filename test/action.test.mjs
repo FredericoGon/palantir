@@ -756,6 +756,37 @@ test("Run omits low fixer quota when only continuations are selected", async () 
   }
 });
 
+test("Run applies the session limit in Isengard's ready order across features", async () => {
+  const list = {
+    ...mixedRunList,
+    features: [
+      {
+        slug: "Zebra",
+        tickets: [{ id: "Zebra/01", ready: true, state: "ready" }],
+      },
+      {
+        slug: "alpha",
+        tickets: [
+          {
+            id: "alpha/01",
+            ready: true,
+            state: "paused",
+            provider: "claude-code",
+          },
+        ],
+      },
+    ],
+  };
+  const dialog = await openRunDialog({
+    action: "run",
+    list,
+    quotaBody: fixerQuotaBody,
+    limits: { maxTickets: 1 },
+  });
+  assert.doesNotMatch(dialog.dlg.innerHTML, fixerWarning);
+  await dialog.finish("cancel");
+});
+
 test("Run escapes fixer advisory values and shows available details", async () => {
   const provider = "provider<test>";
   const list = { ...mixedRunList, providers: [provider, "antigravity"] };

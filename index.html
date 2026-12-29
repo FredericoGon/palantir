@@ -905,7 +905,13 @@ async function fetchQuota(p) {
 const includesNewRunTickets = (p, action, listed) => {
   if (action !== "run" && action !== "run-ticket") return false;
   const max = action === "run" ? limitsOf(p).maxTickets : null;
-  const taken = listed.slice(0, max ?? listed.length);
+  // The ticket list orders feature folders lexically. Run compares feature names with localeCompare.
+  const taken =
+    max == null
+      ? listed
+      : [...listed]
+          .sort((a, b) => a.id.split("/")[0].localeCompare(b.id.split("/")[0]))
+          .slice(0, max);
   return taken.some((t) => !keepsProvider(t));
 };
 const fixerAdvisoryText = (provider, { model, limit, remainingPercent }) => {

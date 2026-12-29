@@ -17,3 +17,5 @@ Use the Run flow's selected ticket or ready batch and `keepsProvider` distinctio
 Stories 2, 5 and 8–10. The quota row is already keyed by provider and rendered once. The endpoint already forwards the full report.
 
 The session limit applies to advisory visibility. Ticket 05 can reuse `includesNewRunTickets` and the plain-text `fixerAdvisoryText` in the confirmation. The Run dialog also rendered the advisory fetched through `GET /quota` from the built Isengard in a throwaway project. The focused action tests, the engine check and the root tests passed.
+
+For a capped batch, advisory visibility follows Isengard's feature collation and keeps the ticket order within each feature. The dialog keeps its existing display order and provider suggestions.
