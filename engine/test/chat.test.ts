@@ -10,10 +10,11 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { constants as osConstants, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { claudeHostSessionPath } from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { listChat, openChat } from "../src/adapters/chat.ts";
@@ -1245,5 +1246,245 @@ describe("openChat: Antigravity copy failure and concurrent creation", () => {
     expect(asked).toHaveLength(1);
     expect(printed.join("\n")).toContain("1. implementer");
     expect(readAgyInvocation().args.slice(0, 2)).toEqual(["--conversation", "agy-pick"]);
+  });
+});
+
+function noSandboxSessionLines(worktreeDir: string, sessionId: string): string {
+  return [
+    JSON.stringify({
+      type: "user",
+      cwd: worktreeDir,
+      sessionId,
+      message: { role: "user", content: "Implement the ticket" },
+    }),
+    JSON.stringify({
+      type: "assistant",
+      cwd: worktreeDir,
+      sessionId,
+      message: { role: "assistant", content: "Implemented" },
+    }),
+    JSON.stringify({
+      type: "file-history-snapshot",
+      snapshot: { trackedFileBackups: {} },
+    }),
+    "",
+  ].join("\n");
+}
+
+function seedNoSandboxClaudeRun(
+  sessionId: string,
+  targetHome: string,
+): {
+  readonly worktreeDir: string;
+  readonly originalPath: string;
+  readonly mainPath: string;
+  readonly originalBytes: Buffer;
+} {
+  writeTicket("feat", "01-nosandbox.md");
+  const realProject = realpathSync(project);
+  // Worktree path need not exist on disk: the worktree may already be gone.
+  const worktreeDir = join(realProject, ".sandcastle", "worktrees", "sandcastle-feat-01-nosandbox");
+  const projectsDir = join(targetHome, ".claude", "projects");
+  const originalPath = claudeHostSessionPath(worktreeDir, sessionId, projectsDir);
+  const mainPath = claudeHostSessionPath(realProject, sessionId, projectsDir);
+  mkdirSync(dirname(originalPath), { recursive: true });
+  writeFileSync(originalPath, noSandboxSessionLines(worktreeDir, sessionId), "utf8");
+  appendRun({
+    project: "project",
+    ticket: "feat/01",
+    ticketPath: ".scratch/feat/issues/01-nosandbox.md",
+    branch: "sandcastle/feat/01-nosandbox",
+    role: "implementer",
+    provider: "claude-code",
+    model: "opus",
+    startedAt: "2026-12-09T21:33:11.190Z",
+    endedAt: "2026-12-09T21:33:26.585Z",
+    outcome: "committed",
+    agentSession: sessionId,
+  });
+  return {
+    worktreeDir,
+    originalPath,
+    mainPath,
+    originalBytes: readFileSync(originalPath),
+  };
+}
+
+function parseJsonlRecords(file: string): Record<string, unknown>[] {
+  return readFileSync(file, "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+describe("no-sandbox Claude Code sessions: listing and opening", () => {
+  it("lists a no-sandbox session as openable without creating any file, honouring homeDir", async () => {
+    const customHome = join(root, "custom-home");
+    mkdirSync(customHome, { recursive: true });
+    const { mainPath } = seedNoSandboxClaudeRun("sess-ns-list", customHome);
+    const before = snapshotTree(customHome);
+
+    const list = await listChat({
+      cwd: project,
+      ticket: "feat/01",
+      pathEnv: bin,
+      homeDir: customHome,
+    });
+
+    expect(list.conversations).toHaveLength(1);
+    expect(list.conversations.at(0)).toMatchObject({
+      id: "sess-ns-list",
+      canOpen: true,
+      reason: null,
+    });
+    expect(existsSync(mainPath)).toBe(false);
+    const after = snapshotTree(customHome);
+    expect([...after.keys()]).toEqual([...before.keys()]);
+    for (const [key, bytes] of before) expect(after.get(key)).toEqual(bytes);
+    expect(existsSync(join(home, ".claude"))).toBe(false);
+  });
+
+  it("opens a no-sandbox session by copying under the main folder with rewritten cwd and untouched original", async () => {
+    const customHome = join(root, "custom-home-open");
+    mkdirSync(customHome, { recursive: true });
+    const { originalPath, mainPath, originalBytes } = seedNoSandboxClaudeRun(
+      "sess-ns-open",
+      customHome,
+    );
+
+    const code = await openChat({
+      cwd: project,
+      ticket: "feat/01",
+      role: "implementer",
+      terminal: fakeTerminal().terminal,
+      pathEnv: bin,
+      homeDir: customHome,
+    });
+
+    expect(code).toBe(0);
+    const realProject = realpathSync(project);
+    const call = readClaudeInvocation();
+    expect(call.cwd).toBe(realProject);
+    expect(call.args.slice(0, 3)).toEqual(["--resume", "sess-ns-open", "--fork-session"]);
+
+    expect(existsSync(mainPath)).toBe(true);
+    expect(readdirSync(dirname(mainPath))).toEqual(["sess-ns-open.jsonl"]);
+    const copiedEntries = parseJsonlRecords(mainPath);
+    expect(copiedEntries).toHaveLength(3);
+    expect(copiedEntries.at(0)?.cwd).toBe(realProject);
+    expect(copiedEntries.at(1)?.cwd).toBe(realProject);
+    expect(copiedEntries.at(2)).toEqual({
+      type: "file-history-snapshot",
+      snapshot: { trackedFileBackups: {} },
+    });
+    expect(readFileSync(originalPath)).toEqual(originalBytes);
+    expect(existsSync(join(home, ".claude"))).toBe(false);
+  });
+});
+
+describe("no-sandbox Claude Code sessions: refresh on growth", () => {
+  it("refreshes the copy when opening again after the original grew, and skips rewriting while unchanged", async () => {
+    const customHome = join(root, "custom-home-grow");
+    mkdirSync(customHome, { recursive: true });
+    const { worktreeDir, originalPath, mainPath } = seedNoSandboxClaudeRun(
+      "sess-ns-grow",
+      customHome,
+    );
+
+    const openOnce = (): Promise<number> =>
+      openChat({
+        cwd: project,
+        ticket: "feat/01",
+        role: "implementer",
+        terminal: fakeTerminal().terminal,
+        pathEnv: bin,
+        homeDir: customHome,
+      });
+
+    expect(await openOnce()).toBe(0);
+    expect(parseJsonlRecords(mainPath)).toHaveLength(3);
+    const firstCopyMtime = statSync(mainPath, { bigint: true }).mtimeNs;
+
+    // Opening again before the original changes leaves the copy untouched.
+    expect(await openOnce()).toBe(0);
+    expect(statSync(mainPath, { bigint: true }).mtimeNs).toBe(firstCopyMtime);
+
+    const continuedEntry = JSON.stringify({
+      type: "assistant",
+      cwd: worktreeDir,
+      sessionId: "sess-ns-grow",
+      message: { role: "assistant", content: "Continued after answered Question" },
+    });
+    writeFileSync(originalPath, `${readFileSync(originalPath, "utf8")}${continuedEntry}\n`, "utf8");
+    const later = new Date(Math.max(Date.now(), statSync(mainPath).mtimeMs) + 2_000);
+    utimesSync(originalPath, later, later);
+    const grownBytes = readFileSync(originalPath);
+
+    expect(await openOnce()).toBe(0);
+    expect(readdirSync(dirname(mainPath))).toEqual(["sess-ns-grow.jsonl"]);
+
+    const refreshedEntries = parseJsonlRecords(mainPath);
+    expect(refreshedEntries).toHaveLength(4);
+    expect(refreshedEntries.at(3)).toEqual({
+      type: "assistant",
+      cwd: realpathSync(project),
+      sessionId: "sess-ns-grow",
+      message: { role: "assistant", content: "Continued after answered Question" },
+    });
+    expect(readFileSync(originalPath)).toEqual(grownBytes);
+  });
+});
+
+describe("no-sandbox Claude Code sessions: missing and invalid ids", () => {
+  it("reports missing sessions and refuses session ids containing path separators", async () => {
+    const customHome = join(root, "custom-home-bad");
+    const projectsDir = join(customHome, ".claude", "projects");
+    const mainDir = dirname(
+      claudeHostSessionPath(realpathSync(project), "placeholder", projectsDir),
+    );
+    mkdirSync(join(projectsDir, "other-dir"), { recursive: true });
+    writeFileSync(join(projectsDir, "other-dir", "escaped.jsonl"), '{"type":"system"}\n');
+    mkdirSync(join(mainDir, "sub"), { recursive: true });
+    writeFileSync(join(mainDir, "sub", "nested.jsonl"), '{"type":"system"}\n');
+    writeTicket("feat", "01-bad.md");
+
+    const badIds = ["sess-nowhere", "../other-dir/escaped", "sub/nested", "sub\\nested", ".."];
+    for (const [index, badId] of badIds.entries()) {
+      appendRun({
+        ticket: "feat/01",
+        role: "implementer",
+        provider: "claude-code",
+        model: "opus",
+        startedAt: `2026-12-09T1${String(index)}:00:00.000Z`,
+        endedAt: `2026-12-09T1${String(index)}:01:00.000Z`,
+        outcome: "committed",
+        agentSession: badId,
+      });
+    }
+
+    const list = await listChat({
+      cwd: project,
+      ticket: "feat/01",
+      pathEnv: bin,
+      homeDir: customHome,
+    });
+    expect(list.conversations.every((c) => !c.canOpen)).toBe(true);
+    expect(list.conversations.every((c) => c.reason !== null && /not found/i.test(c.reason))).toBe(
+      true,
+    );
+
+    for (const badId of ["sess-nowhere", "../other-dir/escaped", "sub/nested"]) {
+      await expect(
+        openChat({
+          cwd: project,
+          ticket: "feat/01",
+          conversation: badId,
+          terminal: fakeTerminal().terminal,
+          pathEnv: bin,
+          homeDir: customHome,
+        }),
+      ).rejects.toThrow(/not found/i);
+    }
+    expect(existsSync(callRecord)).toBe(false);
   });
 });
