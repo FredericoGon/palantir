@@ -1,11 +1,16 @@
 /**
  * Title and text of a feature's final pull request, built without Git or I/O. The ticket list sits between
- * two hidden comment markers so running `isengard finish` again can replace only the list.
+ * two hidden comment markers, as does the Analysis summary when configured.
  */
+import { analysisSummaryLine, type PublicAnalysisSummary } from "./analysis.ts";
 import { pullRequestTitle } from "./ticket-key.ts";
 
 export const TICKET_LIST_START = "<!-- isengard:tickets:start -->";
 export const TICKET_LIST_END = "<!-- isengard:tickets:end -->";
+const ANALYSIS_START = "<!-- isengard:analysis:start -->";
+const ANALYSIS_END = "<!-- isengard:analysis:end -->";
+const LEGACY_CHECKS =
+  "Isengard did not check the feature as a whole; rely on CI and a review of the combined diff.";
 
 export interface FinalPullRequestTicket {
   readonly id: string;
@@ -53,26 +58,65 @@ export function replaceTicketList(
   body: string,
   tickets: readonly FinalPullRequestTicket[],
 ): string {
-  const eol = body.includes("\r\n") ? "\r\n" : "\n";
+  const eol = lineEnding(body);
   const list = formatTicketList(tickets, eol);
-  const firstStart = body.indexOf(TICKET_LIST_START);
-  const end =
-    firstStart === -1 ? -1 : body.indexOf(TICKET_LIST_END, firstStart + TICKET_LIST_START.length);
-  if (firstStart !== -1 && end !== -1) {
-    const start = body.lastIndexOf(TICKET_LIST_START, end);
-    return `${body.slice(0, start)}${list}${body.slice(end + TICKET_LIST_END.length)}`;
-  }
-  if (body.trim() === "") return list;
+  return (
+    replaceMarkedSection(body, TICKET_LIST_START, TICKET_LIST_END, list) ??
+    appendSection(body, list, eol)
+  );
+}
+
+function lineEnding(body: string): string {
+  return body.includes("\r\n") ? "\r\n" : "\n";
+}
+
+function replaceMarkedSection(
+  body: string,
+  startMarker: string,
+  endMarker: string,
+  section: string,
+): string | undefined {
+  const firstStart = body.indexOf(startMarker);
+  if (firstStart === -1) return undefined;
+  const end = body.indexOf(endMarker, firstStart + startMarker.length);
+  if (end === -1) return undefined;
+  const start = body.lastIndexOf(startMarker, end);
+  return `${body.slice(0, start)}${section}${body.slice(end + endMarker.length)}`;
+}
+
+function appendSection(body: string, section: string, eol: string): string {
+  if (body.trim() === "") return section;
   const separator = body.endsWith(`${eol}${eol}`) ? "" : body.endsWith(eol) ? eol : `${eol}${eol}`;
-  return `${body}${separator}${list}`;
+  return `${body}${separator}${section}`;
+}
+
+/** Replaces the Analysis section or the legacy sentence, using only the public disposition. */
+export function replaceAnalysisSection(body: string, analysis?: PublicAnalysisSummary): string {
+  if (analysis === undefined) return body;
+  const eol = lineEnding(body);
+  const section = [
+    ANALYSIS_START,
+    analysisSummaryLine(analysis),
+    "Review the combined diff.",
+    ANALYSIS_END,
+  ].join(eol);
+  const marked = replaceMarkedSection(body, ANALYSIS_START, ANALYSIS_END, section);
+  if (marked !== undefined) return marked;
+  const legacy = body.indexOf(LEGACY_CHECKS);
+  if (legacy === -1) return appendSection(body, section, eol);
+  const before = body.slice(0, legacy);
+  const after = body.slice(legacy + LEGACY_CHECKS.length);
+  const separator = before === "" || before.endsWith("\n") ? "" : eol + eol;
+  return before + separator + section + after;
 }
 
 /** The body of a new final pull request: spec path, marked ticket list, what was checked, and how to merge. */
 export function finalPullRequestBody(
   specPath: string,
   tickets: readonly FinalPullRequestTicket[],
+  analysis?: PublicAnalysisSummary,
 ): string {
-  return [
+  const body = [
     `Spec: \`${specPath}\``,
     "",
     "## Tickets",
@@ -81,10 +125,11 @@ export function finalPullRequestBody(
     "",
     "## Checks",
     "",
-    "Each ticket was reviewed and checked on its own on the feature branch. Isengard did not check the feature as a whole; rely on CI and a review of the combined diff.",
+    `Each ticket was reviewed and checked on its own on the feature branch. ${LEGACY_CHECKS}`,
     "",
     "## Merging",
     "",
     'Merge with a squash or a merge commit. Do not use "Rebase and merge".',
   ].join("\n");
+  return replaceAnalysisSection(body, analysis);
 }

@@ -14,13 +14,15 @@ Keep `finish` free of claims, run records and leftover branches. Handle Ctrl-C d
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Existing refusals and warnings precede the publisher lookup, and the lookup succeeds before analysis begins. The script sees the commit on origin even with local changes. Its terminal output is streamed with values redacted.
-- [ ] Refusal causes exit 1 without creation or refresh. Unreachable analysis warns and permits publication. Feature movement refuses publication, and base movement repeats the required checks. Skip bypasses the analysis and second fetch and is refused when analysis is absent.
-- [ ] New and refreshed bodies show the appropriate disposition, and a pass names the actual short SHA. Marker replacement, exact-sentence replacement and appending preserve surrounding text. The existing analysis section survives a refresh with analysis disabled.
-- [ ] Use `engine/test/finish.test.ts` with its fake publisher and a local analysis script. Test quick refusals and a failed lookup before the script, refusal with and without an existing pull request, a different local checkout, each remote ref moving, unavailable analysis, skip and its invalid use, all three refresh layouts and unconfigured text. Interrupt during sandbox startup and during analysis commands and assert no publication, worktree, temporary branch, claim or run record.
+- [x] Existing refusals and warnings precede the publisher lookup, and the lookup succeeds before analysis begins. The script sees the commit on origin even with local changes. Its terminal output is streamed with values redacted.
+- [x] Refusal causes exit 1 without creation or refresh. Unreachable analysis warns and permits publication. Feature movement refuses publication, and base movement repeats the required checks. Skip bypasses the analysis and second fetch and is refused when analysis is absent.
+- [x] New and refreshed bodies show the appropriate disposition, and a pass names the actual short SHA. Marker replacement, exact-sentence replacement and appending preserve surrounding text. The existing analysis section survives a refresh with analysis disabled.
+- [x] Use `engine/test/finish.test.ts` with its fake publisher and a local analysis script. Test quick refusals and a failed lookup before the script, refusal with and without an existing pull request, a different local checkout, each remote ref moving, unavailable analysis, skip and its invalid use, all three refresh layouts and unconfigured text. Interrupt during sandbox startup and during analysis commands and assert no publication, worktree, temporary branch, claim or run record.
 
 ## Comments
 
 The second fetch precedes the publication decision for configured analysis, as in the spec. The branch movement refusal can take precedence over a disposition from the analysis of the preceding revision. Credential preflight is required by the spec even on the explicit skip path.
+
+Finish reuses a matching package cache fill when one exists. It runs setup with a cold cache otherwise, since filling the package cache requires a project claim.

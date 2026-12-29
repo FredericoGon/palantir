@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { finish } from "../src/adapters/finish.ts";
 import { TICKET_LIST_END, TICKET_LIST_START } from "../src/core/final-pull-request.ts";
 import type { OpenPullRequest, Publisher, PullRequestRequest } from "../src/publisher.ts";
@@ -186,6 +186,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
   rmSync(remote, { recursive: true, force: true });
   while (extraDirs.length > 0) {
@@ -657,14 +658,14 @@ describe("finish: Git version check and CLI", () => {
     const cliPath = join(import.meta.dirname, "../src/cli.ts");
     const usage = spawnSync(process.execPath, [cliPath], { cwd: dir, encoding: "utf8" });
     expect(usage.status).toBe(2);
-    expect(usage.stderr).toContain("isengard finish");
+    expect(usage.stderr).toContain("isengard finish [--skip-analysis]");
 
     const extraArg = spawnSync(process.execPath, [cliPath, "finish", "extra"], {
       cwd: dir,
       encoding: "utf8",
     });
     expect(extraArg.status).toBe(2);
-    expect(extraArg.stderr).toContain("Usage: isengard finish");
+    expect(extraArg.stderr).toContain("Usage: isengard finish [--skip-analysis]");
 
     write(".isengard/config.json", JSON.stringify({ baseBranch: "main", sandbox: "no-sandbox" }));
     const refused = spawnSync(process.execPath, [cliPath, "finish"], {
@@ -674,4 +675,360 @@ describe("finish: Git version check and CLI", () => {
     expect(refused.status).toBe(1);
     expect(refused.stderr).toContain("featureBranch");
   });
+});
+
+const featureBranch = "feature/csv-export";
+const analysisStart = "<!-- isengard:analysis:start -->";
+const analysisEnd = "<!-- isengard:analysis:end -->";
+const legacyChecks =
+  "Isengard did not check the feature as a whole; rely on CI and a review of the combined diff.";
+const review = "Review the combined diff.";
+const fakeCredential = "fixture-analysis-value";
+const analysisScript = `
+printf '%s\\n' "$ISENGARD_BRANCH" "$ISENGARD_BASE" "$ISENGARD_COMMIT" \\
+  "$(git rev-parse HEAD)" "$(cat src/app.ts)" > "$1"
+test ! -e local-only || exit 99
+touch discarded
+printf 'analysis output: %s\\n' "$FINISH_ANALYZER_TOKEN"
+if [ "$2" = 88 ]; then sleep 30; fi
+exit "$2"
+`;
+
+function configureAnalysis(exitCode = 0, setup: string[] = []): string {
+  pushRemoteCommit(featureBranch, [["analyze.sh", analysisScript]]);
+  const tmp = mkdtempSync(join(tmpdir(), "isengard-finish-analysis-"));
+  extraDirs.push(tmp);
+  const report = join(tmp, "report");
+  vi.stubEnv("FINISH_ANALYZER_TOKEN", fakeCredential);
+  write(
+    ".isengard/config.local.json",
+    JSON.stringify({
+      setup,
+      analysis: {
+        commands: [`sh ./analyze.sh '${report}' ${String(exitCode)}`],
+        env: ["FINISH_ANALYZER_TOKEN"],
+        unreachableExitCode: 75,
+      },
+    }),
+  );
+  return report;
+}
+
+function finishWith(
+  state: FakePublisherState,
+  overrides: Partial<Parameters<typeof finish>[0]> = {},
+) {
+  return finish({ cwd: dir, publisher: state.publisher, log: quiet, warn: quiet, ...overrides });
+}
+
+function expectNoPublication(state: FakePublisherState): void {
+  expect(state.opened).toEqual([]);
+  expect(state.updated).toEqual([]);
+  expect(state.draftCalls()).toBe(0);
+}
+
+function expectAnalysisClean(): void {
+  expect(git(dir, "branch", "--format=%(refname:short)")).toBe(`${featureBranch}\nmain`);
+  expect(git(dir, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+  expect(readdirSync(join(dir, ".isengard")).sort()).toEqual(["config.json", "config.local.json"]);
+  expect(existsSync(join(dir, "discarded"))).toBe(false);
+}
+
+function withExistingBody(body: string): FakePublisherState {
+  return fakePublisher([
+    {
+      branch: featureBranch,
+      base: "main",
+      title: "Existing PR",
+      body,
+      pr: {
+        number: 7,
+        url: "https://example.test/pull/7",
+        head: git(dir, "rev-parse", "HEAD"),
+        base: "main",
+        draft: false,
+        checks: [],
+      },
+    },
+  ]);
+}
+
+it("looks up the final pull request after warnings and streams redacted Analysis of the fetched commit", async () => {
+  const report = configureAnalysis();
+  pushRemoteCommit("main", [["base.txt", "advance base"]]);
+  write("local-only", "local commit");
+  git(dir, "add", "local-only");
+  git(dir, "commit", "-qm", "Local commit");
+  write("src/app.ts", "uncommitted edit");
+  const local = git(dir, "rev-parse", "HEAD");
+  const state = fakePublisher();
+  const events: string[] = [];
+  const find = state.publisher.findOpenPullRequest.bind(state.publisher);
+  state.publisher.findOpenPullRequest = (request) => {
+    expect(existsSync(report)).toBe(false);
+    events.push("lookup");
+    return find(request);
+  };
+  await finishWith(state, { warn: (line) => events.push(line), log: (line) => events.push(line) });
+
+  const commit = git(remote, "rev-parse", `refs/heads/${featureBranch}`);
+  expect(readFileSync(report, "utf8").trimEnd().split("\n")).toEqual([
+    featureBranch,
+    "main",
+    commit,
+    commit,
+    "export const version = 1;",
+  ]);
+  expect(events.at(0)).toContain("behind origin/main");
+  expect(events.at(1)).toContain("1 local commit");
+  expect(events.at(2)).toBe("lookup");
+  expect(events).toContain("analysis output: ***");
+  expect(events.join("\n")).not.toContain(fakeCredential);
+  const short = git(dir, "rev-parse", "--short", commit);
+  const body = state.opened.at(0)?.body;
+  expect(body).toContain(
+    `${analysisStart}\nAnalysis passed on commit \`${short}\`.\n${review}\n${analysisEnd}`,
+  );
+  expect(body).not.toContain(legacyChecks);
+  expect(body).not.toContain("analyze.sh");
+  expect(body).not.toContain("analysis output");
+  expect(git(dir, "rev-parse", "HEAD")).toBe(local);
+  expect(readFileSync(join(dir, "src/app.ts"), "utf8")).toBe("uncommitted edit");
+  expectAnalysisClean();
+});
+
+it("refuses open tickets before the lookup or Analysis", async () => {
+  const report = configureAnalysis();
+  pushRemoteCommit(featureBranch, [
+    [".scratch/csv-export/issues/03-open.md", ticketText("03: Open", "needs-info")],
+  ]);
+  const state = fakePublisher();
+  await expect(finishWith(state)).rejects.toThrow("csv-export/03");
+  expect(state.findCalls).toEqual([]);
+  expect(existsSync(report)).toBe(false);
+});
+
+it("reports a failed publisher lookup before Analysis starts", async () => {
+  const report = configureAnalysis();
+  const state = fakePublisher();
+  state.publisher.findOpenPullRequest = () => Promise.reject(new Error("Lookup failed"));
+  await expect(finishWith(state)).rejects.toThrow("Lookup failed");
+  expect(existsSync(report)).toBe(false);
+  expectNoPublication(state);
+});
+
+it.each([false, true])(
+  "refuses publication after Analysis fails (existing PR: %s)",
+  async (existing) => {
+    const report = configureAnalysis(8);
+    const state = existing ? withExistingBody("Keep this body") : fakePublisher();
+    await expect(finishWith(state)).rejects.toThrow(
+      /Analysis refused.*Fix the feature branch or add tickets.*isengard finish/s,
+    );
+    expect(existsSync(report)).toBe(true);
+    expectNoPublication(state);
+    if (existing) expect(state.prs.at(0)?.body).toBe("Keep this body");
+    expectAnalysisClean();
+  },
+);
+
+it("warns and publishes only the public disposition when Analysis is unavailable", async () => {
+  configureAnalysis(75);
+  const state = fakePublisher();
+  const result = await finishWith(state);
+  expect(result.warnings.join("\n")).toContain("Analysis could not be completed");
+  const body = state.opened.at(0)?.body;
+  expect(body).toContain("Analysis was not completed.");
+  expect(body).not.toContain("The analyzer could not be reached");
+  expect(body).not.toContain(fakeCredential);
+  expect(body).not.toContain("analyze.sh");
+});
+
+it("refuses when the feature branch moves during Analysis, including after an Analysis refusal", async () => {
+  configureAnalysis(8);
+  const state = withExistingBody("Keep this body");
+  await expect(
+    finishWith(state, {
+      log: (line) => {
+        if (line === "analysis output: ***")
+          pushRemoteCommit(featureBranch, [["later.txt", "advance"]]);
+      },
+    }),
+  ).rejects.toThrow(/origin\/feature\/csv-export.*moved.*isengard finish/s);
+  expectNoPublication(state);
+  expect(state.prs.at(0)?.body).toBe("Keep this body");
+  expectAnalysisClean();
+});
+
+it("repeats the merge check when the base moves during Analysis", async () => {
+  configureAnalysis();
+  pushRemoteCommit(featureBranch, [["src/app.ts", "feature side"]]);
+  const state = fakePublisher();
+  await expect(
+    finishWith(state, {
+      log: (line) => {
+        if (line === "analysis output: ***")
+          pushRemoteCommit("main", [["src/app.ts", "base side"]]);
+      },
+    }),
+  ).rejects.toThrow(/would conflict:[\s\S]*src\/app\.ts/);
+  expectNoPublication(state);
+});
+
+it("publishes when a moved base still passes the ticket and merge checks", async () => {
+  configureAnalysis();
+  const state = fakePublisher();
+  await finishWith(state, {
+    log: (line) => {
+      if (line === "analysis output: ***") pushRemoteCommit("main", [["later.txt", "advance"]]);
+    },
+  });
+  expect(git(dir, "rev-parse", "refs/remotes/origin/main")).toBe(git(remote, "rev-parse", "main"));
+  expect(state.opened.at(0)?.body).toContain("Analysis passed on commit");
+});
+
+it("skips Analysis and the second fetch when explicitly requested", async () => {
+  const report = configureAnalysis(8);
+  const state = fakePublisher();
+  const find = state.publisher.findOpenPullRequest.bind(state.publisher);
+  const base = git(dir, "rev-parse", "refs/remotes/origin/main");
+  state.publisher.findOpenPullRequest = (request) => {
+    pushRemoteCommit("main", [["later.txt", "advance after fetch"]]);
+    return find(request);
+  };
+  await finishWith(state, { skipAnalysis: true });
+  expect(existsSync(report)).toBe(false);
+  expect(git(dir, "rev-parse", "refs/remotes/origin/main")).toBe(base);
+  expect(state.opened.at(0)?.body).toContain("Analysis was skipped.");
+});
+
+it("refuses --skip-analysis without configured Analysis before the lookup", async () => {
+  const state = fakePublisher();
+  await expect(finishWith(state, { skipAnalysis: true })).rejects.toThrow(
+    /--skip-analysis.*configured/,
+  );
+  expect(state.findCalls).toEqual([]);
+  expectNoPublication(state);
+});
+
+it("exits 1 for an Analysis refusal and accepts --skip-analysis through the CLI", () => {
+  const report = configureAnalysis(8);
+  const bin = mkdtempSync(join(tmpdir(), "isengard-finish-gh-"));
+  extraDirs.push(bin);
+  const calls = join(bin, "calls");
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/bin/sh
+printf '%s %s\\n' "$1" "$2" >> "$FINISH_GH_CALLS"
+case "$1 $2" in
+  'pr list') printf '[]\\n' ;;
+  'pr create') printf 'https://example.test/pull/1\\n' ;;
+  *) exit 99 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`, FINISH_GH_CALLS: calls };
+  const cli = join(import.meta.dirname, "../src/cli.ts");
+  const refused = spawnSync(process.execPath, [cli, "finish"], { cwd: dir, encoding: "utf8", env });
+  expect(refused.status).toBe(1);
+  expect(refused.stderr).toContain("Analysis refused");
+  expect(refused.stdout).toContain("analysis output: ***");
+  expect(readFileSync(calls, "utf8")).toBe("pr list\n");
+  expect(existsSync(report)).toBe(true);
+  rmSync(report);
+
+  const skipped = spawnSync(process.execPath, [cli, "finish", "--skip-analysis"], {
+    cwd: dir,
+    encoding: "utf8",
+    env,
+  });
+  expect(skipped.status).toBe(0);
+  expect(skipped.stdout).toContain("Final pull request opened");
+  expect(readFileSync(calls, "utf8")).toBe("pr list\npr list\npr create\n");
+  expect(existsSync(report)).toBe(false);
+  expectAnalysisClean();
+});
+
+it.each([false, true])(
+  "requires credentials before the lookup (skip: %s)",
+  async (skipAnalysis) => {
+    const report = configureAnalysis();
+    vi.stubEnv("FINISH_ANALYZER_TOKEN", undefined);
+    const state = fakePublisher();
+    await expect(finishWith(state, { skipAnalysis })).rejects.toThrow(
+      "Missing Analysis credential FINISH_ANALYZER_TOKEN",
+    );
+    expect(state.findCalls).toEqual([]);
+    expect(existsSync(report)).toBe(false);
+  },
+);
+
+const ticketSection = `${TICKET_LIST_START}\n- \`csv-export/01\`: 01: First ticket\n- \`csv-export/02\`: 02: Skipped ticket (wontfix, left out)\n${TICKET_LIST_END}`;
+const oldList = `${TICKET_LIST_START}\nObsolete ticket list\n${TICKET_LIST_END}`;
+const skippedSection = `${analysisStart}\nAnalysis was skipped.\n${review}\n${analysisEnd}`;
+
+it.each([
+  [
+    `Intro  \n${analysisStart}\nOld summary\n${analysisEnd}\nFooter \t\n${oldList}\n`,
+    `Intro  \n${skippedSection}\nFooter \t\n${ticketSection}\n`,
+  ],
+  [
+    `Intro. ${legacyChecks}\nFooter \t\n${oldList}`,
+    `Intro. \n\n${skippedSection}\nFooter \t\n${ticketSection}`,
+  ],
+  [`Intro \t\n${oldList}\nFooter  `, `Intro \t\n${ticketSection}\nFooter  \n\n${skippedSection}`],
+])(
+  "refreshes the Analysis section and ticket list while preserving surrounding text",
+  async (body, expected) => {
+    configureAnalysis();
+    const state = withExistingBody(body);
+    await finishWith(state, { skipAnalysis: true });
+    expect(state.updated).toEqual([{ number: 7, body: expected }]);
+    expect(state.opened).toEqual([]);
+  },
+);
+
+it("keeps an existing Analysis section verbatim when Analysis is disabled", async () => {
+  const state = withExistingBody(
+    `${oldList}\r\n\r\n${skippedSection.replaceAll("\n", "\r\n")}\r\nFooter  `,
+  );
+  await finishWith(state);
+  expect(state.updated.at(0)?.body).toBe(
+    `${ticketSection.replaceAll("\n", "\r\n")}\r\n\r\n${skippedSection.replaceAll("\n", "\r\n")}\r\nFooter  `,
+  );
+});
+
+it("awaits cleanup and leaves an existing pull request alone on Ctrl-C during Analysis commands", async () => {
+  const report = configureAnalysis(88);
+  const state = withExistingBody("Keep this body");
+  await expect(
+    finishWith(state, {
+      log: (line) => {
+        if (line === "analysis output: ***") process.emit("SIGINT");
+      },
+    }),
+  ).rejects.toThrow("Finish interrupted");
+  expect(existsSync(report)).toBe(true);
+  expectNoPublication(state);
+  expectAnalysisClean();
+});
+
+it("awaits cleanup and opens nothing on Ctrl-C during sandbox setup", async () => {
+  const started = join(dir, "setup-started");
+  const report = configureAnalysis(0, [`touch '${started}'; sleep 30`]);
+  const state = fakePublisher();
+  const running = finishWith(state);
+  const stopped = expect(running).rejects.toThrow("Finish interrupted");
+  try {
+    await vi.waitFor(() => {
+      expect(existsSync(started)).toBe(true);
+    });
+  } finally {
+    process.emit("SIGINT");
+    await stopped;
+  }
+  expect(existsSync(report)).toBe(false);
+  expectNoPublication(state);
+  expectAnalysisClean();
 });

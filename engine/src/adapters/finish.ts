@@ -1,18 +1,27 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
+import type { AnalysisConfig, Config } from "../config.ts";
+import type { PublicAnalysisSummary } from "../core/analysis.ts";
 import { openForFinish } from "../core/feature-branch.ts";
 import {
   finalPullRequestBody,
   finalPullRequestTitle,
+  replaceAnalysisSection,
   replaceTicketList,
 } from "../core/final-pull-request.ts";
+import { PACKAGE_CACHE_PATH } from "../core/package-cache.ts";
 import { ticketKeyFor } from "../core/ticket-key.ts";
 import { specPath } from "../core/ticket-paths.ts";
 import { git, gitOk } from "../git.ts";
 import { ghPublisher, type OpenPullRequest, type Publisher } from "../publisher.ts";
-import type { BranchTicket } from "../tickets.ts";
-import { loadFeatureConfig, type Feature } from "./feature-config.ts";
+import { ticketsOnBranch, type BranchTicket } from "../tickets.ts";
 import { resolveAnalysisEnv } from "./analysis-env.ts";
-import { commitsBehind, originFeatureTickets } from "./feature-state.ts";
+import { runAnalysis } from "./analysis.ts";
+import { loadFeatureConfig, type Feature } from "./feature-config.ts";
+import { commitsBehind } from "./feature-state.ts";
+import { readPackageCacheState, selectPackageCacheInputs } from "./package-cache.ts";
+import type { SessionPackageCache } from "./ready-sandbox.ts";
 
 export interface FinishOptions {
   /** The project's root directory. */
@@ -21,6 +30,7 @@ export interface FinishOptions {
   log?: ((line: string) => void) | undefined;
   warn?: ((line: string) => void) | undefined;
   publisher?: Publisher | undefined;
+  skipAnalysis?: boolean;
 }
 
 export type FinishAction = "opened" | "updated" | "up-to-date";
@@ -87,12 +97,21 @@ function fetchOriginBranch(cwd: string, branch: string): void {
   }
 }
 
-function fetchOriginBranches(cwd: string, feature: Feature): void {
+interface FetchedBranches {
+  readonly head: string;
+  readonly base: string;
+}
+
+function fetchOriginBranches(cwd: string, feature: Feature): FetchedBranches {
   if (!gitOk(cwd, "remote", "get-url", "origin")) {
     throw new Error('Cannot reach origin: no remote named "origin" is configured.');
   }
   fetchOriginBranch(cwd, feature.branch);
   fetchOriginBranch(cwd, feature.into);
+  return {
+    head: git(cwd, "rev-parse", `refs/remotes/origin/${feature.branch}`),
+    base: git(cwd, "rev-parse", `refs/remotes/origin/${feature.into}`),
+  };
 }
 
 function openTicketsRefusal(feature: Feature, open: readonly BranchTicket[]): string {
@@ -106,8 +125,13 @@ function openTicketsRefusal(feature: Feature, open: readonly BranchTicket[]): st
   ].join("\n");
 }
 
-function checkTicketsForFinish(cwd: string, feature: Feature, ticketsDir: string): BranchTicket[] {
-  const tickets = originFeatureTickets(cwd, feature, ticketsDir);
+function checkTicketsForFinish(
+  cwd: string,
+  feature: Feature,
+  ticketsDir: string,
+  head: string,
+): BranchTicket[] {
+  const tickets = ticketsOnBranch(cwd, head, feature.name, ticketsDir);
   const open = openForFinish(tickets);
   if (open.length > 0) throw new Error(openTicketsRefusal(feature, open));
   if (!tickets.some((t) => t.status === "done")) {
@@ -130,12 +154,10 @@ function conflictRefusal(feature: Feature, files: readonly string[]): string {
   ].join("\n");
 }
 
-function checkMergeWithBase(cwd: string, feature: Feature): void {
-  const baseRef = `refs/remotes/origin/${feature.into}`;
-  const featureRef = `refs/remotes/origin/${feature.branch}`;
+function checkMergeWithBase(cwd: string, feature: Feature, { head, base }: FetchedBranches): void {
   const result = spawnSync(
     "git",
-    ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", baseRef, featureRef],
+    ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", base, head],
     { cwd, encoding: "utf8" },
   );
   if (result.error !== undefined) throw result.error;
@@ -155,7 +177,7 @@ function checkMergeWithBase(cwd: string, feature: Feature): void {
     );
   }
   const mergedTree = result.stdout.split("\0").at(0) ?? "";
-  const baseTree = git(cwd, "rev-parse", `${baseRef}^{tree}`);
+  const baseTree = git(cwd, "rev-parse", `${base}^{tree}`);
   if (mergedTree === baseTree) {
     throw new Error(
       `Merging ${feature.branch} into ${feature.into} would change nothing (for example, the feature may already have been merged).`,
@@ -163,17 +185,20 @@ function checkMergeWithBase(cwd: string, feature: Feature): void {
   }
 }
 
-function collectWarnings(cwd: string, feature: Feature, warn: (line: string) => void): void {
-  const featureRef = `refs/remotes/origin/${feature.branch}`;
-  const baseRef = `refs/remotes/origin/${feature.into}`;
-  const behind = commitsBehind(cwd, featureRef, baseRef);
+function collectWarnings(
+  cwd: string,
+  feature: Feature,
+  { head, base }: FetchedBranches,
+  warn: (line: string) => void,
+): void {
+  const behind = commitsBehind(cwd, head, base);
   if (behind !== null && behind > 0) {
     const commits = behind === 1 ? "1 commit" : `${String(behind)} commits`;
     warn(
       `Warning: ${feature.branch} is ${commits} behind origin/${feature.into} (no conflicts); carrying on.`,
     );
   }
-  const localAhead = commitsBehind(cwd, featureRef, `refs/heads/${feature.branch}`);
+  const localAhead = commitsBehind(cwd, head, `refs/heads/${feature.branch}`);
   if (localAhead !== null && localAhead > 0) {
     const commits = localAhead === 1 ? "1 local commit" : `${String(localAhead)} local commits`;
     warn(`Warning: ${feature.branch} has ${commits} not on origin; not pushing.`);
@@ -188,29 +213,144 @@ function specOnBranch(cwd: string, ref: string, specPath: string): string | unde
   }
 }
 
-async function refreshOpenPullRequest(
-  cwd: string,
-  publisher: Publisher,
-  existing: OpenPullRequest,
-  tickets: readonly BranchTicket[],
-  log: (line: string) => void,
-): Promise<"updated" | "up-to-date"> {
-  const currentBody = await publisher.readPullRequestBody({ cwd, number: existing.number });
-  const nextBody = replaceTicketList(currentBody, tickets);
-  if (nextBody === currentBody) {
-    log(`Final pull request already up to date: ${existing.url}`);
-    return "up-to-date";
-  }
-  await publisher.updatePullRequestBody({ cwd, number: existing.number, body: nextBody });
-  log(`Final pull request updated: ${existing.url}`);
-  return "updated";
+interface FinishFlow {
+  readonly cwd: string;
+  readonly config: Config;
+  readonly feature: Feature;
+  readonly publisher: Publisher;
+  readonly signal: AbortSignal;
+  readonly log: (line: string) => void;
+  readonly warn: (line: string) => void;
 }
 
-/**
- * Checks the folder's feature branch on `origin` against the base branch and opens or refreshes the final
- * pull request. Takes no claim, writes no record, starts no agent, and changes no local branch or file.
- */
-export async function finish(options: FinishOptions): Promise<FinishResult> {
+function checkFetchedBranches(
+  { cwd, config, feature }: FinishFlow,
+  fetched: FetchedBranches,
+): BranchTicket[] {
+  const tickets = checkTicketsForFinish(cwd, feature, config.ticketsDir, fetched.head);
+  checkMergeWithBase(cwd, feature, fetched);
+  return tickets;
+}
+
+function existingPackageCache({
+  cwd,
+  config,
+  feature,
+  warn,
+}: FinishFlow): SessionPackageCache | undefined {
+  if (!config.packageCache) return undefined;
+  // Filling the package cache requires a project claim. Finish can use an existing matching fill.
+  const { active } = readPackageCacheState(cwd);
+  if (active === undefined) return undefined;
+  try {
+    const inputs = selectPackageCacheInputs({
+      ...config,
+      gitDir: cwd,
+      projectDir: cwd,
+      baseBranch: feature.into,
+    });
+    if (inputs.kind !== "eligible" || inputs.fingerprint !== active.fingerprint) return undefined;
+    return {
+      copy: {
+        directory: join(cwd, PACKAGE_CACHE_PATH, active.directory),
+        archives: active.archives,
+      },
+      warn,
+    };
+  } catch {
+    warn("Warning: could not select the package cache for Analysis.");
+    return undefined;
+  }
+}
+
+async function analyzeFeature(
+  flow: FinishFlow,
+  analysisConfig: AnalysisConfig,
+  fetched: FetchedBranches,
+  tickets: readonly BranchTicket[],
+): Promise<{ analysis: PublicAnalysisSummary; tickets: readonly BranchTicket[] }> {
+  const { cwd, config, feature, signal, log, warn } = flow;
+  log(`Running Analysis for ${feature.branch}...`);
+  const result = await runAnalysis({
+    cwd,
+    config: { ...config, analysis: analysisConfig },
+    branch: feature.branch,
+    baseBranch: feature.into,
+    commit: fetched.head,
+    packageCache: existingPackageCache(flow),
+    signal,
+    onLine: log,
+    warn,
+  });
+  signal.throwIfAborted();
+  const refreshed = fetchOriginBranches(cwd, feature);
+  if (refreshed.head !== fetched.head) {
+    throw new Error(`origin/${feature.branch} moved during Analysis. Run isengard finish again.`);
+  }
+  const checkedTickets =
+    refreshed.base === fetched.base ? tickets : checkFetchedBranches(flow, refreshed);
+  if (result.outcome === "refused") {
+    throw new Error(
+      `Analysis refused ${feature.branch}. The final pull request was neither opened nor changed. Fix the feature branch or add tickets, then run isengard finish again.`,
+    );
+  }
+  if (result.outcome === "not-analyzed") {
+    warn(`Warning: Analysis could not be completed: ${result.reason}`);
+    return { analysis: { outcome: "not-analyzed" }, tickets: checkedTickets };
+  }
+  return {
+    analysis: { outcome: "passed", commit: git(cwd, "rev-parse", "--short", fetched.head) },
+    tickets: checkedTickets,
+  };
+}
+
+async function publishFinalPullRequest(
+  { cwd, config, feature, publisher, signal, log, warn }: FinishFlow,
+  existing: OpenPullRequest | null,
+  head: string,
+  tickets: readonly BranchTicket[],
+  analysis: PublicAnalysisSummary | undefined,
+): Promise<Pick<FinishResult, "pullRequest" | "action">> {
+  if (existing !== null) {
+    signal.throwIfAborted();
+    const request = { cwd, number: existing.number };
+    const currentBody = await publisher.readPullRequestBody(request);
+    const nextBody = replaceAnalysisSection(replaceTicketList(currentBody, tickets), analysis);
+    await setImmediate();
+    signal.throwIfAborted();
+    if (nextBody === currentBody) {
+      log(`Final pull request already up to date: ${existing.url}`);
+      return { pullRequest: existing.url, action: "up-to-date" };
+    }
+    await publisher.updatePullRequestBody({ ...request, body: nextBody });
+    log(`Final pull request updated: ${existing.url}`);
+    return { pullRequest: existing.url, action: "updated" };
+  }
+
+  const path = specPath(config.ticketsDir, feature.name);
+  const specText = specOnBranch(cwd, head, path);
+  const key = ticketKeyFor(config.ticketKey, feature.name, warn);
+  const title = finalPullRequestTitle(feature.name, specText, key);
+  const body = finalPullRequestBody(path, tickets, analysis);
+  // A signal received during synchronous Git work is delivered when the event loop resumes.
+  await setImmediate();
+  signal.throwIfAborted();
+  const pullRequest = await publisher.openPullRequest({
+    cwd,
+    branch: feature.branch,
+    base: feature.into,
+    title,
+    body,
+    skipPush: true,
+  });
+  log(`Final pull request opened: ${pullRequest}`);
+  return { pullRequest, action: "opened" };
+}
+
+async function finishWithSignal(
+  options: FinishOptions,
+  signal: AbortSignal,
+): Promise<FinishResult> {
   const { cwd } = options;
   const log = options.log ?? console.log;
   const warnOut = options.warn ?? console.warn;
@@ -232,48 +372,57 @@ export async function finish(options: FinishOptions): Promise<FinishResult> {
     );
   }
   checkGitVersion(cwd);
-  fetchOriginBranches(cwd, feature);
-  const tickets = checkTicketsForFinish(cwd, feature, config.ticketsDir);
-  checkMergeWithBase(cwd, feature);
-  collectWarnings(cwd, feature, recordWarn);
+  const flow = { cwd, config, feature, publisher, log, warn: recordWarn, signal };
+  const fetched = fetchOriginBranches(cwd, feature);
+  let tickets: readonly BranchTicket[] = checkFetchedBranches(flow, fetched);
+  collectWarnings(cwd, feature, fetched, recordWarn);
+  if (options.skipAnalysis === true && config.analysis === undefined) {
+    throw new Error("--skip-analysis requires configured Analysis.");
+  }
 
+  signal.throwIfAborted();
   const existing = await publisher.findOpenPullRequest({
     cwd,
     branch: feature.branch,
     base: feature.into,
+    signal,
   });
-  if (existing !== null) {
-    const action = await refreshOpenPullRequest(cwd, publisher, existing, tickets, log);
-    return {
-      feature: feature.name,
-      branch: feature.branch,
-      base: feature.into,
-      pullRequest: existing.url,
-      action,
-      warnings,
-    };
+  signal.throwIfAborted();
+  let analysis: PublicAnalysisSummary | undefined;
+  if (options.skipAnalysis === true) {
+    analysis = { outcome: "skipped" };
+  } else if (config.analysis !== undefined) {
+    ({ analysis, tickets } = await analyzeFeature(flow, config.analysis, fetched, tickets));
   }
-
-  const path = specPath(config.ticketsDir, feature.name);
-  const specText = specOnBranch(cwd, `refs/remotes/origin/${feature.branch}`, path);
-  const key = ticketKeyFor(config.ticketKey, feature.name, recordWarn);
-  const title = finalPullRequestTitle(feature.name, specText, key);
-  const body = finalPullRequestBody(path, tickets);
-  const pullRequest = await publisher.openPullRequest({
-    cwd,
-    branch: feature.branch,
-    base: feature.into,
-    title,
-    body,
-    skipPush: true,
-  });
-  log(`Final pull request opened: ${pullRequest}`);
+  const publication = await publishFinalPullRequest(
+    flow,
+    existing,
+    fetched.head,
+    tickets,
+    analysis,
+  );
   return {
     feature: feature.name,
     branch: feature.branch,
     base: feature.into,
-    pullRequest,
-    action: "opened",
+    ...publication,
     warnings,
   };
+}
+
+/**
+ * Checks the feature on origin and opens or refreshes its final pull request.
+ * Takes no claim, writes no run record and starts no agent.
+ */
+export async function finish(options: FinishOptions): Promise<FinishResult> {
+  const controller = new AbortController();
+  const interrupt = () => {
+    controller.abort(new Error("Finish interrupted."));
+  };
+  process.on("SIGINT", interrupt);
+  try {
+    return await finishWithSignal(options, controller.signal);
+  } finally {
+    process.off("SIGINT", interrupt);
+  }
 }
