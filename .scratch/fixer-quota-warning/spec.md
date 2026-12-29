@@ -1,6 +1,6 @@
 # Warn about low fixer quota before a ticket starts
 
-**Status:** ready-for-planner
+**Status:** planned
 
 Source idea [#372](https://github.com/FredericoGon/palantir/issues/372).
 
