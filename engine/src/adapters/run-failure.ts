@@ -14,7 +14,10 @@ export interface FailureSignals {
   readonly lastRateLimitEvent: RateLimitEventInfo | undefined;
 }
 
-export type QuotaReader = (provider: string, now: Date) => ProviderQuota | undefined;
+export type QuotaReader = (
+  provider: string,
+  now: Date,
+) => ProviderQuota | undefined | Promise<ProviderQuota | undefined>;
 
 /**
  * Wraps an agent's stream parser to capture failure signals during a run: structured provider errors,

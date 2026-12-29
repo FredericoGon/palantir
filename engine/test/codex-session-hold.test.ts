@@ -759,10 +759,19 @@ describe("isengard run: Codex hold release on pre-ticket low quota", () => {
     expect(skipped.results).toEqual([]);
     expect(skipped.skipped).toHaveLength(1);
     expect(skipped.skipped.at(0)?.reason).toContain("5-hour");
-    expect(holdsDuringQuota).toHaveLength(2);
-    for (const held of holdsDuringQuota) {
-      expect(held).toMatchObject({ kind: "work", project: "project-a", ticket: "f/01" });
-    }
+    expect(holdsDuringQuota).toHaveLength(4);
+    expect(holdsDuringQuota.at(0)).toBeUndefined();
+    expect(holdsDuringQuota.at(1)).toMatchObject({
+      kind: "work",
+      project: "project-a",
+      ticket: "f/01",
+    });
+    expect(holdsDuringQuota.at(2)).toBeUndefined();
+    expect(holdsDuringQuota.at(3)).toMatchObject({
+      kind: "work",
+      project: "project-a",
+      ticket: "f/01",
+    });
     expect(codexHoldHolder()).toBeUndefined();
   });
 });

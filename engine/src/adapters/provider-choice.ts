@@ -1,5 +1,5 @@
 import type { Terminal } from "../choice.ts";
-import { readQuotas, type QuotaReport } from "../quota.ts";
+import { readQuotas, type ProviderQuota, type QuotaReport } from "../quota.ts";
 import type { ProviderName } from "../roles.ts";
 import type { QuotaReader } from "./run-failure.ts";
 
@@ -10,20 +10,21 @@ export interface StoppableChoiceOptions {
 }
 
 /** Reads quotas for the provider question, using the test reader when one is supplied. */
-export function readChoiceQuotas(
+export async function readChoiceQuotas(
   providers: readonly ProviderName[],
   now: Date,
   readQuota?: QuotaReader,
   signal?: AbortSignal,
 ): Promise<QuotaReport> {
   if (!readQuota) return readQuotas(providers, now, signal);
-  return Promise.resolve({
-    schemaVersion: 1,
-    quotas: providers.map(
-      (provider) =>
-        readQuota(provider, now) ?? { provider, limits: [], unknown: "no quota reading" },
-    ),
-  });
+  const quotas: ProviderQuota[] = [];
+  for (const provider of providers) {
+    if (signal?.aborted) break;
+    quotas.push(
+      (await readQuota(provider, now)) ?? { provider, limits: [], unknown: "no quota reading" },
+    );
+  }
+  return { schemaVersion: 1, quotas };
 }
 
 /**

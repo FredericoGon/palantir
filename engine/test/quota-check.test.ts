@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { claudeCode, codex, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CLAIM_FILE } from "../src/adapters/claim-files.ts";
 import { codexHoldHolder } from "../src/adapters/codex-hold.ts";
 import type { QuotaReader } from "../src/adapters/run-failure.ts";
 import { answer } from "../src/answer.ts";
@@ -224,7 +225,13 @@ describe("isengard run: skipping when quota is low", () => {
       publisher,
     });
 
-    expect(checked).toEqual(["claude-code", "antigravity", "antigravity"]);
+    expect(checked).toEqual([
+      "claude-code",
+      "antigravity",
+      "claude-code",
+      "antigravity",
+      "antigravity",
+    ]);
     expect(result.skipped.map((s) => s.ticket.id)).toEqual(["f/01"]);
     expect(result.results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/02", "done"]]);
     expect(requests.map((r) => r.branch)).toEqual([B2]);
@@ -248,7 +255,7 @@ describe("isengard run: re-reading quota, single ticket, and multiple low limits
       now: () => NOW,
       readQuota: () => {
         reads++;
-        return reads <= 2 ? claudeQuota(0.5) : claudeQuota(0.03);
+        return reads <= 3 ? claudeQuota(0.5) : claudeQuota(0.03);
       },
       log: noop,
       warn: noop,
@@ -257,7 +264,7 @@ describe("isengard run: re-reading quota, single ticket, and multiple low limits
       publisher,
     });
 
-    expect(reads).toBe(3);
+    expect(reads).toBe(4);
     expect(result.results.map((r) => r.ticket.id)).toEqual(["f/01"]);
     expect(requests.map((r) => r.branch)).toEqual([B1]);
     expect(result.skipped.map((s) => [s.ticket.id, s.reason])).toEqual([
@@ -383,7 +390,7 @@ describe("isengard run: Codex quota", () => {
     expect(roles).toEqual(["codex/implementer", "codex/reviewer"]);
     expect(requests.map((r) => r.branch)).toEqual([B1]);
     expect(git(dir, "rev-parse", B1)).toBe(pausedHead);
-    expect(readFileSync(trace, "utf8").match(/account\/rateLimits\/read/g)).toHaveLength(6);
+    expect(readFileSync(trace, "utf8").match(/account\/rateLimits\/read/g)).toHaveLength(8);
     expect(codexHoldHolder()).toBeUndefined();
   });
 
@@ -467,7 +474,7 @@ describe("isengard run: Codex failures", () => {
       { kind: "ticket", outcome: "failed", failure },
     ]);
     expect(requests).toEqual([]);
-    expect(readFileSync(trace, "utf8").match(/account\/rateLimits\/read/g)).toHaveLength(2);
+    expect(readFileSync(trace, "utf8").match(/account\/rateLimits\/read/g)).toHaveLength(3);
     expect(codexHoldHolder()).toBeUndefined();
   });
 });
@@ -917,5 +924,140 @@ describe("isengard watch: daily cap with quota-skipped ticket", () => {
       ],
     });
     expect(requests).toEqual([]);
+  });
+});
+
+function configureSingleProviderLowFixer(): void {
+  writeConfig({
+    providers: [
+      {
+        name: "antigravity",
+        agents: {
+          implementer: { model: "gemini-4-neon-high" },
+          reviewer: { model: "gemini-4-neon-high" },
+        },
+      },
+    ],
+  });
+}
+
+describe("isengard run and watch: implied single-provider fixer advisory", () => {
+  it("warns once before the first new ticket starts on an implied single provider and runs all taken tickets", async () => {
+    addTicket(T2, "Second");
+    configureSingleProviderLowFixer();
+    const { requests, publisher } = fakePublisher();
+    const events: string[] = [];
+    const logs: string[] = [];
+    let reads = 0;
+
+    const result = await run({
+      cwd: dir,
+      dryRun: false,
+      providerRefusal: () => undefined,
+      now: () => NOW,
+      readQuota: () => {
+        reads++;
+        return agyQuota(0.9, 0.08);
+      },
+      log: (line) => {
+        logs.push(line);
+        events.push(`log:${line}`);
+      },
+      warn: noop,
+      agent: (role) => {
+        events.push(`agent:${role}`);
+        return fakeAgent(
+          role === "implementer" ? markDone(requests.length === 0 ? T1 : T2) : "true",
+          "antigravity",
+        );
+      },
+      sandbox: noSandbox(),
+      publisher,
+    });
+
+    const warning =
+      "Low fixer quota for antigravity (claude-opus-5-5-medium). Claude and GPT models: Five Hour Limit Remaining had 8% remaining when read.";
+    expect(logs.filter((line) => line === warning)).toHaveLength(1);
+    expect(events.indexOf(`log:${warning}`)).toBeLessThan(
+      events.findIndex((entry) => entry.startsWith("agent:")),
+    );
+    expect(result.results.map((r) => [r.ticket.id, r.outcome])).toEqual([
+      ["f/01", "done"],
+      ["f/02", "done"],
+    ]);
+    expect(requests.map((r) => r.branch)).toEqual([B1, B2]);
+    // 1 advisory read + 2 fresh role preflight reads per ticket.
+    expect(reads).toBe(5);
+  });
+});
+
+describe("isengard watch and stop: fixer advisory guards", () => {
+  it("emits no fixer warning and performs no advisory-only quota read in an unattended watch", async () => {
+    configureSingleProviderLowFixer();
+    const { requests, publisher } = fakePublisher();
+    const logs: string[] = [];
+    const warns: string[] = [];
+    let reads = 0;
+
+    const result = await watch({
+      cwd: dir,
+      maxChecks: 1,
+      providerRefusal: () => undefined,
+      now: () => NOW,
+      readQuota: () => {
+        reads++;
+        return agyQuota(0.9, 0.08);
+      },
+      log: (line) => logs.push(line),
+      warn: (line) => warns.push(line),
+      agent: (role) => fakeAgent(role === "implementer" ? markDone(T1) : "true", "antigravity"),
+      sandbox: noSandbox(),
+      publisher,
+    });
+
+    expect(result.sessions.map((s) => s.results.map((r) => [r.ticket.id, r.outcome]))).toEqual([
+      [["f/01", "done"]],
+    ]);
+    expect(requests.map((r) => r.branch)).toEqual([B1]);
+    expect([...logs, ...warns].join("\n")).not.toMatch(/Low fixer quota/i);
+    // Only the implementer and reviewer preflight checks ran; no advisory-only read.
+    expect(reads).toBe(2);
+  });
+
+  it("prevents a queued ticket from starting and releases the claim when aborted during an advisory read", async () => {
+    configureSingleProviderLowFixer();
+    const claimPath = join(dir, ".isengard", CLAIM_FILE);
+    const abort = new AbortController();
+    const logs: string[] = [];
+    let claimHeldDuringRead = false;
+    let agentCalls = 0;
+
+    const result = await run({
+      cwd: dir,
+      dryRun: false,
+      providerRefusal: () => undefined,
+      signal: abort.signal,
+      now: () => NOW,
+      readQuota: () => {
+        claimHeldDuringRead = existsSync(claimPath);
+        abort.abort();
+        return agyQuota(0.9, 0.08);
+      },
+      log: (line) => logs.push(line),
+      warn: noop,
+      agent: () => {
+        agentCalls++;
+        return fakeAgent(markDone(T1), "antigravity");
+      },
+      sandbox: noSandbox(),
+      publisher: fakePublisher().publisher,
+    });
+
+    expect(claimHeldDuringRead).toBe(true);
+    expect(result.results).toEqual([]);
+    expect(agentCalls).toBe(0);
+    expect(logs.join("\n")).not.toMatch(/Low fixer quota/i);
+    expect(existsSync(claimPath)).toBe(false);
+    expect(branchList()).toEqual(["main"]);
   });
 });

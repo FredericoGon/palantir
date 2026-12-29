@@ -8,6 +8,11 @@ import {
   type ProviderSuggestion,
   type Terminal,
 } from "./choice.ts";
+import {
+  warnAssignedFixerQuotas,
+  type ExistingQuotaReadings,
+  type WarnAssignedFixerQuotasParams,
+} from "./adapters/assigned-fixer-advisory.ts";
 import { withFixerAdvisories } from "./adapters/fixer-advisory.ts";
 import { readChoiceQuotas, runStoppableChoice } from "./adapters/provider-choice.ts";
 import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
@@ -327,11 +332,12 @@ async function runClaimed(
   if (options.watch && taken.length === 0) {
     return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
   }
-  const chosen = await chooseWhileStoppable(options, config, needing, log);
-  if (chosen === undefined) {
+  const choice = await chooseWhileStoppable(options, config, needing, log);
+  if (choice === undefined) {
     log("Stopped before any ticket started.");
     return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
   }
+  const { chosen } = choice;
   const providerOf = (ticket: Ticket): { provider: ProviderName; staleReason?: string } =>
     ticket.pause
       ? resumeProvider(config.providers, ticket.pause)
@@ -353,6 +359,29 @@ async function runClaimed(
   // One owner of Ctrl-C for the resumed merges and the pipelines after them: a stop holds back everything queued.
   const interrupts = ownInterrupts(options, log);
   options = interrupts.options;
+  if (
+    await warnAssignedOrRelease(
+      {
+        config,
+        providers: [...new Set(needing.map((t) => providerOf(t).provider))],
+        existing: choice.readings,
+        ignoreQuota: options.ignoreQuota,
+        watch: options.watch !== undefined || options.startedBy === "watch",
+        warnedInPicker: choice.warnedInPicker,
+        now: options.now,
+        readQuota: options.readQuota,
+        shouldStop: options.shouldStop,
+        signal: options.signal,
+        stopBeforeTicketSignal: options.stopBeforeTicketSignal,
+        log,
+      },
+      interrupts.release,
+    )
+  ) {
+    interrupts.release();
+    log("Stopped before any ticket started.");
+    return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
+  }
   for (const ticket of mergerResumes) {
     if (options.shouldStop?.() || options.signal?.aborted) break;
     if (options.cap && capRemaining !== undefined && capRemaining <= 0) {
@@ -489,6 +518,18 @@ async function runClaimed(
 
 function stoppingBeforeTicket(options: RunOptions): boolean {
   return options.shouldStop?.() === true || options.signal?.aborted === true || options.stopBeforeTicketSignal?.aborted === true;
+}
+
+async function warnAssignedOrRelease(
+  params: WarnAssignedFixerQuotasParams,
+  release: () => void,
+): Promise<boolean> {
+  try {
+    return await warnAssignedFixerQuotas(params);
+  } catch (error) {
+    release();
+    throw error;
+  }
 }
 
 function buildTicketSandbox(
@@ -798,19 +839,30 @@ async function quotaSkipReason(
   return quotaSkipReasonForRole(options, config, provider, firstRole, currentSession, ticket.small);
 }
 
-async function suggestForSession(
+interface SessionSuggestion {
+  readonly suggestion: ProviderSuggestion;
+  readonly readings?: ExistingQuotaReadings | undefined;
+}
+
+interface ChoiceResolution {
+  readonly chosen: Map<string, ProviderName>;
+  readonly warnedInPicker: boolean;
+  readonly readings?: ExistingQuotaReadings | undefined;
+}
+
+async function suggestForSessionWithReadings(
   options: RunOptions,
   config: Config,
   existingReport?: QuotaReport,
-): Promise<ProviderSuggestion> {
+): Promise<SessionSuggestion> {
   const lastUsed = latestTicketProvider(options.cwd);
   if (config.reserveProviders.length === 0) {
-    return suggestProviders({ providers: config.providers, reserveProviders: [], lastUsed });
+    return { suggestion: suggestProviders({ providers: config.providers, reserveProviders: [], lastUsed }) };
   }
   const now = options.now?.() ?? new Date();
   const needsQuota = !options.ignoreQuota && config.minQuotaPercent > 0;
   const report = existingReport ?? (needsQuota ? await choiceQuotas(options, config.providers, now) : undefined);
-  return resolveProviderSuggestion({
+  const suggestion = resolveProviderSuggestion({
     cwd: options.cwd,
     config,
     quotas: report?.quotas ?? [],
@@ -820,6 +872,18 @@ async function suggestForSession(
     ignoreQuota: options.ignoreQuota,
     providerRefusal: refusalCheck(options, config),
   });
+  return {
+    suggestion,
+    ...(report !== undefined ? { readings: { quotas: report.quotas, now } } : {}),
+  };
+}
+
+async function suggestForSession(
+  options: RunOptions,
+  config: Config,
+  existingReport?: QuotaReport,
+): Promise<ProviderSuggestion> {
+  return (await suggestForSessionWithReadings(options, config, existingReport)).suggestion;
 }
 
 async function logDryRunSuggestion(
@@ -841,7 +905,7 @@ function chooseWhileStoppable(
   config: Config,
   needing: Ticket[],
   log: (line: string) => void,
-): Promise<Map<string, ProviderName> | undefined> {
+): Promise<ChoiceResolution | undefined> {
   return runStoppableChoice(options, (signal) =>
     chooseProviders(signal === undefined ? options : { ...options, signal }, config, needing, log),
   );
@@ -852,14 +916,14 @@ async function chooseAlternate(
   config: Config,
   needing: readonly Ticket[],
   log: (line: string) => void,
-): Promise<ProviderName[] | undefined> {
-  if (needing.length === 0) return [];
-  const suggested = await suggestForSession(options, config);
+): Promise<{ readonly providers: ProviderName[]; readonly readings?: ExistingQuotaReadings | undefined } | undefined> {
+  if (needing.length === 0) return { providers: [] };
+  const { suggestion: suggested, readings } = await suggestForSessionWithReadings(options, config);
   if (options.signal?.aborted) return undefined;
   const assigned = assignFromCycle(suggested.providers, needing.length);
   log(`Providers:\n${needing.map((t, i) => `  ${t.path} -> ${assigned.at(i) ?? ""}`).join("\n")}`);
   if (suggested.reason !== undefined) log(suggested.reason);
-  return assigned;
+  return { providers: assigned, readings };
 }
 
 async function chooseInteractively(
@@ -884,21 +948,30 @@ async function chooseProviders(
   config: Config,
   needing: Ticket[],
   log: (line: string) => void,
-): Promise<Map<string, ProviderName> | undefined> {
+): Promise<ChoiceResolution | undefined> {
   const { providers } = config;
   const primary = providers[0]!;
-  const pick = (names: readonly ProviderName[] | undefined) =>
-    names === undefined ? undefined : new Map(needing.map((t, i) => [t.id, names[i]!] as const));
+  const pick = (
+    names: readonly ProviderName[] | undefined,
+    warnedInPicker = false,
+    readings?: ExistingQuotaReadings,
+  ): ChoiceResolution | undefined =>
+    names === undefined
+      ? undefined
+      : { chosen: new Map(needing.map((t, i) => [t.id, names[i]!] as const)), warnedInPicker, readings };
   if (providers.length < 2) return pick(needing.map(() => primary));
   if (options.providerFor) {
     const unlisted = Object.values(options.providerFor).find((p) => !providers.includes(p));
     if (unlisted) throw new ChoiceError(`Unknown provider "${unlisted}". Use one of: ${providers.join(", ")}.`);
     return pick(needing.map((t) => options.providerFor![t.id] ?? primary));
   }
-  if (options.provider === "alternate") return pick(await chooseAlternate(options, config, needing, log));
+  if (options.provider === "alternate") {
+    const alt = await chooseAlternate(options, config, needing, log);
+    return alt === undefined ? undefined : pick(alt.providers, false, alt.readings);
+  }
   if (options.provider) return pick(needing.map(() => options.provider as ProviderName));
-  if (needing.length === 0) return new Map();
-  if (options.terminal) return pick(await chooseInteractively(options, config, needing, options.terminal));
+  if (needing.length === 0) return { chosen: new Map(), warnedInPicker: false };
+  if (options.terminal) return pick(await chooseInteractively(options, config, needing, options.terminal), true);
   if (options.requireChoice) {
     throw new ChoiceError(
       `The project lists ${providers.join(" and ")}, and there is no terminal to ask which each ticket runs on. Pass --provider <name> or --provider alternate.`,
