@@ -7,13 +7,13 @@ import { RECORDS_DIR, RECORDS_FILE } from "../records.ts";
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Skip fixes whose results were never published. */
+/** Skip fixes and merges whose results were never published. */
 function ticketOfLine(line: string, ticketId: string): Record<string, unknown> | undefined {
   try {
     const parsed: unknown = JSON.parse(line);
     if (!isObject(parsed) || parsed.kind !== "ticket" || parsed.ticket !== ticketId)
       return undefined;
-    if (parsed.outcome === "not-fixed") return undefined;
+    if (parsed.outcome === "not-fixed" || parsed.outcome === "not-merged") return undefined;
     if (parsed.outcome === "asked" && isObject(parsed.fix)) return undefined;
     return parsed;
   } catch {

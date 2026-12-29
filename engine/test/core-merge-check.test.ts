@@ -9,6 +9,8 @@ import {
   baseMovedAgainReason,
   combineMergeRecords,
   formatLookAgainComment,
+  MERGE_ANALYSIS_REFUSED,
+  MERGE_ANALYSIS_STOPPED,
   STALE_REVIEW_REPORT_NOTE,
 } from "../src/core/merge-check.ts";
 import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
@@ -117,6 +119,26 @@ describe("formatLookAgainComment without check and with reviewer's report", () =
       hasReviewReport: false,
     });
     expect(withoutReport).not.toContain(STALE_REVIEW_REPORT_NOTE);
+  });
+
+  it("includes the public analysis summary line when provided without altering output when omitted", () => {
+    const withPassed = formatLookAgainComment({
+      ticketId: "f/01",
+      message: "Merge main",
+      laterCommits: [],
+      analysis: "Analysis passed on commit `1a2b3c4`.",
+    });
+    expect(withPassed).toContain("Analysis passed on commit `1a2b3c4`.");
+    const withNotAnalyzed = formatLookAgainComment({
+      ticketId: "f/01",
+      message: "Merge main",
+      laterCommits: [],
+      analysis: "Analysis was not completed.",
+    });
+    expect(withNotAnalyzed).toContain("Analysis was not completed.");
+    expect(MERGE_ANALYSIS_REFUSED).toContain("Nothing was pushed");
+    expect(MERGE_ANALYSIS_REFUSED).toContain(".isengard/runs.jsonl");
+    expect(MERGE_ANALYSIS_STOPPED).toContain("stopped during the analysis");
   });
 });
 

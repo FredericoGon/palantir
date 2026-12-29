@@ -756,3 +756,31 @@ describe("isengard fix after an unsuccessful fix of comments", () => {
     expect(calls.prompts[0]).not.toContain(EARLIER);
   });
 });
+
+it("ignores unpublished not-merged analysis refusals in latestFailingCheck", () => {
+  pushBranch();
+  seed({
+    kind: "ticket",
+    ticket: "f/01",
+    outcome: "not-merged",
+    analysis: {
+      outcome: "refused",
+      attempts: [
+        {
+          outcome: "refused",
+          commit: "1111111111111111111111111111111111111111",
+          commands: [
+            {
+              command: "sh ./analyze.sh",
+              exitCode: 1,
+              timedOut: false,
+              durationMs: 5,
+              output: "unpublished merger finding",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  expect(latestFailingCheck(dir, "f/01")).toBeNull();
+});

@@ -24,6 +24,8 @@ import { glossarySandboxPath, withGlossaryContext } from "./core/glossary.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { loadFeatureConfig, type Feature } from "./adapters/feature-config.ts";
 import { resolveAnalysisEnv } from "./adapters/analysis-env.ts";
+import { shortAnalyzedCommit } from "./adapters/analysis.ts";
+import { analysisSummaryFromRecord, type AnalysisRecord } from "./core/analysis.ts";
 import { logIfReadyToFinish } from "./adapters/feature-state.ts";
 import type { Config } from "./config.ts";
 import { featureOfTicketId, wrongPullRequestBaseRefusal } from "./core/feature-branch.ts";
@@ -541,7 +543,7 @@ async function pullRequestHasReviewReport(
   }
 }
 
-/** The merge commit's message, commits after it, check result and report note as the comment on the pull request. */
+/** The merge commit's message, commits after it, check result, analysis disposition and report note as the comment on the pull request. */
 function lookAgainComment(params: {
   cwd: string;
   ticket: Ticket;
@@ -549,6 +551,7 @@ function lookAgainComment(params: {
   baseCommit: string;
   after: string;
   check?: CheckRecord | undefined;
+  analysis?: AnalysisRecord | undefined;
   hasReviewReport: boolean;
 }): string {
   const { cwd, ticket, before, baseCommit, after } = params;
@@ -564,6 +567,10 @@ function lookAgainComment(params: {
     message,
     laterCommits,
     check: params.check,
+    analysis:
+      params.analysis === undefined
+        ? undefined
+        : analysisSummaryFromRecord(params.analysis, shortAnalyzedCommit(cwd, params.analysis)),
     plan: ticket.plan === true,
     hasReviewReport: params.hasReviewReport,
   });
@@ -849,6 +856,7 @@ interface MergeFlow {
   dockerWithoutAgentChecked: boolean;
   suggestedCheck: boolean;
   mergeRecord?: MergeRecord | undefined;
+  analysis?: AnalysisRecord | undefined;
   outcome: MergeResult["outcome"];
   reason?: string | undefined;
   question?: MergeResult["question"] | undefined;
@@ -898,6 +906,9 @@ function mergeLive(status: StatusWriter, role: () => string): MergeLive {
   return {
     setCheck: (check) => {
       status.setCheck(check);
+    },
+    setAnalysis: (analysis) => {
+      status.setAnalysis(analysis);
     },
     setMergeStep: (step) => {
       setMergeStep(status, role(), step);
@@ -1099,6 +1110,7 @@ async function applyCheckedUpdate(
   baseCommit: string,
 ): Promise<"done" | "base-moved"> {
   flow.mergeRecord = combineMergeRecords(flow.mergeRecord, checked.record);
+  if ("analysis" in checked && checked.analysis !== undefined) flow.analysis = checked.analysis;
   if ("asked" in checked) {
     flow.question = { number: checked.asked.number, text: checked.asked.text, role: "merger" };
     flow.outcome = "asked";
@@ -1128,6 +1140,7 @@ async function applyCheckedUpdate(
     baseCommit,
     after: checked.commit,
     check: checked.record?.check,
+    analysis: checked.analysis,
     hasReviewReport: hasReport,
   });
   await commentOnPullRequest(flow.publisher, { cwd: flow.options.cwd, number: flow.pr.number, body }, flow.warn);
@@ -1244,7 +1257,15 @@ async function runMergerRoute(flow: MergeFlow, round: MergeRound): Promise<Merge
         after,
         resuming !== undefined,
       )
-    : pushUncheckedMergerUpdate(cwd, update, after, resuming !== undefined);
+    : await pushUncheckedMergerUpdate({
+        ...checkParamsFor(flow),
+        baseBranch: base,
+        ticketPath: ticket.path,
+        plan: ticket.plan === true,
+        update,
+        commit: after,
+        resuming: resuming !== undefined,
+      });
   return applyCheckedUpdate(flow, checked, baseCommit);
 }
 
@@ -1423,6 +1444,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
       ...(flow.question ? { question: flow.question } : {}),
       ...(flow.reason ? { reason: flow.reason } : {}),
       ...(flow.mergeRecord ? { merge: flow.mergeRecord } : {}),
+      ...(flow.analysis ? { analysis: flow.analysis } : {}),
     });
     if (flow.outcome === "merged") {
       // Only once the merge is on record: nothing that goes wrong here may make it look refused.

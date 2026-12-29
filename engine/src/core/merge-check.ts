@@ -55,6 +55,14 @@ export function mergeCheckStartReason(message: string): string {
 /** Why a merge stopped during its check was not merged. */
 export const MERGE_CHECK_STOPPED = "The merge was stopped during the check; nothing was pushed.";
 
+/** Why a merge whose Analysis refused the merger's change was not merged. Never includes commands, output or reasons. */
+export const MERGE_ANALYSIS_REFUSED =
+  "Analysis refused the merger's change. Nothing was pushed; the findings are in `.isengard/runs.jsonl`.";
+
+/** Why a merge stopped during Analysis was not merged. */
+export const MERGE_ANALYSIS_STOPPED =
+  "The merge was stopped during the analysis; nothing was pushed.";
+
 /** Why a merge whose base moved a second time during the merge was not merged. */
 export function baseMovedAgainReason(baseBranch: string): string {
   return `The base ${baseBranch} kept moving during the merge; merge again once it settles.`;
@@ -79,6 +87,7 @@ export interface LookAgainCommentParams {
   readonly message: string;
   readonly laterCommits: readonly string[];
   readonly check?: CheckRecord | undefined;
+  readonly analysis?: string | undefined;
   readonly plan?: boolean | undefined;
   readonly hasReviewReport?: boolean | undefined;
 }
@@ -102,7 +111,15 @@ function mergeCheckLines(check: CheckRecord | undefined, plan: boolean): readonl
 
 /** Builds the pull request comment for a `look-again` merge. Never includes check command output. */
 export function formatLookAgainComment(params: LookAgainCommentParams): string {
-  const { ticketId, message, laterCommits, check, plan = false, hasReviewReport = false } = params;
+  const {
+    ticketId,
+    message,
+    laterCommits,
+    check,
+    analysis,
+    plan = false,
+    hasReviewReport = false,
+  } = params;
   return withMarker(
     [
       message !== "" ? message : `The base was merged into the branch of ${ticketId}.`,
@@ -111,6 +128,7 @@ export function formatLookAgainComment(params: LookAgainCommentParams): string {
         : []),
       "",
       ...mergeCheckLines(check, plan),
+      ...(analysis !== undefined ? ["", analysis] : []),
       ...(hasReviewReport ? ["", STALE_REVIEW_REPORT_NOTE] : []),
       "",
       `This update holds code you haven't seen. Look again, then merge once more with \`isengard merge ${ticketId}\`.`,
