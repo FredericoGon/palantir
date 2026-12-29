@@ -1,10 +1,12 @@
 import { rmSync, chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProviderQuota } from "../src/quota.ts";
 import { formatLocalDateTime } from "../src/core/quota.ts";
 import {
+  ANALYSIS_FINDING,
+  ANALYSIS_TOKEN,
   BROKEN_BY_MERGE,
   LOW_QUOTA,
   NO_AGENT,
@@ -15,10 +17,12 @@ import {
   localHead,
   mergerRuns,
   moveBase,
+  moveBaseOnRemote,
   pushBranch,
   remoteHead,
   useScratchHome,
   writeConfig,
+  writeMergeAnalysis,
   FAILING,
   beforeMerge,
   dir,
@@ -56,7 +60,7 @@ import {
   answerWithMerger,
 } from "./merge-fixture.ts";
 import { MERGE_CHECK_SANDBOX_NOTE } from "../src/core/check.ts";
-import { STALE_REVIEW_REPORT_NOTE } from "../src/core/merge-check.ts";
+import { MERGE_ANALYSIS_REFUSED, STALE_REVIEW_REPORT_NOTE } from "../src/core/merge-check.ts";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { readStatus, STATUS_SCHEMA_VERSION, type LiveStatus } from "../src/status.ts";
 import type { Publisher } from "../src/publisher.ts";
@@ -901,5 +905,329 @@ describe("resuming a failed check without a new base commit", () => {
     expect(remoteHead()).toBe(before);
     expect([merges, comments]).toEqual([[], []]);
     expect(sandcastleWorktrees()).toEqual([]);
+  });
+});
+
+function readAnalysisReport(reportPath: string) {
+  const [branch, base, commit, head, token, originAtAnalysis] = readFileSync(reportPath, "utf8")
+    .trimEnd()
+    .split("\n");
+  return { branch, base, commit, head, token, originAtAnalysis };
+}
+
+function expectNoPrivateAnalysis(text: string, command: string): void {
+  expect(text).not.toContain(command);
+  expect(text).not.toContain("analyze-private.sh");
+  expect(text).not.toContain(ANALYSIS_FINDING);
+  expect(text).not.toContain(ANALYSIS_TOKEN);
+  expect(text).not.toContain("could not be reached");
+}
+
+function expectNoPrivateAnalysisInComments(
+  comments: readonly { readonly body: string }[],
+  command: string,
+): void {
+  expect(comments.length).toBeGreaterThan(0);
+  for (const comment of comments) expectNoPrivateAnalysis(comment.body, command);
+}
+
+describe("isengard merge skips analysis for Git-only updates and plans", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    vi.stubEnv("MERGE_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    restoreHome();
+  });
+
+  it("skips analysis and waits for GitHub checks on a passing Git-only update", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const fixture = writeMergeAnalysis({ exitCode: 1, check: "test -f base.txt" });
+    const events: string[] = [];
+    const reports = [[{ name: "build", state: "pending" as const }], [passedBuild]];
+    const { merges, publisher, lookup, clock } = githubChecks(() => {
+      const checks = reports.shift() ?? [passedBuild];
+      events.push(`poll:${checks.at(0)?.state ?? "none"}`);
+      return { checks };
+    });
+    const ordered = beforeMerge(publisher, () => {
+      events.push("merge");
+    });
+    const result = await goChecked(ordered, clock);
+    expect(result.outcome).toBe("merged");
+    expect(merges).toHaveLength(1);
+    expect(lookup).toHaveBeenCalledTimes(3);
+    expect(events).toEqual(["poll:pending", "poll:passed", "merge"]);
+    expect(existsSync(fixture.reportPath)).toBe(false);
+    expect(readFileSync(fixture.tracePath, "utf8")).not.toContain("analysis ");
+    expect("analysis" in lastTicketRecord()).toBe(false);
+    expect("analysis" in (readStatus(dir)?.finished.at(0) ?? {})).toBe(false);
+  });
+
+  it("skips analysis for a behind plan updated by Git alone", async () => {
+    pushPlan();
+    moveBase("base.txt", "base moved\n");
+    const cleanFixture = writeMergeAnalysis({ exitCode: 1 });
+    expect((await goChecked(fakePublisher().publisher, { ticket: "f/plan" })).outcome).toBe(
+      "merged",
+    );
+    expect(existsSync(cleanFixture.reportPath)).toBe(false);
+    expect("analysis" in lastTicketRecord()).toBe(false);
+  });
+
+  it("skips analysis for a behind plan resolved by the merger", async () => {
+    pushPlan();
+    moveBase(".scratch/f/spec.md", "# Spec from main\n");
+    const conflictFixture = writeMergeAnalysis({ exitCode: 1 });
+    const resolve =
+      "git merge --no-edit $BASE >/dev/null; printf '# Spec\\n\\n**Status:** planned\\n' > .scratch/f/spec.md; git add -A; git commit -qm 'Resolve plan'";
+    const conflictResult = await goFixing(fakePublisher().publisher, resolve, [], {
+      ticket: "f/plan",
+    });
+    expect(conflictResult.outcome).toBe("look-again");
+    expect(existsSync(conflictFixture.reportPath)).toBe(false);
+    expect("analysis" in lastTicketRecord()).toBe(false);
+  });
+});
+
+async function lateMergerPassesAnalysis(): Promise<void> {
+  const before = remoteHead();
+  const fixture = writeMergeAnalysis({
+    exitCode: 0,
+    check: BROKEN_BY_MERGE,
+    copyStatus: true,
+  });
+  const { merges, comments, publisher } = fakePublisher();
+  const result = await goFixing(publisher, FIX_CHECK);
+  expect(result.outcome).toBe("look-again");
+  expect(merges).toEqual([]);
+  const pushed = remoteHead();
+  expect(localHead()).toBe(pushed);
+  expect(readAnalysisReport(fixture.reportPath)).toEqual({
+    branch: BRANCH,
+    base: "main",
+    commit: pushed,
+    head: pushed,
+    token: ANALYSIS_TOKEN,
+    originAtAnalysis: before,
+  });
+  expect(readFileSync(fixture.tracePath, "utf8").match(/^(check|analysis)/gm)).toEqual([
+    "check",
+    "check",
+    "check",
+    "analysis",
+  ]);
+  const during = JSON.parse(readFileSync(fixture.statusCopyPath, "utf8")) as LiveStatus;
+  expect(during.current).toMatchObject({
+    role: "analysis",
+    analysis: { state: "running" },
+  });
+  expect(during.current?.mergeStep).toBeUndefined();
+  expect(readStatus(dir)?.finished.at(0)?.analysis).toEqual({ state: "passed" });
+  expect(readFileSync(join(dir, ".isengard/status.json"), "utf8")).not.toContain(ANALYSIS_TOKEN);
+  expect(readFileSync(join(dir, ".isengard/status.json"), "utf8")).not.toContain(ANALYSIS_FINDING);
+  expect(comments).toHaveLength(1);
+  expect(comments.at(0)?.body).toContain(
+    `Analysis passed on commit \`${git(dir, "rev-parse", "--short", pushed)}\`.`,
+  );
+  expectNoPrivateAnalysisInComments(comments, fixture.command);
+  expect(lastTicketRecord().analysis).toMatchObject({
+    outcome: "passed",
+    attempts: [{ outcome: "passed", commit: pushed }],
+  });
+  expect(readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")).not.toContain(ANALYSIS_TOKEN);
+}
+
+describe("isengard merge analyzes late merger fixes after a Git-only check fails", () => {
+  let restoreHome: () => void;
+  let before: string;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    vi.stubEnv("MERGE_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    pushBranch();
+    before = remoteHead();
+    moveBase("base.txt", "base moved\n");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    restoreHome();
+  });
+
+  it(
+    "analyzes the final fix tip before push and publishes the pass summary",
+    lateMergerPassesAnalysis,
+  );
+
+  it("refuses to push or merge when analysis refuses, starting no analysis fix-up", async () => {
+    const fixture = writeMergeAnalysis({ exitCode: 1, check: BROKEN_BY_MERGE });
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, FIX_CHECK);
+    expect(result).toMatchObject({ outcome: "not-merged", reason: MERGE_ANALYSIS_REFUSED });
+    expectNoPrivateAnalysis(result.reason ?? "", fixture.command);
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    expect([merges, comments]).toEqual([[], []]);
+    expect(mergerRuns()).toHaveLength(1);
+    const record = lastTicketRecord();
+    expect(record.analysis?.outcome).toBe("refused");
+    expect(record.analysis?.attempts.at(0)?.commands.at(0)?.output).toContain(
+      `${ANALYSIS_FINDING} ***`,
+    );
+    expect(readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")).not.toContain(ANALYSIS_TOKEN);
+    expect(readStatus(dir)?.finished.at(0)?.analysis).toEqual({ state: "refused" });
+    expect(sandcastleWorktrees()).toEqual([]);
+    expect(baseCheckBranches()).toBe("");
+  });
+
+  it("warns locally on not-analyzed and carries on with look-again publication", async () => {
+    const fixture = writeMergeAnalysis({ exitCode: 75, check: BROKEN_BY_MERGE });
+    const warnings: string[] = [];
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, FIX_CHECK, [], {
+      warn: (line) => warnings.push(line),
+    });
+    expect(result.outcome).toBe("look-again");
+    expect(merges).toEqual([]);
+    expect(warnings.some((line) => line.includes("analysis could not be completed"))).toBe(true);
+    expect(warnings.join("\n")).not.toContain(ANALYSIS_TOKEN);
+    expect(comments).toHaveLength(1);
+    expect(comments.at(0)?.body).toContain("Analysis was not completed.");
+    expectNoPrivateAnalysisInComments(comments, fixture.command);
+    expect(lastTicketRecord().analysis?.outcome).toBe("not-analyzed");
+    expect(readStatus(dir)?.finished.at(0)?.analysis).toEqual({ state: "not-analyzed" });
+  });
+
+  it("skips analysis when a late merger leaves no commits on a flaky check", async () => {
+    const flag = join(dir, ".git", "flaky-ran");
+    const fixture = writeMergeAnalysis({
+      exitCode: 1,
+      check: `test -f '${flag}' || { touch '${flag}'; exit 1; }`,
+    });
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, "true");
+    expect(result.outcome).toBe("merged");
+    expect(merges).toHaveLength(1);
+    expect(comments).toEqual([]);
+    expect(existsSync(fixture.reportPath)).toBe(false);
+    expect("analysis" in lastTicketRecord()).toBe(false);
+  });
+});
+
+describe("isengard merge skips analysis on no-code resume and clears discarded baseMoved analysis", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    vi.stubEnv("MERGE_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    restoreHome();
+  });
+
+  it("skips analysis on resume when the merger changed nothing besides the ticket file", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const flag = join(dir, ".git", "flaky-resume");
+    const fixture = writeMergeAnalysis({
+      exitCode: 1,
+      check: `test ! -f work.txt || test -f '${flag}' || { touch '${flag}'; exit 1; }`,
+    });
+    expect((await goFixing(fakePublisher().publisher, MERGER_ASKS)).outcome).toBe("asked");
+    const { merges, comments, publisher } = fakePublisher();
+    await answerWithMerger(publisher, "true");
+    expect(lastTicketRecord().outcome).toBe("look-again");
+    expect(merges).toEqual([]);
+    expectNoPrivateAnalysisInComments(comments, fixture.command);
+    expect(existsSync(fixture.reportPath)).toBe(false);
+    expect("analysis" in lastTicketRecord()).toBe(false);
+    expect("analysis" in (readStatus(dir)?.finished.at(0) ?? {})).toBe(false);
+  });
+
+  it("analyzes on resume when the merger changes code after the Question", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const fixture = writeMergeAnalysis({ exitCode: 0, check: BROKEN_BY_MERGE });
+    expect((await goFixing(fakePublisher().publisher, MERGER_ASKS)).outcome).toBe("asked");
+    const { merges, comments, publisher } = fakePublisher();
+    await answerWithMerger(publisher, FIX_CHECK);
+    expect(lastTicketRecord().outcome).toBe("look-again");
+    expect(merges).toEqual([]);
+    const pushed = remoteHead();
+    expect(readAnalysisReport(fixture.reportPath).commit).toBe(pushed);
+    expect(comments.at(0)?.body).toContain(
+      `Analysis passed on commit \`${git(dir, "rev-parse", "--short", pushed)}\`.`,
+    );
+    expectNoPrivateAnalysisInComments(comments, fixture.command);
+    expect(lastTicketRecord().analysis?.outcome).toBe("passed");
+  });
+
+  it("analyzes on resume when the merger resolved a conflict before the Question", async () => {
+    pushBranch();
+    moveBase("work.txt", "base version\n");
+    const flag = join(dir, ".git", "flaky-conflict-resume");
+    const fixture = writeMergeAnalysis({
+      exitCode: 0,
+      check: `test "$(cat work.txt)" != resolved || test -f '${flag}' || { touch '${flag}'; exit 1; }`,
+    });
+    const asked = await goFixing(fakePublisher().publisher, RESOLVE_CONFLICT, [], {
+      agent: conflictMerger(MERGER_ASKS),
+    });
+    expect(asked.outcome).toBe("asked");
+    const { merges, comments, publisher } = fakePublisher();
+    await answerWithMerger(publisher, "true");
+    expect(lastTicketRecord().outcome).toBe("look-again");
+    expect(merges).toEqual([]);
+    const pushed = remoteHead();
+    expect(readAnalysisReport(fixture.reportPath).commit).toBe(pushed);
+    expect(comments.at(0)?.body).toContain(
+      `Analysis passed on commit \`${git(dir, "rev-parse", "--short", pushed)}\`.`,
+    );
+    expectNoPrivateAnalysisInComments(comments, fixture.command);
+    expect(lastTicketRecord().analysis?.outcome).toBe("passed");
+  });
+});
+
+describe("isengard merge clears discarded baseMoved analysis", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    vi.stubEnv("MERGE_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    restoreHome();
+  });
+
+  it("drops analysis and its live status when a candidate is discarded because the base moved", async () => {
+    pushBranch();
+    moveBase("base.txt", "base moved\n");
+    const mergerRan = join(dir, ".git", "merger-ran");
+    const fixture = writeMergeAnalysis({
+      exitCode: 0,
+      check: `test ! -f work.txt || test -f base2.txt || test -f '${mergerRan}'`,
+    });
+    let moved = false;
+    const { merges, publisher } = fakePublisher();
+    const result = await goFixing(
+      publisher,
+      `touch '${mergerRan}'; git commit --allow-empty -qm 'Retry check'`,
+      [],
+      {
+        log: (line) => {
+          if (!moved && line.startsWith("Analysis passed")) {
+            moved = true;
+            moveBaseOnRemote("base2.txt", "base moved again\n");
+          }
+        },
+      },
+    );
+    expect(result.outcome).toBe("merged");
+    expect(merges).toHaveLength(1);
+    expect(merges.at(0)?.head).not.toBe(readAnalysisReport(fixture.reportPath).commit);
+    expect("analysis" in lastTicketRecord()).toBe(false);
+    expect("analysis" in (readStatus(dir)?.finished.at(0) ?? {})).toBe(false);
   });
 });

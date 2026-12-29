@@ -1,6 +1,6 @@
 import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
@@ -8,7 +8,14 @@ import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Publisher } from "../src/publisher.ts";
 import type { ProviderQuota } from "../src/quota.ts";
+import { MERGE_ANALYSIS_REFUSED, MERGE_ANALYSIS_STOPPED } from "../src/core/merge-check.ts";
+import { latestFailingCheck } from "../src/adapters/fix-check.ts";
+import { appendRecord, RECORD_SCHEMA_VERSION } from "../src/records.ts";
+import { readStatus } from "../src/status.ts";
 import {
+  ANALYSIS_FINDING,
+  ANALYSIS_NOTICE,
+  ANALYSIS_TOKEN,
   BRANCH,
   BROKEN_BY_MERGE,
   FAILING,
@@ -16,6 +23,7 @@ import {
   FIX_CHECK,
   LOW_QUOTA,
   MERGE,
+  MERGER_ASKS,
   NO_AGENT,
   NO_FINDINGS,
   QUOTA_NOW,
@@ -44,6 +52,7 @@ import {
   sandcastleWorktrees,
   useScratchHome,
   writeConfig,
+  writeMergeAnalysis,
   useMergeFixture,
   baseCheckBranches,
   CHECK_WRITES,
@@ -796,5 +805,380 @@ describe("isengard merge with check, when the merger can't start after a failed 
     });
     expect(result.outcome).toBe("look-again");
     expect(mergerRuns()).toEqual([expect.objectContaining({ role: "merger" })]);
+  });
+});
+
+function readMergerAnalysisReport(reportPath: string) {
+  const [branch, base, commit, head, token, originAtAnalysis] = readFileSync(reportPath, "utf8")
+    .trimEnd()
+    .split("\n");
+  return { branch, base, commit, head, token, originAtAnalysis };
+}
+
+function expectCleanPublicText(text: string, command: string): void {
+  expect(text).not.toContain(command);
+  expect(text).not.toContain("analyze-private.sh");
+  expect(text).not.toContain(ANALYSIS_FINDING);
+  expect(text).not.toContain(ANALYSIS_TOKEN);
+  expect(text).not.toContain("could not be reached");
+}
+
+function expectCleanPublicComments(
+  comments: readonly { readonly body: string }[],
+  command: string,
+): void {
+  expect(comments.length).toBeGreaterThan(0);
+  for (const comment of comments) expectCleanPublicText(comment.body, command);
+}
+
+async function analyzesPassingConflictResolution(before: string): Promise<void> {
+  const fixture = writeMergeAnalysis({ exitCode: 0, check: "test -f work.txt" });
+  const prompts: string[] = [];
+  const { merges, comments, publisher } = fakePublisher();
+  const result = await goFixing(publisher, RESOLVE_CONFLICT, prompts);
+  expect(result.outcome).toBe("look-again");
+  expect(merges).toEqual([]);
+  const pushed = remoteHead();
+  expect(prompts.at(0)).toContain(ANALYSIS_NOTICE);
+  expect(prompts.at(0)).not.toContain(ANALYSIS_TOKEN);
+  expect(prompts.at(0)).not.toContain("MERGE_ANALYZER_TOKEN");
+  expect(readMergerAnalysisReport(fixture.reportPath)).toEqual({
+    branch: BRANCH,
+    base: "main",
+    commit: pushed,
+    head: pushed,
+    token: ANALYSIS_TOKEN,
+    originAtAnalysis: before,
+  });
+  expect(readFileSync(fixture.tracePath, "utf8").match(/^(check|analysis)/gm)).toEqual([
+    "check",
+    "analysis",
+  ]);
+  expect(comments).toHaveLength(1);
+  expect(comments.at(0)?.body).toContain(
+    `Analysis passed on commit \`${git(dir, "rev-parse", "--short", pushed)}\`.`,
+  );
+  expectCleanPublicComments(comments, fixture.command);
+  expect(lastTicketRecord().analysis?.outcome).toBe("passed");
+  expect(readStatus(dir)?.finished.at(0)?.analysis).toEqual({ state: "passed" });
+}
+
+async function analyzesConflictCheckFixUp(before: string): Promise<void> {
+  const fixture = writeMergeAnalysis({ exitCode: 1, check: FAILS_ON_RESOLUTION });
+  const { merges, comments, publisher } = fakePublisher();
+  const refused = await goFixing(publisher, RESOLVE_CONFLICT, [], {
+    agent: conflictMerger(FIX_CHECK),
+  });
+  expect(refused).toMatchObject({ outcome: "not-merged", reason: MERGE_ANALYSIS_REFUSED });
+  expect(remoteHead()).toBe(before);
+  expect(localHead()).toBe(before);
+  expect([merges, comments]).toEqual([[], []]);
+  expect(mergerRuns()).toHaveLength(2);
+  expect(readFileSync(fixture.tracePath, "utf8").match(/^(check|analysis)/gm)).toEqual([
+    "check",
+    "check",
+    "check",
+    "analysis",
+  ]);
+
+  const passedFixture = writeMergeAnalysis({ exitCode: 0, check: FAILS_ON_RESOLUTION });
+  const next = fakePublisher();
+  const passed = await goFixing(next.publisher, RESOLVE_CONFLICT, [], {
+    agent: conflictMerger(FIX_CHECK),
+  });
+  expect(passed.outcome).toBe("look-again");
+  const pushed = remoteHead();
+  expect(readMergerAnalysisReport(passedFixture.reportPath).commit).toBe(pushed);
+  expect(next.comments).toHaveLength(1);
+  expect(next.comments.at(0)?.body).toContain(
+    `Analysis passed on commit \`${git(dir, "rev-parse", "--short", pushed)}\`.`,
+  );
+  expectCleanPublicComments(next.comments, passedFixture.command);
+}
+
+describe("isengard merge analyzes conflict resolutions and check fix-ups", () => {
+  let restoreHome: () => void;
+  let before: string;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    vi.stubEnv("MERGE_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    pushBranch();
+    before = remoteHead();
+    moveBase("work.txt", "base version\n");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    restoreHome();
+  });
+
+  it("analyzes a passing conflict resolution after check and before push, keeping the prompt notice", () =>
+    analyzesPassingConflictResolution(before));
+
+  it("analyzes the final tip after a conflict check fix-up passes and refuses without pushing", () =>
+    analyzesConflictCheckFixUp(before));
+
+  it("skips analysis when the final check after a conflict fix-up fails", async () => {
+    const fixture = writeMergeAnalysis({ exitCode: 0, check: FAILS_ON_RESOLUTION });
+    const result = await goFixing(fakePublisher().publisher, RESOLVE_CONFLICT, [], {
+      agent: conflictMerger("true"),
+    });
+    expect(result.outcome).toBe("not-merged");
+    expect(existsSync(fixture.reportPath)).toBe(false);
+    expect("analysis" in lastTicketRecord()).toBe(false);
+  });
+
+  it("leaves origin and the pull request unchanged when analysis refuses after a passing check", async () => {
+    const fixture = writeMergeAnalysis({ exitCode: 1, check: "test -f work.txt" });
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, RESOLVE_CONFLICT);
+    expect(result).toMatchObject({ outcome: "not-merged", reason: MERGE_ANALYSIS_REFUSED });
+    expectCleanPublicText(result.reason ?? "", fixture.command);
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    expect([merges, comments]).toEqual([[], []]);
+    expect(mergerRuns()).toHaveLength(1);
+    expect(lastTicketRecord().analysis?.outcome).toBe("refused");
+    expect(sandcastleWorktrees()).toEqual([]);
+    expect(baseCheckBranches()).toBe("");
+  });
+});
+
+async function reportsNoCheckLookAgainDisposition(): Promise<void> {
+  moveBase("work.txt", "base version\n");
+  const passedFixture = writeMergeAnalysis({ exitCode: 0 });
+  const first = fakePublisher();
+  expect((await goFixing(first.publisher, RESOLVE_CONFLICT)).outcome).toBe("look-again");
+  const firstPushed = remoteHead();
+  expect(first.comments).toHaveLength(1);
+  const firstBody = first.comments.at(0)?.body ?? "";
+  expect(firstBody).toContain("This project has no `check`");
+  expect(firstBody).toContain(
+    `Analysis passed on commit \`${git(dir, "rev-parse", "--short", firstPushed)}\`.`,
+  );
+  expectCleanPublicComments(first.comments, passedFixture.command);
+
+  moveBase("work.txt", "base version 2\n");
+  const unavailableFixture = writeMergeAnalysis({ exitCode: 75 });
+  const warnings: string[] = [];
+  const second = fakePublisher();
+  const secondResult = await goFixing(second.publisher, RESOLVE_CONFLICT, [], {
+    warn: (line) => warnings.push(line),
+  });
+  expect(secondResult.outcome).toBe("look-again");
+  expect(warnings.some((w) => w.includes("analysis could not be completed"))).toBe(true);
+  expect(second.comments).toHaveLength(1);
+  expect(second.comments.at(0)?.body).toContain("Analysis was not completed.");
+  expectCleanPublicComments(second.comments, unavailableFixture.command);
+}
+
+async function clearsEarlierRefusalAfterPushedNotMergedPass(before: string): Promise<void> {
+  appendRecord(dir, {
+    schemaVersion: RECORD_SCHEMA_VERSION,
+    kind: "ticket",
+    session: "s0",
+    project: "p",
+    ticket: "f/01",
+    ticketPath: ".scratch/f/issues/01-first.md",
+    branch: BRANCH,
+    startedAt: "2026-12-24T12:00:00.000Z",
+    ticketBlob: null,
+    startedBy: "run",
+    endedAt: "2026-12-24T12:01:00.000Z",
+    outcome: "check-failed",
+    pullRequest: "https://example.test/pull/7",
+    analysis: {
+      outcome: "refused",
+      attempts: [
+        {
+          outcome: "refused",
+          commit: before,
+          commands: [
+            {
+              command: "sh ./analyze.sh",
+              exitCode: 1,
+              timedOut: false,
+              durationMs: 5,
+              output: "earlier published finding",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  expect(latestFailingCheck(dir, "f/01")).toContain("earlier published finding");
+  writeMergeAnalysis({ exitCode: 0 });
+  const { publisher } = fakePublisher({}, "branch protection blocked merge");
+  const result = await goFixing(publisher, MERGE);
+  expect(result.outcome).toBe("not-merged");
+  expect(remoteHead()).not.toBe(before);
+  expect(lastTicketRecord()).toMatchObject({
+    outcome: "not-merged",
+    merge: { agent: true, pushed: true },
+    analysis: { outcome: "passed" },
+  });
+  expect(latestFailingCheck(dir, "f/01")).toBeNull();
+}
+
+describe("isengard merge analyzes merger commits on the no-check route", () => {
+  let restoreHome: () => void;
+  let before: string;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    vi.stubEnv("MERGE_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    pushBranch();
+    before = remoteHead();
+    moveBase("base.txt", "base moved\n");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    restoreHome();
+  });
+
+  it.each([
+    { label: "passed", exitCode: 0, expectsWarning: false },
+    { label: "not-analyzed", exitCode: 75, expectsWarning: true },
+  ])(
+    "preserves clean merge publication when no-check analysis ends $label",
+    async ({ label, exitCode, expectsWarning }) => {
+      const fixture = writeMergeAnalysis({ exitCode });
+      const warnings: string[] = [];
+      const { merges, comments, publisher } = fakePublisher();
+      const result = await goFixing(publisher, MERGE, [], {
+        warn: (line) => warnings.push(line),
+      });
+      expect(result.outcome).toBe("merged");
+      expect(merges).toHaveLength(1);
+      expect(comments).toEqual([]);
+      const mergedHead = merges.at(0)?.head ?? "";
+      expect(readMergerAnalysisReport(fixture.reportPath)).toEqual({
+        branch: BRANCH,
+        base: "main",
+        commit: mergedHead,
+        head: mergedHead,
+        token: ANALYSIS_TOKEN,
+        originAtAnalysis: before,
+      });
+      expect(warnings.some((w) => w.includes("analysis could not be completed"))).toBe(
+        expectsWarning,
+      );
+      expect(lastTicketRecord().analysis?.outcome).toBe(label);
+      expect(readStatus(dir)?.finished.at(0)?.analysis).toEqual({ state: label });
+    },
+  );
+
+  it("neither pushes nor merges when no-check analysis refuses", async () => {
+    const fixture = writeMergeAnalysis({ exitCode: 1 });
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, MERGE);
+    expect(result).toMatchObject({ outcome: "not-merged", reason: MERGE_ANALYSIS_REFUSED });
+    expectCleanPublicText(result.reason ?? "", fixture.command);
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    expect([merges, comments]).toEqual([[], []]);
+    expect(mergerRuns()).toHaveLength(1);
+    expect(lastTicketRecord().analysis?.outcome).toBe("refused");
+    expect(sandcastleWorktrees()).toEqual([]);
+    expect(baseCheckBranches()).toBe("");
+  });
+
+  it(
+    "reports the analysis disposition on a no-check look-again comment without private details",
+    reportsNoCheckLookAgainDisposition,
+  );
+
+  it("clears an earlier analysis refusal when a pushed merger update passes analysis but GitHub refuses the merge", () =>
+    clearsEarlierRefusalAfterPushedNotMergedPass(before));
+});
+
+describe("isengard merge skips analysis on failed no-check runs and cleans up on stop", () => {
+  let restoreHome: () => void;
+  let before: string;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    vi.stubEnv("MERGE_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    pushBranch();
+    before = remoteHead();
+    moveBase("base.txt", "base moved\n");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    restoreHome();
+  });
+
+  it("skips analysis for failing, no-commit and Question merger runs", async () => {
+    const fixture = writeMergeAnalysis({ exitCode: 1 });
+    const { publisher } = fakePublisher();
+    expect(
+      (
+        await go(publisher, {
+          agent: fakeMerger({ shell: MERGE, fail: true }, null),
+          sandbox: noSandbox(),
+        })
+      ).outcome,
+    ).toBe("not-merged");
+    expect((await goFixing(publisher, "true")).outcome).toBe("not-merged");
+    expect((await goFixing(publisher, MERGER_ASKS)).outcome).toBe("asked");
+    expect(existsSync(fixture.reportPath)).toBe(false);
+  });
+
+  it("restores the branch and cleans up when stopped during no-check analysis", async () => {
+    writeMergeAnalysis({ exitCode: 0 });
+    const controller = new AbortController();
+    const log = (line: string): void => {
+      if (line.startsWith("Running analysis for")) controller.abort();
+    };
+    const { merges, comments, publisher } = fakePublisher();
+    const result = await goFixing(publisher, MERGE, [], { signal: controller.signal, log });
+    expect(result).toMatchObject({ outcome: "not-merged", reason: MERGE_ANALYSIS_STOPPED });
+    expect(remoteHead()).toBe(before);
+    expect(localHead()).toBe(before);
+    expect([merges, comments]).toEqual([[], []]);
+    expect(sandcastleWorktrees()).toEqual([]);
+    expect(baseCheckBranches()).toBe("");
+  });
+});
+
+describe("isengard merge passes the feature branch to analysis", () => {
+  let restoreHome: () => void;
+  beforeEach(() => {
+    restoreHome = useScratchHome();
+    vi.stubEnv("MERGE_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    restoreHome();
+  });
+
+  it("sets ISENGARD_BRANCH and ISENGARD_BASE to the ticket branch and feature branch", async () => {
+    git(dir, "checkout", "-q", "-b", "feature/f");
+    git(dir, "push", "-q", "-u", "origin", "feature/f");
+    git(dir, "checkout", "-q", "-b", BRANCH);
+    writeFileSync(join(dir, ".scratch/f/issues/01-first.md"), "# 01: First\n\n**Status:** done\n");
+    writeFileSync(join(dir, "work.txt"), "branch\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "ticket work");
+    git(dir, "push", "-q", "origin", BRANCH);
+    git(dir, "checkout", "-q", "feature/f");
+    git(dir, "branch", "-q", "-D", BRANCH);
+    writeFileSync(join(dir, "work.txt"), "feature\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "feature moves");
+    git(dir, "push", "-q", "origin", "feature/f");
+
+    const fixture = writeMergeAnalysis({
+      exitCode: 0,
+      extraConfig: { featureBranch: "feature/{feature}" },
+    });
+    const { publisher } = fakePublisher({ base: "feature/f" });
+    const result = await goFixing(publisher, RESOLVE_CONFLICT);
+    expect(result.outcome).toBe("look-again");
+    const pushed = remoteHead();
+    expect(readMergerAnalysisReport(fixture.reportPath)).toMatchObject({
+      branch: BRANCH,
+      base: "feature/f",
+      commit: pushed,
+      head: pushed,
+      token: ANALYSIS_TOKEN,
+    });
   });
 });

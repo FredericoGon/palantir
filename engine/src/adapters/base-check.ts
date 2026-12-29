@@ -6,6 +6,7 @@ import { MERGE_CHECK_STOPPED } from "../core/merge-check.ts";
 import { git } from "../git.ts";
 import type { MergeStep } from "../status.ts";
 import { runProjectCheck, type CheckLive } from "./check-fixup.ts";
+import type { AnalysisLive } from "./analysis.ts";
 import {
   closeDiscarding,
   deleteCheckBranch,
@@ -13,8 +14,8 @@ import {
   type CheckSandboxParams,
 } from "./check-sandbox.ts";
 
-/** What a merge's check reports about itself while it runs. */
-export interface MergeLive extends CheckLive {
+/** What a merge's check and analysis report about themselves while they run. */
+export interface MergeLive extends CheckLive, AnalysisLive {
   setMergeStep(step: MergeStep | null): void;
 }
 

@@ -1,8 +1,11 @@
 import type { Sandbox } from "@ai-hero/sandcastle";
+import { buildAnalysisRecord, type AnalysisRecord, type AnalysisResult } from "../core/analysis.ts";
 import { brokenBaseReason, judgeBase, mergeCheckFixSection } from "../core/base-check.ts";
 import { attemptPassed, buildCheckRecord, type CheckAttempt } from "../core/check.ts";
 import {
   failedAfterMergerReason,
+  MERGE_ANALYSIS_REFUSED,
+  MERGE_ANALYSIS_STOPPED,
   MERGE_CHECK_STOPPED,
   mergeCheckRecord,
   mergeCheckStartReason,
@@ -10,12 +13,14 @@ import {
 } from "../core/merge-check.ts";
 import { git } from "../git.ts";
 import type { OpenQuestion } from "../tickets.ts";
+import { runProjectAnalysis } from "./analysis.ts";
 import type { BaseChecker, MergeLive } from "./base-check.ts";
 import { runProjectCheck } from "./check-fixup.ts";
 import { closeDiscarding, openCheckSandbox, type CheckSandboxParams } from "./check-sandbox.ts";
 import {
   hasBaseMoved,
   isPlainMerge,
+  isPlainMergeExcept,
   makeMergeCommit,
   pushMergeCommit,
   type GitUpdate,
@@ -47,6 +52,8 @@ export interface CheckFix {
 export interface MergeCheckParams extends CheckSandboxParams {
   /** The branch and the two commits it started from. */
   readonly update: MergeHeads;
+  /** The remote head before this merge started, when `update.head` holds local resume commits. */
+  readonly originHead?: string | undefined;
   /** The project's check commands. */
   readonly commands: readonly string[];
   readonly ticketPath: string;
@@ -68,11 +75,49 @@ export type CheckedUpdate =
       readonly pushed: true;
       readonly commit: string;
       readonly record?: MergeRecord;
+      readonly analysis?: AnalysisRecord;
       readonly lookAgain: boolean;
     }
-  | { readonly pushed: false; readonly baseMoved: true; readonly record: MergeRecord }
-  | { readonly pushed: false; readonly reason: string; readonly record?: MergeRecord }
+  | {
+      readonly pushed: false;
+      readonly baseMoved: true;
+      readonly record: MergeRecord;
+    }
+  | {
+      readonly pushed: false;
+      readonly reason: string;
+      readonly record?: MergeRecord;
+      readonly analysis?: AnalysisRecord;
+    }
   | { readonly pushed: false; readonly asked: OpenQuestion; readonly record: MergeRecord };
+
+interface MergeAnalysisParams extends CheckSandboxParams {
+  readonly branch: string;
+  readonly baseBranch: string;
+  readonly ticketPath: string;
+  readonly plan?: boolean | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly live: MergeLive;
+  readonly log: (line: string) => void;
+  readonly warn: (line: string) => void;
+}
+
+export interface UncheckedMergerParams extends CheckSandboxParams {
+  readonly update: MergeHeads;
+  readonly baseBranch: string;
+  readonly ticketPath: string;
+  readonly plan?: boolean | undefined;
+  readonly commit: string;
+  readonly resuming: boolean;
+  readonly signal?: AbortSignal | undefined;
+  readonly live: MergeLive;
+  readonly log: (line: string) => void;
+  readonly warn: (line: string) => void;
+}
+
+type MergerAnalysisOutcome =
+  | { readonly ok: true; readonly analysis?: AnalysisRecord }
+  | { readonly ok: false; readonly reason: string; readonly analysis?: AnalysisRecord };
 
 type CheckRun = { readonly attempt: CheckAttempt } | { readonly reason: string };
 
@@ -123,18 +168,59 @@ async function runBranchCheck(params: MergeCheckParams, commit: string): Promise
   }
 }
 
+/** Runs Analysis on a merger's committed tip before pushing it; skips when unconfigured or for a plan. */
+async function analyzeMergerCommit(
+  params: MergeAnalysisParams,
+  commit: string,
+): Promise<MergerAnalysisOutcome> {
+  const analysis = params.config.analysis;
+  if (analysis === undefined || params.plan === true) return { ok: true };
+  if (stopped(params)) return { ok: false, reason: MERGE_ANALYSIS_STOPPED };
+  let result: AnalysisResult;
+  try {
+    result = await runProjectAnalysis({
+      cwd: params.cwd,
+      config: { ...params.config, analysis },
+      commit,
+      branch: params.branch,
+      baseBranch: params.baseBranch,
+      ticketPath: params.ticketPath,
+      sandbox: params.sandbox,
+      packageCache: params.packageCache,
+      live: params.live,
+      log: params.log,
+      warn: params.warn,
+      ...(params.signal ? { signal: params.signal } : {}),
+    });
+  } catch (error) {
+    if (stopped(params)) return { ok: false, reason: MERGE_ANALYSIS_STOPPED };
+    throw error;
+  } finally {
+    params.live.setMergeStep(null);
+  }
+  const record = buildAnalysisRecord([result]);
+  if (stopped(params)) return { ok: false, reason: MERGE_ANALYSIS_STOPPED, analysis: record };
+  if (result.outcome === "refused") {
+    return { ok: false, reason: MERGE_ANALYSIS_REFUSED, analysis: record };
+  }
+  return { ok: true, analysis: record };
+}
+
 /** Pushes a checked commit by its id, unless the merge was stopped or (when about to merge) the base moved. */
 function pushChecked(
   params: MergeCheckParams,
   commit: string,
   record: MergeRecord,
   lookAgain: boolean,
+  analysis?: AnalysisRecord,
 ): CheckedUpdate {
-  if (params.signal?.aborted === true)
-    return { pushed: false, reason: MERGE_CHECK_STOPPED, record };
+  const withAnalysis = analysis === undefined ? {} : { analysis };
+  if (params.signal?.aborted === true) {
+    return { pushed: false, reason: MERGE_CHECK_STOPPED, record, ...withAnalysis };
+  }
   if (!record.agent) params.live.setMergeStep("updating");
   try {
-    return pushCheckedCommit(params, commit, record, lookAgain);
+    return pushCheckedCommit(params, commit, record, lookAgain, analysis);
   } finally {
     if (!record.agent) params.live.setMergeStep(null);
   }
@@ -145,22 +231,47 @@ function pushCheckedCommit(
   commit: string,
   record: MergeRecord,
   lookAgain: boolean,
+  analysis?: AnalysisRecord,
 ): CheckedUpdate {
+  const withAnalysis = analysis === undefined ? {} : { analysis };
   if (!lookAgain) {
     try {
       if (hasBaseMoved(params.cwd, params.fix.baseBranch, params.update.baseCommit)) {
         return { pushed: false, baseMoved: true, record };
       }
     } catch (error) {
-      return { pushed: false, reason: (error as Error).message, record };
+      return { pushed: false, reason: (error as Error).message, record, ...withAnalysis };
     }
   }
   try {
     pushMergeCommit(params.cwd, params.update.branch, commit);
   } catch (error) {
-    return { pushed: false, reason: (error as Error).message, record };
+    return { pushed: false, reason: (error as Error).message, record, ...withAnalysis };
   }
-  return { pushed: true, commit, record, lookAgain };
+  return { pushed: true, commit, record, lookAgain, ...withAnalysis };
+}
+
+async function analyzeAndPush(
+  params: MergeCheckParams,
+  commit: string,
+  record: MergeRecord,
+  lookAgain: boolean,
+  analyze: boolean,
+): Promise<CheckedUpdate> {
+  if (!analyze) return pushChecked(params, commit, record, lookAgain);
+  const analyzed = await analyzeMergerCommit(
+    { ...params, branch: params.update.branch, baseBranch: params.fix.baseBranch },
+    commit,
+  );
+  if (!analyzed.ok) {
+    return {
+      pushed: false,
+      reason: analyzed.reason,
+      record,
+      ...(analyzed.analysis ? { analysis: analyzed.analysis } : {}),
+    };
+  }
+  return pushChecked(params, commit, record, lookAgain, analyzed.analysis);
 }
 
 /** Runs the merger once on the committed merge, then the check again; pushes only when it passes. */
@@ -205,7 +316,8 @@ async function fixWithMerger(
   if (!attemptPassed(again.attempt))
     return { pushed: false, reason: failedAfterMergerReason(again.attempt), record };
   const plain = isPlainMerge(cwd, update.head, update.baseCommit, merger.after);
-  return pushChecked(params, merger.after, record, !plain);
+  const mergerLeftCommits = prior.agent || merger.after !== commit;
+  return analyzeAndPush(params, merger.after, record, !plain, mergerLeftCommits);
 }
 
 /**
@@ -263,6 +375,23 @@ export function checkAndPushMergerUpdate(
   return checkAndPushUpdate(params, commit, resuming ? "resume" : "resolution");
 }
 
+function shouldAnalyzeUpdate(
+  params: MergeCheckParams,
+  commit: string,
+  start: "git" | "resolution" | "resume",
+): boolean {
+  if (start === "resolution") return true;
+  if (start !== "resume") return false;
+  const originHead = params.originHead ?? params.update.head;
+  return !isPlainMergeExcept(
+    params.cwd,
+    originHead,
+    params.update.baseCommit,
+    commit,
+    params.ticketPath,
+  );
+}
+
 async function checkAndPushUpdate(
   params: MergeCheckParams,
   commit: string,
@@ -280,25 +409,43 @@ async function checkAndPushUpdate(
     const { head, baseCommit } = params.update;
     const lookAgain =
       start === "resume" || (agent && !isPlainMerge(params.cwd, head, baseCommit, commit));
-    return pushChecked(params, commit, record, lookAgain);
+    return analyzeAndPush(
+      params,
+      commit,
+      record,
+      lookAgain,
+      shouldAnalyzeUpdate(params, commit, start),
+    );
   }
   return afterFailedCheck(params, commit, ran.attempt, record, start === "resume");
 }
 
-/** Pushes a merger result that does not need a check, restoring the branch on a rejected push. */
-export function pushUncheckedMergerUpdate(
-  cwd: string,
-  update: MergeHeads,
-  commit: string,
-  resuming: boolean,
-): CheckedUpdate {
+/** Analyzes (when configured for a ticket) and pushes a merger result that does not need a check, restoring the branch on refusal or rejected push. */
+export async function pushUncheckedMergerUpdate(
+  params: UncheckedMergerParams,
+): Promise<CheckedUpdate> {
+  const { cwd, update, commit, resuming } = params;
   const { branch, head, baseCommit } = update;
+  const analyzed = await analyzeMergerCommit({ ...params, branch }, commit);
+  if (!analyzed.ok) {
+    restoreBranch(cwd, branch, head);
+    return {
+      pushed: false,
+      reason: analyzed.reason,
+      ...(analyzed.analysis ? { analysis: analyzed.analysis } : {}),
+    };
+  }
+  const withAnalysis = analyzed.analysis === undefined ? {} : { analysis: analyzed.analysis };
   const lookAgain = resuming || !isPlainMerge(cwd, head, baseCommit, commit);
   try {
     git(cwd, "push", "--quiet", "origin", `${commit}:refs/heads/${branch}`);
   } catch (error) {
     restoreBranch(cwd, branch, head);
-    return { pushed: false, reason: `Pushing ${branch} was rejected: ${(error as Error).message}` };
+    return {
+      pushed: false,
+      reason: `Pushing ${branch} was rejected: ${(error as Error).message}`,
+      ...withAnalysis,
+    };
   }
-  return { pushed: true, commit, lookAgain };
+  return { pushed: true, commit, lookAgain, ...withAnalysis };
 }

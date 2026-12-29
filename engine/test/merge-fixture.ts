@@ -8,6 +8,7 @@ import { afterEach, beforeEach, vi } from "vitest";
 import { merge } from "../src/merge.ts";
 import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
 import type { ProviderQuota } from "../src/quota.ts";
+import type { AnalysisRecord } from "../src/core/analysis.ts";
 import type { AnswerRecord, RetryRecord, RunRecord, TicketRecord } from "../src/records.ts";
 import { answer } from "../src/answer.ts";
 import type { AgentSettings } from "../src/roles.ts";
@@ -345,7 +346,8 @@ interface CheckedTicketRecord {
   kind?: string;
   outcome?: string;
   reason?: string;
-  merge?: { agent: boolean; check?: CheckedRecord; baseCheck?: CheckedRecord };
+  merge?: { agent: boolean; check?: CheckedRecord; baseCheck?: CheckedRecord; pushed?: true };
+  analysis?: AnalysisRecord;
 }
 
 export const lastTicketRecord = (): CheckedTicketRecord => {
@@ -599,6 +601,60 @@ export function answerWithMerger(publisher: Publisher, shell: string, prompts: s
     log: quiet,
     warn: quiet,
   });
+}
+
+export const ANALYSIS_TOKEN = "merge-analyzer-token-54321";
+
+export const ANALYSIS_FINDING = "private-merger-analysis-finding";
+
+export const ANALYSIS_NOTICE =
+  "After your work, Isengard runs the project's analysis to have a code analyzer judge the change. You cannot run it yourself, so follow the project's written standards, including any coverage target, from the start.";
+
+export interface MergeAnalysisFixture {
+  readonly command: string;
+  readonly tracePath: string;
+  readonly reportPath: string;
+  readonly statusCopyPath: string;
+}
+
+/** Writes a local analysis script outside the repo and configures `analysis` (plus optional `check` and extras). */
+export function writeMergeAnalysis(opts: {
+  exitCode: number;
+  check?: string;
+  extraConfig?: Record<string, unknown>;
+  copyStatus?: boolean;
+}): MergeAnalysisFixture {
+  const folder = makeAgentFolder();
+  const scriptPath = join(folder, "analyze-private.sh");
+  const tracePath = join(folder, "trace.log");
+  const reportPath = join(folder, "report.txt");
+  const statusCopyPath = join(folder, "status-during-analysis.json");
+  const command = `sh '${scriptPath}'`;
+  const copyStatus =
+    opts.copyStatus === true
+      ? `cp '${join(dir, ".isengard/status.json")}' '${statusCopyPath}'`
+      : ":";
+  const remoteSha = 'git ls-remote --heads origin "$ISENGARD_BRANCH" | cut -f1';
+  const script = [
+    "#!/bin/sh",
+    copyStatus,
+    `printf 'analysis %s\\n' "$ISENGARD_COMMIT" >> '${tracePath}'`,
+    `printf '%s\\n' "$ISENGARD_BRANCH" "$ISENGARD_BASE" "$ISENGARD_COMMIT" "$(git rev-parse HEAD)" "$MERGE_ANALYZER_TOKEN" "$(${remoteSha})" > '${reportPath}'`,
+    `printf 'stdout %s %s\\n' '${ANALYSIS_FINDING}' "$MERGE_ANALYZER_TOKEN"`,
+    `printf 'stderr %s %s\\n' '${ANALYSIS_FINDING}' "$MERGE_ANALYZER_TOKEN" >&2`,
+    `exit ${String(opts.exitCode)}`,
+  ].join("\n");
+  writeFileSync(scriptPath, `${script}\n`);
+  writeConfig({
+    analysis: { commands: [command], env: ["MERGE_ANALYZER_TOKEN"], unreachableExitCode: 75 },
+    ...(opts.check === undefined
+      ? {}
+      : {
+          check: [`printf 'check %s\\n' "$(git rev-parse HEAD)" >> '${tracePath}'; ${opts.check}`],
+        }),
+    ...opts.extraConfig,
+  });
+  return { command, tracePath, reportPath, statusCopyPath };
 }
 
 export function useMergeFixture(): void {

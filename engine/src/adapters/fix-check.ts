@@ -26,20 +26,29 @@ interface AnalysisRefusal {
   readonly findings: string;
 }
 
+const isPushedMerge = (record: Record<string, unknown>): boolean =>
+  isObject(record.merge) && record.merge.pushed === true;
+
+function commandOutputs(commands: readonly unknown[]): string[] {
+  return commands.flatMap((command) =>
+    isObject(command) && typeof command.output === "string" ? [command.output.trimEnd()] : [],
+  );
+}
+
 /** An unrecognized record leaves the last applicable Analysis as it was. */
 function analysisRefusal(record: Record<string, unknown>): AnalysisRefusal | null | undefined {
   const analysis = record.analysis;
   if (!isObject(analysis) || !Array.isArray(analysis.attempts)) return undefined;
   const last: unknown = analysis.attempts.at(-1);
   if (!isObject(last) || !Array.isArray(last.commands)) return undefined;
+  if (record.outcome === "not-merged") {
+    return isPushedMerge(record) && last.outcome === "passed" ? null : undefined;
+  }
   if (last.outcome === "passed" || last.outcome === "not-analyzed") return null;
   if (last.outcome !== "refused") return undefined;
-  const output = last.commands.flatMap((command: unknown) =>
-    isObject(command) && typeof command.output === "string" ? [command.output.trimEnd()] : [],
-  );
   return {
     commit: typeof last.commit === "string" ? last.commit : undefined,
-    findings: ["Analysis refused this change.", ...output].join("\n\n"),
+    findings: ["Analysis refused this change.", ...commandOutputs(last.commands)].join("\n\n"),
   };
 }
 
@@ -68,7 +77,9 @@ export function latestFixFailures(
   for (const line of text.split("\n")) {
     const record = ticketOfLine(line, ticketId);
     if (!record) continue;
-    if (isObject(record.check)) check = record.check as unknown as CheckRecord;
+    if (record.outcome !== "not-merged" && isObject(record.check)) {
+      check = record.check as unknown as CheckRecord;
+    }
     const refusal = includeAnalysis ? analysisRefusal(record) : undefined;
     if (refusal !== undefined) analysis = refusal;
   }
