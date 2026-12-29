@@ -8,10 +8,12 @@ Use the provider list and ticket batch already supplied to the action handler. R
 
 **Status:** ready-for-agent
 
-- [ ] Run and Run ready tickets on a single provider show that provider's warning before sending `POST /action`. Multiple new tickets produce one warning and a mixed selection still shows it. Accepting starts the same Run action and cancelling sends no action.
+- [ ] Run and Run ready tickets on a single provider show that provider's warning before sending `POST /action`. Multiple new tickets produce one warning and a mixed selection still shows it. Accepting starts the same Run action. Cancelling sends no action and leaves Run available again.
 - [ ] Resume-only confirmations and non-Run actions display no fixer warning. An older Isengard report or unavailable quota leaves the confirmation usable with its ordinary text.
-- [ ] Extend the click-handler harness in `test/action.test.mjs` to cover the single-provider confirmations, submission, cancellation and older reports. Run the focused root test and `npm test` at the root. Review the confirmation and the provider picker in Palantír with a throwaway project using the built Isengard before release.
+- [ ] Extend the click-handler harness in `test/action.test.mjs` to cover the single-provider confirmations, submission, cancellation and older reports. Run the focused root test and `npm test` at the root.
 
 ## Comments
 
-Stories 3, 5 and 8–10. Keep the native confirmation used by the single-provider path. The optional JSON field allows Palantír and Isengard to upgrade independently. After the whole feature is merged and tried, the normal minor-release policy in `docs/releasing.md` applies.
+Stories 3, 5 and 8–10. Keep the native confirmation used by the single-provider path. The optional JSON field allows Palantír and Isengard to upgrade independently.
+
+Before release, review the confirmation and provider picker in Palantír with a throwaway project using the built Isengard. Check that the warning is legible alongside the quota figures in the picker and in the native confirmation, and that Run remains available in both. The normal minor-release policy in `docs/releasing.md` applies.

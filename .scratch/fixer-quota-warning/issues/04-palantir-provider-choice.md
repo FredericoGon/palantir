@@ -10,7 +10,7 @@ Use the Run flow's selected ticket or ready batch and `keepsProvider` distinctio
 
 - [ ] Before the developer picks a provider, its warning is beside that provider only, once for the dialog even with several new tickets. The warning is visible in a mixed choice with new tickets inside the session limit and absent if the batch within the limit contains only continuations. Plan has no advisory.
 - [ ] A warned provider remains selectable and Run sends the normal action with the selected provider. A report from older Isengard still allows the same choice.
-- [ ] Use the quota endpoint and `openRunDialog`/action tests in `test/action.test.mjs` with an advisory in the same JSON shape as 01 and an older report with the field omitted. Cover placement, deduplication, mixed selection and starting with the warned provider. Run the focused root test and `npm test` at the root.
+- [ ] In `test/action.test.mjs`, verify the quota endpoint forwards the advisory unchanged. Use `openRunDialog` to check placement, deduplication and mixed selection, and adapt the existing click-handler harness to verify the warned provider reaches `POST /action`. Include an older report with the field omitted. Run the focused root test and `npm test` at the root.
 
 ## Comments
 
