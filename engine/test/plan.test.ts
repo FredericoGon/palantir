@@ -635,9 +635,27 @@ describe("isengard plan and the Analysis credentials", () => {
     expect(roles).toEqual([]);
   });
 
+  it("refuses a credential file that Git does not ignore", async () => {
+    configure([]);
+    git(dir, "rm", "-q", ".gitignore");
+    git(dir, "commit", "-qm", "stop ignoring the file");
+    writeFileSync(join(dir, ".isengard/analysis.env"), "PLAN_ANALYZER_TOKEN=dummy-secret\n");
+    const roles: string[] = [];
+    await expect(go(PLANNER, "true", {}, roles).promise).rejects.toThrow("must be ignored by Git");
+    expect(roles).toEqual([]);
+  });
+
   it("plans without the credential, which it never uses", async () => {
     configure([]);
     const { requests, promise } = go();
+    await promise;
+    expect(requests).toHaveLength(1);
+  });
+
+  it("plans beside an ignored credential file, which the planner does not get", async () => {
+    configure([]);
+    writeFileSync(join(dir, ".isengard/analysis.env"), "PLAN_ANALYZER_TOKEN=dummy-secret\n");
+    const { requests, promise } = go(`test ! -e .isengard/analysis.env && ${PLANNER}`);
     await promise;
     expect(requests).toHaveLength(1);
   });
