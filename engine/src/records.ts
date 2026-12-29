@@ -399,7 +399,7 @@ export function recordedFailureAtHead(projectDir: string, ticketId: string, comm
     try {
       const record: unknown = JSON.parse(line);
       if (!isJsonObject(record) || record.kind !== "ticket" || record.ticket !== ticketId || record.commit !== commit) continue;
-      return recordedFailure(record);
+      return recordedFailure(record, commit);
     } catch {
       // A torn or foreign line says nothing about a ticket.
     }
@@ -407,9 +407,10 @@ export function recordedFailureAtHead(projectDir: string, ticketId: string, comm
   return undefined;
 }
 
-function recordedFailure(record: Record<string, unknown>): "analysis" | "check" | undefined {
+function recordedFailure(record: Record<string, unknown>, commit: string): "analysis" | "check" | undefined {
   if (record.outcome !== "check-failed") return undefined;
-  if (storedAnalysis(record.analysis)?.outcome === "refused") return "analysis";
+  const analysis = storedAnalysis(record.analysis);
+  if (analysis?.outcome === "refused" && analysis.attempts.at(-1)?.commit === commit) return "analysis";
   if (isJsonObject(record.check) && record.check.outcome === "failed") return "check";
   return undefined;
 }

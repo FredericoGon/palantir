@@ -115,6 +115,18 @@ it("runs the project's own check for a behind head with a failed check", async (
   expect(records().at(-1)).toMatchObject({ merge: { check: { outcome: "passed" } } });
 });
 
+it("runs the check when analysis refused an earlier commit and the behind head failed the check", async () => {
+  pushBranch();
+  moveBase("base.txt", "moved");
+  writeConfig({ sandbox: "no-sandbox", check: ["test -f base.txt"] });
+  const commit = remoteHead();
+  const earlier = git(dir, "rev-parse", `${commit}^`);
+  seed({ commit, check, ...analysisFailure(earlier) });
+
+  expect((await goChecked(fakePublisher({ draft: true }).publisher)).outcome).toBe("merged");
+  expect(records().at(-1)).toMatchObject({ merge: { check: { outcome: "passed" } } });
+});
+
 it("refuses a failed check on a behind head when the project has removed its check", async () => {
   pushBranch();
   moveBase("base.txt", "moved");
