@@ -41,6 +41,8 @@ An optional `.isengard/config.local.json` holds settings for one machine, for ex
 
 To set up the Docker sandbox, follow the guide: https://github.com/FredericoGon/palantir/blob/main/docs/agents/docker-sandbox.md
 
+On a managed computer where the organisation enforces Claude Code's sandbox and permissions, follow the guide: https://github.com/FredericoGon/palantir/blob/main/docs/agents/managed-computer.md
+
 ### Package cache
 
 Add `"packageCache": true` to `.isengard/config.json` to reuse packages downloaded by the project's `setup` and check. `packageCache` is an optional boolean and defaults to `false`. A value in `.isengard/config.local.json` overrides the project setting on that machine. The package cache works with `bwrap` and Docker. In other sandboxes, Isengard logs that the setting has no effect and continues. If there are neither `setup` commands nor a check to run for the fill, Isengard logs that there is nothing to fill and continues.

@@ -6,9 +6,9 @@ Explain Claude Code allow rules for reading, editing and writing project files a
 
 **Blocked by:** None
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** small
 
-- [ ] The new guide is linked alongside the Docker guide and covers sandbox nesting, rights, Claude Code allow rules, ignored instruction files and the early setup probe.
-- [ ] By inspection, the local config examples and link paths agree with the engine README and Docker guide. Run Prettier in write mode on `engine/README.md` and run the engine's `npm run check`. The guide needs no engine release.
+- [x] The new guide is linked alongside the Docker guide and covers sandbox nesting, rights, Claude Code allow rules, ignored instruction files and the early setup probe.
+- [x] By inspection, the local config examples and link paths agree with the engine README and Docker guide. Run Prettier in write mode on `engine/README.md` and run the engine's `npm run check`. The guide needs no engine release.
