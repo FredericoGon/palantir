@@ -772,7 +772,7 @@ it("looks up the final pull request after warnings and streams redacted Analysis
   };
   await finishWith(state, { warn: (line) => events.push(line), log: (line) => events.push(line) });
 
-  const commit = git(remote, "rev-parse", `refs/heads/${featureBranch}`);
+  const commit = git(remote, "--git-dir", remote, "rev-parse", `refs/heads/${featureBranch}`);
   expect(readFileSync(report, "utf8").trimEnd().split("\n")).toEqual([
     featureBranch,
     "main",
@@ -878,14 +878,14 @@ it("repeats the merge check when the base moves during Analysis", async () => {
 
 it("publishes when a moved base still passes the ticket and merge checks", async () => {
   configureAnalysis();
-  const before = git(remote, "rev-parse", "main");
+  const before = git(remote, "--git-dir", remote, "rev-parse", "main");
   const state = fakePublisher();
   await finishWith(state, {
     log: (line) => {
       if (line === "analysis output: ***") pushRemoteCommit("main", [["later.txt", "advance"]]);
     },
   });
-  const after = git(remote, "rev-parse", "main");
+  const after = git(remote, "--git-dir", remote, "rev-parse", "main");
   expect(after).not.toBe(before);
   expect(git(dir, "rev-parse", "refs/remotes/origin/main")).toBe(after);
   expect(state.opened.at(0)?.body).toContain("Analysis passed on commit");
