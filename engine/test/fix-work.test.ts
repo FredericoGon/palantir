@@ -146,10 +146,13 @@ describe("a Question during the fixer's analysis fix-up", () => {
     vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
     const trace = writeAnalysis(1);
     const { publisher, events } = fakePublisher();
+    const initialCalls: Calls = { kinds: [], prompts: [] };
     const ask = `printf '\\n## Questions\\n\\n### Question 1\\n\\n**What**: which name?\\n' >> ${TICKET}; perl -pi -e 's/done/needs-info/' ${TICKET}; git commit -qam ask`;
-    expect((await go(publisher, { agent: fakeFixer({ analysisFixUp: () => ask }) })).outcome).toBe(
-      "asked",
-    );
+    const asked = await go(publisher, {
+      agent: fakeFixer({ analysisFixUp: () => ask }, initialCalls),
+    });
+    expect(asked.outcome).toBe("asked");
+    expect(initialCalls.kinds).toEqual(["work", "retro", "analysis"]);
     expect(events).toEqual([]);
     expect(records().at(-1)).toMatchObject({ question: { analysisFixUpsUsed: 1 } });
     const commit = "touch answer.txt; git add answer.txt; git commit -qm answer";
@@ -168,7 +171,14 @@ describe("a Question during the fixer's analysis fix-up", () => {
     expect(result.resumed).toBe(true);
     expect(calls.prompts.at(0)).toContain("continue the analysis fix-up");
     expect(calls.kinds.filter((kind) => kind === "analysis")).toHaveLength(1);
-    expect(records().filter((r) => r.analysisFixUp === true)).toHaveLength(3);
+    expect(calls.kinds).not.toContain("retro");
+    const fixUps = records().filter((r) => r.analysisFixUp === true);
+    expect(fixUps).toHaveLength(3);
+    expect(fixUps.at(1)?.retro).toEqual(fixUps.at(0)?.retro);
+    expect(fixUps.at(1)?.retro).toMatchObject({
+      outcome: "skipped",
+      reason: /no retro of its own/,
+    });
     expect(records().at(-1)).toMatchObject({
       outcome: "check-failed",
       analysis: { outcome: "refused" },

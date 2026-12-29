@@ -122,6 +122,8 @@ export interface FixRunParams {
   failingCheck: string | null;
   /** Whether the ticket is `check-failed`: its check runs even when the fixer commits nothing. */
   checkFailed: boolean;
+  /** The commit of the latest applicable Analysis refusal, when one stands. */
+  refusedCommit: string | undefined;
   /** The labels the report has to cover. */
   labels: readonly string[];
   /** The developer's comments to act on, labelled `C1`, `C2`, … */
@@ -178,6 +180,8 @@ const NO_RETRO: RetroRecord = {
   commits: [],
   findings: [],
 };
+
+const ANALYSIS_FIX_UP_NO_RETRO = "the analysis fix-up has no retro of its own";
 
 const RETRO_EXTRA =
   "This was a fix after a review, so it also shows what the earlier roles missed. For each comment and the note you acted on, ask why the implementer or the reviewer did not get it right the first time, and what guidance would have let them. When the answer would hold for other tickets, report it as a finding: a role-lesson whose summary names the role it is for, or a project-lesson. When it holds only for this ticket, report nothing. Do not quote the developer's note in a lesson: lessons you commit are pushed with the branch and reach GitHub. Describe what you learned in your own words.";
@@ -594,7 +598,12 @@ async function checkFixerCommits(
 ): Promise<FixChecks> {
   const { options, config, ticket, signal } = params;
   if (!config.check) return { check: "none" };
-  if (main.commits.length === 0 && !params.checkFailed && !hasFixCommits(params))
+  if (
+    main.commits.length === 0 &&
+    !params.checkFailed &&
+    !hasFixCommits(params) &&
+    !needsAnalysisAfterRefusal(params)
+  )
     return { check: "not-run" };
   let fixUpFailure: string | undefined;
   const runFixUp = async (prompt: string): Promise<FixUpRun> => {
@@ -645,6 +654,10 @@ function branchHead(params: FixRunParams): string {
 
 function hasFixCommits(params: FixRunParams): boolean {
   return params.config.analysis !== undefined && branchHead(params) !== params.before;
+}
+
+function needsAnalysisAfterRefusal(params: FixRunParams): boolean {
+  return params.refusedCommit !== undefined && branchHead(params) !== params.refusedCommit;
 }
 
 /** Restore the status before checking the revision that the resumed fix will publish. */
@@ -754,12 +767,7 @@ async function analysisFixStep(
   });
   state.used++;
   warnOnFixerCommits(params, run.commits);
-  writeRunRecord(
-    params,
-    run,
-    { ...NO_RETRO, reason: "the analysis fix-up has no retro of its own" },
-    "analysis",
-  );
+  writeRunRecord(params, run, { ...NO_RETRO, reason: ANALYSIS_FIX_UP_NO_RETRO }, "analysis");
   if (run.failure) return { ...outcome, failure: run.failure };
   if (run.asked) return { ...outcome, asked: run.asked, analysisFixUpsUsed: state.used };
   if (branchHead(params) === commit) return outcome;
@@ -787,7 +795,7 @@ async function analyzeFixerCommits(
   )
     return checked;
   const progress = params.resume?.analysisProgress;
-  if (!committed && !progress) return checked;
+  if (!committed && !progress && !needsAnalysisAfterRefusal(params)) return checked;
   const state = analysisFixState(config.analysis, checked, main.sessionId, progress);
   if (progress) await recheckFix(params, sandbox, state.checks);
   let outcome: FixChecks | undefined;
@@ -888,7 +896,7 @@ async function runMainAndRetro(
     main.failure || main.asked
       ? null
       : (progress?.report ?? (await reportFrom(params, baseAgent, sandbox, main)));
-  const skipReason = skipReasonFor(main, report);
+  const skipReason = progress ? ANALYSIS_FIX_UP_NO_RETRO : skipReasonFor(main, report);
   const retro = await runRetro({
     enabled: params.config.retro,
     sandbox,

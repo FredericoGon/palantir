@@ -600,7 +600,7 @@ async function publishFixSummary(
   if (uncommitted) params.warn(`Warning: ${uncommitted}`);
   const analysisRefused =
     ran.analysis === undefined
-      ? params.refusedCommit === ran.after
+      ? params.refusedCommit !== undefined
       : ran.analysis.outcome === "refused";
   const checkFailed = ran.check === "failed" || analysisRefused;
   const draftWarning = await settleDraft({
@@ -903,6 +903,7 @@ async function fixStarted(
     note,
     failingCheck,
     checkFailed,
+    refusedCommit: inputs.refusedCommit,
     labels,
     live: status,
   });

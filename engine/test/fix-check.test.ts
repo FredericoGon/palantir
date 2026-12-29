@@ -130,6 +130,50 @@ it("keeps an unchanged refused revision in draft without running analysis again"
   expect(readFileSync(trace, "utf8")).toBe(`analysis ${head}\n`);
 });
 
+it.each([
+  { exit: 0, check: "true", outcome: "fixed", summary: "Analysis passed on commit" },
+  { exit: 1, check: "true", outcome: "check-failed", summary: "Analysis refused this change" },
+  { exit: 1, check: undefined, outcome: "check-failed", summary: "Analysis refused this change" },
+  { exit: 75, check: "true", outcome: "fixed", summary: "Analysis was not completed" },
+])(
+  "analyzes an unchanged newer tip after a refusal with exit $exit and check $check",
+  async ({ exit, check, outcome, summary }) => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    const trace = writeAnalysis(1, CHECK_FOR_BREAK);
+    const { publisher, comments, isDraft } = fakePublisher();
+    expect((await go(publisher, { agent: fakeFixer({}) })).outcome).toBe("check-failed");
+    const refused = remoteHead();
+    const text = report({
+      N: { result: "no-change", explanation: "Reviewed the change." },
+      K: { result: "no-change", explanation: "Reviewed the findings." },
+    });
+    expect((await go(publisher, { agent: fakeFixer({ work: BREAK_CHECK, text }) })).outcome).toBe(
+      "check-failed",
+    );
+    const head = remoteHead();
+    expect(head).not.toBe(refused);
+    const priorTrace = readFileSync(trace, "utf8");
+    expect(priorTrace).not.toContain(`analysis ${head}`);
+
+    writeAnalysis(exit, check);
+    const calls: Calls = { kinds: [], prompts: [] };
+    const result = await go(publisher, { agent: fakeFixer({ work: "true", text }, calls) });
+    const checked = check === undefined ? "" : `check ${head}\n`;
+    expect(readFileSync(trace, "utf8")).toBe(`${priorTrace}${checked}analysis ${head}\n`);
+    expect(calls.kinds).not.toContain("analysis");
+    expect(remoteHead()).toBe(head);
+    expect(result.outcome).toBe(outcome);
+    expect(isDraft()).toBe(outcome === "check-failed");
+    expect(comments.at(-1)?.body).toContain(summary);
+    if (exit === 1) {
+      expect(latestFailingCheck(dir, "f/01")).toContain(ANALYSIS_FINDINGS);
+    } else {
+      expect(latestFailingCheck(dir, "f/01")).toBeNull();
+    }
+  },
+);
+
 it("keeps historical analysis findings out of the fix when analysis is removed", async () => {
   pushBranch();
   vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
