@@ -11,6 +11,7 @@ import {
 import {
   warnAssignedFixerQuotas,
   type ExistingQuotaReadings,
+  type WarnAssignedFixerQuotasParams,
 } from "./adapters/assigned-fixer-advisory.ts";
 import { withFixerAdvisories } from "./adapters/fixer-advisory.ts";
 import { readChoiceQuotas, runStoppableChoice } from "./adapters/provider-choice.ts";
@@ -359,20 +360,23 @@ async function runClaimed(
   const interrupts = ownInterrupts(options, log);
   options = interrupts.options;
   if (
-    await warnAssignedFixerQuotas({
-      config,
-      providers: [...new Set(needing.map((t) => providerOf(t).provider))],
-      existing: choice.readings,
-      ignoreQuota: options.ignoreQuota,
-      watch: options.watch !== undefined || options.startedBy === "watch",
-      warnedInPicker: choice.warnedInPicker,
-      now: options.now,
-      readQuota: options.readQuota,
-      shouldStop: options.shouldStop,
-      signal: options.signal,
-      stopBeforeTicketSignal: options.stopBeforeTicketSignal,
-      log,
-    })
+    await warnAssignedOrRelease(
+      {
+        config,
+        providers: [...new Set(needing.map((t) => providerOf(t).provider))],
+        existing: choice.readings,
+        ignoreQuota: options.ignoreQuota,
+        watch: options.watch !== undefined || options.startedBy === "watch",
+        warnedInPicker: choice.warnedInPicker,
+        now: options.now,
+        readQuota: options.readQuota,
+        shouldStop: options.shouldStop,
+        signal: options.signal,
+        stopBeforeTicketSignal: options.stopBeforeTicketSignal,
+        log,
+      },
+      interrupts.release,
+    )
   ) {
     interrupts.release();
     log("Stopped before any ticket started.");
@@ -514,6 +518,18 @@ async function runClaimed(
 
 function stoppingBeforeTicket(options: RunOptions): boolean {
   return options.shouldStop?.() === true || options.signal?.aborted === true || options.stopBeforeTicketSignal?.aborted === true;
+}
+
+async function warnAssignedOrRelease(
+  params: WarnAssignedFixerQuotasParams,
+  release: () => void,
+): Promise<boolean> {
+  try {
+    return await warnAssignedFixerQuotas(params);
+  } catch (error) {
+    release();
+    throw error;
+  }
 }
 
 function buildTicketSandbox(

@@ -596,17 +596,25 @@ describe("isengard run: fixer quota in the provider picker", () => {
     expect(latestTicketProvider(dir, "f/01")).toBe("claude-code");
   });
 
-  it("does not duplicate the picker warning in session run output", async () => {
+  it("does not duplicate the picker warning in session run output when choosing a warned provider", async () => {
     configureFixerChoice();
     const logs: string[] = [];
-    const { terminal, printed } = terminalAtInputs("");
-    await runCommand(["--max-tickets", "1"], dir, terminal, reserveRunOverrides([], {
+    const built: string[] = [];
+    const reads: string[] = [];
+    const { terminal, printed } = terminalAtInputs("1", "");
+    await runCommand(["--max-tickets", "1"], dir, terminal, reserveRunOverrides(built, {
       log: (line) => logs.push(line),
-      readQuota: fixerChoiceQuota,
+      readQuota: (provider) => {
+        reads.push(provider);
+        return fixerChoiceQuota(provider);
+      },
     }));
 
+    expect(implementerProviders(built)).toEqual(["antigravity"]);
     expect(printed.join("\n")).toContain("Low fixer quota for antigravity");
     expect(logs.join("\n")).not.toMatch(/Low fixer quota/i);
+    // Picker reads both providers once, then role preflights read antigravity for implementer and reviewer.
+    expect(reads).toEqual(["claude-code", "antigravity", "antigravity", "antigravity"]);
   });
 });
 
