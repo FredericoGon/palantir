@@ -328,7 +328,7 @@ The old commits stay in your own repository's Git objects, and earlier run recor
     isengard answer <ticket> "<text>" --no-resume
     isengard answer <ticket> "<text>" --ignore-quota
 
-`<ticket>` is the id the records use, `<feature>/<NN>` (a feature name answers a spec's Question; see "Questions on a spec"). The command first adds `**Answer** (<date>):` and the text under the open Question in the ticket file, sets the status to `ready-for-agent` and commits `Answer question <n> on <ticket>` on the ticket branch. It works in a temporary git worktree outside the project folder and removes it afterwards, so your checkout (its branch, working tree and index) is never touched. It then appends an `answer` record. A Question is open until an `answer` record names its ticket and number.
+`<ticket>` is the id the records use, `<feature>/<NN>` (a feature name answers a spec's Question; see "Questions on a spec"). The command first adds `**Answer** (<date>):` and the text under the open Question in the ticket file, sets the status to `ready-for-agent` (or, for a Question asked during an analysis fix-up, back to the `done` or `ready-for-human` it had) and commits `Answer question <n> on <ticket>` on the ticket branch. It works in a temporary git worktree outside the project folder and removes it afterwards, so your checkout (its branch, working tree and index) is never touched. It then appends an `answer` record. A Question is open until an `answer` record names its ticket and number.
 
 It fails, writing nothing, when the ticket has no branch here, when it has no open Question, or when its branch is checked out in another worktree.
 
@@ -397,7 +397,7 @@ Before starting any agent or remote operation, `isengard run`, `watch`, `answer`
 
 For each listed name, Isengard checks its own environment first (a non-empty value takes precedence) and then falls back to `.isengard/analysis.env` in the project's main folder (including under `isengard watch`, which runs from `.isengard/base/`). That file must be a regular file with one `NAME=value` entry per line (split on the first `=`; null bytes are refused). Only names listed in `analysis.env` are read from it.
 
-Isengard refuses to start when:
+Those commands, and `isengard plan` (which never needs a credential), refuse to start when:
 
 - `.isengard/analysis.env` is tracked by Git or not ignored by Git (add `/.isengard/analysis.env` to `.gitignore`);
 - `copyToWorktree` would copy `.isengard/analysis.env` or any directory containing it (such as `.isengard` or `.`).
@@ -996,7 +996,7 @@ git push
 
 `isengard fix` works on ticket pull requests only, not on the final pull request.
 
-- **Small changes:** commit them directly on `feature/csv-export` and run `git push`. The open final pull request picks them up automatically.
+- **Small changes:** commit them directly on `feature/csv-export` and run `git push`. The open final pull request picks them up automatically. When `analysis` is configured, run `isengard finish` again afterwards: until then the pull request still shows the analysis of the earlier commit.
 - **Larger changes:** add new ticket files under `.scratch/csv-export/issues/` (or the same path in your own [tickets folder](#the-tickets-folder)) on `feature/csv-export`, commit and push them, run them (`isengard run` or `isengard watch`) and merge their pull requests into `feature/csv-export`. Then run `isengard finish` again (see [Finish](#finish)): it refreshes the ticket list (and, when `analysis` is configured, re-analyzes `origin/feature/csv-export` and refreshes the analysis section) in the open final pull request and keeps any text you wrote outside the markers.
 
 ### Merging and cherry-picking

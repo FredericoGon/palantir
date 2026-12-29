@@ -599,6 +599,50 @@ function planOnCodex(planner: string, seen: unknown[][] = []) {
   });
 }
 
+describe("isengard plan and the Analysis credentials", () => {
+  const configure = (copyToWorktree: string[]) => {
+    writeProjectConfig({
+      copyToWorktree,
+      retro: false,
+      analysis: { commands: ["true"], env: ["PLAN_ANALYZER_TOKEN"] },
+    });
+    writeFileSync(join(dir, ".gitignore"), "/.isengard/analysis.env\n");
+    commitAll("configure analysis");
+  };
+
+  it.each([".isengard", ".isengard/analysis.env", "."])(
+    "refuses to copy the credential file to the planner through %s",
+    async (path) => {
+      configure([path]);
+      writeFileSync(join(dir, ".isengard/analysis.env"), "PLAN_ANALYZER_TOKEN=dummy-secret\n");
+      const roles: string[] = [];
+      const { requests, logs, promise } = go(PLANNER, "true", {}, roles);
+      await expect(promise).rejects.toThrow('"copyToWorktree" must not copy .isengard/analysis.env');
+      expect(roles).toEqual([]);
+      expect(requests).toEqual([]);
+      expect(git(dir, "branch", "--list", BRANCH)).toBe("");
+      expect(logs.join("\n")).not.toContain("dummy-secret");
+    },
+  );
+
+  it("refuses a credential file that Git tracks", async () => {
+    configure([]);
+    writeFileSync(join(dir, ".isengard/analysis.env"), "PLAN_ANALYZER_TOKEN=dummy-secret\n");
+    git(dir, "add", "-f", ".isengard/analysis.env");
+    git(dir, "commit", "-qm", "track the file by mistake");
+    const roles: string[] = [];
+    await expect(go(PLANNER, "true", {}, roles).promise).rejects.toThrow("is tracked by Git");
+    expect(roles).toEqual([]);
+  });
+
+  it("plans without the credential, which it never uses", async () => {
+    configure([]);
+    const { requests, promise } = go();
+    await promise;
+    expect(requests).toHaveLength(1);
+  });
+});
+
 describe("isengard plan on Codex: the hold", () => {
   let savedHome: string | undefined;
   beforeEach(() => {

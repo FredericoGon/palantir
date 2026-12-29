@@ -54,6 +54,14 @@ function fileValues(text: string, names: ReadonlySet<string>): Map<string, strin
   return values;
 }
 
+/** Refuses a credential file that agents would get through Git or `copyToWorktree`. Needs no credential to be set. */
+export function refuseExposedAnalysisEnv(
+  cwd: string,
+  { analysis, copyToWorktree }: Pick<Config, "analysis" | "copyToWorktree">,
+): void {
+  if (analysis !== undefined) analysisEnvFile(cwd, copyToWorktree);
+}
+
 /** Resolves credentials for the Analysis sandbox from the command's project folder. */
 export function resolveAnalysisEnv(
   cwd: string,

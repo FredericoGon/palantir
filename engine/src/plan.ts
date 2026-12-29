@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { refusalCheck } from "./agents.ts";
+import { refuseExposedAnalysisEnv } from "./adapters/analysis-env.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { holdCodexForWork } from "./adapters/codex-hold.ts";
 import { checkDocker } from "./adapters/docker-ready.ts";
@@ -155,6 +156,7 @@ export async function plan(options: PlanOptions): Promise<PlanResult> {
       `Unknown provider "${options.provider}". Use one of: ${config.providers.join(", ")}, or alternate.`,
     );
   }
+  refuseExposedAnalysisEnv(cwd, config);
   return underClaim(cwd, "plan", log, options.claim !== undefined, () => planClaimed(options, loaded));
 }
 
