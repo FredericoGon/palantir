@@ -6,12 +6,14 @@ Use the Run flow's selected ticket or ready batch and `keepsProvider` distinctio
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Before the developer picks a provider, its warning is beside that provider only, once for the dialog even with several new tickets. The warning is visible in a mixed choice with new tickets inside the session limit and absent if the batch within the limit contains only continuations. Plan has no advisory.
-- [ ] A warned provider remains selectable and Run sends the normal action with the selected provider. A report from older Isengard still allows the same choice.
-- [ ] In `test/action.test.mjs`, verify the quota endpoint forwards the advisory unchanged. Use `openRunDialog` to check placement, deduplication and mixed selection, and adapt the existing click-handler harness to verify the warned provider reaches `POST /action`. Include an older report with the field omitted. Run the focused root test and `npm test` at the root.
+- [x] Before the developer picks a provider, its warning is beside that provider only, once for the dialog even with several new tickets. The warning is visible in a mixed choice with new tickets inside the session limit and absent if the batch within the limit contains only continuations. Plan has no advisory.
+- [x] A warned provider remains selectable and Run sends the normal action with the selected provider. A report from older Isengard still allows the same choice.
+- [x] In `test/action.test.mjs`, verify the quota endpoint forwards the advisory unchanged. Use `openRunDialog` to check placement, deduplication and mixed selection, and adapt the existing click-handler harness to verify the warned provider reaches `POST /action`. Include an older report with the field omitted. Run the focused root test and `npm test` at the root.
 
 ## Comments
 
 Stories 2, 5 and 8–10. The quota row is already keyed by provider and rendered once. The endpoint already forwards the full report.
+
+The session limit applies to advisory visibility. Ticket 05 can reuse `includesNewRunTickets` and the plain-text `fixerAdvisoryText` in the confirmation. The Run dialog also rendered the advisory fetched through `GET /quota` from the built Isengard in a throwaway project. The focused action tests, the engine check and the root tests passed.

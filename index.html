@@ -902,16 +902,30 @@ async function fetchQuota(p) {
   if (p.demoPlace) return { quota: DEMO_QUOTA, reason: null };
   try { const r = await fetch(`/quota?project=${encodeURIComponent(p.name)}`); const b = await r.json(); return { quota: b.quota ?? null, reason: b.reason ?? b.error ?? null }; } catch (err) { return { quota: null, reason: String(err) }; }
 }
+const includesNewRunTickets = (p, action, listed) => {
+  if (action !== "run" && action !== "run-ticket") return false;
+  const max = action === "run" ? limitsOf(p).maxTickets : null;
+  const taken = listed.slice(0, max ?? listed.length);
+  return taken.some((t) => !keepsProvider(t));
+};
+const fixerAdvisoryText = (provider, { model, limit, remainingPercent }) => {
+  const remaining = Number.isFinite(remainingPercent) ? `${remainingPercent}% remaining` : "";
+  const details = [limit, remaining].filter(Boolean).join(", ");
+  return `${providerLabel(provider)}'s fixer (${model}) had low quota when read${details ? ` (${details})` : ""}.`;
+};
 // `shownReason` is the suggestion's reason, shown further down: a quota line it already explains only points to it.
-const quotaHtml = ({ quota, reason }, shownReason) => {
+const quotaHtml = ({ quota, reason }, shownReason, showFixerAdvisories) => {
   if (!quota) return `<p class="muted">Quotas unknown: ${esc(reason ?? "not available")}</p>`;
   const unknownText = (text) => (shownReason?.includes(String(text).trim().replace(/\.+$/, "")) ? "see the reason below" : text);
   const now = new Date();
   const rows = quota.quotas.map((q) => {
     const name = `<li><b>${esc(providerLabel(q.provider))}</b>`;
+    const advisory = showFixerAdvisories && q.fixerAdvisory
+      ? `<br><span class="t-paused">${esc(fixerAdvisoryText(q.provider, q.fixerAdvisory))}</span>`
+      : "";
     if (q.unknown !== undefined) {
       const lastSeen = fmtResetTime(q.lastSeenAt, now);
-      return `${name} · unknown: ${esc(unknownText(q.unknown))}${lastSeen ? ` (last seen ${esc(lastSeen)})` : ""}</li>`;
+      return `${name} · unknown: ${esc(unknownText(q.unknown))}${lastSeen ? ` (last seen ${esc(lastSeen)})` : ""}${advisory}</li>`;
     }
     const limits = (q.limits ?? []).map((l) => {
       const left = l.remaining === null ? `unknown${l.note ? ` (${esc(l.note)})` : ""}` : `${Math.round(l.remaining * 100)}% left`;
@@ -919,7 +933,7 @@ const quotaHtml = ({ quota, reason }, shownReason) => {
       const read = fmtResetTime(l.readAt, now);
       return `<br>${esc(l.label)}: ${left}, ${resets ? `resets ${esc(resets)}` : "reset unknown"}${read ? `, read ${esc(read)}` : ""}`;
     });
-    return `${name}${limits.join("")}</li>`;
+    return `${name}${limits.join("")}${advisory}</li>`;
   });
   return `<ul>${rows.join("")}</ul>`;
 };
@@ -929,6 +943,7 @@ async function askProvider(p, action, ticket, d, providers, feature) {
   const planning = action === "plan";
   const all = planning ? [] : (d?.features ?? []).flatMap((f) => f.tickets);
   const listed = action === "run-ticket" ? all.filter((t) => t.id === ticket) : all.filter((t) => t.ready);
+  const showFixerAdvisories = includesNewRunTickets(p, action, listed);
   const resuming = listed.filter((t) => t.state === "answered");
   const continuing = listed.filter((t) => t.state === "paused");
   const choosing = listed.filter((t) => !keepsProvider(t));
@@ -949,7 +964,7 @@ async function askProvider(p, action, ticket, d, providers, feature) {
     ${continuing.length ? `<b>Continuing paused tickets</b> <span class="muted">(stay on their provider)</span><ul>${continuing.map((t) => `<li>${esc(t.id)} · ${esc(providerLabel(t.provider ?? providers[0]))}</li>`).join("")}</ul>` : ""}`;
   const title = planning ? `Plan ${esc(feature)}` : action === "run-ticket" ? `Run ${esc(ticket)}` : "Run the ready tickets";
   dlg.innerHTML = `<form method="dialog"><h3>${title} in ${esc(p.name)}</h3>
-    ${quotaHtml(quota, sug?.reason)}
+    ${quotaHtml(quota, sug?.reason, showFixerAdvisories)}
     ${tickets}
     <b>Provider</b>${sug?.reason ? `<p data-suggestion-reason>${esc(sug.reason)}</p>` : ""}${options}
     <p class="muted">${planning ? "The planner will split its spec into tickets and spend tokens." : "Agents will start and spend tokens."}</p>
