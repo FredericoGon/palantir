@@ -767,14 +767,14 @@ function checkInputs(
 }
 
 /** What the run needs of a fix that carries on after its Question. */
-function resumeOf(ready: Ready): FixResume | undefined {
+function resumeOf(ready: Ready, config: Config): FixResume | undefined {
   const { resume } = ready;
   return resume
     ? {
         question: resume.saved.question,
         answer: resume.answer,
         agentSession: resume.agentSession,
-        analysisProgress: resume.saved.analysisProgress,
+        ...(config.analysis && { analysisProgress: resume.saved.analysisProgress }),
       }
     : undefined;
 }
@@ -793,7 +793,7 @@ function fixInputs(cwd: string, config: Config, ticket: Ticket, ready: Ready, no
 }
 
 /** Fields of `Ready` passed straight into `runFixer`. */
-function readyRunFields(ready: Ready) {
+function readyRunFields(ready: Ready, resume: FixResume | undefined) {
   return {
     provider: ready.provider,
     settings: ready.settings,
@@ -802,7 +802,7 @@ function readyRunFields(ready: Ready) {
     handledThreads: ready.handledThreads,
     earlierCheckFailed: ready.earlierCheckFailed,
     glossary: ready.glossary,
-    resume: resumeOf(ready),
+    resume,
   };
 }
 
@@ -885,6 +885,7 @@ async function fixStarted(
   const startedAt = new Date().toISOString();
   const inputs = fixInputs(cwd, config, ticket, ready, note);
   const { failingCheck, checkFailed, labels, head, before, baseCommit } = inputs;
+  const resume = resumeOf(ready, config);
   if (options.watch) options.watch.startedToday++;
   log(`\n=== Fixing ${ticket.path} (${pr.url})`);
   status.startTicket(ticket, ["fixer"]);
@@ -894,10 +895,10 @@ async function fixStarted(
     options,
     config,
     ticket,
-    ...readyRunFields(ready),
+    ...readyRunFields(ready, resume),
     baseBranch: config.baseBranch,
     baseCommit,
-    before: config.analysis && !ready.resume?.saved.analysisProgress ? before : head,
+    before: config.analysis && !resume?.analysisProgress ? before : head,
     ...(inputs.originStatus === undefined ? {} : { restoreStatus: inputs.originStatus }),
     note,
     failingCheck,

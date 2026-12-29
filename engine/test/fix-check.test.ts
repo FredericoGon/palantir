@@ -9,7 +9,10 @@ import {
   useFixFixture,
   ANALYSIS_FINDINGS,
   ANALYSIS_TOKEN,
+  ASK_FIX_QUESTION,
   BRANCH,
+  BREAK_CHECK,
+  CHECK_FOR_BREAK,
   CHECK_FAILED_LINE,
   COMMIT,
   K_DONE,
@@ -18,6 +21,7 @@ import {
   NOTE_DONE,
   PR_URL,
   TICKET,
+  answerFix,
   dir,
   failedRefs,
   fakeFixer,
@@ -182,6 +186,47 @@ describe("an analysis fix-up that cannot finish", () => {
     putBack(before);
     expect(events).toEqual([]);
     expect(git(dir, "branch", "--list", "isengard/analysis-*")).toBe("");
+  });
+});
+
+describe("check findings after putting back an answered analysis fix-up", () => {
+  it("keeps the published check failure when the local check passed before asking", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    writeAnalysis(1, "test -f fixed.txt");
+    seed(CHECK_FAILED_LINE("The published revision failed."));
+    const before = remoteHead();
+    const { publisher } = fakePublisher();
+    const text = report({
+      N: { result: "changed", explanation: "Updated the helper." },
+      K: { result: "changed", explanation: "Addressed the check failure." },
+    });
+    const asked = await go(publisher, {
+      agent: fakeFixer({ text, analysisFixUp: () => ASK_FIX_QUESTION }),
+    });
+    expect(asked.outcome).toBe("asked");
+    expect(lastTicket()).toMatchObject({ check: { outcome: "passed" } });
+    await answerFix(publisher, fakeFixer({ work: "true", fail: true }));
+    expect(lastTicket()).toMatchObject({ outcome: "not-fixed" });
+    putBack(before);
+    expect(latestFailingCheck(dir, "f/01")).toContain("The published revision failed.");
+  });
+
+  it("keeps a local check failure out of K when the published check passed", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    writeAnalysis(1, CHECK_FOR_BREAK);
+    const before = remoteHead();
+    const { publisher } = fakePublisher();
+    const asked = await go(publisher, {
+      agent: fakeFixer({ analysisFixUp: () => BREAK_CHECK, fixUp: ASK_FIX_QUESTION }),
+    });
+    expect(asked.outcome).toBe("asked");
+    expect(lastTicket()).toMatchObject({ check: { outcome: "failed" } });
+    await answerFix(publisher, fakeFixer({ work: "true", fail: true }));
+    expect(lastTicket()).toMatchObject({ outcome: "not-fixed" });
+    putBack(before);
+    expect(latestFailingCheck(dir, "f/01")).toBeNull();
   });
 });
 

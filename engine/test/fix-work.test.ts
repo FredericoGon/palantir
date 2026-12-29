@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { answer } from "../src/answer.ts";
+import { latestFailingCheck } from "../src/adapters/fix-check.ts";
 import { readNote } from "../src/adapters/fix.ts";
 import { formatFixList, listFix } from "../src/adapters/fix-list.ts";
 import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
@@ -17,7 +18,10 @@ import {
   useFixFixture,
   ANALYSIS_FINDINGS,
   ANALYSIS_TOKEN,
+  ASK_FIX_QUESTION,
   BRANCH,
+  BREAK_CHECK,
+  CHECK_FOR_BREAK,
   CHECK_FAILED_LINE,
   COMMIT,
   LISTED,
@@ -27,6 +31,7 @@ import {
   NOTE_DONE,
   PR_URL,
   TICKET,
+  answerFix,
   dir,
   fakeFixer,
   fakePublisher,
@@ -34,6 +39,7 @@ import {
   go,
   hasRecords,
   home,
+  lastTicket,
   listIt,
   noAgent,
   plain,
@@ -171,6 +177,101 @@ describe("a Question during the fixer's analysis fix-up", () => {
     expect(readFileSync(trace, "utf8").trim().split("\n").at(-1)).toBe(`analysis ${remoteHead()}`);
     expect(remoteGit("show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
   });
+});
+
+describe("an analysis fix-up answer that commits no work", () => {
+  it("checks and analyzes the pushed tip and keeps it in draft on an unchanged follow-up", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    const trace = writeAnalysis(1, "true");
+    const { publisher, comments, events, isDraft } = fakePublisher();
+    const asked = await go(publisher, {
+      agent: fakeFixer({ analysisFixUp: () => ASK_FIX_QUESTION }),
+    });
+    expect(asked.outcome).toBe("asked");
+    const calls: Calls = { kinds: [], prompts: [] };
+    await answerFix(publisher, fakeFixer({ work: "true" }, calls));
+    const head = remoteHead();
+    expect(calls.kinds).not.toContain("analysis");
+    expect(readFileSync(trace, "utf8")).toContain(`check ${head}\nanalysis ${head}\n`);
+    expect(lastTicket()).toMatchObject({ outcome: "check-failed", check: { outcome: "passed" } });
+    expect(comments.at(-1)?.body).toContain("Analysis refused this change.");
+    const text = report({
+      N: { result: "no-change", explanation: "Reviewed the change." },
+      K: { result: "no-change", explanation: "The finding still needs work." },
+    });
+    expect((await go(publisher, { agent: fakeFixer({ work: "true", text }) })).outcome).toBe(
+      "check-failed",
+    );
+    expect(events).toEqual([`comment at ${head}`, "draft", `comment at ${head}`]);
+    expect(isDraft()).toBe(true);
+    expect(readFileSync(trace, "utf8").match(/^analysis /gm)).toHaveLength(2);
+  });
+
+  it("reports the failing check on the pushed tip and gives its output to the next fixer", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    const trace = writeAnalysis(1, CHECK_FOR_BREAK);
+    const { publisher, comments, events } = fakePublisher();
+    const asked = await go(publisher, {
+      agent: fakeFixer({ analysisFixUp: () => BREAK_CHECK, fixUp: ASK_FIX_QUESTION }),
+    });
+    expect(asked.outcome).toBe("asked");
+    await answerFix(publisher, fakeFixer({ work: "true" }));
+    const head = remoteHead();
+    expect(readFileSync(trace, "utf8").trimEnd().split("\n").at(-1)).toBe(`check ${head}`);
+    expect(comments.at(-1)?.body).toContain("The project's check still fails");
+    expect(lastTicket()).toMatchObject({ outcome: "check-failed", check: { outcome: "failed" } });
+    expect(events).toEqual([`comment at ${head}`, "draft"]);
+    expect(latestFailingCheck(dir, "f/01")).toContain("The check found a broken file");
+  });
+
+  it("gives a fresh session the failed check it was repairing", async () => {
+    pushBranch();
+    vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+    writeAnalysis(1, CHECK_FOR_BREAK);
+    const { publisher } = fakePublisher();
+    const asked = await go(publisher, {
+      agent: fakeFixer({ analysisFixUp: () => BREAK_CHECK, fixUp: ASK_FIX_QUESTION }),
+    });
+    expect(asked.outcome).toBe("asked");
+    const calls: Calls = { kinds: [], prompts: [] };
+    const agent = fakeFixer({ work: "true" }, calls);
+    await answerFix(publisher, (role) => {
+      const fresh = agent(role);
+      const storage: { sessionStorage?: typeof fresh.sessionStorage } = fresh;
+      delete storage.sessionStorage;
+      return fresh;
+    });
+    expect(calls.prompts.at(0)).toContain("The check found a broken file");
+    expect(calls.prompts.at(0)).not.toContain(ANALYSIS_FINDINGS);
+  });
+});
+
+it("runs the ordinary resumed fix and its check after analysis is removed", async () => {
+  pushBranch();
+  vi.stubEnv("FIX_ANALYZER_TOKEN", ANALYSIS_TOKEN);
+  const trace = writeAnalysis(1);
+  const { publisher, comments } = fakePublisher();
+  const asked = await go(publisher, {
+    agent: fakeFixer({ analysisFixUp: () => ASK_FIX_QUESTION }),
+  });
+  expect(asked.outcome).toBe("asked");
+  writeConfig({ check: ["test -f ok.txt"] });
+  const calls: Calls = { kinds: [], prompts: [] };
+  const text = report({
+    N: { result: "changed", explanation: "Updated the fix after the answer." },
+  });
+  await answerFix(publisher, fakeFixer({ work: MAKE_PASS, text }, calls));
+  expect(calls.prompts.at(0)).toContain("Then carry on with the fix");
+  expect(comments.at(-1)?.body).toContain("Updated the fix after the answer.");
+  expect(comments.at(-1)?.body).toContain("The project's check passed.");
+  expect(comments.at(-1)?.body).not.toContain("Analysis");
+  expect(lastTicket()).toMatchObject({ outcome: "fixed", check: { outcome: "passed" } });
+  expect(lastTicket()).not.toHaveProperty("analysis");
+  expect(records().filter((r) => r.analysisFixUp === true)).toHaveLength(1);
+  expect(readFileSync(trace, "utf8").match(/^analysis /gm)).toHaveLength(1);
+  expect(remoteGit("show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
 });
 
 const LESSON = `<retro>\n${JSON.stringify({ findings: [{ kind: "project-lesson", summary: "Tests run with vitest", detail: "Use npm test." }], failedCommands: [] })}\n</retro>`;

@@ -7,13 +7,15 @@ import { RECORDS_DIR, RECORDS_FILE } from "../records.ts";
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Unsuccessful fixes may hold findings from commits that were put back. */
+/** Skip fixes whose results were never published. */
 function ticketOfLine(line: string, ticketId: string): Record<string, unknown> | undefined {
   try {
     const parsed: unknown = JSON.parse(line);
     if (!isObject(parsed) || parsed.kind !== "ticket" || parsed.ticket !== ticketId)
       return undefined;
-    return parsed.outcome === "not-fixed" ? undefined : parsed;
+    if (parsed.outcome === "not-fixed") return undefined;
+    if (parsed.outcome === "asked" && isObject(parsed.fix)) return undefined;
+    return parsed;
   } catch {
     return undefined;
   }
@@ -26,8 +28,6 @@ interface AnalysisRefusal {
 
 /** An unrecognized record leaves the last applicable Analysis as it was. */
 function analysisRefusal(record: Record<string, unknown>): AnalysisRefusal | null | undefined {
-  // A fix that asked kept its commits local and may later put them back.
-  if (record.outcome === "asked" && isObject(record.fix)) return undefined;
   const analysis = record.analysis;
   if (!isObject(analysis) || !Array.isArray(analysis.attempts)) return undefined;
   const last: unknown = analysis.attempts.at(-1);

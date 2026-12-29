@@ -737,12 +737,14 @@ async function analysisFixStep(
   baseAgent: AgentProvider,
   sandbox: Sandbox,
   state: AnalysisFixState,
+  canRepair: boolean,
 ): Promise<FixChecks | undefined> {
   const commit = branchHead(params);
   const latestCheck = state.checks.at(-1);
   const failedCheck = latestCheck && !attemptPassed(latestCheck) ? latestCheck : undefined;
   if (!failedCheck) state.attempts.push(await analyzeFix(params, state.analysis, commit));
   const outcome = fixCheckResults(state.checked, state.checks, state.attempts);
+  if (!canRepair) return outcome;
   const prompt = analysisRepairPrompt(params, state, failedCheck);
   if (prompt === undefined) return outcome;
   const run = await executeAgent(params, baseAgent, sandbox, {
@@ -785,12 +787,12 @@ async function analyzeFixerCommits(
   )
     return checked;
   const progress = params.resume?.analysisProgress;
-  if (!committed) return progress ? { ...checked, analysis: progress.record } : checked;
+  if (!committed && !progress) return checked;
   const state = analysisFixState(config.analysis, checked, main.sessionId, progress);
   if (progress) await recheckFix(params, sandbox, state.checks);
   let outcome: FixChecks | undefined;
   do {
-    outcome = await analysisFixStep(params, baseAgent, sandbox, state);
+    outcome = await analysisFixStep(params, baseAgent, sandbox, state, committed);
   } while (outcome === undefined);
   return outcome;
 }
@@ -836,7 +838,14 @@ function endingFailure(
   return undefined;
 }
 
-/** The fixer's first run: the fix's prompt, or after an answer the answer's own wording with the fix's prompt as the fresh one's base. */
+function freshFixContext(params: FixRunParams, resume: FixResume): string {
+  const failedCheck = resume.analysisProgress?.checkRecord?.attempts.at(-1);
+  if (failedCheck) return buildCheckFixUpPrompt(params.ticket, failingCommands(failedCheck));
+  const findings = resume.analysisProgress?.record.attempts.at(-1);
+  return findings ? buildAnalysisFixUpPrompt(params.ticket, findings) : fixerPrompt(params);
+}
+
+/** The fixer's first run, with the Question and its context when starting fresh after an answer. */
 function mainRun(params: FixRunParams, name: string): Parameters<typeof executeAgent>[3] {
   const { resume } = params;
   if (!resume) return { prompt: fixerPrompt(params), name };
@@ -844,15 +853,13 @@ function mainRun(params: FixRunParams, name: string): Parameters<typeof executeA
     ? buildAnalysisAnswerPrompt(params.ticket, resume.question.number)
     : answerPrompt(params, resume);
   const glossaryInSandbox = glossarySandboxPath(params.config.sandbox, params.glossary);
-  const findings = resume.analysisProgress?.record.attempts.at(-1);
-  const freshContext = findings
-    ? buildAnalysisFixUpPrompt(params.ticket, findings)
-    : fixerPrompt(params);
   return {
     prompt: withGlossaryContext(answer, glossaryInSandbox),
     name,
     afterAnswer: {
-      freshPrompt: [freshContext, questionAndAnswer(resume), answer].join("\n\n"),
+      freshPrompt: [freshFixContext(params, resume), questionAndAnswer(resume), answer].join(
+        "\n\n",
+      ),
       agentSession: resume.agentSession,
     },
   };
@@ -946,6 +953,7 @@ async function workInSandbox(
           report: progress.report,
           analysis: progress.record,
           analysisFixUpsUsed: progress.used,
+          ...(progress.checkRecord && { checkRecord: progress.checkRecord }),
         }
       : early;
   }

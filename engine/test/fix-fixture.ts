@@ -7,6 +7,7 @@ import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, expect } from "vitest";
 import { fix, type FixOptions } from "../src/adapters/fix.ts";
 import { listFix } from "../src/adapters/fix-list.ts";
+import { answer } from "../src/answer.ts";
 import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
 import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
 import type { ReviewComments } from "../src/core/fix-comments.ts";
@@ -205,8 +206,9 @@ export interface Calls {
 }
 
 const kindOf = (prompt: string, resumed: boolean): string => {
+  if (!resumed) return "work";
   if (prompt.includes("The analyzer refused the change.")) return "analysis";
-  if (!resumed || prompt.startsWith("A human answered Question")) return "work";
+  if (prompt.startsWith("A human answered Question")) return "work";
   if (prompt.startsWith("Your report is incomplete")) return "ask";
   return prompt.includes("Isengard ran the project's check") ? "fixup" : "retro";
 };
@@ -355,6 +357,24 @@ export const seed = (...lines: object[]) => {
 export const K_DONE = report({ K: { result: "changed", explanation: "Made the check pass." } });
 
 export const MAKE_PASS = "touch ok.txt; git add ok.txt; git commit -qm 'Make the check pass'";
+
+export const ASK_FIX_QUESTION = `printf '\\n## Questions\\n\\n### Question 1\\n\\n**What**: which name?\\n' >> ${TICKET}; perl -pi -e 's/done/needs-info/' ${TICKET}; git commit -qam ask`;
+
+export const BREAK_CHECK = "touch broken; git add broken; git commit -qm broken";
+export const CHECK_FOR_BREAK =
+  "if test -f broken; then echo 'The check found a broken file'; exit 1; fi";
+
+export const answerFix = (publisher: Publisher, agent: ReturnType<typeof fakeFixer>) =>
+  answer({
+    cwd: dir,
+    ticket: "f/01",
+    text: "Use the existing name.",
+    agent,
+    sandbox: noSandbox(),
+    publisher,
+    log: quiet,
+    warn: quiet,
+  });
 
 export const ANALYSIS_TOKEN = "dummy-analysis-token";
 export const ANALYSIS_FINDINGS = "Private analyzer finding";
