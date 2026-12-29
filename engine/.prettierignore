@@ -42,5 +42,4 @@ test/run.test.ts
 test/stop.test.ts
 test/tickets.test.ts
 test/watch.test.ts
-vitest.config.ts
 # <<< numenor baseline
