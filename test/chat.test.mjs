@@ -613,9 +613,12 @@ test("chatButtonState returns the right state and reason for every case", async 
   assert.match(noRecord.reason, /no run record/i);
 
   // 5. Project with no Isengard installed
+  const noIsengardReason = "No Isengard installed (node_modules/.bin/isengard). Run npm install in the project's folder.";
   const noIsengard = env.chatButtonState({ run: baseRun, lastData: { status: "done", retro: null } }, { name: "bare", isengardInstalled: false, isengardVersion: null });
+  assert.equal(noIsengard.visible, true);
   assert.equal(noIsengard.disabled, true);
-  assert.match(noIsengard.reason, /no Isengard/i);
+  assert.equal(noIsengard.reason, noIsengardReason);
+  assert.doesNotMatch(noIsengard.reason, /\/home\/|bare/);
 
   // 6. Project with older Isengard (0.22.0 < 0.23.0)
   const oldIsengard = env.chatButtonState({ run: baseRun, lastData: { status: "done", retro: null } }, { name: "v22", isengardInstalled: true, isengardVersion: "0.22.0" });

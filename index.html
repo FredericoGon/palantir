@@ -813,7 +813,7 @@ const isAlive = (p) => p.session?.state === "running" || p.watch?.alive === true
 // Why an action can't be used here, or null when it can: no Isengard, one too old, or (for the ones that start agents) work already alive.
 const actionBlock = (p, action) => {
   if (p.demoPlace) return null;
-  if (!p.isengardInstalled) return "no Isengard installed (node_modules/.bin/isengard)";
+  if (!p.isengardInstalled) return "No Isengard installed (node_modules/.bin/isengard). Run npm install in the project's folder.";
   const needs = ACTION_NEEDS[action];
   if (needs && !versionAtLeast(p.isengardVersion, needs)) return `needs Isengard ${needs}; installed ${p.isengardVersion ?? "unknown"}`;
   return null;
@@ -1425,7 +1425,7 @@ const chatButtonState = (st, project) => {
   if (st.lastData?.sessionActive) return { visible: true, disabled: true, reason: st.lastData?.retro ? "The run's retro is still going." : "The run is still going.", demo: false, conversation: null, list: null };
   if (!st.run.record || !st.run.ticket) return { visible: true, disabled: true, reason: "This run has no run record.", demo: false, conversation: null, list: null };
   if (st.run.provider === "codex") return { visible: true, disabled: true, reason: CODEX_CHAT_REASON, demo: false, conversation: null, list: null };
-  if (!project?.isengardInstalled) return { visible: true, disabled: true, reason: "No Isengard installed (node_modules/.bin/isengard).", demo: false, conversation: null, list: null };
+  if (!project?.isengardInstalled) return { visible: true, disabled: true, reason: "No Isengard installed (node_modules/.bin/isengard). Run npm install in the project's folder.", demo: false, conversation: null, list: null };
   if (!chatVersionAtLeast(project.isengardVersion, CHAT_NEEDS)) {
     return { visible: true, disabled: true, reason: `Needs Isengard ${CHAT_NEEDS}; installed ${project.isengardVersion ?? "unknown"}.`, demo: false, conversation: null, list: null };
   }
