@@ -517,9 +517,10 @@ function providerDialog() {
 }
 
 // The Run dialog's own code, with the page around it stubbed.
-async function openRunDialog({ action, ticket = null, list, quotaBody, DateType = Date }) {
+async function openRunDialog({ action, ticket = null, list, quotaBody, DateType = Date, limits }) {
   const html = await readFile(INDEX, "utf8");
   const timeSrc = html.match(/const fmtResetTime = [\s\S]*?\n};\n/)[0];
+  const limitsSrc = html.match(/const limitsOf = .*\n/)[0];
   const src = html.match(
     /const providersOfList = [\s\S]*?\nasync function askProvider\([\s\S]*?\n}\n/,
   )[0];
@@ -527,15 +528,16 @@ async function openRunDialog({ action, ticket = null, list, quotaBody, DateType 
   const urls = [];
   const fetchStub = async (url) => {
     urls.push(url);
+    if (quotaBody instanceof Error) throw quotaBody;
     return { json: async () => quotaBody };
   };
-  const askProvider = new Function("document", "fetch", "esc", "Date", `${timeSrc}\n${src}\nreturn askProvider;`)(
+  const askProvider = new Function("document", "fetch", "esc", "Date", `${timeSrc}\n${limitsSrc}\n${src}\nreturn askProvider;`)(
     dialog.document,
     fetchStub,
     esc,
     DateType,
   );
-  const promise = askProvider({ name: "demo" }, action, ticket, list, list.providers);
+  const promise = askProvider({ name: "demo", limits }, action, ticket, list, list.providers);
   await Promise.race([dialog.shown, promise]);
   return {
     ...dialog,
@@ -653,9 +655,10 @@ test("Run dialog preserves older ticket-list behaviour when /quota omits suggest
 
   const single = await openRunDialog({ action: "run-ticket", ticket: "feat/02", list, quotaBody: oldQuota });
   assert.doesNotMatch(single.dlg.innerHTML, /data-suggestion-reason/);
+  assert.doesNotMatch(single.dlg.innerHTML, /had low quota when read/);
   assert.match(single.dlg.innerHTML, /value="antigravity" checked> Antigravity \(suggested\)/);
   assert.deepEqual(single.spans.map((s) => [s.ticket, s.textContent]), [["feat/02", "Antigravity"]]);
-  assert.equal(await single.finish("cancel"), null);
+  assert.equal(await single.finish("run"), "antigravity");
 
   const batch = await openRunDialog({ action: "run", list, quotaBody: { project: "demo", quota: null, reason: "too old" } });
   assert.doesNotMatch(batch.dlg.innerHTML, /data-suggestion-reason/);
@@ -665,6 +668,153 @@ test("Run dialog preserves older ticket-list behaviour when /quota omits suggest
     ["feat/02", "Claude Code"],
   ]);
   assert.equal(await batch.finish("run"), "alternate");
+});
+
+// From the built Isengard's quota --json with a saved Claude Code limit event. Timestamps are fixed.
+const fixerQuota = {
+  schemaVersion: 1,
+  quotas: [
+    {
+      provider: "claude-code",
+      limits: [
+        {
+          label: "5-hour",
+          remaining: 0.08,
+          resetsAt: "2026-12-25T10:00:00.000Z",
+          readAt: "2026-12-25T09:00:00.000Z",
+        },
+      ],
+      fixerAdvisory: { model: "opus", limit: "5-hour", remainingPercent: 8 },
+    },
+    {
+      provider: "antigravity",
+      limits: [],
+      unknown: "not signed in: run `isengard login antigravity`",
+    },
+  ],
+  suggestion: { providers: ["claude-code", "antigravity"] },
+};
+const fixerQuotaBody = { project: "demo", reason: null, quota: fixerQuota };
+const mixedRunTickets = [
+  { id: "feat/01", ready: false, state: "blocked" },
+  { id: "feat/02", ready: true, state: "answered", provider: "antigravity" },
+  { id: "feat/03", ready: true, state: "paused", provider: "claude-code" },
+  { id: "feat/04", ready: true, state: "ready" },
+  { id: "feat/05", ready: true, state: "ready" },
+];
+const mixedRunList = {
+  providers: fixerQuota.suggestion.providers,
+  features: [{ tickets: mixedRunTickets }],
+};
+const fixerWarning =
+  /Claude Code's fixer \(opus\) had low quota when read \(5-hour, 8% remaining\)\./;
+
+test("/quota forwards the fixer advisory unchanged", async () => {
+  await makeChoiceProject(
+    "fixer-quota",
+    listWith({ providers: mixedRunList.providers }),
+    JSON.stringify(fixerQuota),
+  );
+  const response = await fetch(`http://127.0.0.1:${port}/quota?project=fixer-quota`);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.deepEqual(body.quota, fixerQuota);
+});
+
+test("Run ready tickets shows low fixer quota once in the affected provider row", async () => {
+  for (const maxTickets of [3, null]) {
+    const dialog = await openRunDialog({
+      action: "run",
+      list: mixedRunList,
+      quotaBody: fixerQuotaBody,
+      limits: { maxTickets },
+    });
+    const rows = [...dialog.dlg.innerHTML.matchAll(/<li><b>[^<]+<\/b>.*?<\/li>/g)].map(
+      ([row]) => row,
+    );
+    assert.equal(rows.length, 2);
+    assert.match(rows[0], /^<li><b>Claude Code<\/b>/);
+    assert.match(rows[0], fixerWarning);
+    assert.match(rows[1], /^<li><b>Antigravity<\/b>/);
+    assert.equal(dialog.dlg.innerHTML.match(/had low quota when read/g)?.length, 1);
+    assert.equal(await dialog.finish("run"), "alternate");
+  }
+});
+
+test("Run omits low fixer quota when only continuations are selected", async () => {
+  for (const selection of [
+    { action: "run", limits: { maxTickets: 2 } },
+    { action: "run-ticket", ticket: "feat/02" },
+  ]) {
+    const dialog = await openRunDialog({
+      ...selection,
+      list: mixedRunList,
+      quotaBody: fixerQuotaBody,
+    });
+    assert.doesNotMatch(dialog.dlg.innerHTML, /had low quota when read/);
+    await dialog.finish("cancel");
+  }
+});
+
+test("Run applies the session limit in Isengard's ready order across features", async () => {
+  const list = {
+    ...mixedRunList,
+    features: [
+      {
+        slug: "Zebra",
+        tickets: [{ id: "Zebra/01", ready: true, state: "ready" }],
+      },
+      {
+        slug: "alpha",
+        tickets: [
+          {
+            id: "alpha/01",
+            ready: true,
+            state: "paused",
+            provider: "claude-code",
+          },
+        ],
+      },
+    ],
+  };
+  const dialog = await openRunDialog({
+    action: "run",
+    list,
+    quotaBody: fixerQuotaBody,
+    limits: { maxTickets: 1 },
+  });
+  assert.doesNotMatch(dialog.dlg.innerHTML, fixerWarning);
+  await dialog.finish("cancel");
+});
+
+test("Run escapes fixer advisory values and shows available details", async () => {
+  const provider = "provider<test>";
+  const list = { ...mixedRunList, providers: [provider, "antigravity"] };
+  const quotaBody = {
+    quota: {
+      quotas: [
+        { provider, limits: [], fixerAdvisory: { model: "model<test>", limit: "limit<test>" } },
+      ],
+    },
+  };
+  const dialog = await openRunDialog({ action: "run-ticket", ticket: "feat/04", list, quotaBody });
+  assert.match(
+    dialog.dlg.innerHTML,
+    /provider&lt;test&gt;'s fixer \(model&lt;test&gt;\) had low quota when read \(limit&lt;test&gt;\)\./,
+  );
+  await dialog.finish("cancel");
+});
+
+test("Run still offers the provider choice when the quota request fails", async () => {
+  const dialog = await openRunDialog({
+    action: "run-ticket",
+    ticket: "feat/04",
+    list: mixedRunList,
+    quotaBody: new Error("quota request failed"),
+  });
+  assert.match(dialog.dlg.innerHTML, /Quotas unknown: Error: quota request failed/);
+  assert.doesNotMatch(dialog.dlg.innerHTML, /had low quota when read/);
+  assert.equal(await dialog.finish("run"), "claude-code");
 });
 
 const planProviders = ["antigravity", "claude-code"];
@@ -691,7 +841,10 @@ const planQuota = {
   },
 };
 
-async function clickPlan({
+async function clickAction({
+  action = "plan",
+  ticket,
+  tickets = [],
   quotaBody,
   plan = "ready",
   providers = planProviders,
@@ -708,7 +861,7 @@ async function clickPlan({
   const list = {
     listVersion: 8,
     providers,
-    features: [{ slug: feature, plan, planPaused: { role: "reviewer" }, tickets: [] }],
+    features: [{ slug: feature, plan, planPaused: { role: "reviewer" }, tickets }],
   };
   const dialog = providerDialog();
   const requests = [],
@@ -741,8 +894,17 @@ async function clickPlan({
     },
   };
   const demoSrc = html.match(/function demoTicketList\([\s\S]*?\n}\n/)[0];
-  new Function(...Object.keys(globals), `${timeSrc}\n${src}\n${demoSrc}`)(...Object.values(globals));
-  const button = { dataset: { act: "plan", project: project.name, feature } };
+  new Function(...Object.keys(globals), `${timeSrc}\n${src}\n${demoSrc}`)(
+    ...Object.values(globals),
+  );
+  const button = {
+    dataset: {
+      act: action,
+      project: project.name,
+      feature: action === "plan" ? feature : undefined,
+      ticket,
+    },
+  };
   const promise = click({ target: { closest: () => button } });
   await Promise.race([dialog.shown, promise]);
   return {
@@ -760,6 +922,55 @@ async function clickPlan({
     },
   };
 }
+
+const clickPlan = clickAction;
+
+test("Run posts the selected provider even when its fixer quota is low", async () => {
+  const quotaBody = {
+    ...fixerQuotaBody,
+    quota: { ...fixerQuota, suggestion: { providers: ["antigravity", "claude-code"] } },
+  };
+  const dialog = await clickAction({
+    action: "run-ticket",
+    ticket: "feat/04",
+    tickets: mixedRunTickets,
+    quotaBody,
+  });
+  assert.deepEqual(dialog.requests, [["/quota?project=demo", undefined]]);
+  assert.match(dialog.dlg.innerHTML, fixerWarning);
+  assert.match(dialog.dlg.innerHTML, /value="antigravity" checked> Antigravity \(suggested\)/);
+  assert.match(dialog.dlg.innerHTML, /value="claude-code"> Claude Code<\/label>/);
+  dialog.choose("claude-code");
+  await dialog.submit("Run");
+  const [url, options] = dialog.requests.at(-1);
+  assert.equal(url, "/action");
+  assert.equal(options.method, "POST");
+  assert.deepEqual(JSON.parse(options.body), {
+    project: "demo",
+    action: "run-ticket",
+    ticket: "feat/04",
+    provider: "claude-code",
+  });
+});
+
+test("Plan and Watch omit fixer advisories", async () => {
+  const plan = await clickPlan({ quotaBody: fixerQuotaBody });
+  assert.match(plan.dlg.innerHTML, /<b>Claude Code<\/b>/);
+  assert.doesNotMatch(plan.dlg.innerHTML, /had low quota when read/);
+  await plan.submit("Cancel");
+
+  const watch = await clickAction({
+    action: "watch",
+    tickets: mixedRunTickets,
+    quotaBody: fixerQuotaBody,
+  });
+  assert.equal(watch.confirmations.length, 1);
+  assert.doesNotMatch(watch.confirmations[0], /had low quota when read/);
+  assert.deepEqual(
+    watch.requests.map(([url]) => url),
+    ["/action"],
+  );
+});
 
 async function checkDialogQuota(quotaBody, check, DateType) {
   const run = await openRunDialog({
