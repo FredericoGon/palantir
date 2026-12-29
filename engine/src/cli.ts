@@ -83,20 +83,20 @@ async function answerCommand(rest: string[]): Promise<void> {
 }
 
 const MERGE_VALUE_FLAGS = new Set(["--head", "--provider"]);
+const MERGE_SWITCHES = new Set(["--checked", "--accept-failure", "--ignore-quota"]);
+const MERGE_USAGE = "isengard merge <feature>/<NN | plan> [--checked] [--accept-failure] [--head <sha>] [--provider <name>] [--ignore-quota]";
 
 function parseMergeArgs(
   rest: string[],
   usage: string,
-): { ticket: string; head?: string; provider?: string; checked: boolean; ignoreQuota: boolean } {
+): { ticket: string; head?: string; provider?: string; checked: boolean; acceptFailure: boolean; ignoreQuota: boolean } {
   const values = new Map<string, string>();
-  let checked = false;
-  let ignoreQuota = false;
+  const switches = new Set<string>();
   const positional: string[] = [];
   for (let i = 0; i < rest.length; i++) {
     const arg = rest.at(i) ?? "";
     if (MERGE_VALUE_FLAGS.has(arg)) values.set(arg, requireOptionValue(rest, ++i, usage));
-    else if (arg === "--checked") checked = true;
-    else if (arg === "--ignore-quota") ignoreQuota = true;
+    else if (MERGE_SWITCHES.has(arg)) switches.add(arg);
     else positional.push(arg);
   }
   const ticket = positional.at(0);
@@ -107,20 +107,22 @@ function parseMergeArgs(
   const provider = values.get("--provider");
   return {
     ticket,
-    checked,
-    ignoreQuota,
+    checked: switches.has("--checked"),
+    acceptFailure: switches.has("--accept-failure"),
+    ignoreQuota: switches.has("--ignore-quota"),
     ...(head !== undefined ? { head } : {}),
     ...(provider !== undefined ? { provider } : {}),
   };
 }
 
 async function mergeCommand(rest: string[]): Promise<void> {
-  const usage = "Usage: isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--provider <name>] [--ignore-quota]";
+  const usage = `Usage: ${MERGE_USAGE}`;
   const parsed = parseMergeArgs(rest, usage);
   const result = await merge({
     cwd: process.cwd(),
     ticket: parsed.ticket,
     checked: parsed.checked,
+    acceptFailure: parsed.acceptFailure,
     ...(parsed.head !== undefined ? { head: parsed.head } : {}),
     ...(parsed.provider !== undefined ? { provider: parsed.provider } : {}),
     ...(parsed.ignoreQuota ? { ignoreQuota: true } : {}),
@@ -414,5 +416,5 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else {
-  fail("Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate] [--ignore-quota]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature> [--provider <name>|alternate] [--ignore-quota]\n       isengard merge <feature>/<NN | plan> [--checked] [--head <sha>] [--provider <name>] [--ignore-quota]\n       isengard fix <feature>/<NN> [--note \"<text>\" | --note-file <path>] [--ignore-quota]\n       isengard fix <feature>/<NN> --list [--json]\n       isengard chat <feature>/<NN | plan> [--role <role> | --conversation <id>] [--model <model>]\n       isengard chat <feature>/<NN | plan> --list [--json]\n       isengard finish [--skip-analysis]\n       isengard tickets [--json]\n       isengard quota [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard login antigravity [--remove]\n       isengard login codex [--remove]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume] [--ignore-quota]", 2);
+  fail(`Usage: isengard run [<feature>/<NN>] [--dry-run] [--max-tickets N] [--provider <name>|alternate] [--ignore-quota]\n       isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]\n       isengard plan <feature> [--provider <name>|alternate] [--ignore-quota]\n       ${MERGE_USAGE}\n       isengard fix <feature>/<NN> [--note "<text>" | --note-file <path>] [--ignore-quota]\n       isengard fix <feature>/<NN> --list [--json]\n       isengard chat <feature>/<NN | plan> [--role <role> | --conversation <id>] [--model <model>]\n       isengard chat <feature>/<NN | plan> --list [--json]\n       isengard finish [--skip-analysis]\n       isengard tickets [--json]\n       isengard quota [--json]\n       isengard retry <ticket>\n       isengard stop [--now]\n       isengard login antigravity [--remove]\n       isengard login codex [--remove]\n       isengard answer <ticket | feature> <text> [--file <path>] [--no-resume] [--ignore-quota]`, 2);
 }

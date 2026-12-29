@@ -10,6 +10,7 @@ import { run } from "../src/session.ts";
 import { watch } from "../src/watch.ts";
 import type { Publisher } from "../src/publisher.ts";
 import { retry } from "../src/retry.ts";
+import { appendRecord } from "../src/records.ts";
 import { claimHolder } from "../src/adapters/project-claim.ts";
 import {
   BRANCH,
@@ -139,6 +140,7 @@ function registerAskAndAnswerTests(): void {
     pushBranch();
     moveBase("work.txt", "base version\n");
     await asked(TICKET, fakePublisher().publisher);
+    recordRefusedHead();
     const second = fakePublisher();
     const prompts: string[] = [];
     const result = await answer({
@@ -181,6 +183,18 @@ function registerAskAndAnswerTests(): void {
       },
     });
     expect(again.outcome).toBe("merged");
+  });
+}
+
+function recordRefusedHead(): void {
+  const questionRecord = records().at(-1);
+  if (questionRecord?.kind !== "ticket") throw new Error("expected the merger's Question record");
+  const commit = remoteHead();
+  appendRecord(dir, {
+    ...questionRecord,
+    outcome: "check-failed",
+    commit,
+    analysis: { outcome: "refused", attempts: [{ outcome: "refused", commit, commands: [] }] },
   });
 }
 

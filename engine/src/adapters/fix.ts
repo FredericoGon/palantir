@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { buildSummary, CHECK_LABEL, failingCommandNames, NOTE_LABEL } from "../core/fix-report.ts";
-import { analysisSummaryFromRecord } from "../core/analysis.ts";
+import { analysisSummaryFromRecord, type AnalysisRecord } from "../core/analysis.ts";
 import {
   chooseComments,
   labelComments,
@@ -683,9 +683,15 @@ function writeTicketRecord(params: {
   ready: Ready;
   startedBy: StartedBy;
   checkFailed: boolean;
+  refusedAnalysis: AnalysisRecord | undefined;
 }): void {
   const { options, ticket, pr, ran, ended } = params;
   const asked = ended.outcome === "asked";
+  const commit =
+    ended.outcome === "fixed" || ended.outcome === "check-failed"
+      ? git(options.cwd, "rev-parse", `refs/heads/${ticket.branch}`)
+      : undefined;
+  const analysis = ran.analysis ?? unchangedAnalysisRefusal(params.refusedAnalysis, commit);
   const fix: FixRecord = {
     note: params.note,
     comments: params.comments.map((c) => commentRecord(c, asked)),
@@ -711,12 +717,22 @@ function writeTicketRecord(params: {
     endedAt: new Date().toISOString(),
     outcome: ended.outcome,
     pullRequest: pr.url,
+    ...(commit !== undefined ? { commit } : {}),
     ...(ran.checkRecord ? { check: ran.checkRecord } : {}),
-    ...(ran.analysis ? { analysis: ran.analysis } : {}),
+    ...(analysis ? { analysis } : {}),
     ...(ended.reason ? { reason: ended.reason } : {}),
     ...(ended.question ? { question: ended.question } : {}),
     fix,
   });
+}
+
+function unchangedAnalysisRefusal(
+  analysis: AnalysisRecord | undefined,
+  commit: string | undefined,
+): AnalysisRecord | undefined {
+  return commit !== undefined && analysis?.attempts.at(-1)?.commit === commit
+    ? analysis
+    : undefined;
 }
 
 /**
@@ -747,14 +763,15 @@ function checkInputs(
   ready: Ready,
   includeAnalysis: boolean,
 ) {
-  const { findings: failingCheck, refusedCommit } = latestFixFailures(
-    cwd,
-    ticket.id,
-    includeAnalysis,
-  );
+  const {
+    findings: failingCheck,
+    refusedCommit,
+    refusedAnalysis,
+  } = latestFixFailures(cwd, ticket.id, includeAnalysis);
   return {
     failingCheck,
     refusedCommit,
+    refusedAnalysis,
     checkFailed: ready.resume
       ? ready.resume.saved.checkFailed
       : lastTicketRecords(cwd).get(ticket.id)?.outcome === "check-failed",
@@ -926,7 +943,7 @@ async function fixStarted(
     ...(restoreStatus !== undefined ? { restoreStatus } : {}),
   });
   status.setRole("fixer", ended.outcome === "not-fixed" ? "failed" : "done");
-  const written = {
+  writeTicketRecord({
     options,
     ticket,
     pr,
@@ -935,9 +952,14 @@ async function fixStarted(
     ticketBlob: inputs.ticketBlob,
     before,
     note,
-  };
-  const startedBy = options.startedBy ?? "fix";
-  writeTicketRecord({ ...written, comments, ran, ended, ready, checkFailed, startedBy });
+    comments,
+    ran,
+    ended,
+    ready,
+    checkFailed,
+    startedBy: options.startedBy ?? "fix",
+    refusedAnalysis: inputs.refusedAnalysis,
+  });
   status.finishTicket(ticket, ended.outcome, pr.url);
   log(endLine(ended, pr.url, ticket.id));
   return resultOf(ticket, pr, ended);

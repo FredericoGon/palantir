@@ -174,6 +174,10 @@ export interface TicketRecord {
   startedBy: StartedBy;
   endedAt: string;
   outcome: TicketOutcome;
+  /** The ticket branch's head when this result was recorded. */
+  commit?: string;
+  /** The merge was allowed despite a recorded failure at the pull request's head. */
+  acceptedFailure?: true;
   /** Why the ticket failed or paused, when a run failed. */
   failure?: RunFailure;
   /** The low limit that paused the ticket, when the role never started. */
@@ -189,6 +193,8 @@ export interface TicketRecord {
   review?: { readonly verdict: ReviewVerdict | "none"; readonly reason?: string };
   /** The Question the pipeline stopped on, when the outcome is `asked`. */
   question?: RecordedQuestion;
+  /** The answered analysis Question whose continuation failed before it finished. */
+  analysisQuestion?: RecordedQuestion;
   /** Why the pull request was not merged or the ticket not fixed, when the outcome is `not-merged` or `not-fixed`. */
   reason?: string;
   /** What a merge's own check did, when Isengard ran it; not the same as `check`. */
@@ -369,7 +375,7 @@ export interface LatestTicketSummary {
   readonly lastFix: LastFixSummary | null;
   /** Analysis history and Question metadata for continuing an unfinished Analysis phase. */
   readonly analysis?: AnalysisRecord;
-  readonly analysisQuestion?: RecordedQuestion;
+  readonly analysisQuestion?: RecordedQuestion | undefined;
 }
 
 export function storedAnalysis(raw: unknown): AnalysisRecord | undefined {
@@ -379,6 +385,33 @@ export function storedAnalysis(raw: unknown): AnalysisRecord | undefined {
     return undefined;
   }
   return raw as unknown as AnalysisRecord;
+}
+
+/** The failure on the latest ticket record for this exact head, if that record reports one. */
+export function recordedFailureAtHead(projectDir: string, ticketId: string, commit: string): "analysis" | "check" | undefined {
+  let text: string;
+  try {
+    text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
+  } catch {
+    return undefined;
+  }
+  for (const line of text.trimEnd().split("\n").reverse()) {
+    try {
+      const record: unknown = JSON.parse(line);
+      if (!isJsonObject(record) || record.kind !== "ticket" || record.ticket !== ticketId || record.commit !== commit) continue;
+      return recordedFailure(record);
+    } catch {
+      // A torn or foreign line says nothing about a ticket.
+    }
+  }
+  return undefined;
+}
+
+function recordedFailure(record: Record<string, unknown>): "analysis" | "check" | undefined {
+  if (record.outcome !== "check-failed") return undefined;
+  if (storedAnalysis(record.analysis)?.outcome === "refused") return "analysis";
+  if (isJsonObject(record.check) && record.check.outcome === "failed") return "check";
+  return undefined;
 }
 
 function storedQuestion(raw: unknown): RecordedQuestion | undefined {
@@ -422,13 +455,30 @@ function summaryAfter(
   const lastFix = lastFixAfter(parsed);
   if (outcome === "not-fixed") return { outcome: null, pullRequest: null, ...before, lastFix };
   const pullRequest = typeof parsed.pullRequest === "string" ? parsed.pullRequest : null;
-  const analysis = outcome === "paused" || outcome === "asked" ? storedAnalysis(parsed.analysis) : undefined;
-  const question = outcome === "asked" ? storedQuestion(parsed.question) : undefined;
+  const question = analysisQuestionAfter(parsed, outcome, before?.analysisQuestion);
+  const analysis = outcome === "paused" || outcome === "asked" || question !== undefined
+    ? storedAnalysis(parsed.analysis) : undefined;
   return {
     outcome, pullRequest, lastFix,
     ...(analysis ? { analysis } : {}),
     ...(question?.publicationStatus !== undefined ? { analysisQuestion: question } : {}),
   };
+}
+
+function analysisQuestionAfter(
+  parsed: Record<string, unknown>, outcome: string, before: RecordedQuestion | undefined,
+): RecordedQuestion | undefined {
+  if (outcome === "asked") return storedQuestion(parsed.question);
+  if (outcome === "failed") return storedQuestion(parsed.analysisQuestion);
+  if (outcome === "paused" && before !== undefined && isJsonObject(parsed.pause) && parsed.pause.question === before.number) {
+    return before;
+  }
+  return undefined;
+}
+
+function clearRetriedAnalysisQuestion(records: Map<string, LatestTicketSummary | undefined>, ticketId: string): void {
+  const record = records.get(ticketId);
+  if (record?.analysisQuestion) records.set(ticketId, { ...record, analysisQuestion: undefined });
 }
 
 /**
@@ -448,8 +498,12 @@ export function lastTicketRecords(projectDir: string): Map<string, LatestTicketS
     if (!line.trim()) continue;
     try {
       const parsed: unknown = JSON.parse(line);
-      if (!isJsonObject(parsed) || parsed.kind !== "ticket") continue;
-      if (typeof parsed.ticket !== "string" || typeof parsed.outcome !== "string") continue;
+      if (!isJsonObject(parsed) || typeof parsed.ticket !== "string") continue;
+      if (parsed.kind === "retry") {
+        clearRetriedAnalysisQuestion(latest, parsed.ticket);
+        clearRetriedAnalysisQuestion(beforeAsked, parsed.ticket);
+      }
+      if (parsed.kind !== "ticket" || typeof parsed.outcome !== "string") continue;
       const before = latest.get(parsed.ticket);
       if (isAskedFix(parsed)) beforeAsked.set(parsed.ticket, before);
       const base = isResumedNotFixed(parsed) ? beforeAsked.get(parsed.ticket) : before;

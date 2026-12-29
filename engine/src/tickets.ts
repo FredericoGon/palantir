@@ -262,9 +262,11 @@ export function resumeForPausedAnswer(
   checkout: string,
   ticket: Ticket,
   pauseRecord: PausedTicketRecord,
+  analysisQuestion?: RecordedQuestion,
 ): Ticket["resume"] {
   if (pauseRecord.question === undefined) return undefined;
-  const fromBranch = resumeFor(projectDir, checkout, ticket);
+  if (pauseRecord.analysisFixUpsUsed !== undefined && analysisQuestion === undefined) return undefined;
+  const fromBranch = resumeFor(projectDir, checkout, ticket, analysisQuestion);
   if (fromBranch?.question === pauseRecord.question) {
     return { ...fromBranch, role: pauseRecord.role, provider: pauseRecord.provider };
   }
@@ -278,6 +280,7 @@ export function resumeForPausedAnswer(
       : {}),
     answer: answered?.text ?? "",
     provider: pauseRecord.provider,
+    ...(analysisQuestion ? { analysisQuestion } : {}),
   };
 }
 
@@ -394,7 +397,7 @@ export function findReadyTickets(projectDir: string, config: Config, source: Rea
           ...(pauseRecord.checkFixUp ? { checkFixUp: true as const } : {}),
           ...(pauseRecord.analysisFixUpsUsed !== undefined ? { analysisFixUpsUsed: pauseRecord.analysisFixUpsUsed } : {}),
         };
-        const resume = resumeForPausedAnswer(projectDir, checkout, ticket, pauseRecord);
+        const resume = resumeForPausedAnswer(projectDir, checkout, ticket, pauseRecord, latest?.analysisQuestion);
         result.ready.push({ ...ticket, ...history, pause, ...(resume ? { resume } : {}) });
         continue;
       }
