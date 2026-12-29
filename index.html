@@ -919,6 +919,18 @@ const fixerAdvisoryText = (provider, { model, limit, remainingPercent }) => {
   const details = [limit, remaining].filter(Boolean).join(", ");
   return `${providerLabel(provider)}'s fixer (${model}) had low quota when read${details ? ` (${details})` : ""}.`;
 };
+const singleProviderOfList = (d) =>
+  Array.isArray(d?.providers) && d.providers.length === 1 && (d.listVersion ?? 0) >= 3 && typeof d.providers[0] === "string" && d.providers[0]
+    ? d.providers[0]
+    : null;
+const singleProviderFixerAdvisory = (quotaResult, provider) => {
+  const quotas = quotaResult?.quota?.quotas;
+  if (!Array.isArray(quotas)) return null;
+  const advisory = quotas.find((q) => q?.provider === provider)?.fixerAdvisory;
+  return advisory && typeof advisory === "object" && typeof advisory.model === "string" && advisory.model
+    ? fixerAdvisoryText(provider, advisory)
+    : null;
+};
 // `shownReason` is the suggestion's reason, shown further down: a quota line it already explains only points to it.
 const quotaHtml = ({ quota, reason }, shownReason, showFixerAdvisories) => {
   if (!quota) return `<p class="muted">Quotas unknown: ${esc(reason ?? "not available")}</p>`;
@@ -1070,7 +1082,7 @@ addEventListener("click", async (e) => {
   if (!btn || btn.disabled) return;
   const { act: action, project: name, ticket, feature, head, draft } = btn.dataset;
   const p = (demo ? [...demoProjects(), ...state.projects] : state.projects).find((x) => x.name === name);
-  if (!p) return;
+  if (!p || pendingActions.has(name)) return;
   if (action === "fix") { askFix(p, ticket, fixPullUrl(p.demoPlace ? demoTicketList(p) : ticketLists.get(name)?.data, pullLists.get(name)?.data?.pulls, ticket)); return; }
   const list = p.demoPlace ? demoTicketList(p) : ticketLists.get(name)?.data;
   const all = (list?.features ?? []).flatMap((f) => f.tickets);
@@ -1089,7 +1101,19 @@ addEventListener("click", async (e) => {
     if (!provider) { actionReplies.delete(name); draw(); return; }
   } else {
     const sure = confirmText(p, action, ticket, list, feature);
-    if (sure && !confirm(sure)) return;
+    const singleProvider = sure && includesNewRunTickets(p, action, taken) ? singleProviderOfList(list) : null;
+    if (singleProvider) {
+      pendingActions.add(name);
+      actionReplies.set(name, { ok: true, text: "Checking quotas…" });
+      draw();
+      let confirmed = false;
+      try {
+        const quota = await fetchQuota(p);
+        const advisory = singleProviderFixerAdvisory(quota, singleProvider);
+        confirmed = confirm(advisory ? `${sure}\n\n${advisory}` : sure);
+      } finally { pendingActions.delete(name); }
+      if (!confirmed) { actionReplies.delete(name); draw(); return; }
+    } else if (sure && !confirm(sure)) return;
   }
   const checked = action === "merge" && draft === "1";
   if (checked && !confirm(`${ticket} is a draft: its ticket leaves a check to you. Did you do it? Merging marks the ticket done, takes the pull request out of draft and merges it.`)) return;

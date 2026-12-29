@@ -845,7 +845,12 @@ async function clickAction({
   action = "plan",
   ticket,
   tickets = [],
+  features,
+  listVersion = 8,
+  limits,
   quotaBody,
+  deferQuota = false,
+  confirmResult = true,
   plan = "ready",
   providers = planProviders,
   version,
@@ -856,61 +861,106 @@ async function clickAction({
   const timeSrc = html.match(/const fmtResetTime = [\s\S]*?\n};\n/)[0];
   const src = html.slice(html.indexOf("const ACTION_NEEDS ="), html.indexOf("const ticketsHtml ="));
   const minVersion = src.match(/const PLAN_PROVIDER_NEEDS = "([^"]+)";/)[1];
-  const project = { name: "demo", isengardVersion: version ?? minVersion };
+  const project = {
+    name: "demo",
+    isengardInstalled: true,
+    isengardVersion: version ?? minVersion,
+    ...(limits ? { limits } : {}),
+  };
   const feature = demo ? "demo-next" : "feat";
   const list = {
-    listVersion: 8,
+    source: "isengard",
+    listVersion,
     providers,
-    features: [{ slug: feature, plan, planPaused: { role: "reviewer" }, tickets }],
+    features: features ?? [{ slug: feature, plan, planPaused: { role: "reviewer" }, tickets }],
   };
   const dialog = providerDialog();
   const requests = [],
-    confirmations = [];
-  let click;
+    confirmations = [],
+    confirmRequests = [],
+    draws = [];
+  let click, helpers, quotaRequested, resolveQuota;
+  const quotaStarted = new Promise((resolve) => {
+    quotaRequested = resolve;
+  });
+  let nextConfirm = confirmResult;
   const globals = {
     Date: DateType,
     document: dialog.document,
     esc,
     demo,
     state: { projects: [project] },
-    draw: () => undefined,
+    draw() {
+      if (!helpers) return;
+      draws.push({
+        pending: helpers.pendingActions.has(project.name),
+        reply: helpers.actionReplies.get(project.name) ?? null,
+        actionsMarkup: helpers.actionsHtml(project, list),
+      });
+    },
     demoProjects: () => [{ name: project.name, demoPlace: "demo", tickets: [] }],
     ticketLists: new Map([[project.name, { data: list }]]),
+    keptCount: () => 2,
     addEventListener(type, listener) {
       assert.equal(type, "click");
       click = listener;
     },
     confirm(message) {
       confirmations.push(message);
-      return true;
+      confirmRequests.push(requests.map(([url]) => url));
+      return typeof nextConfirm === "function" ? nextConfirm(message) : nextConfirm;
     },
     async fetch(url, options) {
       requests.push([url, options]);
-      if (url !== "/action" && quotaBody instanceof Error) throw quotaBody;
-      return {
-        ok: true,
-        json: async () => (url === "/action" ? { started: true } : quotaBody),
-      };
+      if (url !== "/action") {
+        let body = quotaBody;
+        if (deferQuota && !resolveQuota) {
+          const pending = new Promise((resolve) => {
+            resolveQuota = resolve;
+          });
+          quotaRequested();
+          body = await pending;
+        }
+        if (body instanceof Error) throw body;
+        return { ok: true, json: async () => body };
+      }
+      return { ok: true, json: async () => ({ started: true }) };
     },
   };
   const demoSrc = html.match(/function demoTicketList\([\s\S]*?\n}\n/)[0];
-  new Function(...Object.keys(globals), `${timeSrc}\n${src}\n${demoSrc}`)(
-    ...Object.values(globals),
-  );
-  const button = {
+  helpers = new Function(
+    ...Object.keys(globals),
+    `${timeSrc}\n${src}\n${demoSrc}\nreturn { pendingActions, actionReplies, actionsHtml, ticketActionsHtml };`,
+  )(...Object.values(globals));
+  const buttonFor = (act = action, t = ticket) => ({
     dataset: {
-      act: action,
+      act,
       project: project.name,
-      feature: action === "plan" ? feature : undefined,
-      ticket,
+      feature: act === "plan" ? feature : undefined,
+      ticket: t,
     },
-  };
-  const promise = click({ target: { closest: () => button } });
-  await Promise.race([dialog.shown, promise]);
+  });
+  const promise = click({ target: { closest: () => buttonFor() } });
+  await Promise.race(deferQuota ? [quotaStarted, promise] : [dialog.shown, promise]);
   return {
     ...dialog,
+    ...helpers,
+    project,
+    list,
     requests,
     confirmations,
+    confirmRequests,
+    draws,
+    promise,
+    resolveQuota(body = quotaBody) {
+      assert.ok(resolveQuota, "Expected a pending quota fetch");
+      resolveQuota(body);
+      return promise;
+    },
+    clickAgain({ act = action, ticket: nextTicket = ticket, confirmResult: result = true } = {}) {
+      nextConfirm = result;
+      return click({ target: { closest: () => buttonFor(act, nextTicket) } });
+    },
     submit(label) {
       const buttons = [
         ...dialog.dlg.innerHTML.matchAll(/<button value="([^"]+)"[^>]*>([^<]+)<\/button>/g),
@@ -924,6 +974,229 @@ async function clickAction({
 }
 
 const clickPlan = clickAction;
+
+// Matches `isengard quota --json` in a single-provider project with a saved Claude Code limit event.
+const singleProviderQuotaBody = {
+  project: "demo",
+  reason: null,
+  quota: {
+    schemaVersion: 1,
+    quotas: [fixerQuota.quotas[0]],
+    suggestion: { providers: ["claude-code"] },
+  },
+};
+
+test("Single-provider Run and Run ready tickets warn before POST /action and stay pending while reading quota", async () => {
+  const single = await clickAction({
+    action: "run-ticket",
+    ticket: "feat/04",
+    tickets: mixedRunTickets,
+    providers: ["claude-code"],
+    quotaBody: singleProviderQuotaBody,
+    deferQuota: true,
+  });
+  assert.deepEqual(single.requests, [["/quota?project=demo", undefined]]);
+  assert.equal(single.confirmations.length, 0);
+  assert.equal(single.pendingActions.has("demo"), true);
+  assert.deepEqual(single.actionReplies.get("demo"), { ok: true, text: "Checking quotas…" });
+  assert.match(single.draws.at(-1).actionsMarkup, /<button data-act="run"[^>]*disabled/);
+  assert.match(
+    single.ticketActionsHtml(single.project, mixedRunTickets[3]),
+    /<button data-act="run-ticket"[^>]*disabled/,
+  );
+
+  // A second click while quota is in flight does not start a second quota fetch.
+  await single.clickAgain();
+  assert.deepEqual(single.requests, [["/quota?project=demo", undefined]]);
+
+  await single.resolveQuota(singleProviderQuotaBody);
+  assert.equal(single.confirmations.length, 1);
+  assert.deepEqual(single.confirmRequests, [["/quota?project=demo"]]);
+  assert.match(
+    single.confirmations[0],
+    /^Run feat\/04 in demo\? An agent will start work on it and spend tokens\./,
+  );
+  assert.match(single.confirmations[0], fixerWarning);
+  assert.equal(single.confirmations[0].match(/had low quota when read/g)?.length, 1);
+  assert.equal(single.pendingActions.has("demo"), false);
+  const [singleUrl, singleOptions] = single.requests.at(-1);
+  assert.equal(singleUrl, "/action");
+  assert.equal(singleOptions.method, "POST");
+  assert.deepEqual(JSON.parse(singleOptions.body), {
+    project: "demo",
+    action: "run-ticket",
+    ticket: "feat/04",
+  });
+
+  // Run ready tickets with mixed continuations and multiple new tickets shows one warning.
+  for (const maxTickets of [3, null]) {
+    const batch = await clickAction({
+      action: "run",
+      tickets: mixedRunTickets,
+      providers: ["claude-code"],
+      limits: { maxTickets },
+      quotaBody: singleProviderQuotaBody,
+    });
+    assert.equal(batch.dlg.innerHTML, "");
+    assert.equal(batch.confirmations.length, 1);
+    assert.deepEqual(batch.confirmRequests, [["/quota?project=demo"]]);
+    assert.match(batch.confirmations[0], /^Run the ready tickets in demo\?/);
+    assert.match(batch.confirmations[0], fixerWarning);
+    assert.equal(batch.confirmations[0].match(/had low quota when read/g)?.length, 1);
+    const [batchUrl, batchOptions] = batch.requests.at(-1);
+    assert.equal(batchUrl, "/action");
+    assert.deepEqual(JSON.parse(batchOptions.body), { project: "demo", action: "run" });
+  }
+});
+
+test("Cancelling a single-provider Run confirmation sends no action and leaves Run available again", async () => {
+  for (const selection of [
+    { action: "run-ticket", ticket: "feat/04", expectedBody: { project: "demo", action: "run-ticket", ticket: "feat/04" } },
+    { action: "run", expectedBody: { project: "demo", action: "run" } },
+  ]) {
+    const cancelled = await clickAction({
+      action: selection.action,
+      ticket: selection.ticket,
+      tickets: mixedRunTickets,
+      providers: ["claude-code"],
+      quotaBody: singleProviderQuotaBody,
+      confirmResult: false,
+    });
+    assert.equal(cancelled.confirmations.length, 1);
+    assert.match(cancelled.confirmations[0], fixerWarning);
+    assert.deepEqual(cancelled.requests, [["/quota?project=demo", undefined]]);
+    assert.equal(cancelled.pendingActions.has("demo"), false);
+    assert.equal(cancelled.actionReplies.has("demo"), false);
+    assert.doesNotMatch(cancelled.draws.at(-1).actionsMarkup, /<button data-act="run"[^>]*disabled/);
+    assert.doesNotMatch(
+      cancelled.ticketActionsHtml(cancelled.project, mixedRunTickets[3]),
+      /<button data-act="run-ticket"[^>]*disabled/,
+    );
+
+    // Accepting on the next click starts the same Run action.
+    await cancelled.clickAgain({ confirmResult: true });
+    const [url, options] = cancelled.requests.at(-1);
+    assert.equal(url, "/action");
+    assert.deepEqual(JSON.parse(options.body), selection.expectedBody);
+  }
+});
+
+test("Single-provider resume-only runs, session-limit cutoffs, non-Run actions and older lists omit fixer warnings", async () => {
+  const onlyContinuations = mixedRunTickets.filter((t) => t.state === "answered" || t.state === "paused");
+  const crossFeature = [
+    { slug: "Zebra", tickets: [{ id: "Zebra/01", ready: true, state: "ready" }] },
+    {
+      slug: "alpha",
+      tickets: [{ id: "alpha/01", ready: true, state: "paused", provider: "claude-code" }],
+    },
+  ];
+  const retryTickets = [{ id: "feat/09", ready: false, state: "branch-kept" }];
+  const cases = [
+    { action: "run-ticket", ticket: "feat/02", tickets: mixedRunTickets },
+    { action: "run-ticket", ticket: "feat/03", tickets: mixedRunTickets },
+    { action: "run", tickets: onlyContinuations },
+    { action: "run", tickets: mixedRunTickets, limits: { maxTickets: 2 } },
+    { action: "run", features: crossFeature, limits: { maxTickets: 1 } },
+    { action: "watch", tickets: mixedRunTickets },
+    { action: "plan", tickets: mixedRunTickets },
+    { action: "merge", ticket: "feat/04", tickets: mixedRunTickets },
+    { action: "retry", ticket: "feat/09", tickets: retryTickets },
+    { action: "run-ticket", ticket: "feat/04", tickets: mixedRunTickets, listVersion: 2 },
+    { action: "run-ticket", ticket: "feat/04", tickets: mixedRunTickets, providers: [] },
+  ];
+  for (const scenario of cases) {
+    const res = await clickAction({
+      providers: ["claude-code"],
+      quotaBody: singleProviderQuotaBody,
+      ...scenario,
+    });
+    assert.equal(res.confirmations.length, 1, JSON.stringify(scenario));
+    assert.doesNotMatch(res.confirmations[0], /had low quota when read/, JSON.stringify(scenario));
+    assert.deepEqual(
+      res.requests.map(([url]) => url),
+      ["/action"],
+      JSON.stringify(scenario),
+    );
+  }
+});
+
+test("Single-provider Run stays usable with ordinary confirmation when quota is old, unavailable or unreadable", async () => {
+  const reports = [
+    {
+      project: "demo",
+      reason: null,
+      quota: {
+        schemaVersion: 1,
+        quotas: [
+          {
+            provider: "claude-code",
+            limits: [
+              {
+                label: "5-hour",
+                remaining: 0.08,
+                resetsAt: "2026-12-25T10:00:00.000Z",
+                readAt: "2026-12-25T09:00:00.000Z",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    { project: "demo", quota: null, reason: "this Isengard (0.14.0) is too old to report quotas" },
+    new Error("quota request failed"),
+    { project: "demo", quota: {} },
+    {
+      project: "demo",
+      reason: null,
+      quota: {
+        schemaVersion: 1,
+        quotas: [
+          {
+            provider: "antigravity",
+            limits: [],
+            fixerAdvisory: { model: "gemini", limit: "5-hour", remainingPercent: 5 },
+          },
+        ],
+      },
+    },
+  ];
+  for (const quotaBody of reports) {
+    const accepted = await clickAction({
+      action: "run-ticket",
+      ticket: "feat/04",
+      tickets: mixedRunTickets,
+      providers: ["claude-code"],
+      quotaBody,
+      confirmResult: true,
+    });
+    assert.equal(accepted.confirmations.length, 1);
+    assert.equal(
+      accepted.confirmations[0],
+      "Run feat/04 in demo? An agent will start work on it and spend tokens.",
+    );
+    assert.deepEqual(
+      accepted.requests.map(([url]) => url),
+      ["/quota?project=demo", "/action"],
+    );
+    assert.deepEqual(JSON.parse(accepted.requests[1][1].body), {
+      project: "demo",
+      action: "run-ticket",
+      ticket: "feat/04",
+    });
+
+    const cancelled = await clickAction({
+      action: "run-ticket",
+      ticket: "feat/04",
+      tickets: mixedRunTickets,
+      providers: ["claude-code"],
+      quotaBody,
+      confirmResult: false,
+    });
+    assert.deepEqual(cancelled.requests, [["/quota?project=demo", undefined]]);
+    assert.equal(cancelled.pendingActions.has("demo"), false);
+    assert.equal(cancelled.actionReplies.has("demo"), false);
+  }
+});
 
 test("Run posts the selected provider even when its fixer quota is low", async () => {
   const quotaBody = {
