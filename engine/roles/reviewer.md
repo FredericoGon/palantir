@@ -32,6 +32,7 @@ Also:
 - Run the changed behaviour once against real data or real output where you can, not only the tests.
 - Check each assumption the change makes about the outside world (package names, paths, another tool's output, browser or sandbox limits) against the real thing.
 - For a change to a stop, retry or cleanup path, check what happens when a stop or a crash arrives at each of its steps.
+- For a command that prints as it goes, try a reader that closes early (`| head -1`) and a slow one. For one that prompts or hands the terminal to another program, try Ctrl-C in a real pseudo-terminal that is its controlling terminal, and send it only once the prompt shows. Fakes and plain pipes miss these failures.
 - When something needs a human's eyes, say exactly what they must look at under `## Comments`.
 
 Fix what you find: small, targeted refinements only. Do not change the ticket's status unless it is wrong: a ticket marked done whose criteria are not actually met should not be marked done. When only a check a human must do is left, set it to `ready-for-human` and say what to check under `## Comments`.
