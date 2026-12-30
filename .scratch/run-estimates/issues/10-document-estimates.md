@@ -4,8 +4,12 @@
 
 **Blocked by:** 03, 07, 09
 
-**Status:** ready-for-agent
+**Status:** done
 **Size:** small
 
-- [ ] The readme describes the implemented format, field shapes and upgrade behavior, with no records migration or new terminal command.
-- [ ] Compare the documented examples with actual `isengard tickets --json` fixtures, format `engine/README.md` with the engine's Prettier, and run `npm run check` in `engine/`.
+- [x] The readme describes the implemented format, field shapes and upgrade behavior, with no records migration or new terminal command.
+- [x] Compare the documented examples with actual `isengard tickets --json` fixtures, format `engine/README.md` with the engine's Prettier, and run `npm run check` in `engine/`.
+
+## Comments
+
+The JSON excerpt uses the real CLI fixture from `test/estimates.test.mjs`. Its ready and blocked tickets show how a Feature reports a partial estimate. The documented fields and values matched the CLI output, and all 11 engine check steps passed.
