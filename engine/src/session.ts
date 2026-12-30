@@ -1300,6 +1300,7 @@ export async function runTicket(
   const project = basename(cwd);
   const resume = ticket.resume;
   const pause = ticket.pause;
+  const size = ticket.size;
   const clock = () => options.now?.() ?? new Date();
   const startedAt = clock().toISOString();
   const blob = ticketBlob(checkout, baseBranch, ticket);
@@ -1754,6 +1755,7 @@ export async function runTicket(
       ticketPath: ticket.path,
       branch: ticket.branch,
       startedAt,
+      ...(size === undefined ? {} : { size }),
       ticketBlob: blob,
       startedBy: options.startedBy ?? "run",
       endedAt: clock().toISOString(),

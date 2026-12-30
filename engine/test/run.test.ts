@@ -476,7 +476,7 @@ describe("run records", () => {
     expect(rest).toEqual([]);
     expect(reviewer).toMatchObject({ kind: "run", role: "reviewer", outcome: "no-commits", commits: [] });
     expect(ticket).toMatchObject({
-      schemaVersion: 11,
+      schemaVersion: 12,
       kind: "ticket",
       ticket: "f/01",
       ticketPath: TICKET,
@@ -485,7 +485,7 @@ describe("run records", () => {
       pullRequest: "https://example.test/pull/1",
     });
     expect(r).toMatchObject({
-      schemaVersion: 11,
+      schemaVersion: 12,
       kind: "run",
       project: expect.any(String),
       ticket: "f/01",
@@ -588,6 +588,30 @@ describe("run records", () => {
     await runWith(setStatus("done"));
     expect(git(dir, "status", "--porcelain", "--", ".isengard")).toBe("");
     expect(existsSync(join(dir, ".gitignore"))).toBe(false);
+  });
+});
+
+describe("ticket size in run records", () => {
+  it.each([
+    ["**Size:** medium (~250 lines)", { label: "medium", estimatedLines: 250 }],
+    ["**Size:** small", { label: "small", estimatedLines: null }],
+    ["**Size:** unknown", undefined],
+    ["", undefined],
+  ])("records the starting size for %j after the agent edits the ticket", async (sizeLine, size) => {
+    const path = join(dir, TICKET);
+    writeFileSync(path, `${readFileSync(path, "utf8")}${sizeLine}\n`);
+    git(dir, "commit", "-qam", "prepare ticket");
+
+    const edit = `perl -ni -e 'print unless /^\\*\\*Size:/' ${TICKET} && printf '\\n**Size:** large (~750 lines)\\n' >> ${TICKET}`;
+    await runWith(`${edit} && ${setStatus("done")}`);
+
+    expect(git(dir, "show", `${BRANCH}:${TICKET}`)).toContain("**Size:** large (~750 lines)");
+    const line = readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8").trim().split("\n").at(-1);
+    if (line === undefined) throw new Error("Expected a ticket record");
+    const record: unknown = JSON.parse(line);
+    expect(record).toMatchObject({ kind: "ticket", startedBy: "run", outcome: "done" });
+    if (size === undefined) expect(record).not.toHaveProperty("size");
+    else expect(record).toHaveProperty("size", size);
   });
 });
 

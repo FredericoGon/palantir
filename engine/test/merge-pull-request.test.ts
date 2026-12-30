@@ -488,8 +488,9 @@ function registerInitialMergeTests(): void {
       outcome: "merged",
       pullRequest: "https://example.test/pull/7",
     });
-    expect(RECORD_SCHEMA_VERSION).toBe(11);
+    expect(RECORD_SCHEMA_VERSION).toBe(12);
     expect(all.at(0)).not.toHaveProperty("review");
+    expect(all.at(0)).not.toHaveProperty("size");
   });
 
   it("brings an old local branch to origin's while the developer's checkout is on another branch with changes", async () => {

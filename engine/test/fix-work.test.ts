@@ -481,7 +481,7 @@ describe("isengard fix with a note", () => {
         retro: { outcome: "done" },
       });
       expect(all.at(-1)).toMatchObject({
-        schemaVersion: 11,
+        schemaVersion: 12,
         kind: "ticket",
         startedBy: "fix",
         outcome: "fixed",
@@ -494,6 +494,7 @@ describe("isengard fix with a note", () => {
           report: { N: { result: "changed" } },
         },
       });
+      expect(all.at(-1)).not.toHaveProperty("size");
       expect(git(dir, "worktree", "list")).not.toContain("sandcastle");
     },
   );
