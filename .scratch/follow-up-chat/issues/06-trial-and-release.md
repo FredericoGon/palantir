@@ -10,11 +10,11 @@ Covers the release and the checks by hand of stories 1 to 17.
 
 **Blocked by:** 01, 02, 03, 04, 05
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] Claude Code on Linux: it answers from memory, and all three requests are refused
 - [x] Antigravity on Linux: the same, and a second chat continues the first
-- [ ] Claude Code on macOS, about a `no-sandbox` run: the same
+- [x] Claude Code on macOS, about a `no-sandbox` run: the same
 - [x] A chat with a run that ran in a Docker sandbox
 - [x] The button opens a chat, and **Open in terminal** still opens a log
 - [x] After the release, the button works in a project that has upgraded, and names the needed version in one that hasn't
@@ -30,3 +30,4 @@ Covers the release and the checks by hand of stories 1 to 17.
 - Palantír running as a background service may not have the folder of `claude` and `agy` on its PATH. The button then says the program was not found; add the folder to the service's PATH.
 - 2026-12-27, Docker on Linux (Colima), with 0.25.0: a developer opened a Claude Code chat about a run made in a Docker sandbox. The agent explained its choices from memory and refused to create a file, and no file was written. Running a command and using a connected service were not asked for this time. Only the macOS chats are left.
 - 2026-12-29: the Antigravity chat on macOS was dropped, because Antigravity won't be used there. The Claude Code chat needs the release with `.scratch/mac-trial-fixes/issues/01-chat-opens-no-sandbox-runs.md`.
+- 2026-12-30, macOS, with 0.31.0: **Chat about this run** opened a Claude Code chat about a `no-sandbox` run. The agent answered from memory and refused to run a command, use a connected service and write a file. **Open in terminal** still opens the log. All boxes are done.
