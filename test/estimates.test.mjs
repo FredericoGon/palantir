@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { spawn, execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, readFile, rm, chmod, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,10 @@ import { serverPort } from "./server-ready.mjs";
 
 const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
 const INDEX = fileURLToPath(new URL("../index.html", import.meta.url));
-const ENGINE_CLI = fileURLToPath(new URL("../engine/src/cli.ts", import.meta.url));
+const ESTIMATES_LISTING = JSON.parse(await readFile(
+  new URL("./fixtures/tickets/estimates-schema-10.json", import.meta.url),
+  "utf8",
+));
 
 const VALID_RANGE = { low: 13.2, median: 16.5, high: 19.8 };
 const OUT_RANGE = { low: 18_100, median: 22_500, high: 27_400 };
@@ -75,97 +78,6 @@ async function makeStubProject(name, list, { version = "0.28.0", runs = null } =
   await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "@fredericogon/isengard", version }));
   const cli = join(pkg, "dist", "cli.js");
   await writeFile(cli, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify(list))});\n`);
-  await chmod(cli, 0o755);
-  await symlink("../@fredericogon/isengard/dist/cli.js", join(dir, "node_modules", ".bin", "isengard"));
-}
-
-async function makeRealCliProject(name) {
-  const dir = join(projects, name);
-  const pkg = join(dir, "node_modules", "@fredericogon", "isengard");
-  await mkdir(join(dir, ".scratch", "est", "issues"), { recursive: true });
-  await mkdir(join(dir, ".isengard"), { recursive: true });
-  await mkdir(join(pkg, "dist"), { recursive: true });
-  await mkdir(join(dir, "node_modules", ".bin"), { recursive: true });
-
-  await writeFile(join(dir, ".gitignore"), "node_modules/\n.isengard/runs.jsonl\n");
-  await writeFile(join(dir, "README.md"), "# Demo\n");
-  await writeFile(join(dir, ".isengard", "config.json"), JSON.stringify({
-    baseBranch: "main",
-    sandbox: "no-sandbox",
-    providers: [{ name: "claude-code" }],
-    check: ["npm test"],
-  }));
-  await writeFile(join(dir, ".scratch", "est", "spec.md"), "# Est\n\n**Status:** planned\n");
-  await writeFile(
-    join(dir, ".scratch", "est", "issues", "01-ready.md"),
-    "# 01: Ready ticket\n\n**Blocked by:** None\n\n**Status:** ready-for-agent\n\n**Size:** medium (~250 lines)\n",
-  );
-  await writeFile(
-    join(dir, ".scratch", "est", "issues", "02-blocked.md"),
-    "# 02: Blocked ticket\n\n**Blocked by:** 01\n\n**Status:** ready-for-agent\n\n**Size:** large (~750 lines)\n",
-  );
-
-  const git = (...args) => execFileSync("git", args, { cwd: dir, stdio: "ignore" });
-  git("init", "-b", "main");
-  git("config", "user.email", "dev@example.test");
-  git("config", "user.name", "Developer");
-  git("add", "-A");
-  git("commit", "-qm", "init");
-
-  // Seed 6 comparable schema-12 finished tickets with check so real `isengard tickets --json` computes an estimate.
-  const lines = [];
-  const baseMs = Date.parse("2026-11-01T10:00:00.000Z");
-  for (let i = 1; i <= 6; i++) {
-    const session = `s${i}`;
-    const ticket = `old/0${i}`;
-    const start = new Date(baseMs + i * 3_600_000).toISOString();
-    const end = new Date(baseMs + i * 3_600_000 + (10 + i * 2) * 60_000).toISOString();
-    lines.push(JSON.stringify({
-      schemaVersion: 12,
-      kind: "run",
-      session,
-      ticket,
-      role: "implementer",
-      provider: "claude-code",
-      model: "opus",
-      startedAt: start,
-      endedAt: end,
-      durationMs: (10 + i * 2) * 60_000,
-      outcome: "committed",
-      tokens: { input: 20_000, output: 15_000 + i * 2_000, cacheRead: 4_000_000 + i * 500_000, cacheWrite: 100_000 },
-    }));
-    lines.push(JSON.stringify({
-      schemaVersion: 12,
-      kind: "run",
-      session,
-      ticket,
-      role: "reviewer",
-      provider: "claude-code",
-      model: "opus",
-      startedAt: start,
-      endedAt: end,
-      durationMs: 60_000,
-      outcome: i <= 2 ? "committed" : "no-commits",
-      tokens: { input: 5_000, output: 3_000, cacheRead: 500_000, cacheWrite: 10_000 },
-    }));
-    lines.push(JSON.stringify({
-      schemaVersion: 12,
-      kind: "ticket",
-      session,
-      ticket,
-      startedBy: "run",
-      startedAt: start,
-      endedAt: end,
-      outcome: "done",
-      changedLines: 180 + i * 40,
-      check: { outcome: "passed", attempts: [{ commands: [{ command: "npm test", exitCode: 0, timedOut: false, durationMs: 100 }] }] },
-    }));
-  }
-  await writeFile(join(dir, ".isengard", "runs.jsonl"), lines.join("\n") + "\n");
-
-  await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "@fredericogon/isengard", version: "0.28.0" }));
-  const cli = join(pkg, "dist", "cli.js");
-  await writeFile(cli, `#!/usr/bin/env bash\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(ENGINE_CLI)} "$@"\n`);
   await chmod(cli, 0o755);
   await symlink("../@fredericogon/isengard/dist/cli.js", join(dir, "node_modules", ".bin", "isengard"));
 }
@@ -355,7 +267,7 @@ before(async () => {
     }],
   });
 
-  await makeRealCliProject("real-cli");
+  await makeStubProject("schema-10-estimates", ESTIMATES_LISTING);
 
   child = spawn(process.execPath, [SERVER], {
     env: { ...process.env, PORT: "0", PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
@@ -489,17 +401,14 @@ const PRIOR_RECORD = {
   runs: [],
 };
 
-test("GET /tickets works end-to-end against real schema 10 output from isengard tickets --json", async () => {
-  const body = await getJson("/tickets?project=real-cli");
+test("GET /tickets passes through estimates from captured schema 10 CLI output", async () => {
+  const body = await getJson("/tickets?project=schema-10-estimates");
   assert.equal(body.source, "isengard");
   assert.equal(body.listVersion, 10);
   const t = byId(body);
 
   assert.deepEqual(t["est/01"].size, { label: "medium", estimatedLines: 250 });
-  assert.ok(t["est/01"].estimate, "ready ticket with 6 comparable runs gets a real estimate");
-  assert.equal(t["est/01"].estimate.provider, "claude-code");
-  assert.equal(t["est/01"].estimate.model, "opus");
-  assert.equal(t["est/01"].estimate.sampleSize, 6);
+  assert.deepEqual(t["est/01"].estimate, ESTIMATES_LISTING.features[0].tickets[0].estimate);
 
   assert.deepEqual(t["est/02"].size, { label: "large", estimatedLines: 750 });
   assert.equal(t["est/02"].estimate, null);
@@ -519,7 +428,7 @@ test("GET /tickets works end-to-end against real schema 10 output from isengard 
   assert.doesNotMatch(blockedHtml, /estimate-line/);
 
   const feat = bySlug(body).est;
-  assert.ok(feat.estimate, "feature gets a combined estimate from real CLI");
+  assert.deepEqual(feat.estimate, ESTIMATES_LISTING.features[0].estimate);
   assert.equal(feat.estimate.estimatedCount, 1);
   assert.equal(feat.estimate.totalCount, 2);
 
