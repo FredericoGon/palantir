@@ -23,12 +23,18 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** small (~100 lines)
 
-- [ ] An engine test covers a pipeline without an implementer, expects `null` estimates, and fails on the old code
-- [ ] `test/estimates.test.mjs` passes both normally and with `NODE_OPTIONS=--no-strip-types`, and still checks that `/tickets` passes on the size and estimate of a real-shaped schema 10 listing
-- [ ] `engine/README.md` says a ticket estimate also needs an implementer in the pipeline
-- [ ] The cause is written under `## Comments`
-- [ ] The project's checks pass
+- [x] An engine test covers a pipeline without an implementer, expects `null` estimates, and fails on the old code
+- [x] `test/estimates.test.mjs` passes both normally and with `NODE_OPTIONS=--no-strip-types`, and still checks that `/tickets` passes on the size and estimate of a real-shaped schema 10 listing
+- [x] `engine/README.md` says a ticket estimate also needs an implementer in the pipeline
+- [x] The cause is written under `## Comments`
+- [x] The project's checks pass
+
+## Comments
+
+- Subject resolution looked up the implementer's model even when the configured pipeline omitted that role. The lookup matched old implementer pipelines and produced estimates. The regression test returned an estimate before the fix. A real CLI run on the synthetic project now returns `null` for the ready ticket and its feature with `pipeline: ["reviewer"]`.
+- The Palantír test stub launched the TypeScript CLI directly. With type stripping disabled, the CLI failed to start and `/tickets` fell back to records. The stub now serves a saved listing captured from `isengard tickets --json` on the same synthetic project. A fresh run with the default pipeline matched the saved listing byte for byte.
+- The engine check, root test suite and both modes of `test/estimates.test.mjs` passed.

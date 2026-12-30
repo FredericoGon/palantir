@@ -274,6 +274,7 @@ function resolveSubjects(
   readonly resolved: ResolvedSubject[];
   readonly cohorts: ComparableHistoryTarget[];
 } {
+  if (!config.pipeline.includes("implementer")) return { resolved: [], cohorts: [] };
   const hasCheck = (config.check?.length ?? 0) > 0;
   const resolved: ResolvedSubject[] = [];
   const uniqueCohorts = new Map<string, ComparableHistoryTarget>();

@@ -842,6 +842,26 @@ describe("isengard tickets --json: real Git repo integration", () => {
 });
 
 describe("isengard tickets --json: model routing and check cohorts", () => {
+  it("leaves ticket and feature estimates null when the pipeline has no implementer", () => {
+    const { dir } = setupMixedHistoryRepo();
+    const withImplementer = tickets({ cwd: dir, includeEstimates: true });
+    expect(findTicket(withImplementer, "f/02").estimate).not.toBeNull();
+
+    writeConfig(dir, {
+      sandbox: "bwrap",
+      check: ["npm test"],
+      providers: [{ name: "claude-code" }],
+      pipeline: ["reviewer"],
+    });
+
+    const overview = tickets({ cwd: dir, includeEstimates: true });
+    const ready = findTicket(overview, "f/02");
+    expect(ready.state).toBe("ready");
+    expect(ready.provider).toBe("claude-code");
+    expect(ready.estimate).toBeNull();
+    expect(findFeature(overview, "f").estimate).toBeNull();
+  });
+
   it("honors project model overrides and check-presence cohort separation", () => {
     const { dir } = setupMixedHistoryRepo();
 
