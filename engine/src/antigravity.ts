@@ -155,8 +155,9 @@ export function antigravity(model: string, options?: AntigravityOptions): AgentP
   // `agy`'s terminal `result.usage` is cumulative across the whole conversation,
   // including earlier turns after `--conversation` resume. Sum the usage of every step
   // of the current turn instead (`checkpoint` steps spend tokens too), so resumed turns
-  // (retros, answers) report only their own tokens. `result.usage` is the fallback.
+  // (retros, answers) report only their own tokens. `result.usage` is the fallback for a fresh turn.
   let seenStepUsage = false;
+  let resumed = false;
   let turnInput = 0;
   let turnOutput = 0;
   let turnCacheRead = 0;
@@ -176,6 +177,7 @@ export function antigravity(model: string, options?: AntigravityOptions): AgentP
 
     buildPrintCommand({ prompt, dangerouslySkipPermissions, resumeSession }: AgentCommandOptions): PrintCommand {
       resetTurnUsage();
+      resumed = Boolean(resumeSession);
       const parts = [
         options?.command ? shellQuote(options.command) : "agy",
         "--input-format stream-json",
@@ -241,6 +243,7 @@ export function antigravity(model: string, options?: AntigravityOptions): AgentP
         const hadStepUsage = seenStepUsage;
         const stepTotals = { input: turnInput, output: turnOutput, cacheRead: turnCacheRead };
         resetTurnUsage();
+        const usage = hadStepUsage ? stepTotals : resumed ? undefined : parseRawUsage(res.usage);
 
         if (res.status === "ERROR") {
           const message =
@@ -249,14 +252,15 @@ export function antigravity(model: string, options?: AntigravityOptions): AgentP
               : typeof res.response === "string" && res.response !== ""
                 ? res.response
                 : "Antigravity CLI returned an error";
-          return [{ type: "error", message }];
+          const events: ParsedStreamEvent[] = [{ type: "error", message }];
+          if (usage && Object.values(usage).some((count) => count > 0)) events.push(usageEvent(usage));
+          return events;
         }
 
         const events: ParsedStreamEvent[] = [];
         if (typeof res.response === "string") {
           events.push({ type: "result", result: res.response });
         }
-        const usage = hadStepUsage ? stepTotals : parseRawUsage(res.usage);
         if (usage) events.push(usageEvent(usage));
         return events;
       }

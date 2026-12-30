@@ -16,4 +16,4 @@ Use `withRunTotals` in `engine/src/agents.ts` to preserve usage as assistant and
 
 Ticket 02 set the record schema to 12. Record effort for Providers that receive it. Claude Code's result totals take precedence over streamed assistant usage, which is counted once per message ID. Codex uses its existing per-turn usage adjustment, and Antigravity emits current-turn totals as steps arrive. Verified the resumed-turn accounting against the captured Codex and Antigravity streams.
 
-All 11 steps of `npm run check` in `engine/` passed. All 300 root `npm test` tests passed.
+Pi and OpenCode accumulate usage for each assistant call or step. Cursor records usage from its terminal result when present. A resumed Antigravity turn without step usage leaves tokens unknown because the result covers the conversation. A failed Retro keeps the usage it streamed in its own record.

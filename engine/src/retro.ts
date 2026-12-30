@@ -132,11 +132,12 @@ export async function runRetro(params: {
         prompt = retryPrompt(problem);
       }
     } catch (error) {
+      const partial = totals.tokens();
       return {
         record: {
           outcome: "failed",
           reason: (error as Error).message,
-          tokens: tokens ?? { ...UNKNOWN_TOKENS },
+          tokens: addTokens(tokens, partial ?? { ...UNKNOWN_TOKENS }),
           commits,
           findings: [],
         },

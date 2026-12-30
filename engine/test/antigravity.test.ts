@@ -32,6 +32,23 @@ const CHECKPOINT_LINE = JSON.stringify({
 const ERROR_LINE =
   '{"event":"result","result":{"conversation_id":"c74d28f9-4c96-414a-8384-f0581f76053a","status":"ERROR","response":"","error":"stream input message is missing the \\"event\\" field","duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"finished_reason":"error"}}';
 
+describe("Antigravity result usage without step updates", () => {
+  it("keeps usage on a failed fresh turn", () => {
+    const run = withRunTotals(antigravity("m"));
+    run.agent.parseStreamLine(ERROR_LINE.replace('"input_tokens":0', '"input_tokens":8'));
+    expect(run.tokens()).toEqual({ input: 8, output: 0, cacheRead: 0, cacheWrite: 0 });
+  });
+
+  it("does not report the whole conversation as a resumed turn's usage", () => {
+    const run = withRunTotals(antigravity("m"));
+    run.agent.buildPrintCommand({ prompt: "continue", dangerouslySkipPermissions: false, resumeSession: SONNET_ID });
+    const stream = lines("resumed-turn");
+    parseAll(run.agent, [...stream.slice(0, 1), ...stream.slice(-1)]);
+    expect(run.tokens()).toBeUndefined();
+    expect(run.model()).toBe("claude-sonnet-5-5-medium");
+  });
+});
+
 describe("antigravity agent provider", () => {
   let dir: string;
   let previousHome: string | undefined;
