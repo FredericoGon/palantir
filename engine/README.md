@@ -948,11 +948,12 @@ The JSON has `schemaVersion` (10), `base` (the feature branch when `featureBranc
 
 ### Ticket and feature estimates
 
-Schema 10 adds `size` and `estimate` to each ticket and `estimate` to each feature. Here is an excerpt with one ready ticket and one blocked ticket.
+Schema 10 adds `size`, `estimate` and `estimatesByProvider` to each ticket and `estimate` to each feature. Here is an excerpt with one ready ticket and one blocked ticket.
 
 ```json
 {
   "schemaVersion": 10,
+  "providers": ["claude-code", "codex"],
   "features": [
     {
       "estimate": {
@@ -965,6 +966,7 @@ Schema 10 adds `size` and `estimate` to each ticket and `estimate` to each featu
       "tickets": [
         {
           "state": "ready",
+          "provider": "claude-code",
           "size": { "label": "medium", "estimatedLines": 250 },
           "estimate": {
             "provider": "claude-code",
@@ -976,12 +978,27 @@ Schema 10 adds `size` and `estimate` to each ticket and `estimate` to each featu
             "totalTokens": { "low": 5657000, "median": 6410000, "high": 7163000 },
             "failureRate": 0,
             "reworkRate": 0.3333333333333333
+          },
+          "estimatesByProvider": {
+            "claude-code": {
+              "provider": "claude-code",
+              "model": "opus",
+              "method": "model",
+              "sampleSize": 6,
+              "durationMin": { "low": 14, "median": 17, "high": 20 },
+              "outputTokens": { "low": 22000, "median": 25000, "high": 28000 },
+              "totalTokens": { "low": 5657000, "median": 6410000, "high": 7163000 },
+              "failureRate": 0,
+              "reworkRate": 0.3333333333333333
+            },
+            "codex": null
           }
         },
         {
           "state": "blocked",
           "size": { "label": "large", "estimatedLines": 750 },
-          "estimate": null
+          "estimate": null,
+          "estimatesByProvider": null
         }
       ]
     }
@@ -990,7 +1007,8 @@ Schema 10 adds `size` and `estimate` to each ticket and `estimate` to each featu
 ```
 
 - `size` is `{ label, estimatedLines }` for a valid Size field, or `null` when the field is missing or invalid. A bare label has `estimatedLines: null`.
-- A ticket estimate requires an open agent ticket with an assigned or suggested `provider`, an `implementer` in the configured pipeline, and at least five comparable pipelines that ended `done` or `ready-for-human` with valid elapsed times. Otherwise `estimate` is `null`. Isengard uses the project's own history, capped at the 50 most recent matching pipelines. It matches the implementer's provider and model after ticket-size routing. `model` can be `null` when the implementer uses the provider's default. With a check configured, Isengard matches records where a check ran. Without a check configured, it matches records without a check. It uses ticket pipelines started by `run`, `watch` or `answer`, including legacy pipelines without a recorded starter. `sampleSize` counts the comparable finished pipelines used for duration.
+- `estimatesByProvider` has one entry for every configured provider, including reserve providers, when the ticket is `ready`, `paused`, `answered`, `waiting-for-answer`, `branch-kept` or `skipped` and the pipeline includes an `implementer`. For all other tickets the field is `null`. Each entry is `null` when that provider has fewer than five comparable pipelines that ended `done` or `ready-for-human` with valid elapsed times. The ticket's `estimate` is the entry for its assigned or suggested `provider`, or `null` when the ticket has no provider.
+- Isengard uses the project's own history, capped at the 50 most recent matching pipelines. It matches the implementer's provider and model after ticket-size routing. `model` can be `null` when the implementer uses the provider's default. With a check configured, Isengard matches records where a check ran. Without a check configured, it matches records without a check. It uses ticket pipelines started by `run`, `watch` or `answer`, including legacy pipelines without a recorded starter. `sampleSize` counts the comparable finished pipelines used for duration.
 - Each range has numeric `low`, `median` and `high` values. A `model` range uses the 20th, 50th and 80th percentiles of the comparable values. A `curve` scales the range to the expected changed lines when there is a target line count and at least eight usable samples with varying line counts. For a bare label, the target is the median of at least three positive historical line counts in that size bucket. With fewer counts, the defaults are 75 lines for `small`, 300 for `medium` and 800 for `large`. The ticket's `method` describes its duration range. Token ranges are fitted separately and can be `null` when fewer than five samples have positive usage for that metric. Token counts sum runs and their retros across the pipeline. `totalTokens` includes input, output, cache reads and cache writes.
 - Risk rates are ratios from 0 to 1, each `null` when its sample has fewer than five tickets. `failureRate` counts unsuccessful ticket outcomes, excluding pauses, Questions, quota limits, runs that did not start and stopped runs. `reworkRate` counts finished pipelines where the reviewer committed. It uses the ticket's size bucket if at least five comparable reviewed pipelines are in that bucket, or all comparable reviewed pipelines otherwise.
 - A feature estimate combines ranges for the remaining agent tickets that have estimates. `estimatedCount` counts those tickets and `totalCount` counts all remaining agent tickets, including blocked tickets. The feature's `estimate` is `null` when none have estimates. Each total adds the medians and combines the distances to the bounds in quadrature. A feature token range is `null` if any contributing ticket lacks that range. Palantír shows the counts when only part of the feature has estimates.

@@ -11,14 +11,20 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** medium (~300 lines)
 
-- [ ] With two providers that both have history, a ready ticket has a different estimate for each, and `estimate` equals the one for its own provider
-- [ ] A provider with fewer than five comparable pipelines has `null` while the others keep their estimates
-- [ ] A small ticket uses each provider's own model for small tickets
-- [ ] A ticket that can't have an estimate has `estimatesByProvider: null`
-- [ ] A test proves there is one Git batch for several tickets and providers
-- [ ] `engine/README.md` describes the field and shows it in the schema 10 example
-- [ ] `npm run check` in `engine/` passes
+- [x] With two providers that both have history, a ready ticket has a different estimate for each, and `estimate` equals the one for its own provider
+- [x] A provider with fewer than five comparable pipelines has `null` while the others keep their estimates
+- [x] A small ticket uses each provider's own model for small tickets
+- [x] A ticket that can't have an estimate has `estimatesByProvider: null`
+- [x] A test proves there is one Git batch for several tickets and providers
+- [x] `engine/README.md` describes the field and shows it in the schema 10 example
+- [x] `npm run check` in `engine/` passes
+
+## Comments
+
+- The estimate adapter groups results by ticket and provider. The overview uses the ticket's provider to select the estimate for the ticket and feature total.
+- The CLI test uses a throwaway Git repository with synthetic history. It checks reserve providers, a provider with four comparable pipelines, and a ticket waiting for an answer with no assigned provider. The adapter test checks that several tickets and providers share one Git measurement batch.
+- The engine check and root test suite passed.

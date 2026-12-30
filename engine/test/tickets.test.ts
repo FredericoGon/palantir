@@ -133,6 +133,7 @@ describe("isengard tickets", () => {
       lastFix: null,
       size: null,
       estimate: null,
+      estimatesByProvider: { "claude-code": null },
     });
     expect(overview.features.flatMap((f) => f.tickets).every((t) => t.pullRequest === null)).toBe(true);
     expect(overview.features[0].tickets.find((t) => t.id === "f/02")!.ready).toBe(false);
