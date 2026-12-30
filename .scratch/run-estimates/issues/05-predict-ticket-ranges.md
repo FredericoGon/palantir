@@ -8,12 +8,17 @@ Use the positive explicit line estimate if supplied. For a bare label use the me
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Comparable history is scoped by session and ticket, pipeline type, implementer Provider/model, Check presence and the latest 50 matching records.
-- [ ] With enough history, prediction returns the ranges, number of finished comparable samples and the method, with nullable output and total token ranges when their samples are too thin.
-- [ ] Deterministic engine tests model real post-Check record shapes with scrubbed fixture data. Cover null Provider, fewer than five successes, five to seven giving the model fallback, eight or more giving distinct increasing 250- and 450-line ranges on a positive fixture, both Check eras, window cap, saved/backfilled measurement precedence, degenerate lines, bare-label defaults and missing token metrics.
+- [x] Comparable history is scoped by session and ticket, pipeline type, implementer Provider/model, Check presence and the latest 50 matching records.
+- [x] With enough history, prediction returns the ranges, number of finished comparable samples and the method, with nullable output and total token ranges when their samples are too thin.
+- [x] Deterministic engine tests model real post-Check record shapes with scrubbed fixture data. Cover null Provider, fewer than five successes, five to seven giving the model fallback, eight or more giving distinct increasing 250- and 450-line ranges on a positive fixture, both Check eras, window cap, saved/backfilled measurement precedence, degenerate lines, bare-label defaults and missing token metrics.
 
 ## Comments
 
 Curve eligibility is evaluated per metric. The single public `method` describes the duration range, and `sampleSize` is the comparable finished count before filtering individual token metrics. Each token fallback needs five positive token samples to avoid advertising a range based on thin data.
+
+Implementation notes:
+- Exported `sessionTicketKey` and `selectComparableHistory` alongside `predictTicketRanges` so tickets 06 and 07 can reuse the exact 50-record comparable cohort (including unsuccessful records and paired runs) without duplicating pairing or windowing logic.
+- Treated timestamps as valid only when both `startedAt` and `endedAt` parse to finite times with `endedAt > startedAt`, ensuring every finished sample has positive `durationMin`.
+- Guarded log-log OLS variance with both an exact `minLines === maxLines` check and a `1e-12` epsilon on `Sxx` to avoid IEEE-754 rounding noise on identical `changedLines`.
