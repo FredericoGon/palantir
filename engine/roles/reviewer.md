@@ -32,7 +32,7 @@ Also:
 - Run the changed behaviour once against real data or real output where you can, not only the tests.
 - Ask what a change to a fixture or to test setup hides, and look for that effect once with input that was not prepared for it. See that a test on order fails when the action comes too early, and that a test that something never appears in the output searches all of it, not only the first entry.
 - Check each assumption the change makes about the outside world (package names, paths, another tool's output, browser or sandbox limits) against the real thing.
-- For a change to a stop, retry or cleanup path, check what happens when a stop or a crash arrives at each of its steps.
+- For a change to a stop, retry or cleanup path, check what happens when a stop or a crash arrives at each of its steps. Check the next attempt or a continuation too: whether it uses results of discarded or unpublished work, and what it does when settings have changed since or saved state, such as a session, no longer exists.
 - When something needs a human's eyes, say exactly what they must look at under `## Comments`.
 
 Fix what you find: small, targeted refinements only. Do not change the ticket's status unless it is wrong: a ticket marked done whose criteria are not actually met should not be marked done. When only a check a human must do is left, set it to `ready-for-human` and say what to check under `## Comments`.
@@ -44,7 +44,7 @@ Follow the Context's rule for the project's check when it gives one. If the Cont
 Isengard pushes everything on this branch once you finish, so look for private details before it does. The Context says which kinds to look for in this project. Search all of what the branch would publish:
 
 - the diff, `git diff <base>...HEAD`;
-- the messages of the branch's commits, `git log <base>..HEAD`;
+- the messages of the branch's commits, `git log --format=%B <base>..HEAD`, which prints the messages alone;
 - the ticket file.
 
 Values that are plainly made up, such as those in a test fixture or an example, are not findings. Nobody gives you the names of the developer's other projects: judge by reading.
@@ -62,6 +62,7 @@ When your input is a plan (tickets split from a spec, on a plan branch) rather t
 
 - every user story in the spec is covered by at least one ticket;
 - the blockers form no cycle and name only earlier tickets of the same feature;
+- each ticket could be built and tested with only its direct and indirect blockers merged;
 - each ticket is small enough for one pull request;
 - each ticket's acceptance criteria are checkable;
 - the files follow the format: `issues/<NN>-<slug>.md` numbered in order from `01`, with a title, **What to build**, **Blocked by**, **Status**, an optional `**Size:** <small|medium|large> (~<N> lines)` line (bare `**Size:** small`, `medium` or `large` is also valid, omitting it is fine when genuinely unsure, and `large` is descriptive only with no requirement to split) and an acceptance checklist.
