@@ -692,7 +692,7 @@ async function ticketList(url, res) {
   const seen = new Set();
   const features = list.features.map((f) => ({
     ...newFeature(f.slug), specPath: f.specPath ?? null, specStatus: f.specStatus ?? null, plan: f.plan ?? null, planPaused: f.planPaused ?? null, planBranch: f.planBranch ?? null, planRun: records.get(`${f.slug}/plan`) ?? null,
-    tickets: (f.tickets ?? []).map((t) => { seen.add(t.id); return mergeTicket(t, records.get(t.id) ?? null); }),
+    tickets: (f.tickets ?? []).map((t) => { seen.add(t.id); return mergeTicket(t, records.get(t.id) ?? null, list.schemaVersion); }),
   }));
   for (const t of records.values()) {
     if (seen.has(t.id) || isPlanId(t.id)) continue;
@@ -724,10 +724,47 @@ const newFeature = (slug) => ({ slug, specPath: null, specStatus: null, plan: nu
 // Isengard's `lastFix` (tickets list schema 7): how the latest fix ended, never with a note. Lists of schema 6 have none.
 const lastFixOf = (x) => (x && typeof x === "object" && (x.outcome === "fixed" || x.outcome === "not-fixed")
   ? { outcome: x.outcome, reason: typeof x.reason === "string" ? x.reason : null, failedRef: typeof x.failedRef === "string" ? x.failedRef : null } : null);
-const mergeTicket = (t, rec) => ({
-  id: t?.id ?? rec.id, path: t?.path ?? rec?.ticketPath ?? null, title: t?.title ?? null, branch: t?.branch ?? rec?.branch ?? null, status: t?.status ?? null,
-  blockedBy: t?.blockedBy ?? [], ready: t?.ready ?? null, state: t?.state ?? null, reason: t?.reason ?? null, provider: t?.provider ?? null, paused: t?.paused ?? null, pullRequest: t?.pullRequest ?? null, lastFix: lastFixOf(t?.lastFix), commitsAhead: t?.commitsAhead ?? null, record: rec,
-});
+// Ticket size and pre-run estimate (tickets list schema 10): validated defensively; older lists and malformed items become null.
+const TICKET_SIZE_LABELS = new Set(["small", "medium", "large"]);
+const isPlainObject = (x) => Boolean(x) && typeof x === "object" && !Array.isArray(x);
+const ticketSizeOf = (x) => {
+  if (!isPlainObject(x) || !TICKET_SIZE_LABELS.has(x.label)) return null;
+  const lines = x.estimatedLines;
+  if (lines !== null && !(Number.isInteger(lines) && lines > 0)) return null;
+  return { label: x.label, estimatedLines: lines };
+};
+const estimateRangeOf = (x) => {
+  if (!isPlainObject(x)) return null;
+  const { low, median, high } = x;
+  if (typeof low !== "number" || typeof median !== "number" || typeof high !== "number") return null;
+  if (!Number.isFinite(low) || !Number.isFinite(median) || !Number.isFinite(high)) return null;
+  if (low < 0 || low > median || median > high) return null;
+  return { low, median, high };
+};
+const isNullableRate = (x) => x === null || (typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= 1);
+const ticketEstimateOf = (x) => {
+  if (!isPlainObject(x)) return null;
+  if (typeof x.provider !== "string" || x.provider === "") return null;
+  if (x.model !== null && (typeof x.model !== "string" || x.model === "")) return null;
+  if (x.method !== "curve" && x.method !== "model") return null;
+  if (!Number.isInteger(x.sampleSize) || x.sampleSize <= 0) return null;
+  const durationMin = estimateRangeOf(x.durationMin);
+  if (!durationMin) return null;
+  const outputTokens = x.outputTokens === null ? null : estimateRangeOf(x.outputTokens);
+  if (x.outputTokens !== null && !outputTokens) return null;
+  const totalTokens = x.totalTokens === null ? null : estimateRangeOf(x.totalTokens);
+  if (x.totalTokens !== null && !totalTokens) return null;
+  if (!isNullableRate(x.failureRate) || !isNullableRate(x.reworkRate)) return null;
+  return { provider: x.provider, model: x.model, method: x.method, sampleSize: x.sampleSize, durationMin, outputTokens, totalTokens, failureRate: x.failureRate, reworkRate: x.reworkRate };
+};
+const mergeTicket = (t, rec, schemaVersion = 0) => {
+  const hasEstimates = typeof schemaVersion === "number" && Number.isFinite(schemaVersion) && schemaVersion >= 10;
+  return {
+    id: t?.id ?? rec.id, path: t?.path ?? rec?.ticketPath ?? null, title: t?.title ?? null, branch: t?.branch ?? rec?.branch ?? null, status: t?.status ?? null,
+    blockedBy: t?.blockedBy ?? [], ready: t?.ready ?? null, state: t?.state ?? null, reason: t?.reason ?? null, provider: t?.provider ?? null, paused: t?.paused ?? null, pullRequest: t?.pullRequest ?? null, lastFix: lastFixOf(t?.lastFix), commitsAhead: t?.commitsAhead ?? null,
+    size: hasEstimates ? ticketSizeOf(t?.size) : null, estimate: hasEstimates ? ticketEstimateOf(t?.estimate) : null, record: rec,
+  };
+};
 
 // The rules Isengard applies to `ticketsDir`: its short form, or why it can't be used. This is a copy of `normalizeTicketsDir`
 // in engine/src/core/ticket-paths.ts, because Palantír doesn't import Isengard's code. Change both together.
