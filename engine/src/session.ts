@@ -18,7 +18,7 @@ import { readChoiceQuotas, runStoppableChoice } from "./adapters/provider-choice
 import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
 import { formatQuotas, withQuotaRecording, type QuotaReport } from "./quota.ts";
 import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
-import { refusalCheck, type RefusalOptions, buildAgent, hasAttributionPreference, buildSandbox, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
+import { refusalCheck, type RefusalOptions, buildAgent, hasAttributionPreference, buildSandbox, readyCommands, runModelFields, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import type { Config } from "./config.ts";
@@ -60,7 +60,7 @@ import { git, gitOk } from "./git.ts";
 import { asPublisher, ghPublisher, type OpenPullRequest, type PullRequestOpener, type Visibility } from "./publisher.ts";
 import { fix } from "./adapters/fix.ts";
 import { merge } from "./merge.ts";
-import { appendRecord, latestTicketProvider, lastRoleSession, sumUsage, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type RecordedLowLimit, type RecordedReviewReport, type StartedBy, type TicketPause, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
+import { appendRecord, latestTicketProvider, lastRoleSession, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type RecordedLowLimit, type RecordedReviewReport, type StartedBy, type TicketPause, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
 import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "./core/project-lessons.ts";
@@ -1429,11 +1429,11 @@ export async function runTicket(
         const baseAgent = agentFor(role);
         const stream = withSessionId(baseAgent);
         const signals = withFailureSignals(stream.agent);
-        const { agent, tokens } = withRunTotals(withQuotaRecording(signals.agent, clock));
+        const { agent, tokens, model } = withRunTotals(withQuotaRecording(signals.agent, clock));
         const startedAt = clock().toISOString();
         live.setRole(role, "working");
         let commits: string[] = [];
-        let runTokens: Tokens = { ...UNKNOWN_TOKENS };
+        let runTokens: Tokens | undefined;
         let runOutcome: RunOutcome = "failed";
         let sessionId: string | undefined;
         let asked: OpenQuestion | undefined;
@@ -1492,7 +1492,7 @@ export async function runTicket(
           ].find(Boolean);
           lastSessions.set(role, sessionId ?? "");
           commits = result.commits.map((c) => c.sha);
-          runTokens = tokens() ?? sumUsage(result.iterations);
+          runTokens = tokens(result.iterations) ?? { ...UNKNOWN_TOKENS };
           asked = openQuestionOnBranch(cwd, ticket.branch, ticket);
           ({ report, tokens: runTokens } = await reviews.capture(
             { role, stdout: result.stdout, asked: asked !== undefined, commits, tokens: runTokens },
@@ -1559,7 +1559,7 @@ export async function runTicket(
             role,
             roleHash: roleHash(role),
             provider: agent.name,
-            model: settingsFor(role).model,
+            ...runModelFields(settingsFor(role), model()),
             startedAt,
             endedAt: (runEndedAt ?? clock()).toISOString(),
             outcome: runOutcome,
@@ -1569,7 +1569,7 @@ export async function runTicket(
             ...(startReason ? { startReason } : {}),
             ...fixUpRecord(step),
             ...(sessionId || stream.sessionId() ? { agentSession: sessionId || stream.sessionId() } : {}),
-            tokens: runTokens,
+            tokens: runTokens ?? tokens() ?? { ...UNKNOWN_TOKENS },
             commits,
             retro,
             ...reviews.recordFields(role, report),

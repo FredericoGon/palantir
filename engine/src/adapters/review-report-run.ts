@@ -1,4 +1,4 @@
-import type { AgentProvider, IterationUsage, Sandbox } from "@ai-hero/sandcastle";
+import type { AgentProvider, Sandbox } from "@ai-hero/sandcastle";
 import { withRunTotals } from "../agents.ts";
 import type { AnalysisRecord } from "../core/analysis.ts";
 import type { CheckRecord } from "../core/check.ts";
@@ -18,7 +18,7 @@ import { withQuotaRecording } from "../quota.ts";
 import {
   addTokens,
   reviewReportsForAttempt,
-  sumUsage,
+  UNKNOWN_TOKENS,
   type RunRecord,
   type RecordedReviewReport,
   type TicketRecord,
@@ -77,18 +77,9 @@ async function askAgain(
 ) {
   const { sandbox, signal, idleTimeoutSeconds, clock } = resume;
   const totals = withRunTotals(withQuotaRecording(resume.agent, clock));
-  const streamed: { usage?: IterationUsage } = {};
-  const agent: AgentProvider = {
-    ...totals.agent,
-    parseStreamLine(line) {
-      const events = totals.agent.parseStreamLine(line);
-      for (const event of events) if (event.type === "usage") streamed.usage = event.usage;
-      return events;
-    },
-  };
   try {
     const result = await sandbox.run({
-      agent,
+      agent: totals.agent,
       prompt: request.prompt,
       name: `reviewer-${ticket.feature}-${ticket.number}-report`,
       resumeSession: request.sessionId,
@@ -98,14 +89,14 @@ async function askAgain(
     return {
       stdout: signal?.aborted ? null : result.stdout,
       commits: result.commits,
-      tokens: totals.tokens() ?? sumUsage(result.iterations),
+      tokens: totals.tokens(result.iterations) ?? { ...UNKNOWN_TOKENS },
     };
   } catch {
     // Sandcastle rejects without returning the commits or usage from a failed run.
     return {
       stdout: null,
       commits: retryCommits(sandbox, request.before),
-      tokens: totals.tokens() ?? sumUsage([streamed]),
+      tokens: totals.tokens() ?? { ...UNKNOWN_TOKENS },
     };
   }
 }

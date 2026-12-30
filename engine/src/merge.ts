@@ -3,7 +3,7 @@ import type { AgentProvider, Sandbox, SandboxProvider } from "@ai-hero/sandcastl
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
-import { refusalCheck, buildAgent, buildSandbox, hasAttributionPreference, readyCommands, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
+import { refusalCheck, buildAgent, buildSandbox, hasAttributionPreference, readyCommands, runModelFields, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
 import { commitStatus, hasOnlyMergerQuestionCommits, isSandcastleWorktree, noPullRequestRefusal, notOnOriginRefusal, originNotAtHeadRefusal, restoreBranch, runAfterAnswer, unpushedCommitsRefusal, updateLocalBranch, worktreeRefusal, worktrees } from "./adapters/pull-request-branch.ts";
 import { hasReviewReport } from "./core/review-report.ts";
 import { withOwnCommitList } from "./adapters/commits.ts";
@@ -38,7 +38,6 @@ import {
   recordedFailureAtHead,
   RECORD_SCHEMA_VERSION,
   RECORDS_DIR,
-  sumUsage,
   UNKNOWN_TOKENS,
   type RunFailure,
   type RunOutcome,
@@ -338,13 +337,13 @@ async function runMerger(params: {
   const baseAgent = options.agent ? options.agent("merger", settings) : buildAgent("merger", settings, attribution);
   const stream = withSessionId(baseAgent);
   const signals = withFailureSignals(stream.agent);
-  const { agent, tokens } = withRunTotals(withQuotaRecording(signals.agent));
+  const { agent, tokens, model } = withRunTotals(withQuotaRecording(signals.agent));
   const clock = () => options.now?.() ?? new Date();
   const startedAt = clock().toISOString();
   const name = `merger-${ticket.feature}-${ticket.number}`;
   const idle = options.idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds: options.idleTimeoutSeconds } : {};
   let commits: string[] = [];
-  let runTokens: Tokens = { ...UNKNOWN_TOKENS };
+  let runTokens: Tokens | undefined;
   let runOutcome: RunOutcome = "failed";
   let sessionId: string | undefined;
   let failure: string | undefined;
@@ -420,7 +419,7 @@ async function runMerger(params: {
       }
       sessionId = result.iterations.at(-1)?.sessionId;
       commits = result.commits.map((c) => c.sha);
-      runTokens = tokens() ?? sumUsage(result.iterations);
+      runTokens = tokens(result.iterations);
       runOutcome = commits.length > 0 ? "committed" : "no-commits";
       asked = openQuestionOnBranch(cwd, ticket.branch, ticket);
       if (asked) runOutcome = "asked";
@@ -511,7 +510,7 @@ async function runMerger(params: {
     role: "merger",
     roleHash,
     provider: agent.name,
-    model: settings.model,
+    ...runModelFields(settings, model()),
     startedAt,
     endedAt: (endedAt ?? clock()).toISOString(),
     outcome: failure ? "failed" : runOutcome,
@@ -524,7 +523,7 @@ async function runMerger(params: {
     ...(startReason ? { startReason } : {}),
     ...(agentSession ? { agentSession } : {}),
     ...(fixUp ? { checkFixUp: true } : {}),
-    tokens: runTokens,
+    tokens: runTokens ?? tokens() ?? { ...UNKNOWN_TOKENS },
     commits,
     retro: retro?.record ?? {
       outcome: "skipped",

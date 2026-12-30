@@ -70,6 +70,41 @@ import { readStatus } from "../src/status.ts";
 
 useMergeFixture();
 
+describe("merger Run records", () => {
+  it.each([
+    {
+      fail: false,
+      outcome: "merged",
+      tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
+    },
+    {
+      fail: true,
+      outcome: "not-merged",
+      tokens: { input: 1, output: 1, cacheRead: null, cacheWrite: null },
+    },
+  ])(
+    "records the merger's metadata and usage when the merge ends $outcome",
+    async ({ fail, outcome, tokens }) => {
+      pushBranch();
+      moveBase("base.txt", "base moved\n");
+      const result = await go(fakePublisher().publisher, {
+        agent: fakeMerger({ shell: MERGE, fail }, NO_FINDINGS),
+        sandbox: noSandbox(),
+      });
+      expect(result.outcome).toBe(outcome);
+      expect(runRecords()).toMatchObject([
+        {
+          role: "merger",
+          model: "opus",
+          effort: "medium",
+          resolvedModel: "claude-opus-5-5",
+          tokens,
+        },
+      ]);
+    },
+  );
+});
+
 const LESSON_RETRO = { text: `<retro>\n${JSON.stringify(RETRO_LESSON)}\n</retro>` };
 
 const COMMITTING_RETRO = {

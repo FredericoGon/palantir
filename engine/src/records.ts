@@ -131,7 +131,11 @@ export interface RunRecord {
   /** The first 12 hex characters of the SHA-256 of the role's assembled text, before the run's own details were added. */
   roleHash: string;
   provider: string | null;
+  /** The configured model used for matching runs. */
   model: string | null;
+  effort?: string;
+  /** The exact model identifier reported by the Provider when it differs from the configured model. */
+  resolvedModel?: string;
   startedAt: string;
   endedAt: string;
   outcome: RunOutcome;

@@ -56,6 +56,18 @@ function parseRawUsage(raw: unknown): { input: number; output: number; cacheRead
   };
 }
 
+function usageEvent(usage: NonNullable<ReturnType<typeof parseRawUsage>>): ParsedStreamEvent {
+  return {
+    type: "usage",
+    usage: {
+      inputTokens: usage.input,
+      outputTokens: usage.output,
+      cacheReadInputTokens: usage.cacheRead,
+      cacheCreationInputTokens: 0,
+    },
+  };
+}
+
 function parseToolCall(step: Record<string, unknown>): ParsedStreamEvent | undefined {
   const toolName = step.tool_name;
   if (typeof toolName !== "string") return undefined;
@@ -163,6 +175,7 @@ export function antigravity(model: string, options?: AntigravityOptions): AgentP
     sessionStorage: makeSessionStorage(),
 
     buildPrintCommand({ prompt, dangerouslySkipPermissions, resumeSession }: AgentCommandOptions): PrintCommand {
+      resetTurnUsage();
       const parts = [
         options?.command ? shellQuote(options.command) : "agy",
         "--input-format stream-json",
@@ -204,6 +217,7 @@ export function antigravity(model: string, options?: AntigravityOptions): AgentP
           turnInput += usage.input;
           turnOutput += usage.output;
           turnCacheRead += usage.cacheRead;
+          events.push(usageEvent({ input: turnInput, output: turnOutput, cacheRead: turnCacheRead }));
         }
         if (step.step_type === "agent_response") {
           if (typeof step.text_delta === "string" && step.text_delta !== "") {
@@ -243,17 +257,7 @@ export function antigravity(model: string, options?: AntigravityOptions): AgentP
           events.push({ type: "result", result: res.response });
         }
         const usage = hadStepUsage ? stepTotals : parseRawUsage(res.usage);
-        if (usage) {
-          events.push({
-            type: "usage",
-            usage: {
-              inputTokens: usage.input,
-              outputTokens: usage.output,
-              cacheReadInputTokens: usage.cacheRead,
-              cacheCreationInputTokens: 0,
-            },
-          });
-        }
+        if (usage) events.push(usageEvent(usage));
         return events;
       }
 

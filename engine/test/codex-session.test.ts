@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { buildAgent } from "../src/agents.ts";
+import { buildAgent, withRunTotals } from "../src/agents.ts";
 import { holdCodex } from "../src/adapters/codex-hold.ts";
 import { parseCodexSessionUsage, subtractCodexUsage } from "../src/core/codex.ts";
 import { codexHome, codexSessionsDir } from "../src/home.ts";
@@ -182,9 +182,12 @@ describe("Codex agent provider stream parsing", () => {
     expect(first.at(0)).toEqual({ type: "session_id", sessionId: SESSION_ID });
     expect(usageOf(first)).toEqual([usageEvent(1770, 24393, 95)]);
 
-    const resumed = parseAll(agent, fixtureLines("resumed-turn.jsonl"));
+    const turn = withRunTotals(agent);
+    const resumed = parseAll(turn.agent, fixtureLines("resumed-turn.jsonl"));
     // 13236 input (13156 cached + 80 uncached) and 6 output.
     expect(usageOf(resumed)).toEqual([usageEvent(80, 13156, 6)]);
+    expect(turn.tokens()).toEqual({ input: 80, cacheRead: 13156, output: 6, cacheWrite: 0 });
+    expect(turn.model()).toBeUndefined();
   });
 
   it("records only the resumed turn's own tokens on a fresh provider using the saved session file", () => {

@@ -476,9 +476,13 @@ describe("isengard fix with a note", () => {
       expect(all[0]).toMatchObject({
         role: "fixer",
         provider: "claude-code",
+        model: "opus",
+        effort: "medium",
+        resolvedModel: "claude-opus-5-5",
         outcome: "committed",
         start: "new",
-        retro: { outcome: "done" },
+        tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
+        retro: { outcome: "done", tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 } },
       });
       expect(all.at(-1)).toMatchObject({
         schemaVersion: 12,
@@ -669,6 +673,9 @@ describe("isengard fix endings", () => {
     expect(records().at(-1)?.reason).toContain("failed");
     expect(records().find((r) => r.kind === "run")).toMatchObject({
       outcome: "failed",
+      effort: "medium",
+      resolvedModel: "claude-opus-5-5",
+      tokens: { input: 1, output: 1, cacheRead: null, cacheWrite: null },
       retro: { outcome: "skipped" },
     });
   });

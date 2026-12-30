@@ -7,7 +7,7 @@ import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ROLES_DIR, buildPrompt, loadRoles } from "../src/roles.ts";
 import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
-import { sumUsage } from "../src/records.ts";
+import { sumUsage, type RunRecord, type TicketRecord } from "../src/records.ts";
 import { NO_REVIEW_REPORT, type ReviewReport } from "../src/core/review-report.ts";
 import { run } from "../src/session.ts";
 import { holdClaim } from "./hold-claim.ts";
@@ -463,6 +463,33 @@ describe("the implementer role", () => {
   });
 });
 
+it("records assistant usage emitted before a run is aborted", async () => {
+  const stop = new AbortController();
+  const usage = '{"type":"assistant","message":{"usage":{"input_tokens":8,"output_tokens":4}}}';
+  const agent = fakeAgent(`echo '${usage}'; sleep 5`, undefined, "claude-code");
+  await run({
+    cwd: dir,
+    dryRun: false,
+    log: () => undefined,
+    warn: () => undefined,
+    agent: () => ({
+      ...agent,
+      parseStreamLine(line) {
+        if (line === usage) stop.abort(new Error("The session was stopped at once."));
+        return agent.parseStreamLine(line);
+      },
+    }),
+    signal: stop.signal,
+    sandbox: noSandbox(),
+    publisher: fakePublisher().publisher,
+  });
+  expect(readRecords().at(0)).toMatchObject({
+    outcome: "failed",
+    failure: { kind: "stopped" },
+    tokens: { input: 8, output: 4, cacheRead: null, cacheWrite: null },
+  });
+});
+
 describe("run records", () => {
   const records = () =>
     readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")
@@ -505,25 +532,62 @@ describe("run records", () => {
 
   describe("token totals", () => {
     const result = (usage: object) =>
-      `echo '{"type":"assistant","message":{"usage":{"input_tokens":1,"output_tokens":1}}}'; echo '${JSON.stringify({ type: "result", usage })}'`;
-    const implementer = () => records().find((r) => r.kind === "run" && r.role === "implementer");
+      `echo '{"type":"assistant","message":{"usage":{"input_tokens":1,"output_tokens":1}}}'; echo '${JSON.stringify({ type: "result", usage, modelUsage: { "claude-sonnet-5-5": {} } })}'`;
+    const roleRecord = (role: string) => (records() as (RunRecord | TicketRecord)[])
+      .filter((record) => record.kind === "run").find((record) => record.role === role);
+    const implementer = () => roleRecord("implementer");
 
     it("records the totals from the result line of a Claude Code run", async () => {
       const script = `${result({ input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 30, cache_creation_input_tokens: 40 })}; ${setStatus("done")}`;
       await runWith(script, undefined, undefined, "true", undefined, "claude-code");
-      expect(implementer().tokens).toEqual({ input: 10, output: 20, cacheRead: 30, cacheWrite: 40 });
+      expect(implementer()?.tokens).toEqual({ input: 10, output: 20, cacheRead: 30, cacheWrite: 40 });
+      expect(implementer()).toHaveProperty("resolvedModel", "claude-sonnet-5-5");
+      expect(roleRecord("reviewer")?.tokens).toEqual({
+        input: null, output: null, cacheRead: null, cacheWrite: null,
+      });
     });
 
-    it("records unknown tokens, not zero, when there is no result line", async () => {
+    it("records assistant usage when there is no result line", async () => {
       const script = `echo '{"type":"assistant","message":{"usage":{"input_tokens":5,"output_tokens":5}}}'; ${setStatus("done")}`;
       await runWith(script, undefined, undefined, "true", undefined, "claude-code");
-      expect(implementer().tokens).toEqual({ input: null, output: null, cacheRead: null, cacheWrite: null });
+      expect(implementer()?.tokens).toEqual({ input: 5, output: 5, cacheRead: null, cacheWrite: null });
+    });
+
+    it("records effort, model and partial usage when the implementer fails", async () => {
+      mkdirSync(join(dir, ".isengard"), { recursive: true });
+      writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ agents: { implementer: { model: "sonnet", effort: "high" } } }));
+      const init = '{"type":"system","subtype":"init","model":"claude-sonnet-5-5"}';
+      const assistant = '{"type":"assistant","message":{"id":"msg_1","usage":{"input_tokens":8,"output_tokens":4}}}';
+      const second = assistant.replace("msg_1", "msg_2");
+      await runWith(`echo '${init}'; echo '${assistant}'; echo '${assistant}'; echo '${second}'; exit 1`, undefined, undefined, "true", undefined, "claude-code");
+      expect(implementer()).toMatchObject({
+        outcome: "failed",
+        model: "sonnet",
+        effort: "high",
+        resolvedModel: "claude-sonnet-5-5",
+        tokens: { input: 16, output: 8, cacheRead: null, cacheWrite: null },
+      });
+    });
+
+    it("keeps unavailable metadata optional and tokens unknown before any usage", async () => {
+      await runWith("exit 1", undefined, undefined, "true", undefined, "claude-code");
+      expect(implementer()).not.toHaveProperty("effort");
+      expect(implementer()).not.toHaveProperty("resolvedModel");
+      expect(implementer()?.tokens).toEqual({ input: null, output: null, cacheRead: null, cacheWrite: null });
+    });
+
+    it("keeps only the configured model when the Provider reports the same identifier", async () => {
+      mkdirSync(join(dir, ".isengard"), { recursive: true });
+      writeFileSync(join(dir, ".isengard/config.json"), JSON.stringify({ agents: { implementer: { model: "claude-sonnet-5-5" } } }));
+      await runWith(`${result({ input_tokens: 10, output_tokens: 20 })}; ${setStatus("done")}`, undefined, undefined, "true", undefined, "claude-code");
+      expect(implementer()).toHaveProperty("model", "claude-sonnet-5-5");
+      expect(implementer()).not.toHaveProperty("resolvedModel");
     });
 
     it("ignores result lines from a provider it does not wrap", async () => {
       const script = `${result({ input_tokens: 10, output_tokens: 20 })}; ${setStatus("done")}`;
       await runWith(script);
-      expect(implementer().tokens).toEqual({ input: null, output: null, cacheRead: null, cacheWrite: null });
+      expect(implementer()?.tokens).toEqual({ input: null, output: null, cacheRead: null, cacheWrite: null });
     });
   });
 

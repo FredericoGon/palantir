@@ -19,7 +19,7 @@ import { antigravity } from "./antigravity.ts";
 import type { SandboxName } from "./config.ts";
 import { glossaryMount, glossarySandboxPath, type GlossaryMount } from "./core/glossary.ts";
 import { antigravityTokenFile, prepareCodexHome } from "./home.ts";
-import { UNKNOWN_TOKENS, type Tokens } from "./records.ts";
+import { addTokens, sumUsage, type RunRecord, type Tokens } from "./records.ts";
 import type { AgentSettings, ProviderName } from "./roles.ts";
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -374,43 +374,108 @@ export async function buildSandboxWithoutAgent(
 }
 
 const CLAUDE_CODE = "claude-code";
+const MODEL_EVENTS = new Set(["init", "result", "thread.started", "session.start"]);
 
-/**
- * Sandcastle reports only the last assistant message's usage for Claude Code. This wraps that provider
- * to remember the final result line of its stream, which carries the whole run's totals. Other providers
- * are returned untouched, and `tokens()` then returns `undefined` so the caller keeps Sandcastle's figures.
- */
-export function withRunTotals(agent: AgentProvider): { agent: AgentProvider; tokens: () => Tokens | undefined } {
-  if (agent.name !== CLAUDE_CODE) return { agent, tokens: () => undefined };
-  let totals: Tokens = { ...UNKNOWN_TOKENS };
-  const wrapped: AgentProvider = {
-    ...agent,
-    parseStreamLine: (line) => {
-      const parsed = parseResultLine(line);
-      if (parsed) totals = parsed;
-      return agent.parseStreamLine(line);
-    },
-  };
-  return { agent: wrapped, tokens: () => totals };
-}
+const objectValue = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 
-function parseResultLine(line: string): Tokens | undefined {
-  if (!line.startsWith("{")) return undefined;
+function streamObject(line: string): Record<string, unknown> | undefined {
+  if (!line.startsWith("{")) return;
   try {
-    const obj = JSON.parse(line);
-    if (obj?.type !== "result") return undefined;
-    const u = obj.usage;
-    if (!u) return { ...UNKNOWN_TOKENS };
-    const num = (v: unknown) => (typeof v === "number" ? v : null);
-    return {
-      input: num(u.input_tokens),
-      output: num(u.output_tokens),
-      cacheRead: num(u.cache_read_input_tokens),
-      cacheWrite: num(u.cache_creation_input_tokens),
-    };
+    const raw: unknown = JSON.parse(line);
+    return objectValue(raw);
   } catch {
     return undefined;
   }
+}
+
+function claudeUsage(raw: unknown): Tokens | undefined {
+  const usage = objectValue(raw);
+  if (!usage) return;
+  const number = (value: unknown) => typeof value === "number" ? value : null;
+  const tokens = {
+    input: number(usage.input_tokens),
+    output: number(usage.output_tokens),
+    cacheRead: number(usage.cache_read_input_tokens),
+    cacheWrite: number(usage.cache_creation_input_tokens),
+  };
+  return Object.values(tokens).some((value) => value !== null) ? tokens : undefined;
+}
+
+function claudeRunUsage() {
+  const messages = new Map<string, Tokens>();
+  let anonymous: Tokens | undefined;
+  let result: Tokens | undefined;
+  return {
+    read(line: Record<string, unknown>) {
+      if (line.type === "result") result = claudeUsage(line.usage) ?? result;
+      if (line.type !== "assistant") return;
+      const message = objectValue(line.message);
+      const usage = claudeUsage(message?.usage);
+      if (!usage) return;
+      // Claude can repeat one message's usage with each content block of the message.
+      if (typeof message?.id === "string") messages.set(message.id, usage);
+      else anonymous = addTokens(anonymous, usage);
+    },
+    tokens() {
+      if (result) return result;
+      let total = anonymous;
+      for (const usage of messages.values()) total = addTokens(total, usage);
+      return total;
+    },
+  };
+}
+
+function reportedModel(line: Record<string, unknown>, previous: string | undefined): string | undefined {
+  const event = line.type === "system" ? line.subtype : line.type ?? line.event;
+  if (typeof event !== "string" || !MODEL_EVENTS.has(event)) return previous;
+  const details = objectValue(line[event]);
+  const model = line.model ?? details?.model;
+  if (typeof model === "string" && model.trim()) return model;
+  const names = Object.keys(objectValue(line.modelUsage) ?? {});
+  return (names.length === 1 ? names.at(0) : undefined) ?? previous;
+}
+
+/** A fresh collector for one Run, also readable when Sandcastle throws before returning iterations. */
+export function withRunTotals(agent: AgentProvider) {
+  const claude = agent.name === CLAUDE_CODE ? claudeRunUsage() : undefined;
+  let streamed: Tokens | undefined;
+  let model: string | undefined;
+  const wrapped: AgentProvider = {
+    ...agent,
+    parseStreamLine(line) {
+      const raw = streamObject(line);
+      if (raw) {
+        model = reportedModel(raw, model);
+        claude?.read(raw);
+      }
+      const events = agent.parseStreamLine(line);
+      for (const event of events) {
+        if (event.type !== "usage") continue;
+        const usage = sumUsage([event]);
+        streamed = agent.name === "pi" ? addTokens(streamed, usage) : usage;
+      }
+      return events;
+    },
+  };
+  return {
+    agent: wrapped,
+    tokens: (iterations?: Parameters<typeof sumUsage>[0]) => {
+      const captured = claude?.tokens() ?? streamed;
+      if (captured && claude) return captured;
+      return iterations?.some((iteration) => iteration.usage !== undefined) ? sumUsage(iterations) : captured;
+    },
+    model: () => model,
+  };
+}
+
+export function runModelFields(settings: AgentSettings, reported?: string): Pick<RunRecord, "model" | "effort" | "resolvedModel"> {
+  const { model, effort, provider } = settings;
+  return {
+    model,
+    ...(effort && provider !== "antigravity" && provider !== "cursor" ? { effort } : {}),
+    ...(reported && reported !== model ? { resolvedModel: reported } : {}),
+  };
 }
 
 /** Remembers the last session id the agent's stream reported, so a run that threw can still be resumed. */

@@ -254,13 +254,11 @@ export function fakeFixer(
       const steps = stepsOf(script, kind);
       const step = new Map(Object.entries(steps)).get(kind) ?? steps.work;
       const file = join(scratch, `stream-${String(count++)}`);
-      writeFileSync(
-        file,
-        streamLines(`s-${kind}`, step.text)
-          .map((l) => `${l}\n`)
-          .join(""),
-      );
-      const exit = kind === "work" && script.fail ? "; exit 1" : "";
+      const lines = streamLines(`s-${kind}`, step.text);
+      const failed = kind === "work" && script.fail;
+      const emitted = failed ? lines.slice(0, -1) : lines;
+      writeFileSync(file, emitted.map((l) => `${l}\n`).join(""));
+      const exit = failed ? "; exit 1" : "";
       const run = `${step.shell}; cat '${file}'${exit}`;
       return { command: `sh -c '${run.replaceAll("'", "'\\''")}'` };
     },
