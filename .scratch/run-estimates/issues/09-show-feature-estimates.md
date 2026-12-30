@@ -6,8 +6,13 @@ In `index.html`, update `ticketListHtml` to show combined duration and available
 
 **Blocked by:** 07, 08
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Schema 10 feature summaries show available combined ranges and only label partial coverage when applicable.
-- [ ] Absent or malformed data and schema 9 or earlier preserve the existing feature summary.
-- [ ] Root server and rendering tests cover valid and invalid feature estimates, partial and full coverage, missing token ranges, and old schema omission. Run root `npm test`.
+- [x] Schema 10 feature summaries show available combined ranges and only label partial coverage when applicable.
+- [x] Absent or malformed data and schema 9 or earlier preserve the existing feature summary.
+- [x] Root server and rendering tests cover valid and invalid feature estimates, partial and full coverage, missing token ranges, and old schema omission. Run root `npm test`.
+
+## Comments
+
+- Added `hasEstimateSchema` and `featureEstimateOf` in `server.mjs` reusing `estimateRangeOf` to validate `estimatedCount`/`totalCount` (`0 < estimatedCount <= totalCount`), required `durationMin`, and nullable `outputTokens`/`totalTokens` for schema 10+, returning `null` for malformed entries, schema 9 or earlier, and records-only features.
+- Added `isEstimateRange` and `featureEstimateHtml` in `index.html` right after `progressText` (so existing `ticketListHtml` test slices in `test/finished-features.test.mjs` and `test/waiting-for-you.test.mjs` stay intact) and rendered the combined ranges via `estimateRangeParts` next to feature progress inside `<summary>`, appending `(N of M tickets)` only when `estimatedCount < totalCount`.
