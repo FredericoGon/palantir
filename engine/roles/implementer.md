@@ -33,7 +33,7 @@ Follow the project's guidance. The ticket and the feature spec are given below. 
 - When your change reads files or output that another tool writes, copy that tool's real output into your test fixtures instead of writing them by hand, and run the change once against real output before you finish. Hand-made fixtures drift from what the tool really writes, so tests pass while the real thing breaks. If no real output is available where you work, say so in the ticket's comments so that a human checks it.
 - Before asserting on a side effect in a test that uses a fake or stub, check what the fake really does. If it only records calls, assert on the recorded calls, or capture the state in a hook that runs just before the faked action.
 - When your change adds or alters a stop, retry or cleanup path, test a stop or a failure at each of its steps. A failure during cleanup after the main action is a warning: never record it as the main action's outcome.
-- When a command prints as it goes, handle a reader that closes early or reads slowly, and save what must be kept, such as a log or state, before you print. Try it with `| head -1` and with a slow reader: a fake output in memory shows neither problem.
+- When a command prints as it goes, handle a reader that closes early or reads slowly, and save what must be kept, such as a log or state, before you print. Try it with `| head -1` and with a slow reader: a fake output in memory shows neither problem. When a command prompts or hands the terminal to another program, try Ctrl-C in a real pseudo-terminal that is its controlling terminal, once the prompt shows or the other program runs.
 - Run the project's checks and tests and fix any failures before you commit.
 
 ## Must never
