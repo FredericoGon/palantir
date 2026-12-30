@@ -364,8 +364,9 @@ if (args[0] === "answer") {
   try {
     const cwd = process.cwd();
     const featureConfig = loadFeatureConfig(cwd, { fromWatch: true });
-    const overview = tickets({ cwd }, featureConfig);
-    console.log(rest.includes("--json") ? JSON.stringify(overview, null, 2) : formatTickets(overview, featureConfig.config.ticketsDir));
+    const json = rest.includes("--json");
+    const overview = tickets({ cwd, includeEstimates: json }, featureConfig);
+    console.log(json ? JSON.stringify(overview, null, 2) : formatTickets(overview, featureConfig.config.ticketsDir));
   } catch (error) {
     fail((error as Error).message, 1);
   }

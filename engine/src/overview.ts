@@ -1,6 +1,12 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { assignFromCycle, resumeProvider, suggestProviders, ticketsNeedingChoice } from "./choice.ts";
+import {
+  combineFeatureEstimates,
+  type EstimateRange,
+  type FeatureEstimate,
+  type TicketEstimate,
+} from "./core/estimate.ts";
 import { formatLocalDateTime } from "./core/quota.ts";
 import {
   lastTicketRecords,
@@ -18,10 +24,17 @@ import { hasHumanStatus, ticketsWaitingForYou, type WaitingTicket } from "./core
 import { git } from "./git.ts";
 import { watchSkip } from "./session.ts";
 import { claimHolder } from "./adapters/project-claim.ts";
-import { blockerStatus, branchExistsOffline, findReadyTickets, listTickets, parseOpenQuestion, parseStatus, PLAN_PIPELINE, planTicket, resumeFor, type Ticket } from "./tickets.ts";
+import {
+  computeTicketEstimates,
+  type ChangedLinesBatcher,
+  type TicketEstimateSubject,
+} from "./adapters/ticket-estimates.ts";
+import { blockerStatus, branchExistsOffline, findReadyTickets, listTickets, parseOpenQuestion, parseStatus, PLAN_PIPELINE, planTicket, resumeFor, type Ticket, type TicketSize } from "./tickets.ts";
 import { BASE_WORKTREE } from "./watch.ts";
 
-export const TICKETS_SCHEMA_VERSION = 9;
+export type { EstimateRange, FeatureEstimate, TicketEstimate, TicketSize };
+
+export const TICKETS_SCHEMA_VERSION = 10;
 
 export const TICKET_STATES = [
   "ready",
@@ -72,6 +85,10 @@ export interface TicketEntry {
   commitsAhead: number | null;
   /** The ticket's latest fix when it is the last thing that happened to the ticket (a `fixed` one, or an unsuccessful one with its reason and failed-branch ref); null otherwise. */
   lastFix: LastFix | null;
+  /** Parsed `Size` field when present and valid; null otherwise. */
+  size: TicketSize | null;
+  /** Pre-run estimate for eligible tickets with a provider and enough comparable history; null otherwise. */
+  estimate: TicketEstimate | null;
 }
 
 export const PLAN_STATES = ["ready", "waiting-for-answer", "answered", "paused", "awaiting-review", "planned"] as const;
@@ -88,6 +105,8 @@ export interface FeatureEntry {
   planPaused: PausedEntry | null;
   /** The branch Isengard uses for the feature's plan, whether or not it exists. */
   planBranch: string;
+  /** Combined pre-run estimate across remaining agent tickets with estimates; null when none have estimates. */
+  estimate: FeatureEstimate | null;
   tickets: TicketEntry[];
 }
 
@@ -212,6 +231,7 @@ function buildFeatureEntry(params: {
     plan: planDetails.plan,
     planPaused: planDetails.planPaused,
     planBranch: planTicket(config, slug).branch,
+    estimate: null,
     tickets: all
       .filter((t) => t.feature === slug)
       .map((t) => entries.get(t.id) ?? fallbackTicketEntry(t, entry)),
@@ -279,13 +299,56 @@ function suggestedTicketProviders(config: Config, cwd: string, ready: readonly T
   return map;
 }
 
+export interface TicketsOptions {
+  cwd: string;
+  /** When false, skip reading estimate history and Git changed-lines backfill (used by terminal listing). Defaults to true. */
+  includeEstimates?: boolean;
+  /** Override for batch Git changed-lines measurement, for tests. */
+  measureChangedLines?: ChangedLinesBatcher;
+}
+
+function ticketSizeOf(t: Ticket): TicketSize | null {
+  return t.size ? { label: t.size.label, estimatedLines: t.size.estimatedLines } : null;
+}
+
+function withEstimates(
+  options: TicketsOptions,
+  config: Config,
+  all: readonly Ticket[],
+  features: readonly FeatureEntry[],
+): FeatureEntry[] {
+  if (options.includeEstimates === false) return [...features];
+  const smallById = new Map(all.map((t) => [t.id, t.small === true] as const));
+  const subjects: TicketEstimateSubject[] = features.flatMap((f) =>
+    f.tickets.map((t) => ({
+      id: t.id,
+      state: t.state,
+      provider: config.providers.find((p) => p === t.provider) ?? null,
+      size: t.size,
+      small: smallById.get(t.id) ?? false,
+    })),
+  );
+  const estimates = computeTicketEstimates({
+    cwd: options.cwd,
+    config,
+    tickets: subjects,
+    ...(options.measureChangedLines === undefined
+      ? {}
+      : { measureChangedLines: options.measureChangedLines }),
+  });
+  return features.map((f) => {
+    const updatedTickets = f.tickets.map((t) => ({ ...t, estimate: estimates.get(t.id) ?? null }));
+    return { ...f, estimate: combineFeatureEstimates(updatedTickets), tickets: updatedTickets };
+  });
+}
+
 /**
  * Every feature and ticket of the project with its readiness, worked out as the next session would: from
  * `.isengard/base/` and `origin/<base>` while a watch is alive (with the watch's skips), otherwise from the project
  * folder and the local base. Changes nothing and fetches nothing.
  */
 export function tickets(
-  options: { cwd: string },
+  options: TicketsOptions,
   { config, feature }: FeatureConfig = loadFeatureConfig(options.cwd, { fromWatch: true }),
 ): TicketsOverview {
   const { cwd } = options;
@@ -325,6 +388,8 @@ export function tickets(
     pullRequest: state === "check-failed" ? (latestRecords.get(t.id)?.pullRequest ?? null) : null,
     commitsAhead: state === "branch-kept" ? commitsAhead : null,
     lastFix: lastFixOf(latestRecords.get(t.id)),
+    size: ticketSizeOf(t),
+    estimate: null,
   });
   const entries = new Map<string, TicketEntry>();
   for (const t of found.ready) {
@@ -340,9 +405,10 @@ export function tickets(
   const slugs = existsSync(root)
     ? readdirSync(root).sort().filter((f) => isListedFeature(config, checkout, f))
     : [];
-  const features = slugs.map((slug) =>
+  const rawFeatures = slugs.map((slug) =>
     buildFeatureEntry({ cwd, checkout, baseRef, config, slug, paused, all, entries, entry }),
   );
+  const features = withEstimates(options, config, all, rawFeatures);
   const listed = features.flatMap((f) => f.tickets);
   const humanIds = new Set(listed.filter(hasHumanStatus).map((t) => t.id));
   const blockersDone = new Set(all

@@ -98,7 +98,7 @@ describe("isengard tickets", () => {
     const before = snapshot();
     const overview = tickets({ cwd: dir });
 
-    expect(overview).toMatchObject({ schemaVersion: 9, base: "main", source: "local", featureBranch: null });
+    expect(overview).toMatchObject({ schemaVersion: 10, base: "main", source: "local", featureBranch: null });
     expect(overview.features.map((f) => [f.slug, f.specPath])).toEqual([["f", ".scratch/f/spec.md"], ["g", null]]);
     expect(states(overview)).toEqual({
       "f/01": ["done", "done"],
@@ -131,6 +131,8 @@ describe("isengard tickets", () => {
       pullRequest: null,
       commitsAhead: null,
       lastFix: null,
+      size: null,
+      estimate: null,
     });
     expect(overview.features.flatMap((f) => f.tickets).every((t) => t.pullRequest === null)).toBe(true);
     expect(overview.features[0].tickets.find((t) => t.id === "f/02")!.ready).toBe(false);
@@ -140,7 +142,7 @@ describe("isengard tickets", () => {
   it("gives each ticket's branch and each feature's plan branch, and keeps look-again awaiting review", () => {
     rec({ kind: "ticket", session: "s", ticket: "f/07", outcome: "look-again", ticketBlob: null });
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(9);
+    expect(overview.schemaVersion).toBe(10);
     expect(overview.features.map((f) => f.planBranch)).toEqual(["sandcastle/f/plan", "sandcastle/g/plan"]);
     expect(overview.features[0].tickets.find((t) => t.id === "f/07")!.branch).toBe("sandcastle/f/07-review");
     expect(states(overview)["f/07"]).toEqual([
@@ -277,7 +279,7 @@ describe("isengard tickets: Waiting for you", () => {
     writeFileSync(join(dir, ".scratch/g/issues/01-only.md"), ticket("Only one", "f/02"));
 
     expect(json()).toMatchObject({
-      schemaVersion: 9,
+      schemaVersion: 10,
       waitingForYou: [
         { id: "f/04", holdsUp: ["f/02", "f/05", "f/10", "f/11", "g/01"] },
         { id: "f/05", holdsUp: ["f/10", "f/11"] },
@@ -324,7 +326,7 @@ describe("isengard tickets: Waiting for you", () => {
     expect(formatTickets(tickets({ cwd: dir }), ".scratch")).toBe(
       "Base main (local)\n\ng\n  g/01  ready  Only one",
     );
-    expect(json()).toMatchObject({ schemaVersion: 9, waitingForYou: [] });
+    expect(json()).toMatchObject({ schemaVersion: 10, waitingForYou: [] });
   });
 });
 
@@ -479,7 +481,7 @@ describe("isengard tickets: paused tickets", () => {
     git(dir, "remote", "set-url", "origin", "https://127.0.0.1:1/unreachable.git");
 
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(9);
+    expect(overview.schemaVersion).toBe(10);
     const f07 = overview.features[0]?.tickets.find((t) => t.id === "f/07");
     expect(f07).toMatchObject({
       id: "f/07",
@@ -593,7 +595,7 @@ describe("isengard tickets: paused plans", () => {
     git(dir, "remote", "set-url", "origin", "https://127.0.0.1:1/unreachable.git");
 
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(9);
+    expect(overview.schemaVersion).toBe(10);
     const pLow = overview.features.find((f) => f.slug === "p-low");
     const pFail = overview.features.find((f) => f.slug === "p-fail");
     const fFeature = overview.features.find((f) => f.slug === "f");
@@ -683,7 +685,7 @@ describe("isengard tickets and run: check-failed tickets", () => {
 
     git(dir, "remote", "set-url", "origin", "https://127.0.0.1:1/unreachable.git");
     const overview = tickets({ cwd: dir });
-    expect(overview.schemaVersion).toBe(9);
+    expect(overview.schemaVersion).toBe(10);
     const allEntries = overview.features.flatMap((f) => f.tickets);
     const f03 = allEntries.find((t) => t.id === "f/03");
     expect(f03).toMatchObject({

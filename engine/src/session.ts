@@ -254,7 +254,7 @@ async function runClaimed(
   if (options.ticket !== undefined) {
     if (options.maxTickets !== undefined) throw new Error("--max-tickets means nothing with a ticket; it runs just that one.");
     const id = normalizeId(options.ticket);
-    const entry = tickets({ cwd: options.cwd }).features.flatMap((f) => f.tickets).find((t) => t.id === id);
+    const entry = tickets({ cwd: options.cwd, includeEstimates: false }).features.flatMap((f) => f.tickets).find((t) => t.id === id);
     if (!entry) throw new Error(`Unknown ticket ${options.ticket}. Usage: isengard run [<feature>/<NN>]; \`isengard tickets\` lists them.`);
     if (!entry.ready) throw new Error(`${entry.id} is not ready (${entry.state}): ${entry.reason ?? entry.state}`);
     options = { ...options, only: entry.id };
