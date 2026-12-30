@@ -856,7 +856,7 @@ describe("isengard tickets --json: real Git repo integration", () => {
 describe("isengard tickets --json: per-provider estimates", () => {
   it("publishes each configured provider's estimate, including for a ticket without a provider", () => {
     const { dir } = setupMixedHistoryRepo([
-      ...providerHistoryRows("codex", "gpt-6.2-sol", 6),
+      ...providerHistoryRows("codex", "gpt-6.2-sol", 5),
       ...providerHistoryRows("antigravity", "claude-sonnet-5-5-medium", 4),
     ]);
     writeConfig(dir, {
@@ -884,7 +884,7 @@ describe("isengard tickets --json: per-provider estimates", () => {
     );
     expect(ready.provider).toBe("claude-code");
     expect(byProvider).toEqual({ "claude-code": ownEstimate, codex, antigravity: null });
-    expect(codex).toMatchObject({ provider: "codex", model: "gpt-6.2-sol" });
+    expect(codex).toMatchObject({ provider: "codex", model: "gpt-6.2-sol", sampleSize: 5 });
     expect(codex.durationMin.median).not.toBe(ownEstimate.durationMin.median);
     expect(findTicket(overview, "f/04")).toMatchObject({
       estimatesByProvider: { "claude-code": { model: "haiku" }, codex: { model: "gpt-6.2-sol" } },
@@ -950,8 +950,8 @@ describe("isengard tickets --json: model routing and check cohorts", () => {
     expect(findFeature(noCheck, "f").estimate).toBeNull();
   });
 
-  it("routes alternating providers to separate cohorts and leaves providerless open states null", () => {
-    const { dir } = setupMixedHistoryRepo();
+  it("selects the assigned provider's estimate for alternating tickets", () => {
+    const { dir } = setupMixedHistoryRepo(providerHistoryRows("codex", "gpt-6.2-sol", 5));
     writeConfig(dir, {
       sandbox: "bwrap",
       check: ["npm test"],
@@ -971,17 +971,16 @@ describe("isengard tickets --json: model routing and check cohorts", () => {
     );
 
     const overview = JSON.parse(runCliTickets(dir, ["--json"])) as TicketsOverview;
-    // Last history run used claude-code, so turns start on codex: f/02 -> codex (no history), f/03 -> claude-code (opus), f/04 -> codex (no history).
-    expect(findTicket(overview, "f/02").provider).toBe("codex");
-    expect(findTicket(overview, "f/02").estimate).toBeNull();
-    expect(findTicket(overview, "f/03").provider).toBe("claude-code");
-    expect(findTicket(overview, "f/03").estimate).toMatchObject({
+    expect(findTicket(overview, "f/02").estimate).toMatchObject({ provider: "claude-code" });
+    const secondary = findTicket(overview, "f/03");
+    const secondaryEstimate = requireDefined(secondary.estimate, "assigned Codex estimate");
+    expect(secondary.provider).toBe("codex");
+    expect(secondaryEstimate).toMatchObject({ provider: "codex", model: "gpt-6.2-sol" });
+    expect(secondary.estimatesByProvider).toMatchObject({ codex: secondaryEstimate });
+    expect(findTicket(overview, "f/04").estimate).toMatchObject({
       provider: "claude-code",
-      model: "opus",
-      method: "curve",
+      model: "haiku",
     });
-    expect(findTicket(overview, "f/04").provider).toBe("codex");
-    expect(findTicket(overview, "f/04").estimate).toBeNull();
     // Paused f/08 retains claude-code and gets an opus estimate.
     expect(findTicket(overview, "f/08").provider).toBe("claude-code");
     expect(findTicket(overview, "f/08").estimate?.model).toBe("opus");
@@ -989,7 +988,7 @@ describe("isengard tickets --json: model routing and check cohorts", () => {
     expect(findTicket(overview, "f/09").state).toBe("waiting-for-answer");
     expect(findTicket(overview, "f/09").provider).toBeNull();
     expect(findTicket(overview, "f/09").estimate).toBeNull();
-    expect(findFeature(overview, "f").estimate?.estimatedCount).toBe(2);
+    expect(findFeature(overview, "f").estimate?.estimatedCount).toBe(4);
     expect(findFeature(overview, "f").estimate?.totalCount).toBe(6);
   });
 });
