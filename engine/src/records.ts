@@ -172,6 +172,8 @@ export interface TicketRecord {
   ticketPath: string;
   /** The parsed ticket size when its pipeline started, if present and valid. */
   size?: TicketSize;
+  /** Total added plus deleted lines across commits produced in this pipeline, excluding tickets, lockfiles, binary and generated files. */
+  changedLines?: number;
   branch: string;
   /** When the ticket's pipeline started. */
   startedAt: string;
