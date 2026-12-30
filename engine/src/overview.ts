@@ -89,6 +89,8 @@ export interface TicketEntry {
   size: TicketSize | null;
   /** Pre-run estimate for eligible tickets with a provider and enough comparable history; null otherwise. */
   estimate: TicketEstimate | null;
+  /** One entry per configured provider for eligible tickets, with null entries for insufficient history. */
+  estimatesByProvider: Record<string, TicketEstimate | null> | null;
 }
 
 export const PLAN_STATES = ["ready", "waiting-for-answer", "answered", "paused", "awaiting-review", "planned"] as const;
@@ -323,7 +325,6 @@ function withEstimates(
     f.tickets.map((t) => ({
       id: t.id,
       state: t.state,
-      provider: config.providers.find((p) => p === t.provider) ?? null,
       size: t.size,
       small: smallById.get(t.id) ?? false,
     })),
@@ -337,7 +338,14 @@ function withEstimates(
       : { measureChangedLines: options.measureChangedLines }),
   });
   return features.map((f) => {
-    const updatedTickets = f.tickets.map((t) => ({ ...t, estimate: estimates.get(t.id) ?? null }));
+    const updatedTickets = f.tickets.map((t): TicketEntry => {
+      const byProvider = estimates.get(t.id);
+      return {
+        ...t,
+        estimate: t.provider === null ? null : (byProvider?.get(t.provider) ?? null),
+        estimatesByProvider: byProvider === undefined ? null : Object.fromEntries(byProvider),
+      };
+    });
     return { ...f, estimate: combineFeatureEstimates(updatedTickets), tickets: updatedTickets };
   });
 }
@@ -390,6 +398,7 @@ export function tickets(
     lastFix: lastFixOf(latestRecords.get(t.id)),
     size: ticketSizeOf(t),
     estimate: null,
+    estimatesByProvider: null,
   });
   const entries = new Map<string, TicketEntry>();
   for (const t of found.ready) {

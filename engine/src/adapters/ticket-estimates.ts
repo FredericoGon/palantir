@@ -40,7 +40,6 @@ export type ChangedLinesBatcher = (
 export interface TicketEstimateSubject {
   readonly id: string;
   readonly state: string;
-  readonly provider: ProviderName | null;
   readonly size: TicketSize | null;
   readonly small: boolean;
 }
@@ -52,9 +51,13 @@ export interface ComputeTicketEstimatesOptions {
   readonly measureChangedLines?: ChangedLinesBatcher;
 }
 
+interface ProviderCohort extends ComparableHistoryTarget {
+  readonly provider: ProviderName;
+}
+
 interface ResolvedSubject {
   readonly id: string;
-  readonly cohort: ComparableHistoryTarget;
+  readonly cohorts: readonly ProviderCohort[];
   readonly size: TicketSize | null;
 }
 
@@ -279,16 +282,14 @@ function resolveSubjects(
   const resolved: ResolvedSubject[] = [];
   const uniqueCohorts = new Map<string, ComparableHistoryTarget>();
   for (const subject of subjects) {
-    if (!ESTIMATABLE_TICKET_STATES.has(subject.state) || subject.provider === null) continue;
-    const model = modelForRole(config, subject.provider, "implementer", undefined, subject.small);
-    const cohort: ComparableHistoryTarget = {
-      provider: subject.provider,
-      model,
-      hasCheck,
-    };
-    const key = JSON.stringify([cohort.provider, cohort.model, cohort.hasCheck]);
-    if (!uniqueCohorts.has(key)) uniqueCohorts.set(key, cohort);
-    resolved.push({ id: subject.id, cohort, size: subject.size });
+    if (!ESTIMATABLE_TICKET_STATES.has(subject.state)) continue;
+    const cohorts = config.providers.map((provider): ProviderCohort => {
+      const model = modelForRole(config, provider, "implementer", undefined, subject.small);
+      const cohort = { provider, model, hasCheck };
+      uniqueCohorts.set(JSON.stringify([provider, model, hasCheck]), cohort);
+      return cohort;
+    });
+    resolved.push({ id: subject.id, cohorts, size: subject.size });
   }
   return { resolved, cohorts: [...uniqueCohorts.values()] };
 }
@@ -299,13 +300,12 @@ function resolveSubjects(
  */
 export function computeTicketEstimates(
   options: ComputeTicketEstimatesOptions,
-): Map<string, TicketEstimate | null> {
+): Map<string, ReadonlyMap<string, TicketEstimate | null>> {
   const { resolved, cohorts } = resolveSubjects(options.config, options.tickets);
-  const estimates = new Map<string, TicketEstimate | null>();
+  const estimates = new Map<string, ReadonlyMap<string, TicketEstimate | null>>();
   if (resolved.length === 0) return estimates;
 
   const records = readEstimateRecords(options.cwd);
-  if (records.length === 0) return estimates;
 
   const commitLists = collectMissingCommitLists(records, cohorts);
   const measuredLines = measureMissingChangedLines(
@@ -316,10 +316,14 @@ export function computeTicketEstimates(
   );
 
   for (const item of resolved) {
-    estimates.set(
-      item.id,
-      estimateTicket(records, { ...item.cohort, size: item.size }, measuredLines),
-    );
+    const byProvider = new Map<string, TicketEstimate | null>();
+    for (const cohort of item.cohorts) {
+      byProvider.set(
+        cohort.provider,
+        estimateTicket(records, { ...cohort, size: item.size }, measuredLines),
+      );
+    }
+    estimates.set(item.id, byProvider);
   }
   return estimates;
 }

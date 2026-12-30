@@ -297,7 +297,7 @@ function seedScopingHistory(dir: string): void {
       }),
     );
   }
-  rows.push(...buildIneligibleHistoryRows());
+  rows.push(...buildIneligibleHistoryRows(), ...providerHistoryRows("codex", "gpt-6.2-sol", 6));
   writeRunsJsonl(dir, rows);
 }
 
@@ -348,19 +348,24 @@ function buildIneligibleHistoryRows(): object[] {
       omitImplementer: true,
     }),
   ];
-  for (let i = 1; i <= 6; i += 1) {
+  return rows;
+}
+
+function providerHistoryRows(provider: string, model: string, samples: number): object[] {
+  const rows: object[] = [];
+  for (let i = 1; i <= samples; i += 1) {
     rows.push(
       ...buildSampleRecords({
         schemaVersion: 11,
-        session: `codex-${String(i)}`,
+        session: `${provider}-${String(i)}`,
         ticket: `c/${String(i).padStart(2, "0")}`,
         index: 300 + i,
-        provider: "codex",
-        model: "gpt-6.2-sol",
+        provider,
+        model,
         durationMin: 8 + i,
         outputTokens: 3_000,
         totalTokens: 60_000,
-        implCommits: [`codex-sha-${String(i)}`],
+        implCommits: [`${provider}-sha-${String(i)}`],
         hasCheck: true,
       }),
     );
@@ -540,7 +545,10 @@ function seedFeatureTickets(dir: string): object[] {
   ];
 }
 
-function setupMixedHistoryRepo(): { readonly dir: string; readonly rawJsonl: string } {
+function setupMixedHistoryRepo(extraHistory: readonly object[] = []): {
+  readonly dir: string;
+  readonly rawJsonl: string;
+} {
   const dir = initRepo("isengard-cli-est-");
   writeConfig(dir, {
     sandbox: "bwrap",
@@ -549,7 +557,7 @@ function setupMixedHistoryRepo(): { readonly dir: string; readonly rawJsonl: str
   });
   const historyRows = seedGitHistoryCommits(dir);
   const ticketRows = seedFeatureTickets(dir);
-  const rawJsonl = writeRunsJsonl(dir, [...historyRows, ...ticketRows]);
+  const rawJsonl = writeRunsJsonl(dir, [...historyRows, ...extraHistory, ...ticketRows]);
   return { dir, rawJsonl };
 }
 
@@ -669,21 +677,18 @@ describe("ticket-estimates adapter: cohort scoping and shared batching", () => {
         {
           id: "f/01",
           state: "ready",
-          provider: "claude-code",
           size: { label: "medium", estimatedLines: 300 },
           small: false,
         },
         {
           id: "f/02",
           state: "ready",
-          provider: "claude-code",
           size: { label: "small", estimatedLines: 80 },
           small: true,
         },
         {
           id: "f/03",
           state: "blocked",
-          provider: "codex",
           size: { label: "medium", estimatedLines: 200 },
           small: false,
         },
@@ -701,15 +706,21 @@ describe("ticket-estimates adapter: cohort scoping and shared batching", () => {
     expect(measuredKeys.has(sessionTicketKey("pre-check", "h/99"))).toBe(false);
     expect(measuredKeys.has(sessionTicketKey("opus-failed", "h/98"))).toBe(false);
     expect(measuredKeys.has(sessionTicketKey("cont-no-impl", "h/97"))).toBe(false);
-    expect(measuredKeys.has(sessionTicketKey("codex-1", "c/01"))).toBe(false);
+    expect(measuredKeys.get(sessionTicketKey("codex-1", "c/01"))).toEqual(["codex-sha-1"]);
     expect(measuredKeys.get(sessionTicketKey("opus-52", "h/52"))).toEqual([
       "opus-impl-52",
       "opus-shared-52",
       "opus-retro-52",
     ]);
     expect(measuredKeys.get(sessionTicketKey("haiku-6", "hs/06"))).toEqual(["haiku-sha-6"]);
-    expect(result.get("f/01")).toMatchObject({ model: "opus", method: "curve" });
-    expect(result.get("f/02")).toMatchObject({ model: "haiku", method: "model" });
+    expect(result.get("f/01")?.get("claude-code")).toMatchObject({
+      model: "opus",
+      method: "curve",
+    });
+    expect(result.get("f/02")?.get("claude-code")).toMatchObject({
+      model: "haiku",
+      method: "model",
+    });
     expect(result.has("f/03")).toBe(false);
   });
 });
@@ -753,6 +764,7 @@ describe("ticket-estimates adapter: opt-out and fallback safety", () => {
     });
     expect(batchCalls).toBe(0);
     expect(findTicket(terminalView, "f/01").estimate).toBeNull();
+    expect(findTicket(terminalView, "f/01")).toMatchObject({ estimatesByProvider: null });
     expect(findFeature(terminalView, "f").estimate).toBeNull();
 
     const jsonView = tickets({
@@ -841,6 +853,56 @@ describe("isengard tickets --json: real Git repo integration", () => {
   });
 });
 
+describe("isengard tickets --json: per-provider estimates", () => {
+  it("publishes each configured provider's estimate, including for a ticket without a provider", () => {
+    const { dir } = setupMixedHistoryRepo([
+      ...providerHistoryRows("codex", "gpt-6.2-sol", 6),
+      ...providerHistoryRows("antigravity", "claude-sonnet-5-5-medium", 4),
+    ]);
+    writeConfig(dir, {
+      sandbox: "bwrap",
+      check: ["npm test"],
+      providers: [
+        { name: "claude-code" },
+        { name: "codex", reserve: true },
+        { name: "antigravity", reserve: true },
+      ],
+    });
+    writeTicketFile(dir, "f", "09-waiting", {
+      title: "Waiting for an answer",
+      status: "needs-info",
+      size: "medium (~200 lines)",
+    });
+
+    const overview = JSON.parse(runCliTickets(dir, ["--json"])) as TicketsOverview;
+    const ready = findTicket(overview, "f/02");
+    const ownEstimate = requireDefined(ready.estimate, "ready ticket estimate");
+    const byProvider = requireDefined(ready.estimatesByProvider, "ready ticket provider estimates");
+    const codex = requireDefined(
+      new Map(Object.entries(byProvider)).get("codex"),
+      "Codex estimate",
+    );
+    expect(ready.provider).toBe("claude-code");
+    expect(byProvider).toEqual({ "claude-code": ownEstimate, codex, antigravity: null });
+    expect(codex).toMatchObject({ provider: "codex", model: "gpt-6.2-sol" });
+    expect(codex.durationMin.median).not.toBe(ownEstimate.durationMin.median);
+    expect(findTicket(overview, "f/04")).toMatchObject({
+      estimatesByProvider: { "claude-code": { model: "haiku" }, codex: { model: "gpt-6.2-sol" } },
+    });
+    expect(findTicket(overview, "f/05")).toMatchObject({ estimatesByProvider: null });
+    expect(findTicket(overview, "f/09")).toMatchObject({
+      state: "waiting-for-answer",
+      provider: null,
+      estimate: null,
+      estimatesByProvider: {
+        "claude-code": ownEstimate,
+        codex: { provider: "codex" },
+        antigravity: null,
+      },
+    });
+  });
+});
+
 describe("isengard tickets --json: model routing and check cohorts", () => {
   it("leaves ticket and feature estimates null when the pipeline has no implementer", () => {
     const { dir } = setupMixedHistoryRepo();
@@ -859,6 +921,7 @@ describe("isengard tickets --json: model routing and check cohorts", () => {
     expect(ready.state).toBe("ready");
     expect(ready.provider).toBe("claude-code");
     expect(ready.estimate).toBeNull();
+    expect(ready).toMatchObject({ estimatesByProvider: null });
     expect(findFeature(overview, "f").estimate).toBeNull();
   });
 
