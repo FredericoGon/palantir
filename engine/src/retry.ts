@@ -38,7 +38,7 @@ export function retry(options: RetryOptions): { ticket: string } {
     (feature !== undefined && dirs.some((dir) => existsSync(join(dir, specPath(config.ticketsDir, feature))))) ||
     dirs.some((dir) => listTickets(dir, config).some((t) => t.id === id));
   if (!known) throw new Error(`No ticket ${id}. Use <feature>/<NN> or <feature>/plan, as in the records.`);
-  const overview = tickets({ cwd });
+  const overview = tickets({ cwd, includeEstimates: false });
   const kept = keptBranchForRetry(cwd, id, overview);
   let startedOver: string | undefined;
   if (kept) {
