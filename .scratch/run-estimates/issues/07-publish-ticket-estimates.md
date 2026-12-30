@@ -9,7 +9,7 @@ Read historical records only from this project's `.isengard/runs.jsonl`. Use the
 **Status:** ready-for-agent
 
 - [ ] Schema 10 always returns the declared fields and includes estimates only on eligible tickets from the correct Provider, implementer model and Check cohort.
-- [ ] Measurements are scoped to missing counts in the recent comparable windows, with one shared batch across eligible cohorts. Legacy history is read without rewriting records.
+- [ ] Measurements are scoped to missing counts in the recent comparable windows, with one shared batch across eligible cohorts on the JSON path. Terminal listing performs no estimate backfill. Legacy history is read without rewriting records.
 - [ ] A temporary Git repo integration test runs `isengard tickets --json` with mixed schema 11 and 12 records and real commits. It verifies lazy backfill enabling estimates on existing history, saved counts, missing objects, model routing, blocked tickets with null estimates, partial feature totals, and old terminal output.
 
 ## Comments

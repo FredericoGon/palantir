@@ -10,8 +10,8 @@ Add optional `TicketRecord.changedLines` in `engine/src/records.ts`. Use the ada
 
 - [ ] New Ticket records hold the measured count for their pipeline commits and leave it absent when none are measurable.
 - [ ] Batched totals sum the same included lines as the single-ticket adapter. Missing commits are skipped and never turn a measurement failure into a ticket failure.
-- [ ] A real temporary Git repo test covers multiple and shared SHAs, added/deleted text, excluded directories, lockfiles, binary entries, historical generated attributes changing between revisions, measured zero, and valid and missing SHAs in one batch. A fake-agent ticket session test checks the appended count against real commits including `.scratch/` and `package-lock.json` changes.
+- [ ] A real temporary Git repo test covers multiple and shared SHAs, added/deleted text, excluded directories, lockfiles, binary entries, generated attributes changing between revisions, conflicting local attributes, measured zero, and valid and missing SHAs in one batch. A fake-agent ticket session test checks the appended count against real commits including `.scratch/` and `package-lock.json` changes.
 
 ## Comments
 
-Git numstat does not carry attributes. Keep the numstat read batched and group any needed attribute lookup by revision and path. A ticket with a mix of measurable and missing commits uses the available commits as the spec directs.
+Git numstat does not carry attributes. Keep the numstat read batched and group any needed attribute lookup by revision and path. Use committed `.gitattributes` for the generated marker. `git check-attr --source` still reads local overrides such as `.git/info/attributes`, so isolate those if using that command. Check availability on the Git versions Isengard supports before depending on newer flags. A ticket with a mix of measurable and missing commits uses the available commits as the spec directs.

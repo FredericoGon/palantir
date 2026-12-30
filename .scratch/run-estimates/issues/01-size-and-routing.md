@@ -9,5 +9,5 @@ Update step 3 in `engine/roles/planner.md` and “Reviewing a plan” in `engine
 **Status:** ready-for-agent
 
 - [ ] Extended and legacy sizes parse as specified, and the same explicit label drives both `parseSmall` and model selection. A number-only size derives the label at both thresholds.
-- [ ] The Planner and Reviewer role files describe the agreed format and treatment of large and uncertain tickets.
+- [ ] The Planner and Reviewer role files describe the agreed format and treatment of large and uncertain tickets. The Planner chooses the label from the unrounded count and writes a positive rounded count, including for changes under 5 lines.
 - [ ] Engine tests cover all three extended and bare labels, both number-only examples `~120 lines` and `~400 lines`, plain integers, threshold boundaries, `small (~300 lines)`, casing, bold Markdown variants, invalid and missing fields, and continued small-model routing through the existing ticket-size and resume tests.
