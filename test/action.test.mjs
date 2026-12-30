@@ -458,6 +458,11 @@ const esc = (s) =>
     /[&<>"]/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
   );
+const unesc = (s) =>
+  String(s ?? "").replace(
+    /&(?:amp|lt|gt|quot);/g,
+    (e) => ({ "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"' })[e],
+  );
 
 function providerDialog() {
   const on = {};
@@ -467,15 +472,29 @@ function providerDialog() {
   });
   let checkedValue = null;
   let forSpans = [];
+  let estimateEls = [];
   const parseDialog = (markup) => {
     const checked = markup.match(/<input type="radio" name="provider" value="([^"]+)" checked>/);
     checkedValue = checked ? checked[1] : null;
     forSpans = [
       ...markup.matchAll(/<span data-for="([^"]+)" data-suggested="([^"]+)">([^<]*)<\/span>/g),
     ].map((m) => ({
-      ticket: m[1],
-      dataset: { suggested: m[2] },
-      textContent: m[3],
+      ticket: unesc(m[1]),
+      dataset: { suggested: unesc(m[2]) },
+      textContent: unesc(m[3]),
+    }));
+    estimateEls = [
+      ...markup.matchAll(
+        /<div class="muted estimate-line" data-estimate-for="([^"]+)" data-suggested="([^"]+)"(?: title="([^"]*)")?>([^<]*)<\/div>/g,
+      ),
+    ].map((m) => ({
+      ticket: unesc(m[1]),
+      dataset: { estimateFor: unesc(m[1]), suggested: unesc(m[2]) },
+      title: m[3] !== undefined ? unesc(m[3]) : "",
+      textContent: unesc(m[4]),
+      removeAttribute(attr) {
+        if (attr === "title") this.title = "";
+      },
     }));
   };
   let markup = "";
@@ -496,7 +515,8 @@ function providerDialog() {
       q === "input[name=provider]:checked" && checkedValue !== null
         ? { value: checkedValue }
         : null,
-    querySelectorAll: (q) => (q === "[data-for]" ? forSpans : []),
+    querySelectorAll: (q) =>
+      q === "[data-for]" ? forSpans : q === "[data-estimate-for]" ? estimateEls : [],
     showModal: show,
     remove() {},
   };
@@ -507,6 +527,9 @@ function providerDialog() {
     shown,
     get spans() {
       return forSpans;
+    },
+    get estimates() {
+      return estimateEls;
     },
     choose(val) {
       checkedValue = val;
@@ -520,9 +543,10 @@ function providerDialog() {
 }
 
 // The Run dialog's own code, with the page around it stubbed.
-async function openRunDialog({ action, ticket = null, list, quotaBody, DateType = Date, limits }) {
+async function openRunDialog({ action, ticket = null, feature = null, list, quotaBody, DateType = Date, limits }) {
   const html = await readFile(INDEX, "utf8");
   const timeSrc = html.match(/const fmtResetTime = [\s\S]*?\n};\n/)[0];
+  const estimateSrc = html.match(/const fmtEstimateDuration = [\s\S]*?\nconst hasAnyProviderEstimate = [\s\S]*?\n};\n/)?.[0] ?? "";
   const limitsSrc = html.match(/const limitsOf = .*\n/)[0];
   const src = html.match(
     /const providersOfList = [\s\S]*?\nasync function askProvider\([\s\S]*?\n}\n/,
@@ -534,13 +558,13 @@ async function openRunDialog({ action, ticket = null, list, quotaBody, DateType 
     if (quotaBody instanceof Error) throw quotaBody;
     return { json: async () => quotaBody };
   };
-  const askProvider = new Function("document", "fetch", "esc", "Date", `${timeSrc}\n${limitsSrc}\n${src}\nreturn askProvider;`)(
+  const askProvider = new Function("document", "fetch", "esc", "Date", `${timeSrc}\n${estimateSrc}\n${limitsSrc}\n${src}\nreturn askProvider;`)(
     dialog.document,
     fetchStub,
     esc,
     DateType,
   );
-  const promise = askProvider({ name: "demo", limits }, action, ticket, list, list.providers);
+  const promise = askProvider({ name: "demo", limits }, action, ticket, list, list.providers, feature);
   await Promise.race([dialog.shown, promise]);
   return {
     ...dialog,
@@ -639,6 +663,253 @@ test("Run dialog uses shared suggestion order and reason, shows display names an
   batch.choose("alternate");
   assert.deepEqual(batch.spans.map((s) => s.textContent), ["Codex (ChatGPT)", "Antigravity", "Codex (ChatGPT)"]);
   assert.equal(await batch.finish("run"), "alternate");
+});
+
+test("Run dialog shows per-provider estimates, updates them on choice without requests, and keeps resuming/paused estimates fixed", async () => {
+  const providers = ["claude-code", "antigravity", "codex"];
+  const estClaude = {
+    provider: "claude-code",
+    model: "opus",
+    method: "curve",
+    sampleSize: 18,
+    durationMin: { low: 14.1, median: 18.0, high: 22.2 },
+    outputTokens: { low: 39_100, median: 47_500, high: 56_200 },
+    totalTokens: { low: 3_200_000, median: 4_700_000, high: 6_200_000 },
+    failureRate: 0,
+    reworkRate: 0.38,
+  };
+  const estAnti = {
+    provider: "antigravity",
+    model: "claude-sonnet-5-5-medium",
+    method: "curve",
+    sampleSize: 12,
+    durationMin: { low: 10.4, median: 13.0, high: 16.2 },
+    outputTokens: { low: 21_000, median: 26_000, high: 31_000 },
+    totalTokens: { low: 1_900_000, median: 2_500_000, high: 3_400_000 },
+    failureRate: 0.08,
+    reworkRate: 0.25,
+  };
+  const estCodex = {
+    provider: "codex",
+    model: "gpt-6.2-sol",
+    method: "model",
+    sampleSize: 6,
+    durationMin: { low: 8, median: 10, high: 12 },
+    outputTokens: { low: 15_000, median: 17_000, high: 19_000 },
+    totalTokens: { low: 2_100_000, median: 2_400_000, high: 2_800_000 },
+    failureRate: 0,
+    reworkRate: 0.17,
+  };
+  const list = {
+    listVersion: 10,
+    providers,
+    features: [{
+      slug: "feat",
+      plan: "ready",
+      tickets: [
+        {
+          id: "feat/01",
+          ready: true,
+          state: "ready",
+          provider: "claude-code",
+          estimate: estClaude,
+          estimatesByProvider: { "claude-code": estClaude, antigravity: estAnti, codex: null },
+        },
+        {
+          id: "feat/02",
+          ready: true,
+          state: "ready",
+          provider: "antigravity",
+          estimate: estAnti,
+          estimatesByProvider: { "claude-code": estClaude, antigravity: null, codex: estCodex },
+        },
+        {
+          id: "feat/03",
+          ready: true,
+          state: "ready",
+          provider: "claude-code",
+          estimate: null,
+          estimatesByProvider: { "claude-code": null, antigravity: null, codex: null },
+        },
+        {
+          id: "feat/04",
+          ready: true,
+          state: "answered",
+          provider: "claude-code",
+          estimate: estClaude,
+          estimatesByProvider: { "claude-code": estClaude, antigravity: estAnti, codex: estCodex },
+        },
+        {
+          id: "feat/05",
+          ready: true,
+          state: "paused",
+          provider: "codex",
+          estimate: null,
+          estimatesByProvider: { "claude-code": estClaude, antigravity: null, codex: null },
+        },
+      ],
+    }],
+  };
+  const quotaBody = {
+    project: "demo",
+    reason: null,
+    quota: {
+      schemaVersion: 1,
+      quotas: providers.map((provider) => ({ provider, limits: [] })),
+      suggestion: { providers: ["claude-code", "antigravity"] },
+    },
+  };
+
+  // Single ticket: shows suggested provider's estimate + tooltip, updates on choice, makes no extra request
+  const single = await openRunDialog({ action: "run-ticket", ticket: "feat/01", list, quotaBody });
+  assert.deepEqual(single.urls, ["/quota?project=demo"]);
+  assert.deepEqual(single.estimates.map((e) => [e.ticket, e.textContent, e.title]), [[
+    "feat/01",
+    "14–22 min · 39–56k out · 3.2–6.2M total · ~38% rework",
+    "based on 18 runs on claude-code / opus",
+  ]]);
+  single.choose("antigravity");
+  assert.deepEqual(single.estimates.map((e) => [e.ticket, e.textContent, e.title]), [[
+    "feat/01",
+    "10–16 min · 21–31k out · 1.9–3.4M total · ~25% rework · ~8% fail",
+    "based on 12 runs on antigravity / claude-sonnet-5-5-medium",
+  ]]);
+  single.choose("codex");
+  assert.deepEqual(single.estimates.map((e) => [e.ticket, e.textContent, e.title]), [[
+    "feat/01",
+    "no estimate for Codex (ChatGPT) yet",
+    "",
+  ]]);
+  single.choose("claude-code");
+  assert.deepEqual(single.estimates.map((e) => [e.ticket, e.textContent, e.title]), [[
+    "feat/01",
+    "14–22 min · 39–56k out · 3.2–6.2M total · ~38% rework",
+    "based on 18 runs on claude-code / opus",
+  ]]);
+  assert.deepEqual(single.urls, ["/quota?project=demo"], "switching provider makes no request");
+  await single.finish("cancel");
+
+  // Batch run: "alternate" shows each row's suggested estimate; "every ticket on …" updates all; no line when none has an estimate
+  const batch = await openRunDialog({ action: "run", list, quotaBody });
+  assert.deepEqual(batch.estimates.map((e) => [e.ticket, e.textContent, e.title]), [
+    [
+      "feat/01",
+      "14–22 min · 39–56k out · 3.2–6.2M total · ~38% rework",
+      "based on 18 runs on claude-code / opus",
+    ],
+    [
+      "feat/02",
+      "no estimate for Antigravity yet",
+      "",
+    ],
+  ]);
+  // feat/03 has null for every provider -> no estimate line
+  assert.match(batch.dlg.innerHTML, /<li>feat\/03 · <span data-for="feat\/03"[^>]*>Claude Code<\/span><\/li>/);
+  // Resuming and paused tickets show their fixed provider's estimate (or "no estimate" if another provider has one)
+  assert.match(
+    batch.dlg.innerHTML,
+    /Resuming after a Question[\s\S]*<li>feat\/04 · Claude Code<div class="muted estimate-line" title="based on 18 runs on claude-code \/ opus">14–22 min · 39–56k out · 3\.2–6\.2M total · ~38% rework<\/div><\/li>/,
+  );
+  assert.match(
+    batch.dlg.innerHTML,
+    /Continuing paused tickets[\s\S]*<li>feat\/05 · Codex \(ChatGPT\)<div class="muted estimate-line">no estimate for Codex \(ChatGPT\) yet<\/div><\/li>/,
+  );
+
+  // Switch to codex: choosing rows update, resuming/paused rows are not in [data-estimate-for] and stay fixed
+  batch.choose("codex");
+  assert.deepEqual(batch.estimates.map((e) => [e.ticket, e.textContent, e.title]), [
+    ["feat/01", "no estimate for Codex (ChatGPT) yet", ""],
+    [
+      "feat/02",
+      "8–12 min · 15–19k out · 2.1–2.8M total · ~17% rework",
+      "based on 6 runs on codex / gpt-6.2-sol",
+    ],
+  ]);
+
+  // Switch back to alternate: each choosing row returns to its suggested provider's estimate
+  batch.choose("alternate");
+  assert.deepEqual(batch.estimates.map((e) => [e.ticket, e.textContent, e.title]), [
+    [
+      "feat/01",
+      "14–22 min · 39–56k out · 3.2–6.2M total · ~38% rework",
+      "based on 18 runs on claude-code / opus",
+    ],
+    ["feat/02", "no estimate for Antigravity yet", ""],
+  ]);
+  assert.deepEqual(batch.urls, ["/quota?project=demo"]);
+  await batch.finish("cancel");
+
+  // Plan dialog shows no estimate
+  const planDlg = await openRunDialog({ action: "plan", feature: "feat", list, quotaBody });
+  assert.doesNotMatch(planDlg.dlg.innerHTML, /estimate-line|no estimate for/);
+  assert.equal(planDlg.estimates.length, 0);
+  await planDlg.finish("cancel");
+
+  // Without estimatesByProvider (older Isengard / missing field), dialog shows no estimate line even if `estimate` exists
+  const legacyList = {
+    listVersion: 10,
+    providers,
+    features: [{
+      slug: "feat",
+      tickets: [{ id: "feat/01", ready: true, state: "ready", provider: "claude-code", estimate: estClaude }],
+    }],
+  };
+  const legacyDlg = await openRunDialog({ action: "run-ticket", ticket: "feat/01", list: legacyList, quotaBody });
+  assert.doesNotMatch(legacyDlg.dlg.innerHTML, /estimate-line|no estimate for/);
+  assert.equal(legacyDlg.estimates.length, 0);
+  await legacyDlg.finish("cancel");
+});
+
+test("Single-provider Run confirmation includes plain-text estimates alongside fixer advisory", async () => {
+  const estClaude = {
+    provider: "claude-code",
+    model: "opus",
+    method: "curve",
+    sampleSize: 18,
+    durationMin: { low: 14.1, median: 18.0, high: 22.2 },
+    outputTokens: { low: 39_100, median: 47_500, high: 56_200 },
+    totalTokens: { low: 3_200_000, median: 4_700_000, high: 6_200_000 },
+    failureRate: 0,
+    reworkRate: 0.38,
+  };
+  const tickets = [
+    {
+      id: "feat/04",
+      ready: true,
+      state: "ready",
+      provider: "claude-code",
+      estimate: estClaude,
+      estimatesByProvider: { "claude-code": estClaude },
+    },
+    {
+      id: "feat/05",
+      ready: true,
+      state: "ready",
+      provider: "claude-code",
+      estimate: null,
+      estimatesByProvider: { "claude-code": null },
+    },
+  ];
+  const single = await clickAction({
+    action: "run-ticket",
+    ticket: "feat/04",
+    tickets,
+    listVersion: 10,
+    providers: ["claude-code"],
+    quotaBody: singleProviderQuotaBody,
+  });
+  assert.match(single.confirmations[0], /Estimate: 14–22 min · 39–56k out · 3\.2–6\.2M total · ~38% rework/);
+  assert.match(single.confirmations[0], fixerWarning);
+
+  const batch = await clickAction({
+    action: "run",
+    tickets,
+    listVersion: 10,
+    providers: ["claude-code"],
+    quotaBody: singleProviderQuotaBody,
+  });
+  assert.match(batch.confirmations[0], /feat\/04\n  14–22 min · 39–56k out · 3\.2–6\.2M total · ~38% rework\nfeat\/05/);
+  assert.match(batch.confirmations[0], fixerWarning);
 });
 
 test("Run dialog preserves older ticket-list behaviour when /quota omits suggestion", async () => {
@@ -862,6 +1133,7 @@ async function clickAction({
 } = {}) {
   const html = await readFile(INDEX, "utf8");
   const timeSrc = html.match(/const fmtResetTime = [\s\S]*?\n};\n/)[0];
+  const estimateSrc = html.match(/const fmtEstimateDuration = [\s\S]*?\nconst hasAnyProviderEstimate = [\s\S]*?\n};\n/)?.[0] ?? "";
   const src = html.slice(html.indexOf("const ACTION_NEEDS ="), html.indexOf("const ticketsHtml ="));
   const minVersion = src.match(/const PLAN_PROVIDER_NEEDS = "([^"]+)";/)[1];
   const project = {
@@ -933,7 +1205,7 @@ async function clickAction({
   const demoSrc = html.match(/function demoTicketList\([\s\S]*?\n}\n/)[0];
   helpers = new Function(
     ...Object.keys(globals),
-    `${timeSrc}\n${src}\n${demoSrc}\nreturn { pendingActions, actionReplies, actionsHtml, ticketActionsHtml };`,
+    `${timeSrc}\n${estimateSrc}\n${src}\n${demoSrc}\nreturn { pendingActions, actionReplies, actionsHtml, ticketActionsHtml };`,
   )(...Object.values(globals));
   const buttonFor = (act = action, t = ticket) => ({
     dataset: {

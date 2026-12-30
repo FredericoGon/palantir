@@ -175,6 +175,7 @@
   dialog.choice::backdrop { background: rgba(0,0,0,.4); }
   dialog.choice h3 { margin: 0 0 8px; font-size: 14px; }
   dialog.choice ul { margin: 4px 0 8px; padding-left: 18px; }
+  dialog.choice .estimate-line { font-size: 12px; margin-top: 1px; }
   dialog.choice label { display: block; margin: 2px 0; }
   dialog.choice .buttons { margin-top: 10px; display: flex; gap: 8px; justify-content: flex-end; }
   dialog.choice select { font: inherit; padding: 2px 4px; border: 2px solid var(--ink); background: #fff; }
@@ -721,6 +722,29 @@ const estimateRangeParts = (e) => {
   if (e.totalTokens) parts.push(fmtEstimateTokens(e.totalTokens, "total"));
   return parts;
 };
+const formatEstimateText = (e) => {
+  if (!e?.durationMin) return null;
+  const parts = estimateRangeParts(e);
+  if (typeof e.reworkRate === "number" && Number.isFinite(e.reworkRate)) parts.push(`~${Math.round(e.reworkRate * 100)}% rework`);
+  if (typeof e.failureRate === "number" && Number.isFinite(e.failureRate) && e.failureRate > 0) parts.push(`~${Math.max(1, Math.round(e.failureRate * 100))}% fail`);
+  return parts.join(" · ");
+};
+const estimateTooltip = (e) => {
+  if (!e?.durationMin) return "";
+  const runs = `${e.sampleSize} ${e.sampleSize === 1 ? "run" : "runs"}`;
+  const who = e.model ? `${e.provider} / ${e.model}` : e.provider;
+  return `based on ${runs} on ${who}`;
+};
+const estimateForProvider = (t, provider) => {
+  const by = t?.estimatesByProvider;
+  if (!by || typeof by !== "object" || Array.isArray(by)) return null;
+  return typeof provider === "string" && Object.hasOwn(by, provider) && by[provider]?.durationMin ? by[provider] : null;
+};
+const hasAnyProviderEstimate = (t) => {
+  const by = t?.estimatesByProvider;
+  if (!by || typeof by !== "object" || Array.isArray(by)) return false;
+  return Object.values(by).some((e) => Boolean(e?.durationMin));
+};
 const ticketSizeHtml = (t, now) => {
   if (!isPreRunTicket(t, now) || !t?.size || !Object.hasOwn(SIZE_LABELS, t.size.label)) return "";
   const lines = Number.isInteger(t.size.estimatedLines) && t.size.estimatedLines > 0 ? ` ~${t.size.estimatedLines} lines` : "";
@@ -728,13 +752,9 @@ const ticketSizeHtml = (t, now) => {
 };
 const ticketEstimateHtml = (t, now) => {
   const e = t?.estimate;
-  if (!isPreRunTicket(t, now) || t.state === "blocked" || !e?.durationMin) return "";
-  const parts = estimateRangeParts(e);
-  if (typeof e.reworkRate === "number" && Number.isFinite(e.reworkRate)) parts.push(`~${Math.round(e.reworkRate * 100)}% rework`);
-  if (typeof e.failureRate === "number" && Number.isFinite(e.failureRate) && e.failureRate > 0) parts.push(`~${Math.max(1, Math.round(e.failureRate * 100))}% fail`);
-  const runs = `${e.sampleSize} ${e.sampleSize === 1 ? "run" : "runs"}`;
-  const who = e.model ? `${e.provider} / ${e.model}` : e.provider;
-  return `<div class="muted estimate-line" title="${esc(`based on ${runs} on ${who}`)}">${esc(parts.join(" · "))}</div>`;
+  if (!isPreRunTicket(t, now) || t.state === "blocked") return "";
+  const text = formatEstimateText(e);
+  return text ? `<div class="muted estimate-line" title="${esc(estimateTooltip(e))}">${esc(text)}</div>` : "";
 };
 const ticketCard = (p, t, listed = false) => {
   const pr = safeUrl(t.pullRequest);
@@ -912,14 +932,22 @@ function confirmText(p, action, ticket, d, feature) {
     return `Start over: the branch's ${n === null ? "commits are" : n === 1 ? "1 commit is" : `${n} commits are`} kept in a failed-branch ref.`;
   }
   if (action === "merge") return `Merge ${ticket} in ${p.name}?\n\nThis accepts the pull request. If the branch is behind the base, Isengard updates it with Git and runs the check; an agent starts, and spends tokens, only on a conflict or a failed check. If the merger changes code, Isengard stops for another look first. A merge can take as long as the check plus up to 20 minutes for GitHub's checks.`;
+  const estimateOf = (t) => formatEstimateText(estimateForProvider(t, t?.provider ?? (Array.isArray(d?.providers) && d.providers.length === 1 ? d.providers[0] : null)));
   if (action === "run-ticket") {
     const t = all.find((x) => x.id === ticket);
     const onProvider = twoProviders && keepsProvider(t) && t?.provider ? ` (continues on ${t.provider})` : "";
-    return `Run ${ticket} in ${p.name}${onProvider}? An agent will start work on it and spend tokens.`;
+    const est = estimateOf(t);
+    return est
+      ? `Run ${ticket} in ${p.name}${onProvider}?\n\nEstimate: ${est}\n\nAn agent will start work on it and spend tokens.`
+      : `Run ${ticket} in ${p.name}${onProvider}? An agent will start work on it and spend tokens.`;
   }
   if (action === "run") {
     const ready = all.filter((t) => t.ready), max = limitsOf(p).maxTickets;
-    const lines = ready.map((t) => (twoProviders && keepsProvider(t) && t.provider ? `${t.id} (${t.provider})` : t.id));
+    const lines = ready.map((t) => {
+      const head = twoProviders && keepsProvider(t) && t.provider ? `${t.id} (${t.provider})` : t.id;
+      const est = estimateOf(t);
+      return est ? `${head}\n  ${est}` : head;
+    });
     return `Run the ready tickets in ${p.name}?\n\n${lines.length ? lines.join("\n") : "(the ready tickets are worked out by Isengard when it starts)"}${max ? `\n\nAt most ${max} tickets (project setting).` : ""}\n\nAgents will start and spend tokens.`;
   }
   if (action === "watch") { const l = limitsOf(p); return `Start a watch in ${p.name}?\n\nIt checks every ${l.intervalMinutes} minutes and starts at most ${l.maxTicketsPerDay} tickets a day.\n\nAgents will start and spend tokens.`; }
@@ -998,6 +1026,12 @@ const quotaHtml = ({ quota, reason }, shownReason, showFixerAdvisories) => {
   });
   return `<ul>${rows.join("")}</ul>`;
 };
+const dialogEstimate = (t, provider) => {
+  const e = estimateForProvider(t, provider);
+  if (e) return { text: formatEstimateText(e), title: estimateTooltip(e) };
+  if (hasAnyProviderEstimate(t)) return { text: `no estimate for ${providerLabel(provider)} yet`, title: "" };
+  return null;
+};
 // Resolves to the provider chosen, or null when cancelled.
 async function askProvider(p, action, ticket, d, providers, feature) {
   const quota = await fetchQuota(p);
@@ -1008,6 +1042,7 @@ async function askProvider(p, action, ticket, d, providers, feature) {
   const resuming = listed.filter((t) => t.state === "answered");
   const continuing = listed.filter((t) => t.state === "paused");
   const choosing = listed.filter((t) => !keepsProvider(t));
+  const choosingById = new Map(choosing.map((t) => [t.id, t]));
   const sug = suggestionOf(quota, providers);
   // Prefer Isengard's shared quota suggestion; when an older Isengard omits it, fall back to the ticket list's turn order.
   const start = sug ? sug.providers[0] : (all.find((t) => t.ready && !keepsProvider(t))?.provider ?? providers[0]);
@@ -1019,10 +1054,21 @@ async function askProvider(p, action, ticket, d, providers, feature) {
   const options = planning || action === "run-ticket"
     ? alternate + providers.map((n) => `<label><input type="radio" name="provider" value="${esc(n)}"${n === firstSuggested ? " checked" : ""}> ${esc(providerLabel(n))}${n === firstSuggested ? " (suggested)" : ""}</label>`).join("")
     : `<label><input type="radio" name="provider" value="alternate" checked> alternate (the suggested split)</label>` + providers.map((n) => `<label><input type="radio" name="provider" value="${esc(n)}"> every ticket on ${esc(providerLabel(n))}</label>`).join("");
-  const rows = (t, who) => `<li>${esc(t.id)} · <span data-for="${esc(t.id)}" data-suggested="${esc(who)}">${esc(providerLabel(who))}</span></li>`;
+  const estimateRowHtml = (t, who, dynamic) => {
+    const est = dialogEstimate(t, who);
+    if (!est) return "";
+    const attrs = dynamic ? ` data-estimate-for="${esc(t.id)}" data-suggested="${esc(who)}"` : "";
+    const title = est.title ? ` title="${esc(est.title)}"` : "";
+    return `<div class="muted estimate-line"${attrs}${title}>${esc(est.text)}</div>`;
+  };
+  const rows = (t, who) => `<li>${esc(t.id)} · <span data-for="${esc(t.id)}" data-suggested="${esc(who)}">${esc(providerLabel(who))}</span>${estimateRowHtml(t, who, true)}</li>`;
+  const fixedRow = (t) => {
+    const who = t.provider ?? providers[0];
+    return `<li>${esc(t.id)} · ${esc(providerLabel(who))}${estimateRowHtml(t, who, false)}</li>`;
+  };
   const tickets = planning ? "" : `${choosing.length ? `<b>Tickets</b><ul>${choosing.map((t, i) => rows(t, suggested(t, i))).join("")}</ul>` : `<p class="muted">(the ready tickets are worked out by Isengard when it starts)</p>`}
-    ${resuming.length ? `<b>Resuming after a Question</b> <span class="muted">(stay on the provider that asked)</span><ul>${resuming.map((t) => `<li>${esc(t.id)} · ${esc(providerLabel(t.provider ?? providers[0]))}</li>`).join("")}</ul>` : ""}
-    ${continuing.length ? `<b>Continuing paused tickets</b> <span class="muted">(stay on their provider)</span><ul>${continuing.map((t) => `<li>${esc(t.id)} · ${esc(providerLabel(t.provider ?? providers[0]))}</li>`).join("")}</ul>` : ""}`;
+    ${resuming.length ? `<b>Resuming after a Question</b> <span class="muted">(stay on the provider that asked)</span><ul>${resuming.map(fixedRow).join("")}</ul>` : ""}
+    ${continuing.length ? `<b>Continuing paused tickets</b> <span class="muted">(stay on their provider)</span><ul>${continuing.map(fixedRow).join("")}</ul>` : ""}`;
   const title = planning ? `Plan ${esc(feature)}` : action === "run-ticket" ? `Run ${esc(ticket)}` : "Run the ready tickets";
   dlg.innerHTML = `<form method="dialog"><h3>${title} in ${esc(p.name)}</h3>
     ${quotaHtml(quota, sug?.reason, showFixerAdvisories)}
@@ -1034,6 +1080,14 @@ async function askProvider(p, action, ticket, d, providers, feature) {
   dlg.addEventListener("change", () => {
     const v = dlg.querySelector("input[name=provider]:checked")?.value;
     for (const el of dlg.querySelectorAll("[data-for]")) el.textContent = providerLabel(v && v !== "alternate" ? v : el.dataset.suggested);
+    for (const el of dlg.querySelectorAll("[data-estimate-for]")) {
+      const who = v && v !== "alternate" ? v : el.dataset.suggested;
+      const est = dialogEstimate(choosingById.get(el.dataset.estimateFor), who);
+      if (!est) continue;
+      el.textContent = est.text;
+      if (est.title) el.title = est.title;
+      else { el.title = ""; el.removeAttribute?.("title"); }
+    }
   });
   return new Promise((resolve) => {
     dlg.addEventListener("close", () => { const v = dlg.returnValue === "run" ? dlg.querySelector("input[name=provider]:checked")?.value ?? null : null; dlg.remove(); resolve(v); });

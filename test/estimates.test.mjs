@@ -13,6 +13,10 @@ const ESTIMATES_LISTING = JSON.parse(await readFile(
   new URL("./fixtures/tickets/estimates-schema-10.json", import.meta.url),
   "utf8",
 ));
+const BY_PROVIDER_LISTING = JSON.parse(await readFile(
+  new URL("./fixtures/tickets/estimates-by-provider-schema-10.json", import.meta.url),
+  "utf8",
+));
 
 const VALID_RANGE = { low: 13.2, median: 16.5, high: 19.8 };
 const OUT_RANGE = { low: 18_100, median: 22_500, high: 27_400 };
@@ -34,6 +38,17 @@ const VALID_ESTIMATE = {
   totalTokens: TOTAL_RANGE,
   failureRate: 0.07,
   reworkRate: 0.35,
+};
+const CLAUDE_ESTIMATE = {
+  provider: "claude-code",
+  model: "opus",
+  method: "curve",
+  sampleSize: 18,
+  durationMin: { low: 14.1, median: 18.0, high: 22.2 },
+  outputTokens: { low: 39_100, median: 47_500, high: 56_200 },
+  totalTokens: { low: 3_200_000, median: 4_700_000, high: 6_200_000 },
+  failureRate: 0,
+  reworkRate: 0.38,
 };
 const BASE_TICKET = {
   path: ".scratch/feat/issues/01.md",
@@ -61,7 +76,7 @@ const getJson = async (path) => {
 const byId = (body) => Object.fromEntries(body.features.flatMap((f) => f.tickets).map((t) => [t.id, t]));
 const bySlug = (body) => Object.fromEntries(body.features.map((f) => [f.slug, f]));
 
-async function makeStubProject(name, list, { version = "0.28.0", runs = null } = {}) {
+async function makeStubProject(name, list, { version = "0.28.0", runs = null, rawJson = null } = {}) {
   const dir = join(projects, name);
   const pkg = join(dir, "node_modules", "@fredericogon", "isengard");
   await mkdir(join(pkg, "dist"), { recursive: true });
@@ -70,7 +85,8 @@ async function makeStubProject(name, list, { version = "0.28.0", runs = null } =
   if (runs) await writeFile(join(dir, ".isengard", "runs.jsonl"), runs.map((r) => JSON.stringify(r)).join("\n") + "\n");
   await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "@fredericogon/isengard", version }));
   const cli = join(pkg, "dist", "cli.js");
-  await writeFile(cli, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify(list))});\n`);
+  const payload = rawJson ?? JSON.stringify(list);
+  await writeFile(cli, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(payload)});\n`);
   await chmod(cli, 0o755);
   await symlink("../@fredericogon/isengard/dist/cli.js", join(dir, "node_modules", ".bin", "isengard"));
 }
@@ -94,7 +110,13 @@ before(async () => {
       planBranch: "sandcastle/feat/plan",
       estimate: VALID_FEATURE_ESTIMATE,
       tickets: [
-        { ...BASE_TICKET, id: "feat/01", size: { label: "medium", estimatedLines: 250 }, estimate: VALID_ESTIMATE },
+        {
+          ...BASE_TICKET,
+          id: "feat/01",
+          size: { label: "medium", estimatedLines: 250 },
+          estimate: VALID_ESTIMATE,
+          estimatesByProvider: { codex: VALID_ESTIMATE, copilot: null },
+        },
         {
           ...BASE_TICKET,
           id: "feat/02",
@@ -110,8 +132,22 @@ before(async () => {
             failureRate: 0,
             reworkRate: 0,
           },
+          estimatesByProvider: {
+            codex: VALID_ESTIMATE,
+            copilot: {
+              provider: "copilot",
+              model: null,
+              method: "model",
+              sampleSize: 6,
+              durationMin: { low: 5, median: 8, high: 12 },
+              outputTokens: null,
+              totalTokens: null,
+              failureRate: 0,
+              reworkRate: 0,
+            },
+          },
         },
-        { ...BASE_TICKET, id: "feat/03", state: "blocked", ready: false, provider: null, size: { label: "large", estimatedLines: 750 }, estimate: null },
+        { ...BASE_TICKET, id: "feat/03", state: "blocked", ready: false, provider: null, size: { label: "large", estimatedLines: 750 }, estimate: null, estimatesByProvider: null },
         { ...BASE_TICKET, id: "feat/04", size: null, estimate: null },
       ],
     }],
@@ -174,8 +210,50 @@ before(async () => {
         { ...BASE_TICKET, id: "bad/18", size: { label: "medium", estimatedLines: 200 }, estimate: { ...VALID_ESTIMATE, reworkRate: 1.01 } },
         { ...BASE_TICKET, id: "bad/19", size: { label: "medium", estimatedLines: 200 }, estimate: { ...VALID_ESTIMATE, reworkRate: "0.2" } },
         { ...BASE_TICKET, id: "bad/20", size: { label: "medium", estimatedLines: 200 }, estimate: { ...VALID_ESTIMATE, model: "" } },
+        // Malformed estimatesByProvider field (array, string, number) and mixed valid/malformed entries
+        { ...BASE_TICKET, id: "bad/21", size: null, estimate: null, estimatesByProvider: [VALID_ESTIMATE] },
+        { ...BASE_TICKET, id: "bad/22", size: null, estimate: null, estimatesByProvider: "codex" },
+        { ...BASE_TICKET, id: "bad/23", size: null, estimate: null, estimatesByProvider: 42 },
+        {
+          ...BASE_TICKET,
+          id: "bad/24",
+          size: null,
+          estimate: null,
+          estimatesByProvider: {
+            codex: VALID_ESTIMATE,
+            broken: { ...VALID_ESTIMATE, sampleSize: 0 },
+            empty: null,
+          },
+        },
       ],
     }],
+  });
+
+  await makeStubProject("proto-v10", null, {
+    rawJson: JSON.stringify({
+      schemaVersion: 10,
+      base: "main",
+      source: "local",
+      providers: ["codex"],
+      features: [{
+        slug: "proto",
+        specPath: null,
+        specStatus: null,
+        plan: null,
+        planPaused: null,
+        planBranch: "sandcastle/proto/plan",
+        tickets: [
+          { ...BASE_TICKET, id: "proto/01", size: null, estimate: null },
+          { ...BASE_TICKET, id: "proto/02", size: null, estimate: null },
+        ],
+      }],
+    }).replace(
+      `"id":"proto/01","size":null,"estimate":null`,
+      `"id":"proto/01","size":null,"estimate":null,"estimatesByProvider":{"__proto__":${JSON.stringify(VALID_ESTIMATE)},"codex":${JSON.stringify(VALID_ESTIMATE)}}`,
+    ).replace(
+      `"id":"proto/02","size":null,"estimate":null`,
+      `"id":"proto/02","size":null,"estimate":null,"estimatesByProvider":{"__proto__":{"polluted":true},"constructor":{"bad":1},"codex":${JSON.stringify(CLAUDE_ESTIMATE)}}`,
+    ),
   });
 
   await makeStubProject("schema-v9", {
@@ -192,7 +270,13 @@ before(async () => {
       planBranch: "sandcastle/old/plan",
       estimate: VALID_FEATURE_ESTIMATE,
       tickets: [
-        { ...BASE_TICKET, id: "old/01", size: { label: "medium", estimatedLines: 250 }, estimate: VALID_ESTIMATE },
+        {
+          ...BASE_TICKET,
+          id: "old/01",
+          size: { label: "medium", estimatedLines: 250 },
+          estimate: VALID_ESTIMATE,
+          estimatesByProvider: { codex: VALID_ESTIMATE },
+        },
       ],
     }],
   }, { version: "0.27.0" });
@@ -212,6 +296,7 @@ before(async () => {
   });
 
   await makeStubProject("schema-10-estimates", ESTIMATES_LISTING);
+  await makeStubProject("schema-10-by-provider", BY_PROVIDER_LISTING);
 
   child = spawn(process.execPath, [SERVER], {
     env: { ...process.env, PORT: "0", PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home") },
@@ -233,9 +318,10 @@ test("GET /tickets passes valid schema 10 size and estimate fields through merge
 
   assert.deepEqual(t["feat/01"].size, { label: "medium", estimatedLines: 250 });
   assert.deepEqual(t["feat/01"].estimate, VALID_ESTIMATE);
+  assert.deepEqual(t["feat/01"].estimatesByProvider, { codex: VALID_ESTIMATE, copilot: null });
 
   assert.deepEqual(t["feat/02"].size, { label: "small", estimatedLines: null });
-  assert.deepEqual(t["feat/02"].estimate, {
+  const copilotEst = {
     provider: "copilot",
     model: null,
     method: "model",
@@ -245,17 +331,22 @@ test("GET /tickets passes valid schema 10 size and estimate fields through merge
     totalTokens: null,
     failureRate: 0,
     reworkRate: 0,
-  });
+  };
+  assert.deepEqual(t["feat/02"].estimate, copilotEst);
+  assert.deepEqual(t["feat/02"].estimatesByProvider, { codex: VALID_ESTIMATE, copilot: copilotEst });
 
   assert.deepEqual(t["feat/03"].size, { label: "large", estimatedLines: 750 });
   assert.equal(t["feat/03"].estimate, null);
+  assert.equal(t["feat/03"].estimatesByProvider, null);
 
   assert.equal(t["feat/04"].size, null);
   assert.equal(t["feat/04"].estimate, null);
+  assert.equal(t["feat/04"].estimatesByProvider, null);
 
-  // Record-only ticket appended to a schema 10 list gets null for both
+  // Record-only ticket appended to a schema 10 list gets null for all estimate fields
   assert.equal(t["feat/99"].size, null);
   assert.equal(t["feat/99"].estimate, null);
+  assert.equal(t["feat/99"].estimatesByProvider, null);
 
   // GET /tickets does not pass feature estimates through
   const f = bySlug(body);
@@ -279,6 +370,30 @@ test("GET /tickets returns null for malformed size or estimate items without dro
     assert.deepEqual(t[id].size, { label: "medium", estimatedLines: 200 }, `${id} should keep valid size`);
     assert.equal(t[id].estimate, null, `${id} malformed estimate should be null`);
   }
+
+  for (const id of ["bad/21", "bad/22", "bad/23"]) {
+    assert.equal(t[id].estimatesByProvider, null, `${id} malformed estimatesByProvider should be null`);
+  }
+  assert.deepEqual(t["bad/24"].estimatesByProvider, {
+    codex: VALID_ESTIMATE,
+    broken: null,
+    empty: null,
+  });
+});
+
+test("GET /tickets keeps __proto__ and constructor provider keys harmless in estimatesByProvider", async () => {
+  const body = await getJson("/tickets?project=proto-v10");
+  const t = byId(body);
+
+  assert.equal(({}).polluted, undefined);
+  assert.equal(Object.getPrototypeOf(t["proto/01"].estimatesByProvider), Object.prototype);
+  assert.deepEqual(t["proto/01"].estimatesByProvider.codex, VALID_ESTIMATE);
+  assert.equal(t["proto/01"].estimatesByProvider.durationMin, undefined);
+
+  assert.equal(Object.getPrototypeOf(t["proto/02"].estimatesByProvider), Object.prototype);
+  assert.deepEqual(t["proto/02"].estimatesByProvider.codex, CLAUDE_ESTIMATE);
+  assert.equal(Object.getOwnPropertyDescriptor(t["proto/02"].estimatesByProvider, "__proto__")?.value ?? null, null);
+  assert.equal(t["proto/02"].estimatesByProvider.constructor, null);
 });
 
 test("GET /tickets returns null size and estimate for schema 9 and records-only fallback", async () => {
@@ -286,6 +401,7 @@ test("GET /tickets returns null size and estimate for schema 9 and records-only 
   const v9 = byId(v9Body);
   assert.equal(v9["old/01"].size, null);
   assert.equal(v9["old/01"].estimate, null);
+  assert.equal(v9["old/01"].estimatesByProvider, null);
   assert.equal(Object.hasOwn(bySlug(v9Body).old, "estimate"), false);
 
   const rec = await getJson("/tickets?project=records-only");
@@ -293,6 +409,7 @@ test("GET /tickets returns null size and estimate for schema 9 and records-only 
   const rt = byId(rec);
   assert.equal(rt["rec/01"].size, null);
   assert.equal(rt["rec/01"].estimate, null);
+  assert.equal(rt["rec/01"].estimatesByProvider, null);
   assert.equal(Object.hasOwn(bySlug(rec).rec, "estimate"), false);
 });
 
@@ -308,12 +425,15 @@ async function loadPageHelpers(ticketData = null) {
     html.match(/const fmtNum = [\s\S]*?\nconst ticketCard = [\s\S]*?\n};\n/)[0],
     html.match(/const STATE_WORDS = [\s\S]*?\nconst listedTicketHtml = [\s\S]*?\n};\n/)[0],
     html.match(/const ACTION_NEEDS = [\s\S]*?\nconst limitsOf = .*\n/)[0],
+    html.match(/function confirmText\([\s\S]*?\n}\n/)[0],
+    html.match(/const providersOfList = .*\n/)[0],
+    html.match(/const keepsProvider = .*\n/)[0],
     slice("// A feature with nothing left to do", "// ---- ideas, from GET /ideas"),
   ].join("\n");
   const ticketLists = new Map(ticketData ? [[PROJECT.name, { data: ticketData }]] : []);
   const fn = new Function(
     "addEventListener", "ago", "pullHtml", "pullLists", "ticketLists",
-    `${src}\nreturn { listedTicketHtml, ticketListHtml, ticketSizeHtml, ticketEstimateHtml, fmtEstimateDuration, fmtEstimateTokens, openQs };`,
+    `${src}\nreturn { listedTicketHtml, ticketListHtml, ticketSizeHtml, ticketEstimateHtml, fmtEstimateDuration, fmtEstimateTokens, confirmText, openQs };`,
   );
   return { html, ...fn(() => {}, () => "1m ago", () => "", new Map(), ticketLists) };
 }
@@ -344,9 +464,11 @@ test("GET /tickets passes through estimates from captured schema 10 CLI output",
 
   assert.deepEqual(t["est/01"].size, { label: "medium", estimatedLines: 250 });
   assert.deepEqual(t["est/01"].estimate, ESTIMATES_LISTING.features[0].tickets[0].estimate);
+  assert.equal(t["est/01"].estimatesByProvider, null);
 
   assert.deepEqual(t["est/02"].size, { label: "large", estimatedLines: 750 });
   assert.equal(t["est/02"].estimate, null);
+  assert.equal(t["est/02"].estimatesByProvider, null);
 
   const { listedTicketHtml } = await loadPageHelpers();
   const readyHtml = listedTicketHtml(PROJECT, t["est/01"]);
@@ -552,4 +674,116 @@ test("ticketListHtml shows no estimate in the feature title, open or closed, eve
     assert.match(out, /class="size-badge sz-medium">Medium ~250 lines<\/span>/);
     assert.match(out, /13–20 min · 18–27k out · 4\.8–9\.3M total · ~35% rework · ~7% fail/);
   }
+});
+
+test("GET /tickets passes through estimatesByProvider from captured schema 10 CLI output", async () => {
+  const body = await getJson("/tickets?project=schema-10-by-provider");
+  assert.equal(body.source, "isengard");
+  assert.equal(body.listVersion, 10);
+  const t = byId(body);
+
+  assert.deepEqual(t["est/01"].estimatesByProvider, BY_PROVIDER_LISTING.features[0].tickets[0].estimatesByProvider);
+  assert.equal(t["est/02"].estimatesByProvider, null);
+});
+
+test("confirmText includes plain-text estimates for run-ticket and run, and stays unchanged without estimatesByProvider or for other actions", async () => {
+  const { confirmText } = await loadPageHelpers();
+  const p = { name: "demo", limits: { maxTickets: null, intervalMinutes: 5, maxTicketsPerDay: 10 } };
+  const singleList = {
+    listVersion: 10,
+    providers: ["claude-code"],
+    features: [{
+      slug: "feat",
+      plan: "ready",
+      tickets: [
+        { ...BASE_TICKET, id: "feat/01", provider: "claude-code", estimate: CLAUDE_ESTIMATE, estimatesByProvider: { "claude-code": CLAUDE_ESTIMATE } },
+        { ...BASE_TICKET, id: "feat/02", provider: "claude-code", estimate: null, estimatesByProvider: { "claude-code": null } },
+        { ...BASE_TICKET, id: "feat/09", ready: false, state: "branch-kept", commitsAhead: 2, provider: "claude-code", estimate: CLAUDE_ESTIMATE, estimatesByProvider: { "claude-code": CLAUDE_ESTIMATE } },
+      ],
+    }],
+  };
+
+  assert.equal(
+    confirmText(p, "run-ticket", "feat/01", singleList, null),
+    "Run feat/01 in demo?\n\nEstimate: 14–22 min · 39–56k out · 3.2–6.2M total · ~38% rework\n\nAn agent will start work on it and spend tokens.",
+  );
+  assert.equal(
+    confirmText(p, "run-ticket", "feat/02", singleList, null),
+    "Run feat/02 in demo? An agent will start work on it and spend tokens.",
+  );
+  assert.equal(
+    confirmText(p, "run", null, singleList, null),
+    "Run the ready tickets in demo?\n\nfeat/01\n  14–22 min · 39–56k out · 3.2–6.2M total · ~38% rework\nfeat/02\n\nAgents will start and spend tokens.",
+  );
+
+  // Two providers where every ticket keeps its provider (paused / answered)
+  const keepingList = {
+    listVersion: 10,
+    providers: ["claude-code", "codex"],
+    features: [{
+      slug: "feat",
+      tickets: [
+        {
+          ...BASE_TICKET,
+          id: "feat/01",
+          state: "paused",
+          provider: "codex",
+          estimate: VALID_ESTIMATE,
+          estimatesByProvider: { "claude-code": CLAUDE_ESTIMATE, codex: VALID_ESTIMATE },
+        },
+        {
+          ...BASE_TICKET,
+          id: "feat/02",
+          state: "answered",
+          provider: "claude-code",
+          estimate: CLAUDE_ESTIMATE,
+          estimatesByProvider: { "claude-code": CLAUDE_ESTIMATE, codex: null },
+        },
+        {
+          ...BASE_TICKET,
+          id: "feat/03",
+          state: "paused",
+          provider: "codex",
+          estimate: null,
+          estimatesByProvider: { "claude-code": CLAUDE_ESTIMATE, codex: null },
+        },
+      ],
+    }],
+  };
+  assert.equal(
+    confirmText(p, "run-ticket", "feat/01", keepingList, null),
+    "Run feat/01 in demo (continues on codex)?\n\nEstimate: 13–20 min · 18–27k out · 4.8–9.3M total · ~35% rework · ~7% fail\n\nAn agent will start work on it and spend tokens.",
+  );
+  assert.equal(
+    confirmText(p, "run-ticket", "feat/03", keepingList, null),
+    "Run feat/03 in demo (continues on codex)? An agent will start work on it and spend tokens.",
+  );
+  assert.equal(
+    confirmText(p, "run", null, keepingList, null),
+    "Run the ready tickets in demo?\n\nfeat/01 (codex)\n  13–20 min · 18–27k out · 4.8–9.3M total · ~35% rework · ~7% fail\nfeat/02 (claude-code)\n  14–22 min · 39–56k out · 3.2–6.2M total · ~38% rework\nfeat/03 (codex)\n\nAgents will start and spend tokens.",
+  );
+
+  // Without estimatesByProvider (even if legacy estimate is present), confirmation is unchanged
+  const withoutField = {
+    listVersion: 10,
+    providers: ["claude-code"],
+    features: [{
+      slug: "feat",
+      tickets: [{ ...BASE_TICKET, id: "feat/01", provider: "claude-code", estimate: CLAUDE_ESTIMATE }],
+    }],
+  };
+  assert.equal(
+    confirmText(p, "run-ticket", "feat/01", withoutField, null),
+    "Run feat/01 in demo? An agent will start work on it and spend tokens.",
+  );
+  assert.equal(
+    confirmText(p, "run", null, withoutField, null),
+    "Run the ready tickets in demo?\n\nfeat/01\n\nAgents will start and spend tokens.",
+  );
+
+  // Other actions do not change
+  assert.doesNotMatch(confirmText(p, "plan", null, singleList, "feat"), /Estimate|min ·/);
+  assert.doesNotMatch(confirmText(p, "merge", "feat/01", singleList, null), /Estimate|min ·/);
+  assert.doesNotMatch(confirmText(p, "retry", "feat/09", singleList, null), /Estimate|min ·/);
+  assert.doesNotMatch(confirmText(p, "watch", null, singleList, null), /Estimate|min ·/);
 });

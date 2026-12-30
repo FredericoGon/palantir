@@ -18,15 +18,23 @@ Tests slice functions out of `index.html` by name and position. Read the notes o
 
 **Blocked by:** 02, 03
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** medium (~350 lines)
 
-- [ ] Opening the dialog for one ticket shows the estimate for the suggested provider, and choosing another shows that provider's estimate and tooltip
-- [ ] In "Run the ready tickets", "alternate" shows each ticket's estimate for its suggested provider, and "every ticket on …" changes them all
-- [ ] A provider without an estimate shows the "no estimate" line only when another provider has one
-- [ ] Resuming and paused tickets keep the estimate of their own provider when the choice changes
-- [ ] The plain confirmation includes estimates for `run-ticket` and `run`
-- [ ] With an older Isengard, or without the new field, the dialog and the confirmation look as they do today
-- [ ] Server tests cover valid, malformed, missing and older-schema values
-- [ ] Root `npm test` passes
+- [x] Opening the dialog for one ticket shows the estimate for the suggested provider, and choosing another shows that provider's estimate and tooltip
+- [x] In "Run the ready tickets", "alternate" shows each ticket's estimate for its suggested provider, and "every ticket on …" changes them all
+- [x] A provider without an estimate shows the "no estimate" line only when another provider has one
+- [x] Resuming and paused tickets keep the estimate of their own provider when the choice changes
+- [x] The plain confirmation includes estimates for `run-ticket` and `run`
+- [x] With an older Isengard, or without the new field, the dialog and the confirmation look as they do today
+- [x] Server tests cover valid, malformed, missing and older-schema values
+- [x] Root `npm test` passes
+
+## Comments
+
+- Shared estimate text and tooltip formatting (`formatEstimateText`, `estimateTooltip`) plus safe `estimatesByProvider` lookup helpers (`estimateForProvider`, `hasAnyProviderEstimate`) live in the existing estimate helper block before `ticketSizeHtml`, so every test slice over `fmtNum`..`ticketCard` picks them up and `ticketEstimateHtml`, `askProvider` and `confirmText` share one implementation.
+- `server.mjs` validates `estimatesByProvider` into a null-prototype object (`Object.create(null)`) and ignores empty provider keys, keeping `__proto__` and `constructor` keys harmless.
+- Plain confirmation reads estimates from `estimatesByProvider` only (not the legacy `estimate` field), so older Isengard lists and schema 10 listings without `estimatesByProvider` stay unchanged. `run-ticket` shows `Estimate: ...` in its own paragraph; `run` indents each ticket's estimate under its line.
+- Verified with captured schema 10 `isengard tickets --json` output (`test/fixtures/tickets/estimates-by-provider-schema-10.json`), a live `server.mjs` + `engine/src/cli.ts` run, `npm test` (313 passed), and `cd engine && npm run check` (11/11 passed).
+- By eye during PR review: open the Run dialog on a real multi-provider ticket with history and switch between providers (including "alternate" and a provider without history) to confirm layout and tooltip updates.

@@ -757,12 +757,21 @@ const ticketEstimateOf = (x) => {
   if (!isNullableRate(x.failureRate) || !isNullableRate(x.reworkRate)) return null;
   return { provider: x.provider, model: x.model, method: x.method, sampleSize: x.sampleSize, durationMin, outputTokens, totalTokens, failureRate: x.failureRate, reworkRate: x.reworkRate };
 };
+const estimatesByProviderOf = (x) => {
+  if (!isPlainObject(x)) return null;
+  const out = Object.create(null);
+  for (const [provider, value] of Object.entries(x)) {
+    if (provider === "") continue;
+    out[provider] = ticketEstimateOf(value);
+  }
+  return out;
+};
 const mergeTicket = (t, rec, schemaVersion = 0) => {
   const hasEstimates = typeof schemaVersion === "number" && Number.isFinite(schemaVersion) && schemaVersion >= 10;
   return {
     id: t?.id ?? rec.id, path: t?.path ?? rec?.ticketPath ?? null, title: t?.title ?? null, branch: t?.branch ?? rec?.branch ?? null, status: t?.status ?? null,
     blockedBy: t?.blockedBy ?? [], ready: t?.ready ?? null, state: t?.state ?? null, reason: t?.reason ?? null, provider: t?.provider ?? null, paused: t?.paused ?? null, pullRequest: t?.pullRequest ?? null, lastFix: lastFixOf(t?.lastFix), commitsAhead: t?.commitsAhead ?? null,
-    size: hasEstimates ? ticketSizeOf(t?.size) : null, estimate: hasEstimates ? ticketEstimateOf(t?.estimate) : null, record: rec,
+    size: hasEstimates ? ticketSizeOf(t?.size) : null, estimate: hasEstimates ? ticketEstimateOf(t?.estimate) : null, estimatesByProvider: hasEstimates ? estimatesByProviderOf(t?.estimatesByProvider) : null, record: rec,
   };
 };
 

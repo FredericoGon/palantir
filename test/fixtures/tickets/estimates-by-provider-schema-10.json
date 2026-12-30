@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 10,
+  "base": "main",
+  "source": "local",
+  "providers": [
+    "claude-code",
+    "codex",
+    "antigravity"
+  ],
+  "featureBranch": null,
+  "waitingForYou": [],
+  "features": [
+    {
+      "slug": "est",
+      "specPath": ".scratch/est/spec.md",
+      "specStatus": "planned",
+      "plan": "planned",
+      "planPaused": null,
+      "planBranch": "sandcastle/est/plan",
+      "estimate": {
+        "estimatedCount": 1,
+        "totalCount": 2,
+        "durationMin": {
+          "low": 16,
+          "median": 17.5,
+          "high": 19
+        },
+        "outputTokens": {
+          "low": 25000,
+          "median": 25750,
+          "high": 26500
+        },
+        "totalTokens": {
+          "low": 6003500,
+          "median": 6004250,
+          "high": 6005000
+        }
+      },
+      "tickets": [
+        {
+          "id": "est/01",
+          "path": ".scratch/est/issues/01-ready.md",
+          "title": "01: Ready ticket",
+          "branch": "sandcastle/est/01-ready",
+          "status": "ready-for-agent",
+          "blockedBy": [],
+          "ready": true,
+          "state": "ready",
+          "reason": null,
+          "provider": "claude-code",
+          "paused": null,
+          "pullRequest": null,
+          "commitsAhead": null,
+          "lastFix": null,
+          "size": {
+            "label": "medium",
+            "estimatedLines": 250
+          },
+          "estimate": {
+            "provider": "claude-code",
+            "model": "opus",
+            "method": "model",
+            "sampleSize": 6,
+            "durationMin": {
+              "low": 16,
+              "median": 17.5,
+              "high": 19
+            },
+            "outputTokens": {
+              "low": 25000,
+              "median": 25750,
+              "high": 26500
+            },
+            "totalTokens": {
+              "low": 6003500,
+              "median": 6004250,
+              "high": 6005000
+            },
+            "failureRate": 0,
+            "reworkRate": 0.3333333333333333
+          },
+          "estimatesByProvider": {
+            "claude-code": {
+              "provider": "claude-code",
+              "model": "opus",
+              "method": "model",
+              "sampleSize": 6,
+              "durationMin": {
+                "low": 16,
+                "median": 17.5,
+                "high": 19
+              },
+              "outputTokens": {
+                "low": 25000,
+                "median": 25750,
+                "high": 26500
+              },
+              "totalTokens": {
+                "low": 6003500,
+                "median": 6004250,
+                "high": 6005000
+              },
+              "failureRate": 0,
+              "reworkRate": 0.3333333333333333
+            },
+            "codex": {
+              "provider": "codex",
+              "model": "gpt-6.2-sol",
+              "method": "model",
+              "sampleSize": 6,
+              "durationMin": {
+                "low": 11,
+                "median": 12.5,
+                "high": 14
+              },
+              "outputTokens": {
+                "low": 17000,
+                "median": 17750,
+                "high": 18500
+              },
+              "totalTokens": {
+                "low": 3403500,
+                "median": 3404250,
+                "high": 3405000
+              },
+              "failureRate": 0,
+              "reworkRate": 0.3333333333333333
+            },
+            "antigravity": null
+          }
+        },
+        {
+          "id": "est/02",
+          "path": ".scratch/est/issues/02-blocked.md",
+          "title": "02: Blocked ticket",
+          "branch": "sandcastle/est/02-blocked",
+          "status": "ready-for-agent",
+          "blockedBy": [
+            "est/01"
+          ],
+          "ready": false,
+          "state": "blocked",
+          "reason": "blocked by 01",
+          "provider": null,
+          "paused": null,
+          "pullRequest": null,
+          "commitsAhead": null,
+          "lastFix": null,
+          "size": {
+            "label": "large",
+            "estimatedLines": 750
+          },
+          "estimate": null,
+          "estimatesByProvider": null
+        }
+      ]
+    }
+  ]
+}
