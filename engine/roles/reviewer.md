@@ -61,6 +61,7 @@ When your input is a plan (tickets split from a spec, on a plan branch) rather t
 
 - every user story in the spec is covered by at least one ticket;
 - the blockers form no cycle and name only earlier tickets of the same feature;
+- each ticket could be built and tested with only its direct and indirect blockers merged;
 - each ticket is small enough for one pull request;
 - each ticket's acceptance criteria are checkable;
 - the files follow the format: `issues/<NN>-<slug>.md` numbered in order from `01`, with a title, **What to build**, **Blocked by**, **Status**, an optional `**Size:** <small|medium|large> (~<N> lines)` line (bare `**Size:** small`, `medium` or `large` is also valid, omitting it is fine when genuinely unsure, and `large` is descriptive only with no requirement to split) and an acceptance checklist.
