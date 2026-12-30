@@ -10,6 +10,7 @@ import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts"
 import {
   lastAskedRun,
   lastTicketOutcomes,
+  lastTicketRecords,
   latestAttempts,
   openQuestionRecords,
   pausedTicketRecords,
@@ -171,7 +172,7 @@ describe("passing check", () => {
     expect(requirePr(requests).draft).toBeUndefined();
 
     const record = requireRecord();
-    expect(record.schemaVersion).toBe(11);
+    expect(record.schemaVersion).toBe(12);
     expect(record.outcome).toBe("done");
     expect(record.check?.outcome).toBe("passed");
     const cmds = record.check?.attempts.at(0)?.commands ?? [];
@@ -568,16 +569,22 @@ const LEGACY_RECORDS = [
   },
   { schemaVersion: 9, kind: "ticket", ticket: "a/09", outcome: "look-again", pullRequest: null },
   { schemaVersion: 10, kind: "ticket", ticket: "a/09", outcome: "not-fixed", pullRequest: null },
+  {
+    schemaVersion: 11,
+    kind: "ticket",
+    ticket: "a/11",
+    outcome: "done",
+    pullRequest: "https://example.test/pull/11",
+  },
 ];
 
-describe("record schema version 11 compatibility", () => {
-  it("uses schemaVersion 11 and still reads records of versions 1 to 10", () => {
-    expect(RECORD_SCHEMA_VERSION).toBe(11);
+describe("record schema version 12 compatibility", () => {
+  it("reads records of versions 1 to 11 without rewriting them", () => {
+    expect(RECORD_SCHEMA_VERSION).toBe(12);
     mkdirSync(join(dir, ".isengard"), { recursive: true });
-    writeFileSync(
-      join(dir, ".isengard/runs.jsonl"),
-      `${LEGACY_RECORDS.map((entry) => JSON.stringify(entry)).join("\n")}\n`,
-    );
+    const path = join(dir, ".isengard/runs.jsonl");
+    const original = `${LEGACY_RECORDS.map((entry) => JSON.stringify(entry)).join("\n")}\n`;
+    writeFileSync(path, original);
 
     const outcomes = lastTicketOutcomes(dir);
     expect([
@@ -616,5 +623,10 @@ describe("record schema version 11 compatibility", () => {
       role: "reviewer",
       provider: "claude-code",
     });
+    expect(lastTicketRecords(dir).get("a/11")).toMatchObject({
+      outcome: "done",
+      pullRequest: "https://example.test/pull/11",
+    });
+    expect(readFileSync(path, "utf8")).toBe(original);
   });
 });

@@ -15,6 +15,7 @@ import type {
 import type { FailureKind, RunFailure } from "./core/failure.ts";
 import type { MergeQuestionStart, MergeRecord } from "./core/merge-check.ts";
 import type { ReviewReport, ReviewVerdict } from "./core/review-report.ts";
+import type { TicketSize } from "./tickets.ts";
 
 export type {
   AnalysisAttempt,
@@ -30,7 +31,7 @@ export type {
   RunFailure,
 };
 
-export const RECORD_SCHEMA_VERSION = 11;
+export const RECORD_SCHEMA_VERSION = 12;
 export const RECORDS_DIR = ".isengard";
 export const RECORDS_FILE = "runs.jsonl";
 
@@ -165,6 +166,8 @@ export interface TicketRecord {
   project: string;
   ticket: string;
   ticketPath: string;
+  /** The parsed ticket size when its pipeline started, if present and valid. */
+  size?: TicketSize;
   branch: string;
   /** When the ticket's pipeline started. */
   startedAt: string;

@@ -121,6 +121,28 @@ const SMALL_RESUME_LINES = [
   "**Size:** ~120 lines",
 ] as const;
 
+it("appends the ticket size after an answer while preserving the previous session's records", async () => {
+  writeTicket("**Size:** small (~80 lines)");
+  await runTicket();
+  const path = join(dir, ".isengard/runs.jsonl");
+  const before = readFileSync(path, "utf8");
+
+  await answerTicket();
+
+  const after = readFileSync(path, "utf8");
+  expect(after.startsWith(before)).toBe(true);
+  const line = after.slice(before.length).trimEnd().split("\n").at(-1);
+  if (!line) throw new Error("Expected the answer to append a ticket record");
+  const record: unknown = JSON.parse(line);
+  expect(record).toMatchObject({
+    schemaVersion: 12,
+    kind: "ticket",
+    startedBy: "answer",
+    outcome: "done",
+    size: { label: "small", estimatedLines: 80 },
+  });
+});
+
 describe("a small ticket that asked a Question", () => {
   beforeEach(() => {
     models.length = 0;

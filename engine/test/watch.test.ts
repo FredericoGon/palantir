@@ -406,14 +406,18 @@ describe("isengard watch", () => {
     const NOTHING = "true";
     const STOP = "echo x > work.txt && git add -A && git commit -qm work";
 
-    it("writes version 5 ticket records with the ticket's blob and what started the session", async () => {
+    it("records the ticket's blob and size from the watch checkout", async () => {
+      mergeOnRemote((clone) => {
+        writeFileSync(join(clone, T1), `${ticket("First", "None")}**Size:** large (~750 lines)\n`);
+      });
       const { options } = setup();
       await watch(options(DONE));
       const record = records().find((r) => r.kind === "ticket");
       expect(record).toMatchObject({
-        schemaVersion: 11,
+        schemaVersion: 12,
         startedBy: "watch",
         ticketBlob: git(dir, "rev-parse", `origin/main:${T1}`),
+        size: { label: "large", estimatedLines: 750 },
       });
       expect(record.startedAt).toMatch(/^\d{4}-/);
     });
@@ -466,7 +470,7 @@ describe("isengard watch", () => {
       expect(retried).toEqual(["f/01"]);
       expect(result.sessions.map((s) => s.results.map((r) => r.ticket.id))).toEqual([["f/01"]]);
       expect(requests).toHaveLength(1);
-      expect(records().find((r) => r.kind === "retry")).toMatchObject({ schemaVersion: 11, ticket: "f/01" });
+      expect(records().find((r) => r.kind === "retry")).toMatchObject({ schemaVersion: 12, ticket: "f/01" });
     });
 
     const logs: string[] = [];

@@ -4,8 +4,12 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] New ticket records include the original parsed label and line count, including null for a bare label, even if an agent edits the ticket later in the session.
-- [ ] An absent size produces no field, and recording a new session appends to existing records.
-- [ ] Engine tests exercise the normal ticket pipeline with a fake agent for present and absent sizes, and exercise reading existing schema 11 records without rewriting them.
+- [x] New ticket records include the original parsed label and line count, including null for a bare label, even if an agent edits the ticket later in the session.
+- [x] An absent size produces no field, and recording a new session appends to existing records.
+- [x] Engine tests exercise the normal ticket pipeline with a fake agent for present and absent sizes, and exercise reading existing schema 11 records without rewriting them.
+
+## Comments
+
+The shared pipeline records the size from the parsed ticket it receives at startup. The watch test gets its size from the remote checkout, and the answer test compares the record file before and after the resumed session.
