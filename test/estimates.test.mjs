@@ -14,6 +14,20 @@ const ENGINE_CLI = fileURLToPath(new URL("../engine/src/cli.ts", import.meta.url
 const VALID_RANGE = { low: 13.2, median: 16.5, high: 19.8 };
 const OUT_RANGE = { low: 18_100, median: 22_500, high: 27_400 };
 const TOTAL_RANGE = { low: 4_820_000, median: 6_900_000, high: 9_280_000 };
+const VALID_FEATURE_ESTIMATE = {
+  estimatedCount: 2,
+  totalCount: 3,
+  durationMin: { low: 25.4, median: 33.0, high: 41.6 },
+  outputTokens: { low: 36_200, median: 45_000, high: 54_800 },
+  totalTokens: { low: 9_640_000, median: 13_800_000, high: 18_560_000 },
+};
+const FULL_FEATURE_ESTIMATE = {
+  estimatedCount: 2,
+  totalCount: 2,
+  durationMin: { low: 10.2, median: 14.0, high: 18.4 },
+  outputTokens: null,
+  totalTokens: null,
+};
 const VALID_ESTIMATE = {
   provider: "codex",
   model: "gpt-6.2-sol",
@@ -49,6 +63,7 @@ const getJson = async (path) => {
   return res.json();
 };
 const byId = (body) => Object.fromEntries(body.features.flatMap((f) => f.tickets).map((t) => [t.id, t]));
+const bySlug = (body) => Object.fromEntries(body.features.map((f) => [f.slug, f]));
 
 async function makeStubProject(name, list, { version = "0.28.0", runs = null } = {}) {
   const dir = join(projects, name);
@@ -172,7 +187,7 @@ before(async () => {
       plan: "planned",
       planPaused: null,
       planBranch: "sandcastle/feat/plan",
-      estimate: null,
+      estimate: VALID_FEATURE_ESTIMATE,
       tickets: [
         { ...BASE_TICKET, id: "feat/01", size: { label: "medium", estimatedLines: 250 }, estimate: VALID_ESTIMATE },
         {
@@ -194,6 +209,28 @@ before(async () => {
         { ...BASE_TICKET, id: "feat/03", state: "blocked", ready: false, provider: null, size: { label: "large", estimatedLines: 750 }, estimate: null },
         { ...BASE_TICKET, id: "feat/04", size: null, estimate: null },
       ],
+    }, {
+      slug: "dur-only",
+      specPath: null,
+      specStatus: "planned",
+      plan: "planned",
+      planPaused: null,
+      planBranch: "sandcastle/dur-only/plan",
+      estimate: FULL_FEATURE_ESTIMATE,
+      tickets: [
+        { ...BASE_TICKET, id: "dur-only/01", size: null, estimate: null },
+      ],
+    }, {
+      slug: "none",
+      specPath: null,
+      specStatus: "planned",
+      plan: "planned",
+      planPaused: null,
+      planBranch: "sandcastle/none/plan",
+      estimate: null,
+      tickets: [
+        { ...BASE_TICKET, id: "none/01", size: null, estimate: null },
+      ],
     }],
   }, {
     runs: [{
@@ -204,6 +241,15 @@ before(async () => {
       startedBy: "run",
       startedAt: "2026-11-01T10:00:00.000Z",
       endedAt: "2026-11-01T10:15:00.000Z",
+      outcome: "done",
+    }, {
+      schemaVersion: 12,
+      kind: "ticket",
+      session: "s-rec-feat",
+      ticket: "recfeat/01",
+      startedBy: "run",
+      startedAt: "2026-11-01T11:00:00.000Z",
+      endedAt: "2026-11-01T11:15:00.000Z",
       outcome: "done",
     }],
   });
@@ -246,7 +292,34 @@ before(async () => {
         { ...BASE_TICKET, id: "bad/19", size: { label: "medium", estimatedLines: 200 }, estimate: { ...VALID_ESTIMATE, reworkRate: "0.2" } },
         { ...BASE_TICKET, id: "bad/20", size: { label: "medium", estimatedLines: 200 }, estimate: { ...VALID_ESTIMATE, model: "" } },
       ],
-    }],
+    }, ...[
+      ["bad-f01", "not-an-object"],
+      ["bad-f02", []],
+      ["bad-f03", { ...VALID_FEATURE_ESTIMATE, estimatedCount: 0 }],
+      ["bad-f04", { ...VALID_FEATURE_ESTIMATE, estimatedCount: -1 }],
+      ["bad-f05", { ...VALID_FEATURE_ESTIMATE, estimatedCount: 1.5 }],
+      ["bad-f06", { ...VALID_FEATURE_ESTIMATE, totalCount: 0 }],
+      ["bad-f07", { ...VALID_FEATURE_ESTIMATE, totalCount: 1.5 }],
+      ["bad-f08", { ...VALID_FEATURE_ESTIMATE, estimatedCount: 4, totalCount: 3 }],
+      ["bad-f09", { ...VALID_FEATURE_ESTIMATE, estimatedCount: "2" }],
+      ["bad-f10", { ...VALID_FEATURE_ESTIMATE, durationMin: null }],
+      ["bad-f11", { ...VALID_FEATURE_ESTIMATE, durationMin: { low: 20, median: 15, high: 25 } }],
+      ["bad-f12", { ...VALID_FEATURE_ESTIMATE, durationMin: { low: -1, median: 5, high: 10 } }],
+      ["bad-f13", { ...VALID_FEATURE_ESTIMATE, outputTokens: { low: 10, median: 20, high: 15 } }],
+      ["bad-f14", { ...VALID_FEATURE_ESTIMATE, outputTokens: "bad" }],
+      ["bad-f15", { ...VALID_FEATURE_ESTIMATE, totalTokens: { low: 10, median: 5, high: 20 } }],
+      ["bad-f16", { estimatedCount: 1, totalCount: 1, durationMin: VALID_RANGE, totalTokens: null }],
+      ["bad-f17", { estimatedCount: 1, totalCount: 1, durationMin: VALID_RANGE, outputTokens: null }],
+    ].map(([slug, estimate]) => ({
+      slug,
+      specPath: null,
+      specStatus: null,
+      plan: null,
+      planPaused: null,
+      planBranch: `sandcastle/${slug}/plan`,
+      estimate,
+      tickets: [{ ...BASE_TICKET, id: `${slug}/01`, size: { label: "small", estimatedLines: 50 }, estimate: VALID_ESTIMATE }],
+    }))],
   });
 
   await makeStubProject("schema-v9", {
@@ -261,6 +334,7 @@ before(async () => {
       plan: null,
       planPaused: null,
       planBranch: "sandcastle/old/plan",
+      estimate: VALID_FEATURE_ESTIMATE,
       tickets: [
         { ...BASE_TICKET, id: "old/01", size: { label: "medium", estimatedLines: 250 }, estimate: VALID_ESTIMATE },
       ],
@@ -326,10 +400,19 @@ test("GET /tickets passes valid schema 10 size and estimate fields through merge
   // Record-only ticket appended to a schema 10 list gets null for both
   assert.equal(t["feat/99"].size, null);
   assert.equal(t["feat/99"].estimate, null);
+
+  // Feature estimates pass through for schema 10, and records-only features get null
+  const f = bySlug(body);
+  assert.deepEqual(f.feat.estimate, VALID_FEATURE_ESTIMATE);
+  assert.deepEqual(f["dur-only"].estimate, FULL_FEATURE_ESTIMATE);
+  assert.equal(f.none.estimate, null);
+  assert.equal(f.recfeat.estimate, null);
 });
 
 test("GET /tickets returns null for malformed size or estimate items without dropping valid sibling items", async () => {
-  const t = byId(await getJson("/tickets?project=malformed-v10"));
+  const body = await getJson("/tickets?project=malformed-v10");
+  const t = byId(body);
+  const f = bySlug(body);
 
   assert.equal(t["bad/01"].size, null);
   assert.deepEqual(t["bad/01"].estimate, VALID_ESTIMATE);
@@ -343,33 +426,49 @@ test("GET /tickets returns null for malformed size or estimate items without dro
     assert.deepEqual(t[id].size, { label: "medium", estimatedLines: 200 }, `${id} should keep valid size`);
     assert.equal(t[id].estimate, null, `${id} malformed estimate should be null`);
   }
+
+  for (let i = 1; i <= 17; i++) {
+    const slug = `bad-f${String(i).padStart(2, "0")}`;
+    assert.equal(f[slug].estimate, null, `${slug} malformed feature estimate should be null`);
+    assert.deepEqual(t[`${slug}/01`].estimate, VALID_ESTIMATE, `${slug} valid ticket estimate should survive`);
+  }
 });
 
 test("GET /tickets returns null size and estimate for schema 9 and records-only fallback", async () => {
-  const v9 = byId(await getJson("/tickets?project=schema-v9"));
+  const v9Body = await getJson("/tickets?project=schema-v9");
+  const v9 = byId(v9Body);
   assert.equal(v9["old/01"].size, null);
   assert.equal(v9["old/01"].estimate, null);
+  assert.equal(bySlug(v9Body).old.estimate, null);
 
   const rec = await getJson("/tickets?project=records-only");
   assert.equal(rec.source, "records");
   const rt = byId(rec);
   assert.equal(rt["rec/01"].size, null);
   assert.equal(rt["rec/01"].estimate, null);
+  assert.equal(bySlug(rec).rec.estimate, null);
 });
 
-async function loadPageHelpers() {
+async function loadPageHelpers(ticketData = null) {
   const html = await readFile(INDEX, "utf8");
+  const slice = (from, to) => {
+    const a = html.indexOf(from), b = html.indexOf(to, a);
+    assert.ok(a >= 0 && b > a, from);
+    return html.slice(a, b);
+  };
   const src = [
     html.match(/const esc = .*\n/)[0],
     html.match(/const fmtNum = [\s\S]*?\nconst ticketCard = [\s\S]*?\n};\n/)[0],
     html.match(/const STATE_WORDS = [\s\S]*?\nconst listedTicketHtml = [\s\S]*?\n};\n/)[0],
     html.match(/const ACTION_NEEDS = [\s\S]*?\nconst limitsOf = .*\n/)[0],
+    slice("// A feature with nothing left to do", "// ---- ideas, from GET /ideas"),
   ].join("\n");
+  const ticketLists = new Map(ticketData ? [[PROJECT.name, { data: ticketData }]] : []);
   const fn = new Function(
-    "addEventListener", "ago", "pullHtml", "pullLists",
-    `${src}\nreturn { listedTicketHtml, ticketSizeHtml, ticketEstimateHtml, fmtEstimateDuration, fmtEstimateTokens };`,
+    "addEventListener", "ago", "pullHtml", "pullLists", "ticketLists",
+    `${src}\nreturn { listedTicketHtml, ticketListHtml, ticketSizeHtml, ticketEstimateHtml, fmtEstimateDuration, fmtEstimateTokens };`,
   );
-  return { html, ...fn(() => {}, () => "1m ago", () => "", new Map()) };
+  return { html, ...fn(() => {}, () => "1m ago", () => "", new Map(), ticketLists) };
 }
 
 const PROJECT = { name: "demo", isengardInstalled: true, isengardVersion: "0.28.0", session: null, watch: null };
@@ -418,6 +517,19 @@ test("GET /tickets works end-to-end against real schema 10 output from isengard 
   const blockedHtml = listedTicketHtml(PROJECT, t["est/02"]);
   assert.match(blockedHtml, /Large ~750 lines/);
   assert.doesNotMatch(blockedHtml, /estimate-line/);
+
+  const feat = bySlug(body).est;
+  assert.ok(feat.estimate, "feature gets a combined estimate from real CLI");
+  assert.equal(feat.estimate.estimatedCount, 1);
+  assert.equal(feat.estimate.totalCount, 2);
+
+  const { ticketListHtml } = await loadPageHelpers(body);
+  const summary = ticketListHtml(PROJECT).match(/<summary>[\s\S]*?<\/summary>/)?.[0] ?? "";
+  assert.match(summary, /feature-estimate/);
+  assert.match(summary, /min/);
+  assert.match(summary, /out/);
+  assert.match(summary, /total/);
+  assert.match(summary, /\(1 of 2 tickets\)/);
 });
 
 test("listedTicketHtml renders size badge, ranges, rework, positive failure rate and escaped tooltip", async () => {
@@ -560,4 +672,122 @@ test("blocked tickets show size badge without estimate; running, excluded states
   });
   assert.doesNotMatch(old, /size-badge|estimate-line/);
   assert.match(old, /01: Old/);
+});
+
+test("ticketListHtml renders feature estimates with full and partial coverage and available token ranges", async () => {
+  const renderSummary = async (data) => {
+    const { ticketListHtml } = await loadPageHelpers(data);
+    return ticketListHtml(PROJECT).match(/<summary>[\s\S]*?<\/summary>/)?.[0] ?? "";
+  };
+  const makeFeature = (estimate) => ({
+    slug: "feat",
+    specPath: ".scratch/feat/spec.md",
+    specStatus: "planned",
+    plan: "planned",
+    planPaused: null,
+    planRun: null,
+    estimate,
+    tickets: [
+      { ...BASE_TICKET, id: "feat/01", state: "done", ready: false, record: null },
+      { ...BASE_TICKET, id: "feat/02", state: "ready", ready: true, record: null },
+    ],
+  });
+
+  // Partial coverage with all ranges
+  const partial = await renderSummary({ source: "isengard", listVersion: 10, note: null, features: [makeFeature(VALID_FEATURE_ESTIMATE)] });
+  assert.match(partial, /1 of 2 done · 1 ready/);
+  assert.match(partial, /class="muted feature-estimate">· 25–42 min · 36–55k out · 9\.6–19M total \(2 of 3 tickets\)<\/span>/);
+
+  // Full coverage omits (N of M tickets)
+  const full = await renderSummary({
+    source: "isengard",
+    listVersion: 10,
+    note: null,
+    features: [makeFeature({ ...VALID_FEATURE_ESTIMATE, estimatedCount: 3, totalCount: 3 })],
+  });
+  assert.match(full, /class="muted feature-estimate">· 25–42 min · 36–55k out · 9\.6–19M total<\/span>/);
+  assert.doesNotMatch(full, /of 3 tickets/);
+
+  // Missing both token ranges shows duration only
+  const durOnly = await renderSummary({ source: "isengard", listVersion: 10, note: null, features: [makeFeature(FULL_FEATURE_ESTIMATE)] });
+  assert.match(durOnly, /class="muted feature-estimate">· 10–18 min<\/span>/);
+  assert.doesNotMatch(durOnly, /out|total|of 2 tickets/);
+
+  // Missing one token range shows duration and the available token range
+  const outOnly = await renderSummary({
+    source: "isengard",
+    listVersion: 10,
+    note: null,
+    features: [makeFeature({ ...VALID_FEATURE_ESTIMATE, estimatedCount: 1, totalCount: 2, totalTokens: null })],
+  });
+  assert.match(outOnly, /class="muted feature-estimate">· 25–42 min · 36–55k out \(1 of 2 tickets\)<\/span>/);
+  assert.doesNotMatch(outOnly, /total/);
+
+  const totalOnly = await renderSummary({
+    source: "isengard",
+    listVersion: 10,
+    note: null,
+    features: [makeFeature({ ...VALID_FEATURE_ESTIMATE, estimatedCount: 2, totalCount: 2, outputTokens: null })],
+  });
+  assert.match(totalOnly, /class="muted feature-estimate">· 25–42 min · 9\.6–19M total<\/span>/);
+  assert.doesNotMatch(totalOnly, /out/);
+});
+
+test("ticketListHtml preserves existing feature summary for absent, malformed, schema 9 and records-only data", async () => {
+  const renderSummary = async (data) => {
+    const { ticketListHtml } = await loadPageHelpers(data);
+    return ticketListHtml(PROJECT).match(/<summary>[\s\S]*?<\/summary>/)?.[0] ?? "";
+  };
+  const makeFeature = (estimate) => ({
+    slug: "feat",
+    specPath: ".scratch/feat/spec.md",
+    specStatus: "planned",
+    plan: "planned",
+    planPaused: null,
+    planRun: null,
+    ...(estimate !== undefined ? { estimate } : {}),
+    tickets: [
+      { ...BASE_TICKET, id: "feat/01", state: "done", ready: false, record: null },
+      { ...BASE_TICKET, id: "feat/02", state: "ready", ready: true, record: null },
+    ],
+  });
+
+  const baseline = await renderSummary({ source: "isengard", listVersion: 10, note: null, features: [makeFeature(undefined)] });
+  assert.doesNotMatch(baseline, /feature-estimate/);
+
+  // Explicit null estimate matches baseline exactly
+  assert.equal(
+    await renderSummary({ source: "isengard", listVersion: 10, note: null, features: [makeFeature(null)] }),
+    baseline,
+  );
+
+  // Malformed feature estimates match baseline exactly
+  for (const bad of [
+    "nope",
+    { ...VALID_FEATURE_ESTIMATE, estimatedCount: 0 },
+    { ...VALID_FEATURE_ESTIMATE, estimatedCount: 4, totalCount: 3 },
+    { ...VALID_FEATURE_ESTIMATE, durationMin: { low: 20, median: 15, high: 25 } },
+    { ...VALID_FEATURE_ESTIMATE, outputTokens: "bad" },
+    { ...VALID_FEATURE_ESTIMATE, totalTokens: { low: -1, median: 0, high: 1 } },
+  ]) {
+    assert.equal(
+      await renderSummary({ source: "isengard", listVersion: 10, note: null, features: [makeFeature(bad)] }),
+      baseline,
+      `malformed ${JSON.stringify(bad)} should preserve baseline summary`,
+    );
+  }
+
+  // Schema 9 omits feature estimate even if present on data
+  assert.equal(
+    await renderSummary({ source: "isengard", listVersion: 9, note: null, features: [makeFeature(VALID_FEATURE_ESTIMATE)] }),
+    baseline,
+  );
+
+  // Records-only fallback omits feature estimate even if present on data
+  const recBaseline = await renderSummary({ source: "records", note: null, features: [makeFeature(undefined)] });
+  assert.equal(
+    await renderSummary({ source: "records", note: null, features: [makeFeature(VALID_FEATURE_ESTIMATE)] }),
+    recBaseline,
+  );
+  assert.doesNotMatch(recBaseline, /feature-estimate/);
 });
