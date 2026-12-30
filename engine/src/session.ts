@@ -27,6 +27,7 @@ import { runProjectAnalysis, shortAnalyzedCommit } from "./adapters/analysis.ts"
 import { analysisEnvPreflight, resolveAnalysisEnv } from "./adapters/analysis-env.ts";
 import { fetchBaseBranch, logIfReadyToFinish } from "./adapters/feature-state.ts";
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
+import { countChangedLinesForCommits } from "./adapters/changed-lines.ts";
 import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
 import { checkFixUpPrompt, runProjectCheck } from "./adapters/check-fixup.ts";
 import { prepareSessionPackageCache, type PackageCacheResult } from "./adapters/package-cache-fill.ts";
@@ -1263,6 +1264,19 @@ function analyzeTicketCommit(params: {
   });
 }
 
+function changedLinesField(
+  cwd: string,
+  ticket: Ticket,
+  startedBy: StartedBy,
+  commits: readonly string[],
+  ticketsDir: string,
+): Pick<TicketRecord, "changedLines"> {
+  if (ticket.plan || (startedBy !== "run" && startedBy !== "watch" && startedBy !== "answer")) return {};
+  if (commits.length === 0) return {};
+  const count = countChangedLinesForCommits(cwd, commits, ticketsDir);
+  return count === null ? {} : { changedLines: count };
+}
+
 export async function runTicket(
   options: RunOptions,
   ticket: Ticket,
@@ -1307,6 +1321,7 @@ export async function runTicket(
   let runCount = 0;
   let lastCommits = 0;
   let anyCommits = resume !== undefined || pause !== undefined;
+  const pipelineCommits: string[] = [];
   const projectLessons: { finding: Finding; source: FindingSource }[] = [];
   const warn = options.warn ?? console.warn;
   const key = ticketKeyFor(config.ticketKey, ticket.feature, warn);
@@ -1378,7 +1393,11 @@ export async function runTicket(
       keepInterrupts: options.signal !== undefined,
       copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
     }, readyCommands(provider, config.setup, builtByIsengard), options.packageCache?.warn);
-    const sandbox = withSignInReady(withOwnCommitList(created, warn), provider, builtByIsengard);
+    const sandbox = withSignInReady(
+      withOwnCommitList(created, warn, (shas) => pipelineCommits.push(...shas)),
+      provider,
+      builtByIsengard,
+    );
     try {
       const checkStep = async (): Promise<PipelineStep[]> => {
         if (pausedAt || question || !anyCommits || ticket.plan) return [];
@@ -1538,6 +1557,7 @@ export async function runTicket(
           });
           warnOnRetroCommit(config.projectLessons, ticket.branch, retro.commits, warn);
           warnOnUnkeyedCommits(cwd, key, ticket.branch, [...commits, ...retro.commits], warn);
+          pipelineCommits.push(...commits, ...retro.commits);
           const source = { role, project, ticket: ticket.id, session, startedAt };
           for (const finding of output?.findings ?? []) {
             // A project lesson the retro committed is reviewed in the pull request. One it only reported
@@ -1746,6 +1766,7 @@ export async function runTicket(
         },
       });
     }
+    const startedBy: StartedBy = options.startedBy ?? "run";
     appendRecord(cwd, {
       schemaVersion: RECORD_SCHEMA_VERSION,
       kind: "ticket",
@@ -1756,8 +1777,9 @@ export async function runTicket(
       branch: ticket.branch,
       startedAt,
       ...(size === undefined ? {} : { size }),
+      ...changedLinesField(cwd, ticket, startedBy, pipelineCommits, config.ticketsDir),
       ticketBlob: blob,
-      startedBy: options.startedBy ?? "run",
+      startedBy,
       endedAt: clock().toISOString(),
       outcome,
       ...(outcome === "done" || outcome === "check-failed" ? { commit: branchHead() } : {}),

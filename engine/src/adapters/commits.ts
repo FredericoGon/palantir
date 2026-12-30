@@ -11,7 +11,11 @@ export class UnreadableCommitsError extends Error {}
  * `git rev-list` fails, which looks like an agent that committed nothing, and Isengard deletes such a branch.
  * Here a failure to read them throws `UnreadableCommitsError` instead.
  */
-export function withOwnCommitList(sandbox: Sandbox, warn: (line: string) => void): Sandbox {
+export function withOwnCommitList(
+  sandbox: Sandbox,
+  warn: (line: string) => void,
+  onFailedRunCommits?: (shas: string[]) => void,
+): Sandbox {
   // Git is asked from the ticket's worktree: it keeps working there when `.git/commondir` breaks the main repository.
   const { worktreePath, branch } = sandbox;
   return {
@@ -19,7 +23,17 @@ export function withOwnCommitList(sandbox: Sandbox, warn: (line: string) => void
     run: async (options) => {
       removeStrayCommondir(worktreePath, warn);
       const before = git(worktreePath, "rev-parse", "HEAD");
-      const result = await sandbox.run(options);
+      let result;
+      try {
+        result = await sandbox.run(options);
+      } catch (error) {
+        try {
+          onFailedRunCommits?.(commitsSince(worktreePath, before, branch).map(({ sha }) => sha));
+        } catch {
+          // Measuring the failed run is best effort. Preserve its original error if Git cannot read the branch.
+        }
+        throw error;
+      }
       removeStrayCommondir(worktreePath, warn);
       return { ...result, commits: commitsSince(worktreePath, before, branch) };
     },
