@@ -1,8 +1,10 @@
 # Spec: A cheaper, better-informed second review
 
-**Status:** draft
+**Status:** planned
 
 [Palantír issue #315](https://github.com/FredericoGon/palantir/issues/315)
+
+Track the live trial in [second-review-effort/01](issues/01-review-the-live-trial.md).
 
 ## Problem
 
