@@ -126,7 +126,7 @@ Keep all math pure and deterministic (zero I/O in `core/estimate.ts`).
   - **Ticket card (`listedTicketHtml`):** on open agent tickets (when not currently running and `t.state` is not `done`, `awaiting-review`, `check-failed`, or `not-for-agent`):
     - When `t.size` is present, show a compact T-shirt badge (`Small`, `Medium`, or `Large`, plus `~N lines` when `estimatedLines` is set).
     - When `t.estimate` is present, show a compact estimate line underneath the header/status with: time range (e.g. `13–20 min`), output tokens range (e.g. `18–27k out`), total tokens range (e.g. `4.8–9.3M total`), rework rate when non-null (e.g. `~35% rework`), and failure rate only when `> 0` (e.g. `~7% fail`), plus a subtle tooltip (`title`) naming the provider, model and sample size (`based on 40 runs on codex / gpt-6.2-sol`).
-  - **Feature summary (`ticketListHtml`):** when `f.estimate` is present, show the combined range next to the feature's progress text (or as a compact summary line inside `<details class="feature">` right under `<summary>`): time range, output tokens range, total tokens range, and `(${estimatedCount} of ${totalCount} tickets)` whenever `estimatedCount < totalCount`.
+  - **Feature summary (`ticketListHtml`)** (replaced by `.scratch/estimate-follow-ups/spec.md`: the title shows no estimate)**:** when `f.estimate` is present, show the combined range next to the feature's progress text (or as a compact summary line inside `<details class="feature">` right under `<summary>`): time range, output tokens range, total tokens range, and `(${estimatedCount} of ${totalCount} tickets)` whenever `estimatedCount < totalCount`.
   - Projects running Isengard with `listVersion < 10` render identically to today.
 
 ### 7. Documentation (`engine/README.md`)
@@ -157,7 +157,7 @@ Keep all math pure and deterministic (zero I/O in `core/estimate.ts`).
 
 - Dollar cost estimates or model price tables (left for a follow-up if needed).
 - Estimating planner runs (`<feature>/plan`) before clicking Plan.
-- Showing estimates in Palantír's Run confirmation modal or updating them when switching providers in the modal.
+- Showing estimates in Palantír's Run confirmation modal or updating them when switching providers in the modal. (Now planned in `.scratch/estimate-follow-ups/spec.md`.)
 - Printing estimates in terminal `isengard run`, `isengard run --dry-run`, or `isengard tickets` text output, or adding an `isengard estimate` CLI command.
 - Pooling run records across multiple projects.
 - Automatically switching the regression fit from `changedLines` to `estimatedLines`.

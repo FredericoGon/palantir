@@ -8,6 +8,8 @@ Isengard computes pre-run estimates per `(provider, model)` from the project's r
 
 **No provider, no estimate.** Time and tokens differ sharply between providers and models, so only tickets that already have a provider (suggested or resumed) receive an estimate. Whole-feature totals sum medians and combine spreads in quadrature across estimated remaining agent tickets, labelled with how many tickets are covered when some have no estimate.
 
+**One estimate per provider where the developer chooses.** Palantír's Run dialog offers a choice of provider, so Isengard also lists an estimate for each configured provider, and the dialog shows the one for the current choice. Each number is labelled with its provider, so it doesn't mislead the way a guessed provider would. Palantír shows estimates on the ticket and in that dialog, not in a feature's title.
+
 **Same project and matching pipeline shape.** Comparable runs come from the same project's `.isengard/runs.jsonl`, matching `(provider, model)` and whether `check` ran, capped to a recent window. Records stay append-only (ADR 0005): new runs save `size`, `changedLines`, `effort` and streamed tokens on failed runs, while recent older records lacking `changedLines` are measured lazily from Git on read so estimates work on day one.
 
 ## Considered options
