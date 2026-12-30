@@ -16,6 +16,13 @@ import {
   type TicketPause,
 } from "./records.ts";
 
+export type TicketSizeLabel = "small" | "medium" | "large";
+
+export interface TicketSize {
+  readonly label: TicketSizeLabel;
+  readonly estimatedLines: number | null;
+}
+
 export interface TicketPauseInfo extends TicketPause {
   readonly limit: string | null;
   readonly resetsAt: string | null;
@@ -34,7 +41,9 @@ export interface Ticket {
   status: string;
   /** Full ticket ids. */
   blockedBy: string[];
-  /** Set when the ticket has a `Size: small` line: its implementer runs on the role's small model. */
+  /** Parsed `Size` field when present and valid. */
+  size?: TicketSize;
+  /** Set when the ticket's parsed size label is `small`: its implementer runs on the role's small model. */
   small?: true;
   branch: string;
   /** Set on the stand-in ticket of a planning session: its path is the spec's and its id is `<feature>/plan`. */
@@ -74,9 +83,68 @@ export function parseStatus(text: string): string {
   return readField(text, "Status")?.split(/\s/)[0].toLowerCase() ?? "";
 }
 
-/** Whether a ticket's text has a `Size: small` line, ignoring case. Any other value, or no line, is not small. */
+const SMALL_MAX_LINES = 150;
+const MEDIUM_MAX_LINES = 500;
+const BARE_SIZE_RE = /^(small|medium|large)$/i;
+const LABELED_SIZE_RE = /^(small|medium|large)\s+(?:\(\s*~?(\d+)\s+lines?\s*\)|~(\d+)\s+lines?)$/i;
+const NUMBER_SIZE_RE = /^(?:(\d+)|\(\s*~?(\d+)\s+lines?\s*\)|~?(\d+)\s+lines?)$/i;
+
+function sizeLabelForLines(lines: number): TicketSizeLabel {
+  if (lines <= SMALL_MAX_LINES) return "small";
+  if (lines <= MEDIUM_MAX_LINES) return "medium";
+  return "large";
+}
+
+function parsePositiveInt(digits: string | undefined): number | null {
+  if (digits === undefined) return null;
+  const value = Number(digits);
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+function toSizeLabel(raw: string): TicketSizeLabel {
+  const lower = raw.toLowerCase();
+  if (lower === "small" || lower === "medium") return lower;
+  return "large";
+}
+
+function parseLabeledSize(value: string): TicketSize | null {
+  const bare = BARE_SIZE_RE.exec(value);
+  if (bare) {
+    const labelText = bare.at(1);
+    return labelText === undefined ? null : { label: toSizeLabel(labelText), estimatedLines: null };
+  }
+  const labeled = LABELED_SIZE_RE.exec(value);
+  if (!labeled) return null;
+  const labelText = labeled.at(1);
+  const estimatedLines = parsePositiveInt(labeled.at(2) ?? labeled.at(3));
+  return labelText === undefined || estimatedLines === null
+    ? null
+    : { label: toSizeLabel(labelText), estimatedLines };
+}
+
+function parseNumberedSize(value: string): TicketSize | null {
+  const numbered = NUMBER_SIZE_RE.exec(value);
+  if (!numbered) return null;
+  const estimatedLines = parsePositiveInt(numbered.at(1) ?? numbered.at(2) ?? numbered.at(3));
+  return estimatedLines === null ? null : { label: sizeLabelForLines(estimatedLines), estimatedLines };
+}
+
+/** Parses a ticket's `Size` field into its label and optional positive line estimate, or null when missing or invalid. */
+export function parseSize(text: string): TicketSize | null {
+  const value = readField(text, "Size");
+  if (!value) return null;
+  return parseLabeledSize(value) ?? parseNumberedSize(value);
+}
+
+/** Whether a ticket's parsed `Size` label is `small`. Any other value, or no line, is not small. */
 export function parseSmall(text: string): boolean {
-  return readField(text, "Size")?.toLowerCase() === "small";
+  return parseSize(text)?.label === "small";
+}
+
+function sizeFields(text: string): Pick<Ticket, "size" | "small"> {
+  const size = parseSize(text);
+  if (!size) return {};
+  return size.label === "small" ? { size, small: true as const } : { size };
 }
 
 function parseBlockedBy(value: string | undefined, feature: string): string[] {
@@ -116,7 +184,7 @@ export function listTickets(projectDir: string, config: Config): Ticket[] {
         title: text.match(/^#\s+(.+)$/m)?.[1].trim() ?? name,
         status: parseStatus(text),
         blockedBy: parseBlockedBy(readField(text, "Blocked by"), feature),
-        ...(parseSmall(text) ? { small: true as const } : {}),
+        ...sizeFields(text),
         branch: branchFor(config, feature, name),
       });
     }

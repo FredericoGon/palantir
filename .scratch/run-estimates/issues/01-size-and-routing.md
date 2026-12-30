@@ -6,8 +6,12 @@ Update step 3 in `engine/roles/planner.md` and “Reviewing a plan” in `engine
 
 **Blocked by:** None
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Extended and legacy sizes parse as specified, and the same explicit label drives both `parseSmall` and model selection. A number-only size derives the label at both thresholds.
-- [ ] The Planner and Reviewer role files describe the agreed format and treatment of large and uncertain tickets. The Planner chooses the label from the unrounded count and writes a positive rounded count, including for changes under 5 lines.
-- [ ] Engine tests cover all three extended and bare labels, both number-only examples `~120 lines` and `~400 lines`, plain integers, threshold boundaries, `small (~300 lines)`, casing, bold Markdown variants, invalid and missing fields, and continued small-model routing through the existing ticket-size and resume tests.
+- [x] Extended and legacy sizes parse as specified, and the same explicit label drives both `parseSmall` and model selection. A number-only size derives the label at both thresholds.
+- [x] The Planner and Reviewer role files describe the agreed format and treatment of large and uncertain tickets. The Planner chooses the label from the unrounded count and writes a positive rounded count, including for changes under 5 lines.
+- [x] Engine tests cover all three extended and bare labels, both number-only examples `~120 lines` and `~400 lines`, plain integers, threshold boundaries, `small (~300 lines)`, casing, bold Markdown variants, invalid and missing fields, and continued small-model routing through the existing ticket-size and resume tests.
+
+## Comments
+
+- In `engine/roles/planner.md`, the exclusion wording says "excluding the configured tickets directory, any scratch directory, lockfiles and generated files" instead of naming `.scratch/` literally, because `engine/test/tickets-dir-commands.test.ts` asserts that prompts for projects using a custom `ticketsDir` never contain the literal string `.scratch`.

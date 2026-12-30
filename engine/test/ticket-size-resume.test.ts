@@ -75,6 +75,15 @@ function fakeAgent(shell: string): AgentProvider {
 
 const quiet = (): void => undefined;
 
+function writeTicket(sizeLine: string): void {
+  writeFileSync(
+    join(dir, TICKET),
+    `# Add the thing\n\n**Blocked by:** None\n\n**Status:** ready-for-agent\n${sizeLine}\n`,
+  );
+  git(dir, "add", "-A");
+  git(dir, "commit", "-m", "tickets");
+}
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "isengard-sz-"));
   scratch = mkdtempSync(join(tmpdir(), "isengard-sz-scratch-"));
@@ -84,12 +93,6 @@ beforeEach(() => {
   git(dir, "config", "user.email", "t@example.com");
   git(dir, "config", "user.name", "Test");
   mkdirSync(join(dir, ".scratch/f/issues"), { recursive: true });
-  writeFileSync(
-    join(dir, TICKET),
-    "# Add the thing\n\n**Blocked by:** None\n\n**Status:** ready-for-agent\n**Size:** small\n",
-  );
-  git(dir, "add", "-A");
-  git(dir, "commit", "-m", "tickets");
 });
 
 afterEach(() => {
@@ -111,36 +114,55 @@ const answerTicket = () =>
 /** The model named in each quota check since the last clear, in order. */
 const checkedModels = () => vi.mocked(checkQuotaBeforeRun).mock.calls.map(([p]) => p.model);
 
+const SMALL_RESUME_LINES = [
+  "**Size:** small",
+  "**Size:** small (~80 lines)",
+  "**Size:** small (~300 lines)",
+  "**Size:** ~120 lines",
+] as const;
+
 describe("a small ticket that asked a Question", () => {
   beforeEach(() => {
     models.length = 0;
     vi.mocked(checkQuotaBeforeRun).mockClear();
   });
 
-  it("runs on the same model, for the agent and the run records, after the answer", async () => {
-    await runTicket();
-    await answerTicket();
-    const runs = readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")
-      .trim()
-      .split("\n")
-      .map((l) => JSON.parse(l) as { kind: string; role: string; model: string });
-    const implementers = runs.filter((r) => r.kind === "run" && r.role === "implementer");
-    expect(models.filter((m) => m.startsWith("implementer"))).toEqual([
-      "implementer:haiku",
-      "implementer:haiku",
-    ]);
-    expect(implementers.map((r) => r.model)).toEqual(["haiku", "haiku"]);
-  });
+  it.each(SMALL_RESUME_LINES)(
+    "runs %j on the same model, for the agent and the run records, after the answer",
+    async (sizeLine) => {
+      writeTicket(sizeLine);
+      await runTicket();
+      await answerTicket();
+      const runs = readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { kind: string; role: string; model: string });
+      const implementers = runs.filter((r) => r.kind === "run" && r.role === "implementer");
+      expect(models.filter((m) => m.startsWith("implementer"))).toEqual([
+        "implementer:haiku",
+        "implementer:haiku",
+      ]);
+      expect(implementers.map((r) => r.model)).toEqual(["haiku", "haiku"]);
+    },
+  );
 
-  it("has its quota checked for the small model before the run", async () => {
-    await runTicket();
-    expect(checkedModels()).toEqual(["haiku"]);
-  });
+  it.each(SMALL_RESUME_LINES)(
+    "has its quota checked for the small model before the run for %j",
+    async (sizeLine) => {
+      writeTicket(sizeLine);
+      await runTicket();
+      expect(checkedModels()).toEqual(["haiku"]);
+    },
+  );
 
-  it("has its quota checked for the small model before it resumes", async () => {
-    await runTicket();
-    vi.mocked(checkQuotaBeforeRun).mockClear();
-    await answerTicket();
-    expect(checkedModels().at(0)).toBe("haiku");
-  });
+  it.each(SMALL_RESUME_LINES)(
+    "has its quota checked for the small model before it resumes for %j",
+    async (sizeLine) => {
+      writeTicket(sizeLine);
+      await runTicket();
+      vi.mocked(checkQuotaBeforeRun).mockClear();
+      await answerTicket();
+      expect(checkedModels().at(0)).toBe("haiku");
+    },
+  );
 });
