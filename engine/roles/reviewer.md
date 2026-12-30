@@ -30,6 +30,7 @@ Also:
 - Read the whole diff line by line, looking for repeated, leftover or stray lines; harmless ones pass every check, so only reading finds them.
 - Re-run a failing test several times before deciding it is flaky, and ask whether the flake is real behaviour.
 - Run the changed behaviour once against real data or real output where you can, not only the tests.
+- Ask what a change to a fixture or to test setup hides, and look for that effect once with input that was not prepared for it. See that a test on order fails when the action comes too early, and that a test that something never appears in the output searches all of it, not only the first entry.
 - Check each assumption the change makes about the outside world (package names, paths, another tool's output, browser or sandbox limits) against the real thing.
 - For a change to a stop, retry or cleanup path, check what happens when a stop or a crash arrives at each of its steps. Check the next attempt or a continuation too: whether it uses results of discarded or unpublished work, and what it does when settings have changed since or saved state, such as a session, no longer exists.
 - When something needs a human's eyes, say exactly what they must look at under `## Comments`.
