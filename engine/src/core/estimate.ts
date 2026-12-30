@@ -20,6 +20,18 @@ const MINUTE_MS = 60_000;
 
 const TICKET_PIPELINE_STARTERS = new Set(["run", "watch", "answer"]);
 const FINISHED_OUTCOMES = new Set(["done", "ready-for-human"]);
+const FAILURE_OUTCOMES = new Set(["failed", "check-failed", "blocked", "no-commits"]);
+const EXCLUDED_FAILURE_OUTCOMES = new Set(["paused", "asked"]);
+const EXCLUDED_FAILURE_KINDS = new Set(["limit-reached", "did-not-start", "stopped"]);
+const REMAINING_AGENT_STATES = new Set([
+  "ready",
+  "blocked",
+  "paused",
+  "waiting-for-answer",
+  "answered",
+  "branch-kept",
+  "skipped",
+]);
 
 export interface EstimateSize {
   readonly label: EstimateSizeLabel;
@@ -99,6 +111,35 @@ export interface TicketRangePrediction {
   readonly durationMin: EstimateRange;
   readonly outputTokens: EstimateRange | null;
   readonly totalTokens: EstimateRange | null;
+}
+
+export interface TicketEstimate extends TicketRangePrediction {
+  readonly failureRate: number | null;
+  readonly reworkRate: number | null;
+}
+
+export interface FeatureEstimateRanges {
+  readonly durationMin: EstimateRange;
+  readonly outputTokens: EstimateRange | null;
+  readonly totalTokens: EstimateRange | null;
+}
+
+export interface FeatureTicketEstimateInput {
+  readonly state: string;
+  readonly estimate: FeatureEstimateRanges | null;
+}
+
+export interface FeatureEstimate {
+  readonly estimatedCount: number;
+  readonly totalCount: number;
+  readonly durationMin: EstimateRange;
+  readonly outputTokens: EstimateRange | null;
+  readonly totalTokens: EstimateRange | null;
+}
+
+interface ReworkSample {
+  readonly reworked: boolean;
+  readonly bucket: EstimateSizeLabel | null;
 }
 
 interface FinishedSample {
@@ -418,17 +459,11 @@ function nullableMetricSamples(
   return result;
 }
 
-/**
- * Predicts duration, output token and total token ranges for a target ticket from comparable
- * project history and optional backfilled Git line counts.
- */
-export function predictTicketRanges(
-  records: readonly EstimateRecord[],
-  target: EstimateTarget,
-  measuredLines?: ReadonlyMap<string, number>,
+function predictRangesFromHistory(
+  history: readonly ComparableTicketRecord[],
+  target: EstimateTarget & { readonly provider: string },
+  measuredLines: ReadonlyMap<string, number> | undefined,
 ): TicketRangePrediction | null {
-  if (target.provider === null) return null;
-  const history = selectComparableHistory(records, target);
   const finished = extractFinishedSamples(history, measuredLines);
   if (finished.length < MIN_RUNS_FOR_ESTIMATE) return null;
 
@@ -456,5 +491,185 @@ export function predictTicketRanges(
     durationMin: durationPrediction.range,
     outputTokens: outputPrediction?.range ?? null,
     totalTokens: totalPrediction?.range ?? null,
+  };
+}
+
+/**
+ * Predicts duration, output token and total token ranges for a target ticket from comparable
+ * project history and optional backfilled Git line counts.
+ */
+export function predictTicketRanges(
+  records: readonly EstimateRecord[],
+  target: EstimateTarget,
+  measuredLines?: ReadonlyMap<string, number>,
+): TicketRangePrediction | null {
+  if (target.provider === null) return null;
+  const history = selectComparableHistory(records, target);
+  return predictRangesFromHistory(history, { ...target, provider: target.provider }, measuredLines);
+}
+
+function isFailureRateExcluded(ticket: EstimateTicketRecord): boolean {
+  if (EXCLUDED_FAILURE_OUTCOMES.has(ticket.outcome)) return true;
+  const kind = ticket.failure?.kind;
+  return kind !== undefined && EXCLUDED_FAILURE_KINDS.has(kind);
+}
+
+function computeFailureRate(history: readonly ComparableTicketRecord[]): number | null {
+  let eligible = 0;
+  let failed = 0;
+  for (const entry of history) {
+    if (isFailureRateExcluded(entry.ticket)) continue;
+    const isFailure = FAILURE_OUTCOMES.has(entry.ticket.outcome);
+    if (!isFailure && !FINISHED_OUTCOMES.has(entry.ticket.outcome)) continue;
+    eligible++;
+    if (isFailure) failed++;
+  }
+  return eligible < MIN_RUNS_FOR_ESTIMATE ? null : failed / eligible;
+}
+
+/**
+ * Computes the non-environment failure rate over comparable run-started Ticket records in the
+ * recent cohort, or null when fewer than `MIN_RUNS_FOR_ESTIMATE` eligible records exist.
+ */
+export function failureRate(
+  records: readonly EstimateRecord[],
+  target: ComparableHistoryTarget,
+): number | null {
+  if (target.provider === null) return null;
+  return computeFailureRate(selectComparableHistory(records, target));
+}
+
+function extractReworkSamples(
+  history: readonly ComparableTicketRecord[],
+  measuredLines: ReadonlyMap<string, number> | undefined,
+): readonly ReworkSample[] {
+  const samples: ReworkSample[] = [];
+  for (const entry of history) {
+    if (!FINISHED_OUTCOMES.has(entry.ticket.outcome)) continue;
+    const reviewerRuns = entry.runs.filter((run) => run.role === "reviewer");
+    if (reviewerRuns.length === 0) continue;
+    const lines = resolveChangedLines(entry.ticket, entry.key, measuredLines);
+    const bucket = lines !== null && lines >= 0 ? bucketForLines(lines) : null;
+    samples.push({
+      reworked: reviewerRuns.some((run) => run.outcome === "committed"),
+      bucket,
+    });
+  }
+  return samples;
+}
+
+function ratioReworked(samples: readonly ReworkSample[]): number {
+  let reworked = 0;
+  for (const sample of samples) {
+    if (sample.reworked) reworked++;
+  }
+  return reworked / samples.length;
+}
+
+function computeReworkRate(
+  history: readonly ComparableTicketRecord[],
+  size: EstimateSize | null | undefined,
+  measuredLines: ReadonlyMap<string, number> | undefined,
+): number | null {
+  const samples = extractReworkSamples(history, measuredLines);
+  if (samples.length < MIN_RUNS_FOR_ESTIMATE) return null;
+  if (size !== null && size !== undefined) {
+    const bucketSamples = samples.filter((sample) => sample.bucket === size.label);
+    if (bucketSamples.length >= MIN_RUNS_FOR_ESTIMATE) {
+      return ratioReworked(bucketSamples);
+    }
+  }
+  return ratioReworked(samples);
+}
+
+/**
+ * Computes the reviewer rework rate over finished comparable tickets with a Reviewer Run record,
+ * scoped to the target size bucket when at least `MIN_RUNS_FOR_ESTIMATE` eligible samples exist
+ * there and falling back to the model cohort otherwise.
+ */
+export function reworkRate(
+  records: readonly EstimateRecord[],
+  target: EstimateTarget,
+  measuredLines?: ReadonlyMap<string, number>,
+): number | null {
+  if (target.provider === null) return null;
+  const history = selectComparableHistory(records, target);
+  return computeReworkRate(history, target.size, measuredLines);
+}
+
+/**
+ * Computes the complete pre-run estimate (ranges plus failure and rework rates) for a target
+ * ticket from one comparable history selection, or null when ranges cannot be estimated.
+ */
+export function estimateTicket(
+  records: readonly EstimateRecord[],
+  target: EstimateTarget,
+  measuredLines?: ReadonlyMap<string, number>,
+): TicketEstimate | null {
+  if (target.provider === null) return null;
+  const history = selectComparableHistory(records, target);
+  const ranges = predictRangesFromHistory(
+    history,
+    { ...target, provider: target.provider },
+    measuredLines,
+  );
+  if (ranges === null) return null;
+  return {
+    ...ranges,
+    failureRate: computeFailureRate(history),
+    reworkRate: computeReworkRate(history, target.size, measuredLines),
+  };
+}
+
+function combineRangesQuadrature(ranges: readonly EstimateRange[]): EstimateRange {
+  let median = 0;
+  let lowDeviationSq = 0;
+  let highDeviationSq = 0;
+  for (const range of ranges) {
+    median += range.median;
+    const lowDev = range.median - range.low;
+    const highDev = range.high - range.median;
+    lowDeviationSq += lowDev * lowDev;
+    highDeviationSq += highDev * highDev;
+  }
+  const low = Math.max(0, median - Math.sqrt(lowDeviationSq));
+  const high = median + Math.sqrt(highDeviationSq);
+  return { low, median, high };
+}
+
+function combineOptionalMetric(
+  estimates: readonly FeatureEstimateRanges[],
+  pick: (estimate: FeatureEstimateRanges) => EstimateRange | null,
+): EstimateRange | null {
+  const ranges: EstimateRange[] = [];
+  for (const estimate of estimates) {
+    const range = pick(estimate);
+    if (range === null) return null;
+    ranges.push(range);
+  }
+  return combineRangesQuadrature(ranges);
+}
+
+/**
+ * Combines estimates across a feature's remaining agent tickets in quadrature, returning null when
+ * none have estimates. A token metric is null if any estimated remaining ticket lacks it.
+ */
+export function combineFeatureEstimates(
+  tickets: readonly FeatureTicketEstimateInput[],
+): FeatureEstimate | null {
+  let totalCount = 0;
+  const contributing: FeatureEstimateRanges[] = [];
+  for (const ticket of tickets) {
+    if (!REMAINING_AGENT_STATES.has(ticket.state)) continue;
+    totalCount++;
+    if (ticket.estimate !== null) contributing.push(ticket.estimate);
+  }
+  if (contributing.length === 0) return null;
+  return {
+    estimatedCount: contributing.length,
+    totalCount,
+    durationMin: combineRangesQuadrature(contributing.map((estimate) => estimate.durationMin)),
+    outputTokens: combineOptionalMetric(contributing, (estimate) => estimate.outputTokens),
+    totalTokens: combineOptionalMetric(contributing, (estimate) => estimate.totalTokens),
   };
 }

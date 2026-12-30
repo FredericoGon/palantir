@@ -6,12 +6,17 @@ Count remaining agent tickets in states `ready`, `blocked`, `paused`, `waiting-f
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Failure and rework rates follow the specified filtering, and insufficient denominators yield null.
-- [ ] Combined duration and available token ranges follow quadrature and report the correct estimated and remaining counts, including blocked tickets in the latter.
-- [ ] Deterministic engine tests cover every failure inclusion and exclusion, multiple Reviewer runs on one ticket, bucket scope and fallback, fewer than five eligible samples, quadrature and low floor, no estimates, partial ticket coverage and a missing token metric.
+- [x] Failure and rework rates follow the specified filtering, and insufficient denominators yield null.
+- [x] Combined duration and available token ranges follow quadrature and report the correct estimated and remaining counts, including blocked tickets in the latter.
+- [x] Deterministic engine tests cover every failure inclusion and exclusion, multiple Reviewer runs on one ticket, bucket scope and fallback, fewer than five eligible samples, quadrature and low floor, no estimates, partial ticket coverage and a missing token metric.
 
 ## Comments
 
 A feature token range is null if any estimated ticket lacks that token range. This keeps the shared `estimatedCount` meaningful for every displayed metric.
+
+Implementation notes:
+- Matched `predictTicketRanges` by taking `(records, target[, measuredLines])` in `failureRate` and `reworkRate`, delegating cohort selection to `selectComparableHistory` so every metric shares the exact recent 50-record cohort.
+- Added `estimateTicket` alongside `TicketEstimate`, `FeatureEstimate`, `FeatureEstimateRanges` and `FeatureTicketEstimateInput` so ticket 07 can compute full ticket estimates in a single cohort pass and pass `TicketEntry` arrays directly to `combineFeatureEstimates`.
+- Scoped `reworkRate` bucket matching to non-negative measured `changedLines` (`0` included in `small`, preferring saved counts over backfilled measurements), while keeping unmeasured finished tickets with Reviewer runs in the model-wide fallback cohort.
