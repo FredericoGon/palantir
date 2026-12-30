@@ -237,15 +237,16 @@ export function fakeMerger(
       const base = /Merge the commit `([0-9a-f]{40})`/.exec(prompt)?.[1] ?? "";
       const isRetro = prompt.includes("<retro>");
       const step = isRetro
-        ? { shell: retro?.shell ?? "true" }
+        ? { shell: retro?.shell ?? "true", fail: false }
         : { shell: work.shell.replaceAll("$BASE", base), fail: work.fail };
       const file = join(scratch, `stream-${String(dirCount++)}`);
       const lines = streamLines(
         isRetro ? "s-retro" : "s-merge",
         isRetro ? (retro?.text ?? "") : "merged",
       );
-      writeFileSync(file, lines.map((l) => `${l}\n`).join(""));
-      const script = `${step.shell}; cat '${file}'${"fail" in step && step.fail ? "; exit 1" : ""}`;
+      const emitted = step.fail ? lines.slice(0, -1) : lines;
+      writeFileSync(file, emitted.map((l) => `${l}\n`).join(""));
+      const script = `${step.shell}; cat '${file}'${step.fail ? "; exit 1" : ""}`;
       return { command: `sh -c '${script.replaceAll("'", "'\\''")}'` };
     },
   });

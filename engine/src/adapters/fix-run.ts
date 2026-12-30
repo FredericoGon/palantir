@@ -6,6 +6,7 @@ import {
   buildSandbox,
   hasAttributionPreference,
   readyCommands,
+  runModelFields,
   withRunTotals,
   withSessionId,
   withSignInReady,
@@ -39,7 +40,6 @@ import {
   appendRecord,
   RECORD_SCHEMA_VERSION,
   RECORDS_DIR,
-  sumUsage,
   UNKNOWN_TOKENS,
   type CheckRecord,
   type RetroRecord,
@@ -163,6 +163,7 @@ interface AgentRun {
   endedAt: string;
   stdout: string;
   sessionId: string | undefined;
+  resolvedModel: string | undefined;
   commits: string[];
   tokens: Tokens;
   outcome: RunOutcome;
@@ -364,7 +365,7 @@ async function executeAgent(
   const clock = () => options.now?.() ?? new Date();
   const stream = withSessionId(baseAgent);
   const signals = withFailureSignals(stream.agent);
-  const { agent, tokens } = withRunTotals(withQuotaRecording(signals.agent, clock));
+  const { agent, tokens, model } = withRunTotals(withQuotaRecording(signals.agent, clock));
   const startedAt = clock().toISOString();
   const idle =
     options.idleTimeoutSeconds !== undefined
@@ -383,7 +384,8 @@ async function executeAgent(
       stdout: result.stdout,
       sessionId: [result.iterations.at(-1)?.sessionId, stream.sessionId()].find(Boolean),
       commits,
-      tokens: tokens() ?? sumUsage(result.iterations),
+      tokens: tokens(result.iterations) ?? { ...UNKNOWN_TOKENS },
+      resolvedModel: model(),
       outcome: asked ? "asked" : commits.length > 0 ? "committed" : "no-commits",
       ...(asked ? { asked } : {}),
       start: begun.start,
@@ -397,6 +399,7 @@ async function executeAgent(
       stream,
       signals,
       tokens: tokens(),
+      resolvedModel: model(),
       begun,
     });
   }
@@ -450,6 +453,7 @@ async function failedRun(
     stream: { sessionId: () => string | undefined };
     signals: { signals: () => ReturnType<ReturnType<typeof withFailureSignals>["signals"]> };
     tokens: Tokens | undefined;
+    resolvedModel: string | undefined;
     begun: { start: RunStart; reason?: string };
   },
 ): Promise<AgentRun> {
@@ -472,6 +476,7 @@ async function failedRun(
     sessionId: failed.stream.sessionId(),
     commits: [],
     tokens: failed.tokens ?? { ...UNKNOWN_TOKENS },
+    resolvedModel: failed.resolvedModel,
     outcome: "failed",
     start: failed.begun.start,
     ...(failed.begun.reason ? { startReason: failed.begun.reason } : {}),
@@ -503,7 +508,7 @@ function writeRunRecord(
       new Map(Object.entries(loadRoles(options.rolesDir))).get("fixer")?.text ?? "",
     ),
     provider,
-    model: settings.model,
+    ...runModelFields(settings, run.resolvedModel),
     startedAt: run.startedAt,
     endedAt: run.endedAt,
     outcome: run.failure ? "failed" : run.outcome,

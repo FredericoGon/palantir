@@ -56,6 +56,18 @@ function parseRawUsage(raw: unknown): { input: number; output: number; cacheRead
   };
 }
 
+function usageEvent(usage: NonNullable<ReturnType<typeof parseRawUsage>>): ParsedStreamEvent {
+  return {
+    type: "usage",
+    usage: {
+      inputTokens: usage.input,
+      outputTokens: usage.output,
+      cacheReadInputTokens: usage.cacheRead,
+      cacheCreationInputTokens: 0,
+    },
+  };
+}
+
 function parseToolCall(step: Record<string, unknown>): ParsedStreamEvent | undefined {
   const toolName = step.tool_name;
   if (typeof toolName !== "string") return undefined;
@@ -143,8 +155,9 @@ export function antigravity(model: string, options?: AntigravityOptions): AgentP
   // `agy`'s terminal `result.usage` is cumulative across the whole conversation,
   // including earlier turns after `--conversation` resume. Sum the usage of every step
   // of the current turn instead (`checkpoint` steps spend tokens too), so resumed turns
-  // (retros, answers) report only their own tokens. `result.usage` is the fallback.
+  // (retros, answers) report only their own tokens. `result.usage` is the fallback for a fresh turn.
   let seenStepUsage = false;
+  let resumed = false;
   let turnInput = 0;
   let turnOutput = 0;
   let turnCacheRead = 0;
@@ -163,6 +176,8 @@ export function antigravity(model: string, options?: AntigravityOptions): AgentP
     sessionStorage: makeSessionStorage(),
 
     buildPrintCommand({ prompt, dangerouslySkipPermissions, resumeSession }: AgentCommandOptions): PrintCommand {
+      resetTurnUsage();
+      resumed = Boolean(resumeSession);
       const parts = [
         options?.command ? shellQuote(options.command) : "agy",
         "--input-format stream-json",
@@ -204,6 +219,7 @@ export function antigravity(model: string, options?: AntigravityOptions): AgentP
           turnInput += usage.input;
           turnOutput += usage.output;
           turnCacheRead += usage.cacheRead;
+          events.push(usageEvent({ input: turnInput, output: turnOutput, cacheRead: turnCacheRead }));
         }
         if (step.step_type === "agent_response") {
           if (typeof step.text_delta === "string" && step.text_delta !== "") {
@@ -227,6 +243,7 @@ export function antigravity(model: string, options?: AntigravityOptions): AgentP
         const hadStepUsage = seenStepUsage;
         const stepTotals = { input: turnInput, output: turnOutput, cacheRead: turnCacheRead };
         resetTurnUsage();
+        const usage = hadStepUsage ? stepTotals : resumed ? undefined : parseRawUsage(res.usage);
 
         if (res.status === "ERROR") {
           const message =
@@ -235,25 +252,16 @@ export function antigravity(model: string, options?: AntigravityOptions): AgentP
               : typeof res.response === "string" && res.response !== ""
                 ? res.response
                 : "Antigravity CLI returned an error";
-          return [{ type: "error", message }];
+          const events: ParsedStreamEvent[] = [{ type: "error", message }];
+          if (usage && Object.values(usage).some((count) => count > 0)) events.push(usageEvent(usage));
+          return events;
         }
 
         const events: ParsedStreamEvent[] = [];
         if (typeof res.response === "string") {
           events.push({ type: "result", result: res.response });
         }
-        const usage = hadStepUsage ? stepTotals : parseRawUsage(res.usage);
-        if (usage) {
-          events.push({
-            type: "usage",
-            usage: {
-              inputTokens: usage.input,
-              outputTokens: usage.output,
-              cacheReadInputTokens: usage.cacheRead,
-              cacheCreationInputTokens: 0,
-            },
-          });
-        }
+        if (usage) events.push(usageEvent(usage));
         return events;
       }
 

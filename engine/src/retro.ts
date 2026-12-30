@@ -2,7 +2,7 @@ import { withQuotaRecording } from "./quota.ts";
 import type { AgentProvider, Sandbox } from "@ai-hero/sandcastle";
 import { withRunTotals, withSessionId } from "./agents.ts";
 import { retroPrompt } from "./roles.ts";
-import { addTokens, sumUsage, UNKNOWN_TOKENS, type FindingKind, type RetroRecord, type Tokens } from "./records.ts";
+import { addTokens, UNKNOWN_TOKENS, type FindingKind, type RetroRecord, type Tokens } from "./records.ts";
 
 const KINDS: readonly FindingKind[] = ["project-lesson", "role-lesson", "setup-issue", "glossary-suggestion"];
 const VERDICTS = ["expected", "project-lesson", "role-lesson", "setup-issue"] as const;
@@ -114,7 +114,7 @@ export async function runRetro(params: {
         signal: params.signal,
       });
       commits.push(...result.commits.map((c) => c.sha));
-      tokens = addTokens(tokens, totals.tokens() ?? sumUsage(result.iterations));
+      tokens = addTokens(tokens, totals.tokens(result.iterations) ?? { ...UNKNOWN_TOKENS });
       sessionId = result.iterations.at(-1)?.sessionId || session.sessionId() || sessionId;
       try {
         const output = parseRetro(result.stdout);
@@ -132,11 +132,12 @@ export async function runRetro(params: {
         prompt = retryPrompt(problem);
       }
     } catch (error) {
+      const partial = totals.tokens();
       return {
         record: {
           outcome: "failed",
           reason: (error as Error).message,
-          tokens: tokens ?? { ...UNKNOWN_TOKENS },
+          tokens: addTokens(tokens, partial ?? { ...UNKNOWN_TOKENS }),
           commits,
           findings: [],
         },

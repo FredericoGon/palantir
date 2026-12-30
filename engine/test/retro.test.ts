@@ -322,10 +322,13 @@ describe("the retro", () => {
 
   it("records a retro whose agent crashes as failed without changing the ticket's outcome", async () => {
     const { results } = await runWith({
-      implementer: [workStep("s-impl", setStatus("done")), { lines: [init("s-impl-2")], fail: true }],
+      implementer: [workStep("s-impl", setStatus("done")), { lines: [init("s-impl-2"), assistant("s-impl-2", "started")], fail: true }],
       reviewer: [reviewStep(), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
     });
-    expect(runRecord("implementer").retro.outcome).toBe("failed");
+    expect(runRecord("implementer")).toMatchObject({
+      tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 },
+      retro: { outcome: "failed", tokens: { input: 1, output: 1, cacheRead: null, cacheWrite: null } },
+    });
     expect(results.results.map((r) => r.outcome)).toEqual(["done"]);
   });
 

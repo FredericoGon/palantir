@@ -19,7 +19,7 @@ import { antigravity } from "./antigravity.ts";
 import type { SandboxName } from "./config.ts";
 import { glossaryMount, glossarySandboxPath, type GlossaryMount } from "./core/glossary.ts";
 import { antigravityTokenFile, prepareCodexHome } from "./home.ts";
-import { UNKNOWN_TOKENS, type Tokens } from "./records.ts";
+import { addTokens, sumUsage, type RunRecord, type Tokens } from "./records.ts";
 import type { AgentSettings, ProviderName } from "./roles.ts";
 
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -374,43 +374,156 @@ export async function buildSandboxWithoutAgent(
 }
 
 const CLAUDE_CODE = "claude-code";
+const MODEL_EVENTS = new Set(["init", "result", "thread.started", "session.start"]);
 
-/**
- * Sandcastle reports only the last assistant message's usage for Claude Code. This wraps that provider
- * to remember the final result line of its stream, which carries the whole run's totals. Other providers
- * are returned untouched, and `tokens()` then returns `undefined` so the caller keeps Sandcastle's figures.
- */
-export function withRunTotals(agent: AgentProvider): { agent: AgentProvider; tokens: () => Tokens | undefined } {
-  if (agent.name !== CLAUDE_CODE) return { agent, tokens: () => undefined };
-  let totals: Tokens = { ...UNKNOWN_TOKENS };
-  const wrapped: AgentProvider = {
-    ...agent,
-    parseStreamLine: (line) => {
-      const parsed = parseResultLine(line);
-      if (parsed) totals = parsed;
-      return agent.parseStreamLine(line);
-    },
-  };
-  return { agent: wrapped, tokens: () => totals };
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function parseResultLine(line: string): Tokens | undefined {
-  if (!line.startsWith("{")) return undefined;
+const objectValue = (value: unknown) => isObject(value) ? value : undefined;
+
+function streamObject(line: string): Record<string, unknown> | undefined {
+  if (!line.startsWith("{")) return;
   try {
-    const obj = JSON.parse(line);
-    if (obj?.type !== "result") return undefined;
-    const u = obj.usage;
-    if (!u) return { ...UNKNOWN_TOKENS };
-    const num = (v: unknown) => (typeof v === "number" ? v : null);
-    return {
-      input: num(u.input_tokens),
-      output: num(u.output_tokens),
-      cacheRead: num(u.cache_read_input_tokens),
-      cacheWrite: num(u.cache_creation_input_tokens),
-    };
+    const raw: unknown = JSON.parse(line);
+    return objectValue(raw);
   } catch {
     return undefined;
   }
+}
+
+const tokenCount = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
+
+function claudeUsage(raw: unknown): Tokens | undefined {
+  const usage = objectValue(raw);
+  if (!usage) return;
+  const tokens = {
+    input: tokenCount(usage.input_tokens),
+    output: tokenCount(usage.output_tokens),
+    cacheRead: tokenCount(usage.cache_read_input_tokens),
+    cacheWrite: tokenCount(usage.cache_creation_input_tokens),
+  };
+  return Object.values(tokens).some((value) => value !== null) ? tokens : undefined;
+}
+
+function claudeRunUsage() {
+  const messages = new Map<string, Tokens>();
+  let anonymous: Tokens | undefined;
+  let result: Tokens | undefined;
+  return {
+    read(line: Record<string, unknown>) {
+      if (line.type === "result") result = claudeUsage(line.usage) ?? result;
+      if (line.type !== "assistant") return;
+      const message = objectValue(line.message);
+      const usage = claudeUsage(message?.usage);
+      if (!usage) return;
+      // Claude can repeat one message's usage with each content block of the message.
+      if (typeof message?.id === "string") messages.set(message.id, usage);
+      else anonymous = addTokens(anonymous, usage);
+    },
+    tokens() {
+      if (result) return result;
+      let total = anonymous;
+      for (const usage of messages.values()) total = addTokens(total, usage);
+      return total;
+    },
+  };
+}
+
+function openCodeStepUsage(line: Record<string, unknown>): Tokens | undefined {
+  if (line.type !== "step_finish") return;
+  const usage = objectValue(objectValue(line.part)?.tokens);
+  if (!usage) return;
+  const cache = objectValue(usage.cache);
+  // OpenCode already separates reasoning from output and cache from input.
+  const output = tokenCount(usage.output);
+  const reasoning = tokenCount(usage.reasoning);
+  const tokens = {
+    input: tokenCount(usage.input),
+    output: output === null && reasoning === null ? null : (output ?? 0) + (reasoning ?? 0),
+    cacheRead: tokenCount(cache?.read),
+    cacheWrite: tokenCount(cache?.write),
+  };
+  return Object.values(tokens).some((value) => value !== null) ? tokens : undefined;
+}
+
+function cursorResultUsage(line: Record<string, unknown>): Tokens | undefined {
+  if (line.type !== "result") return;
+  return cursorUsage(line) ?? cursorUsage(objectValue(line.usage));
+}
+
+function cursorUsage(usage: Record<string, unknown> | undefined): Tokens | undefined {
+  if (!usage) return;
+  const tokens = {
+    input: tokenCount(usage.inputTokens ?? usage.input_tokens),
+    output: tokenCount(usage.outputTokens ?? usage.output_tokens),
+    cacheRead: tokenCount(usage.cacheReadTokens ?? usage.cachedInputTokens ?? usage.cached_input_tokens),
+    cacheWrite: tokenCount(usage.cacheWriteTokens ?? usage.cache_creation_input_tokens),
+  };
+  return Object.values(tokens).some((value) => value !== null) ? tokens : undefined;
+}
+
+function modelEvent(line: Record<string, unknown>): string | undefined {
+  const event = line.type === "system" ? line.subtype : line.type ?? line.event;
+  return typeof event === "string" && MODEL_EVENTS.has(event) ? event : undefined;
+}
+
+function reportedModel(line: Record<string, unknown>): string | undefined {
+  const event = modelEvent(line);
+  if (!event) return;
+  const details = objectValue(event === "session.start" ? line.data : line[event]);
+  const model = line.model ?? details?.model ?? details?.selectedModel;
+  if (typeof model === "string" && model.trim()) return model;
+  const names = Object.keys(objectValue(line.modelUsage) ?? {});
+  return names.length === 1 ? names.at(0) : undefined;
+}
+
+/** A fresh collector for one Run, also readable when Sandcastle throws before returning iterations. */
+export function withRunTotals(agent: AgentProvider) {
+  const claude = agent.name === CLAUDE_CODE ? claudeRunUsage() : undefined;
+  const perMessage = agent.name === "pi";
+  let streamed: Tokens | undefined;
+  let model: string | undefined;
+  const wrapped: AgentProvider = {
+    ...agent,
+    parseStreamLine(line) {
+      const raw = streamObject(line);
+      if (raw) {
+        model = reportedModel(raw) ?? model;
+        claude?.read(raw);
+        const step = agent.name === "opencode" ? openCodeStepUsage(raw) : undefined;
+        if (step) streamed = addTokens(streamed, step);
+        if (agent.name === "cursor") streamed = cursorResultUsage(raw) ?? streamed;
+      }
+      const events = agent.parseStreamLine(line);
+      for (const event of events) {
+        if (event.type !== "usage") continue;
+        const usage = sumUsage([event]);
+        streamed = perMessage ? addTokens(streamed, usage) : usage;
+      }
+      return events;
+    },
+  };
+  return {
+    agent: wrapped,
+    tokens: (iterations?: Parameters<typeof sumUsage>[0]) => {
+      // Sandcastle's Claude session usage can come from an earlier turn on resume.
+      if (claude) return claude.tokens() ?? streamed;
+      // Sandcastle returns only the last assistant call for Pi.
+      if (perMessage && streamed) return streamed;
+      return iterations?.some((iteration) => iteration.usage !== undefined) ? sumUsage(iterations) : streamed;
+    },
+    model: () => model,
+  };
+}
+
+export function runModelFields(settings: AgentSettings, reported?: string): Pick<RunRecord, "model" | "effort" | "resolvedModel"> {
+  const { model, effort, provider } = settings;
+  return {
+    model,
+    ...(effort && provider !== "antigravity" && provider !== "cursor" ? { effort } : {}),
+    ...(reported && reported !== model ? { resolvedModel: reported } : {}),
+  };
 }
 
 /** Remembers the last session id the agent's stream reported, so a run that threw can still be resumed. */

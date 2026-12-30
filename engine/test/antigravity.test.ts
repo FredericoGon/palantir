@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { antigravity } from "../src/antigravity.ts";
-import { buildAgent } from "../src/agents.ts";
+import { buildAgent, withRunTotals } from "../src/agents.ts";
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "antigravity");
 const lines = (name: string) => readFileSync(join(FIXTURES, `${name}.ndjson`), "utf8").trim().split("\n");
@@ -31,6 +31,23 @@ const CHECKPOINT_LINE = JSON.stringify({
 
 const ERROR_LINE =
   '{"event":"result","result":{"conversation_id":"c74d28f9-4c96-414a-8384-f0581f76053a","status":"ERROR","response":"","error":"stream input message is missing the \\"event\\" field","duration_seconds":0,"num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"finished_reason":"error"}}';
+
+describe("Antigravity result usage without step updates", () => {
+  it("keeps usage on a failed fresh turn", () => {
+    const run = withRunTotals(antigravity("m"));
+    run.agent.parseStreamLine(ERROR_LINE.replace('"input_tokens":0', '"input_tokens":8'));
+    expect(run.tokens()).toEqual({ input: 8, output: 0, cacheRead: 0, cacheWrite: 0 });
+  });
+
+  it("does not report the whole conversation as a resumed turn's usage", () => {
+    const run = withRunTotals(antigravity("m"));
+    run.agent.buildPrintCommand({ prompt: "continue", dangerouslySkipPermissions: false, resumeSession: SONNET_ID });
+    const stream = lines("resumed-turn");
+    parseAll(run.agent, [...stream.slice(0, 1), ...stream.slice(-1)]);
+    expect(run.tokens()).toBeUndefined();
+    expect(run.model()).toBe("claude-sonnet-5-5-medium");
+  });
+});
 
 describe("antigravity agent provider", () => {
   let dir: string;
@@ -93,25 +110,37 @@ describe("antigravity agent provider", () => {
     expect(events[0]).toEqual({ type: "session_id", sessionId: SONNET_ID });
     expect(events.some((e) => e.type === "text")).toBe(true);
     expect(events.some((e) => e.type === "tool_call")).toBe(true);
-    expect(usageOf(events)).toEqual([tokens(8904, 1964, 69218)]);
+    expect(usageOf(events).at(-1)).toEqual(tokens(8904, 1964, 69218));
   });
 
   it("sums the steps of a real Gemini turn to result.usage", () => {
-    expect(usageOf(parseAll(antigravity("m"), lines("gemini-first-turn")))).toEqual([tokens(18123, 992, 26523)]);
+    expect(usageOf(parseAll(antigravity("m"), lines("gemini-first-turn"))).at(-1)).toEqual(tokens(18123, 992, 26523));
   });
 
   it("reports a resumed turn's own tokens, not the cumulative result.usage, on a reused provider", () => {
     const agent = antigravity("m");
     parseAll(agent, lines("first-turn"));
     const events = parseAll(agent, lines("resumed-turn"));
-    expect(usageOf(events)).toEqual([tokens(4360, 2450, 53983)]);
+    expect(usageOf(events).at(-1)).toEqual(tokens(4360, 2450, 53983));
   });
 
   it("counts a checkpoint step's usage too", () => {
     const first = lines("first-turn");
     const resultAt = first.findIndex((l) => l.startsWith('{"event":"result"'));
     first.splice(resultAt, 0, CHECKPOINT_LINE);
-    expect(usageOf(parseAll(antigravity("m"), first))).toEqual([tokens(8904 + 100, 1964 + 20, 69218 + 300)]);
+    expect(usageOf(parseAll(antigravity("m"), first)).at(-1)).toEqual(tokens(8904 + 100, 1964 + 20, 69218 + 300));
+  });
+
+  it("keeps a resumed turn's streamed usage before its cumulative result arrives", () => {
+    const agent = antigravity("m");
+    parseAll(agent, lines("first-turn"));
+    const run = withRunTotals(agent);
+    const resumed = lines("resumed-turn");
+    parseAll(run.agent, resumed.slice(0, -1));
+    const expected = { input: 4360, output: 2450, cacheRead: 53983, cacheWrite: 0 };
+    expect(run.tokens()).toEqual(expected);
+    parseAll(run.agent, resumed.slice(-1));
+    expect(run.tokens()).toEqual(expected);
   });
 
   it("falls back to result.usage when no step reported any", () => {
