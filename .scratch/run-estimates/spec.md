@@ -1,6 +1,6 @@
 # Spec: Estimate time, tokens and risk before a run
 
-**Status:** needs-info
+**Status:** ready-for-planner
 
 Source idea [#23](https://github.com/FredericoGon/palantir/issues/23). Follows ADRs 0003, 0005, 0009, 0016 and 0029. Uses the terms Ticket, Feature, Planner, Reviewer, Check, Retro, Run record, Ticket record, Provider, Palantír and Isengard in `CONTEXT.md`.
 
@@ -182,3 +182,7 @@ Keep all math pure and deterministic (zero I/O in `core/estimate.ts`).
 - **Recommended** — Exclude files explicitly marked generated in the measured revision (for example, with the Git attribute `linguist-generated`), along with the specified path and binary exclusions. This keeps the project's declaration reproducible for historical commits, and requires defining how the declaration is read within the Git batching constraint.
 - Supply a fixed list of generated path patterns for v1. This keeps the batch parser simple, with coverage limited to the agreed patterns.
 - Count generated text in v1 and exclude only the named paths and binary entries. This keeps Git measurement simple, with generated text potentially dominating the line count and size bucket.
+
+**Answer** (2026-12-30):
+
+Yes, your suggestion is good, go with it
