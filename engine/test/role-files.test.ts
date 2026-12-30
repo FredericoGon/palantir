@@ -277,3 +277,36 @@ describe("the merger role", () => {
     expect(question).toContain("no merge to abort");
   });
 });
+
+describe("planner and reviewer ticket size rules", () => {
+  const roleText = (name: string): string => new Map(Object.entries(loadRoles())).get(name)?.text ?? "";
+
+  it("instructs the planner on extended Size lines, rounding, exclusions, large and uncertain tickets", () => {
+    const text = roleText("planner");
+    expect(text).toContain("**Size:** <small|medium|large> (~<N> lines)");
+    expect(text).toContain("right after `**Status:**`");
+    expect(text).toContain("configured tickets directory");
+    expect(text).toContain("scratch directory");
+    expect(text).toContain("lockfiles");
+    expect(text).toContain("generated files");
+    expect(text).toContain("unrounded");
+    expect(text).toContain("150");
+    expect(text).toContain("500");
+    expect(text).toContain("nearest 10");
+    expect(text).toContain("nearest 50");
+    expect(text).toContain("under 5 lines");
+    expect(text).toContain("no requirement to split");
+    expect(text).toContain("genuinely unsure");
+  });
+
+  it("instructs the reviewer to accept extended and bare Size lines, omission when unsure, and descriptive large", () => {
+    const text = roleText("reviewer");
+    const planSection = text.slice(text.indexOf("### Reviewing a plan"), text.indexOf("## Must never"));
+    expect(planSection).toContain("**Size:** <small|medium|large> (~<N> lines)");
+    expect(planSection).toContain("small");
+    expect(planSection).toContain("medium");
+    expect(planSection).toContain("large");
+    expect(planSection).toContain("genuinely unsure");
+    expect(planSection).toContain("no requirement to split");
+  });
+});

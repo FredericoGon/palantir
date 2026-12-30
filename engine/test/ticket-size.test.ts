@@ -9,7 +9,7 @@ import { loadConfig } from "../src/config.ts";
 import type { PullRequestOpener } from "../src/publisher.ts";
 import { ROLES_DIR, RoleFileError, loadRoles } from "../src/roles.ts";
 import { run, modelForRole } from "../src/session.ts";
-import { parseSmall } from "../src/tickets.ts";
+import { listTickets, parseSize, parseSmall, type TicketSize } from "../src/tickets.ts";
 
 let dir: string;
 
@@ -85,16 +85,121 @@ const roleOf = (rolesDir: string, name: string) => {
   return role;
 };
 
+const PARSED_SIZES: readonly [string, TicketSize][] = [
+  ["**Size:** small (~80 lines)", { label: "small", estimatedLines: 80 }],
+  ["**Size:** medium (~250 lines)", { label: "medium", estimatedLines: 250 }],
+  ["**Size:** large (~750 lines)", { label: "large", estimatedLines: 750 }],
+  ["**Size:** small (80 lines)", { label: "small", estimatedLines: 80 }],
+  ["**Size:** medium (250 lines)", { label: "medium", estimatedLines: 250 }],
+  ["**Size:** large (750 lines)", { label: "large", estimatedLines: 750 }],
+  ["**Size:** small ~80 lines", { label: "small", estimatedLines: 80 }],
+  ["**Size:** medium ~250 lines", { label: "medium", estimatedLines: 250 }],
+  ["**Size:** large ~750 lines", { label: "large", estimatedLines: 750 }],
+  ["**Size:** small (~1 line)", { label: "small", estimatedLines: 1 }],
+  ["**Size:** small", { label: "small", estimatedLines: null }],
+  ["**Size:** medium", { label: "medium", estimatedLines: null }],
+  ["**Size:** large", { label: "large", estimatedLines: null }],
+  ["**Size:** ~120 lines", { label: "small", estimatedLines: 120 }],
+  ["**Size:** ~400 lines", { label: "medium", estimatedLines: 400 }],
+  ["**Size:** ~600 lines", { label: "large", estimatedLines: 600 }],
+  ["**Size:** (~120 lines)", { label: "small", estimatedLines: 120 }],
+  ["**Size:** (400 lines)", { label: "medium", estimatedLines: 400 }],
+  ["**Size:** 120 lines", { label: "small", estimatedLines: 120 }],
+  ["**Size:** 1", { label: "small", estimatedLines: 1 }],
+  ["**Size:** 120", { label: "small", estimatedLines: 120 }],
+  ["**Size:** 150", { label: "small", estimatedLines: 150 }],
+  ["**Size:** ~150 lines", { label: "small", estimatedLines: 150 }],
+  ["**Size:** 151", { label: "medium", estimatedLines: 151 }],
+  ["**Size:** ~151 lines", { label: "medium", estimatedLines: 151 }],
+  ["**Size:** 500", { label: "medium", estimatedLines: 500 }],
+  ["**Size:** ~500 lines", { label: "medium", estimatedLines: 500 }],
+  ["**Size:** 501", { label: "large", estimatedLines: 501 }],
+  ["**Size:** ~501 lines", { label: "large", estimatedLines: 501 }],
+  ["**Size:** small (~300 lines)", { label: "small", estimatedLines: 300 }],
+  ["**Size:** medium (~80 lines)", { label: "medium", estimatedLines: 80 }],
+  ["**Size:** large (~80 lines)", { label: "large", estimatedLines: 80 }],
+  ["Size: small (~80 lines)", { label: "small", estimatedLines: 80 }],
+  ["**Size**: SMALL (~80 LINES)", { label: "small", estimatedLines: 80 }],
+  ["**SIZE:** Medium (250 Lines)", { label: "medium", estimatedLines: 250 }],
+  ["size: **LARGE** (~750 lines)", { label: "large", estimatedLines: 750 }],
+  ["**Size:** **small**", { label: "small", estimatedLines: null }],
+  ["**Size**: ~120 LINES", { label: "small", estimatedLines: 120 }],
+];
+
+const INVALID_SIZES: readonly string[] = [
+  "",
+  "**Size:**",
+  "**Size:** tiny",
+  "**Size:** xl",
+  "**Size:** 0",
+  "**Size:** ~0 lines",
+  "**Size:** -50",
+  "**Size:** small (0 lines)",
+  "**Size:** small (~0 lines)",
+  "**Size:** small (-10 lines)",
+  "**Size:** small (abc lines)",
+  "**Size:** small (~80 lines) extra",
+  "**Size:** small (80)",
+  "**Size:** small (~80 lines",
+  "**Size:** 12.5",
+  "**Size:** ~12.5 lines",
+  "**Size:** ~80",
+  "**Size:** medium extra",
+];
+
 describe("the Size line", () => {
+  it.each(PARSED_SIZES)("parses %j into %j and derives parseSmall", (line, expected) => {
+    const text = ticketText(line);
+    expect(parseSize(text)).toEqual(expected);
+    expect(parseSmall(text)).toBe(expected.label === "small");
+  });
+
+  it.each(INVALID_SIZES)("returns null and non-small for %j", (line) => {
+    const text = ticketText(line);
+    expect(parseSize(text)).toBeNull();
+    expect(parseSmall(text)).toBe(false);
+  });
+
+  it("attaches size and small when listing tickets", () => {
+    setup("**Size:** small (~300 lines)\n");
+    const smallTicket = listTickets(dir, loadConfig(dir)).at(0);
+    expect(smallTicket?.size).toEqual({ label: "small", estimatedLines: 300 });
+    expect(smallTicket?.small).toBe(true);
+
+    writeFileSync(join(dir, TICKET), ticketText("**Size:** large\n"));
+    const largeTicket = listTickets(dir, loadConfig(dir)).at(0);
+    expect(largeTicket?.size).toEqual({ label: "large", estimatedLines: null });
+    expect(largeTicket?.small).toBeUndefined();
+
+    writeFileSync(join(dir, TICKET), ticketText(""));
+    const unsizedTicket = listTickets(dir, loadConfig(dir)).at(0);
+    expect(unsizedTicket?.size).toBeUndefined();
+    expect(unsizedTicket?.small).toBeUndefined();
+  });
+});
+
+describe("extended Size routing", () => {
   it.each([
-    ["**Size:** small", true],
-    ["Size: small", true],
-    ["**Size**: SMALL", true],
-    ["**Size:** medium", false],
-    ["**Size:**", false],
-    ["", false],
-  ])("reads %j as small: %s", (line, small) => {
-    expect(parseSmall(ticketText(line))).toBe(small);
+    "**Size:** small (~80 lines)\n",
+    "**Size:** small (~300 lines)\n",
+    "**Size:** ~120 lines\n",
+  ])("routes %j to Haiku", async (line) => {
+    setup(line);
+    expect(await modelsOf()).toEqual({
+      agents: ["implementer:haiku", "reviewer:sonnet"],
+      records: ["implementer:haiku", "reviewer:sonnet"],
+    });
+  });
+
+  it.each([
+    "**Size:** medium (~250 lines)\n",
+    "**Size:** medium (~80 lines)\n",
+    "**Size:** large (~750 lines)\n",
+    "**Size:** large\n",
+    "**Size:** ~400 lines\n",
+  ])("routes %j to Opus", async (line) => {
+    setup(line);
+    expect((await modelsOf()).records).toEqual(["implementer:opus", "reviewer:sonnet"]);
   });
 });
 
