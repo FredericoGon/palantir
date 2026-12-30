@@ -351,7 +351,7 @@ A retro never changes the outcome of its run or its ticket: a retro that fails i
 
 ## Ticket size
 
-The planner writes `**Size:** <small|medium|large> (~<N> lines)` after `**Status:**` when it can estimate the change. It counts added plus deleted lines, including tests, and excludes the configured tickets directory, scratch directories, lockfiles and generated files. The label comes from the unrounded count. Up to 150 lines is `small`, 151–500 is `medium` and more than 500 is `large`. The planner rounds the displayed count to the nearest 10 for small tickets (at least 10) and the nearest 50 for medium and large tickets. You can edit the size when you review the plan.
+The planner writes `**Size:** <small|medium|large> (~<N> lines)` after `**Status:**` when it can estimate the change. It counts added plus deleted lines, including tests, and excludes the configured tickets directory, scratch directories, lockfiles and generated files. The label comes from the unrounded count. Up to 150 lines is `small`, 151–500 is `medium` and more than 500 is `large`. The planner rounds the displayed count to the nearest 10 for small tickets (at least 10) and the nearest 50 for medium and large tickets. The `large` label is descriptive. You can edit the size when you review the plan.
 
 Bare labels such as `Size: small` still work and carry no line estimate. The field accepts plain or bold Markdown and ignores case. A count alone, such as `Size: ~120 lines` or `Size: 120`, gets its label from the thresholds. With both a label and a count, Isengard keeps the stated label for routing and the count for the estimate.
 
@@ -964,6 +964,7 @@ Schema 10 adds `size` and `estimate` to each ticket and `estimate` to each featu
       },
       "tickets": [
         {
+          "state": "ready",
           "size": { "label": "medium", "estimatedLines": 250 },
           "estimate": {
             "provider": "claude-code",
@@ -978,6 +979,7 @@ Schema 10 adds `size` and `estimate` to each ticket and `estimate` to each featu
           }
         },
         {
+          "state": "blocked",
           "size": { "label": "large", "estimatedLines": 750 },
           "estimate": null
         }
@@ -989,11 +991,11 @@ Schema 10 adds `size` and `estimate` to each ticket and `estimate` to each featu
 
 - `size` is `{ label, estimatedLines }` for a valid Size field, or `null` when the field is missing or invalid. A bare label has `estimatedLines: null`.
 - A ticket estimate requires an open agent ticket with an assigned or suggested `provider` and at least five comparable pipelines that ended `done` or `ready-for-human` with valid elapsed times. Otherwise `estimate` is `null`. Isengard uses the project's own history, capped at the 50 most recent matching pipelines. It matches the implementer's provider and model after ticket-size routing. `model` can be `null` when the implementer uses the provider's default. With a check configured, Isengard matches records where a check ran. Without a check configured, it matches records without a check. It uses ticket pipelines started by `run`, `watch` or `answer`, including legacy pipelines without a recorded starter. `sampleSize` counts the comparable finished pipelines used for duration.
-- Each range has numeric `low`, `median` and `high` values. A `model` range uses the 20th, 50th and 80th percentiles of the comparable values. A `curve` scales the range to the expected changed lines when there is a target line count and at least eight usable samples with varying line counts. A bare label supplies a target from the historical size bucket or a default. The ticket's `method` describes its duration range. Token ranges are fitted separately and can be `null` when fewer than five samples have positive usage for that metric. Token counts sum runs and their retros across the pipeline. `totalTokens` includes input, output, cache reads and cache writes.
+- Each range has numeric `low`, `median` and `high` values. A `model` range uses the 20th, 50th and 80th percentiles of the comparable values. A `curve` scales the range to the expected changed lines when there is a target line count and at least eight usable samples with varying line counts. For a bare label, the target is the median of at least three positive historical line counts in that size bucket. With fewer counts, the defaults are 75 lines for `small`, 300 for `medium` and 800 for `large`. The ticket's `method` describes its duration range. Token ranges are fitted separately and can be `null` when fewer than five samples have positive usage for that metric. Token counts sum runs and their retros across the pipeline. `totalTokens` includes input, output, cache reads and cache writes.
 - Risk rates are ratios from 0 to 1, each `null` when its sample has fewer than five tickets. `failureRate` counts unsuccessful ticket outcomes, excluding pauses, Questions, quota limits, runs that did not start and stopped runs. `reworkRate` counts finished pipelines where the reviewer committed. It uses the ticket's size bucket if at least five comparable reviewed pipelines are in that bucket, or all comparable reviewed pipelines otherwise.
 - A feature estimate combines ranges for the remaining agent tickets that have estimates. `estimatedCount` counts those tickets and `totalCount` counts all remaining agent tickets, including blocked tickets. The feature's `estimate` is `null` when none have estimates. Each total adds the medians and combines the distances to the bounds in quadrature. A feature token range is `null` if any contributing ticket lacks that range. Palantír shows the counts when only part of the feature has estimates.
 
-After an Isengard upgrade, estimates appear as soon as the project has enough comparable history, including records from before the upgrade. When a recent comparable Ticket record lacks `changedLines`, Isengard measures available commits from local Git at read time. Missing commits are skipped and the records stay append-only. The terminal text listing stays the same. Palantír continues to list tickets from older Isengard versions, with size and estimates available from schema 10 onward.
+After an Isengard upgrade, estimates appear as soon as the project has enough comparable history, including records from before the upgrade. For comparable pipelines that ended `done` or `ready-for-human` and lack `changedLines`, Isengard measures available commits from their Run records, including retro commits, in local Git at read time. Missing commits are skipped and the records stay append-only. The terminal text listing stays the same. Palantír continues to list tickets from older Isengard versions, with size and estimates available from schema 10 onward.
 
 ## One pull request per feature
 
