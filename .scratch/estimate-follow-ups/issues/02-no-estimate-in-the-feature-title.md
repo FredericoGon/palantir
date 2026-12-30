@@ -9,11 +9,11 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** medium (~180 lines)
 
-- [ ] A feature with estimated tickets shows no duration, tokens or ticket coverage in its title, open or closed
-- [ ] The ticket card's size badge and estimate line are unchanged, and their tests still pass
-- [ ] `GET /tickets` has no feature `estimate`, and no unused estimate code is left in `server.mjs` or `index.html`
-- [ ] Root `npm test` passes
+- [x] A feature with estimated tickets shows no duration, tokens or ticket coverage in its title, open or closed
+- [x] The ticket card's size badge and estimate line are unchanged, and their tests still pass
+- [x] `GET /tickets` has no feature `estimate`, and no unused estimate code is left in `server.mjs` or `index.html`
+- [x] Root `npm test` passes
