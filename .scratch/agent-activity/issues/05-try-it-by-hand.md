@@ -8,7 +8,7 @@ Covers the checks by eye of stories 1 to 17.
 
 **Blocked by:** 03, 04
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] Hovering over and clicking a walking agent is easy, on a wide and on a narrow window, in light and in dark
 - [x] A live run is followed from its start to its retro, and on to the next agent
