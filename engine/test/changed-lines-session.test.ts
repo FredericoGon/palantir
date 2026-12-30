@@ -82,12 +82,15 @@ const fakeAgent = (scriptForCall: () => string, name = "fake"): AgentProvider =>
   parseStreamLine: () => [],
 });
 
-function readTicketRecords(): TicketRecord[] {
+function readRecords(): (RunRecord | TicketRecord)[] {
   return readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")
     .trim()
     .split("\n")
-    .map((line) => JSON.parse(line) as RunRecord | TicketRecord)
-    .filter((record): record is TicketRecord => record.kind === "ticket");
+    .map((line) => JSON.parse(line) as RunRecord | TicketRecord);
+}
+
+function readTicketRecords(): TicketRecord[] {
+  return readRecords().filter((record): record is TicketRecord => record.kind === "ticket");
 }
 
 function writeTicket(status = "ready-for-agent"): void {
@@ -192,6 +195,28 @@ describe("TicketRecord changedLines on run pipelines", () => {
     expect(ticketRecord?.outcome).toBe("no-commits");
     expect(ticketRecord).not.toHaveProperty("changedLines");
   });
+});
+
+it("measures commits left by a failed agent without changing its Run record", async () => {
+  writeTicket();
+  writeConfig({ pipeline: ["implementer"], retro: false });
+  const script =
+    "printf 'a\\nb\\nc\\n' > file.ts && git add file.ts && git commit -qm work && exit 1";
+
+  const result = await run({
+    cwd: dir,
+    dryRun: false,
+    log: quiet,
+    warn: quiet,
+    agent: () => fakeAgent(() => script),
+    sandbox: noSandbox(),
+    publisher,
+    providerRefusal: () => undefined,
+  });
+
+  expect(result.results.at(0)?.outcome).toBe("failed");
+  expect(readRecords().find((record) => record.kind === "run")?.commits).toEqual([]);
+  expect(readTicketRecords().at(-1)?.changedLines).toBe(3);
 });
 
 describe("TicketRecord changedLines on watch, answer, and plan", () => {

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -334,21 +334,43 @@ function groupAttributeSnapshots(
   return [...snapshots.values()];
 }
 
-function isolatedGitEnv(
-  isoGitDir: string,
-  objectsDir: string,
-  indexFile: string,
-  emptyFile: string,
-): NodeJS.ProcessEnv {
+function prepareIsolatedGit(cwd: string, isoGitDir: string): NodeJS.ProcessEnv {
+  const objectsDir = resolve(
+    cwd,
+    execGit(cwd, ["rev-parse", "--git-path", "objects"]).replace(/\n$/, ""),
+  );
+  const objectFormat = execGit(cwd, ["rev-parse", "--show-object-format"]).trim();
+  const shallow = resolve(
+    cwd,
+    execGit(cwd, ["rev-parse", "--git-path", "shallow"]).replace(/\n$/, ""),
+  );
+  mkdirSync(join(isoGitDir, "refs"));
+  writeFileSync(join(isoGitDir, "HEAD"), "ref: refs/heads/main\n");
+  writeFileSync(
+    join(isoGitDir, "config"),
+    `[core]\n\tbare = true\n\trepositoryFormatVersion = 1\n[extensions]\n\tobjectFormat = ${objectFormat}\n`,
+  );
+  const emptyFile = join(isoGitDir, "empty");
+  writeFileSync(emptyFile, "");
+  if (existsSync(shallow)) copyFileSync(shallow, join(isoGitDir, "shallow"));
+
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.GIT_WORK_TREE;
   delete env.GIT_COMMON_DIR;
   delete env.GIT_PREFIX;
+  delete env.GIT_INDEX_FILE;
+  delete env.GIT_SHALLOW_FILE;
+  delete env.GIT_CONFIG;
+  delete env.GIT_CONFIG_PARAMETERS;
+  delete env.GIT_ATTR_SOURCE;
   env.GIT_DIR = isoGitDir;
   env.GIT_OBJECT_DIRECTORY = objectsDir;
-  env.GIT_INDEX_FILE = indexFile;
   env.GIT_CONFIG_NOSYSTEM = "1";
   env.GIT_CONFIG_GLOBAL = emptyFile;
+  env.GIT_ATTR_NOSYSTEM = "1";
+  env.GIT_CONFIG_COUNT = "1";
+  env.GIT_CONFIG_KEY_0 = "core.attributesFile";
+  env.GIT_CONFIG_VALUE_0 = emptyFile;
   return env;
 }
 
@@ -369,27 +391,18 @@ function parseGeneratedCheckAttr(output: string): Set<string> {
 function evaluateSnapshot(
   snapshot: AttrSnapshot,
   isoGitDir: string,
-  objectsDir: string,
-  emptyFile: string,
+  isolatedEnv: NodeJS.ProcessEnv,
   index: number,
 ): Set<string> {
   const indexFile = join(isoGitDir, `index-${String(index)}`);
-  const env = isolatedGitEnv(isoGitDir, objectsDir, indexFile, emptyFile);
+  const env = { ...isolatedEnv, GIT_INDEX_FILE: indexFile };
   const indexInput = snapshot.blobs
     .map((blob) => `100644 blob ${blob.sha}\t${blob.path}\0`)
     .join("");
   execGit(isoGitDir, ["update-index", "-z", "--index-info"], { input: indexInput, env });
   const attrOut = execGit(
     isoGitDir,
-    [
-      "-c",
-      `core.attributesFile=${emptyFile}`,
-      "check-attr",
-      "--cached",
-      "--stdin",
-      "-z",
-      "linguist-generated",
-    ],
+    ["check-attr", "--cached", "--stdin", "-z", "linguist-generated"],
     { input: `${[...snapshot.paths].join("\0")}\0`, env },
   );
   return parseGeneratedCheckAttr(attrOut);
@@ -398,26 +411,17 @@ function evaluateSnapshot(
 function findGeneratedPaths(
   cwd: string,
   pathsByRev: ReadonlyMap<string, ReadonlySet<string>>,
+  isoGitDir: string,
+  env: NodeJS.ProcessEnv,
 ): Set<string> {
   const snapshots = groupAttributeSnapshots(cwd, pathsByRev);
   const generated = new Set<string>();
-  if (snapshots.length === 0) return generated;
-  const objectsDir = resolve(cwd, execGit(cwd, ["rev-parse", "--git-path", "objects"]).trim());
-  const isoGitDir = mkdtempSync(join(tmpdir(), "isengard-attrs-"));
-  try {
-    mkdirSync(join(isoGitDir, "refs"), { recursive: true });
-    writeFileSync(join(isoGitDir, "HEAD"), "ref: refs/heads/main\n");
-    const emptyFile = join(isoGitDir, "empty");
-    writeFileSync(emptyFile, "");
-    for (const [index, snapshot] of snapshots.entries()) {
-      if (snapshot.paths.size === 0) continue;
-      const marked = evaluateSnapshot(snapshot, isoGitDir, objectsDir, emptyFile, index);
-      for (const rev of snapshot.revisions) {
-        for (const filePath of marked) generated.add(entryKey(rev, filePath));
-      }
+  for (const [index, snapshot] of snapshots.entries()) {
+    if (snapshot.paths.size === 0) continue;
+    const marked = evaluateSnapshot(snapshot, isoGitDir, env, index);
+    for (const rev of snapshot.revisions) {
+      for (const filePath of marked) generated.add(entryKey(rev, filePath));
     }
-  } finally {
-    rmSync(isoGitDir, { recursive: true, force: true });
   }
   return generated;
 }
@@ -427,22 +431,39 @@ function measureCommits(
   uniqueShas: readonly string[],
   ticketsDir: string,
 ): Map<string, number> {
-  const numstatOut = execGit(cwd, [
-    "show",
-    "--no-show-signature",
-    "--numstat",
-    "-z",
-    "--format=%H",
-    ...uniqueShas,
-    "--",
-  ]);
-  const parsed = parseNumstat(numstatOut);
-  const candidates = collectCandidates(parsed, ticketsDir);
-  const { revByCandidate, pathsByRev } =
-    candidates.length > 0
-      ? buildAttributeQueries(cwd, candidates)
-      : { revByCandidate: new Map<string, string>(), pathsByRev: new Map<string, Set<string>>() };
-  const generated = pathsByRev.size > 0 ? findGeneratedPaths(cwd, pathsByRev) : new Set<string>();
+  const isoGitDir = mkdtempSync(join(tmpdir(), "isengard-numstat-"));
+  try {
+    const env = prepareIsolatedGit(cwd, isoGitDir);
+    const numstatOut = execGit(
+      isoGitDir,
+      [
+        "show",
+        "--root",
+        "--no-show-signature",
+        "--numstat",
+        "-z",
+        "--format=%H",
+        ...uniqueShas,
+        "--",
+      ],
+      { env },
+    );
+    const parsed = parseNumstat(numstatOut);
+    const candidates = collectCandidates(parsed, ticketsDir);
+    const { revByCandidate, pathsByRev } = buildAttributeQueries(cwd, candidates);
+    const generated = findGeneratedPaths(cwd, pathsByRev, isoGitDir, env);
+    return sumCommits(parsed, ticketsDir, revByCandidate, generated);
+  } finally {
+    rmSync(isoGitDir, { recursive: true, force: true });
+  }
+}
+
+function sumCommits(
+  parsed: readonly CommitNumstat[],
+  ticketsDir: string,
+  revByCandidate: ReadonlyMap<string, string>,
+  generated: ReadonlySet<string>,
+): Map<string, number> {
   const linesByCommit = new Map<string, number>();
   for (const item of parsed) {
     const total = sumNumstatEntries(item.entries, ticketsDir, (entry) => {

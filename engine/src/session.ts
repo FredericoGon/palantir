@@ -1393,7 +1393,11 @@ export async function runTicket(
       keepInterrupts: options.signal !== undefined,
       copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
     }, readyCommands(provider, config.setup, builtByIsengard), options.packageCache?.warn);
-    const sandbox = withSignInReady(withOwnCommitList(created, warn), provider, builtByIsengard);
+    const sandbox = withSignInReady(
+      withOwnCommitList(created, warn, (shas) => pipelineCommits.push(...shas)),
+      provider,
+      builtByIsengard,
+    );
     try {
       const checkStep = async (): Promise<PipelineStep[]> => {
         if (pausedAt || question || !anyCommits || ticket.plan) return [];

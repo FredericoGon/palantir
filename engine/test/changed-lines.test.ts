@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { pathToFileURL } from "node:url";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   batchChangedLines,
   countChangedLinesForCommits,
@@ -44,6 +45,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -236,6 +238,55 @@ describe("missing SHAs and measured zero", () => {
   });
 });
 
+describe("isolated Git measurement", () => {
+  it("counts a root commit even with log.showRoot disabled", () => {
+    writeRepoFile("file.ts", "one\ntwo\n");
+    const root = commitAll("root");
+    git(dir, "config", "log.showRoot", "false");
+
+    expect(countChangedLinesForCommits(dir, [root], ".scratch")).toBe(2);
+  });
+
+  it("ignores a global attributes file when classifying text", () => {
+    writeRepoFile("file.ts", "one\ntwo\n");
+    const root = commitAll("root");
+    const attrs = join(dir, "global-attributes");
+    writeFileSync(attrs, "file.ts -diff\n");
+    const config = join(dir, "global-config");
+    writeFileSync(config, "");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", config);
+    git(dir, "config", "--global", "core.attributesFile", attrs);
+
+    expect(countChangedLinesForCommits(dir, [root], ".scratch")).toBe(2);
+  });
+
+  it("loads historical generated attributes in a SHA-256 repository", () => {
+    rmSync(join(dir, ".git"), { recursive: true, force: true });
+    git(dir, "init", "-q", "-b", "main", "--object-format=sha256");
+    git(dir, "config", "user.name", "Test");
+    git(dir, "config", "user.email", "t@example.test");
+    writeRepoFile(".gitattributes", "*.gen.ts linguist-generated\n");
+    writeRepoFile("schema.gen.ts", "generated\n");
+    writeRepoFile("file.ts", "one\ntwo\n");
+    const root = commitAll("root");
+
+    expect(countChangedLinesForCommits(dir, [root], ".scratch")).toBe(3);
+  });
+
+  it("counts a shallow boundary commit with its historical attributes", () => {
+    writeRepoFile(".gitattributes", "*.gen.ts linguist-generated\n");
+    writeRepoFile("schema.gen.ts", "generated\n");
+    writeRepoFile("file.ts", "one\n");
+    commitAll("root");
+    writeRepoFile("file.ts", "one\ntwo\n");
+    const tip = commitAll("tip");
+    const clone = join(dir, "shallow");
+    git(dir, "clone", "-q", "--depth=1", pathToFileURL(dir).href, clone);
+
+    expect(countChangedLinesForCommits(clone, [tip], ".scratch")).toBe(3);
+  });
+});
+
 describe("historical linguist-generated Git attributes", () => {
   it("tracks attribute changes between revisions including parent side for deleted paths", () => {
     writeRepoFile(
@@ -285,11 +336,13 @@ describe("historical linguist-generated Git attributes", () => {
 
     writeRepoFile(
       ".gitattributes",
-      "src/app.ts linguist-generated\napi.gen.ts -linguist-generated\n",
+      "src/app.ts linguist-generated -diff\napi.gen.ts -linguist-generated\n",
     );
+    expect(countChangedLinesForCommits(dir, [c1], ".scratch")).toBe(3);
+
     writeRepoFile(
       ".git/info/attributes",
-      "src/app.ts linguist-generated\napi.gen.ts -linguist-generated\n",
+      "src/app.ts linguist-generated -diff\napi.gen.ts -linguist-generated\n",
     );
     const externalAttrs = join(dir, ".external-attrs");
     writeFileSync(externalAttrs, "src/app.ts linguist-generated\napi.gen.ts -linguist-generated\n");
