@@ -1,6 +1,6 @@
 # Spec: Estimate time, tokens and risk before a run
 
-**Status:** ready-for-planner
+**Status:** planned
 
 Source idea [#23](https://github.com/FredericoGon/palantir/issues/23). Follows ADRs 0003, 0005, 0009, 0016 and 0029. Uses the terms Ticket, Feature, Planner, Reviewer, Check, Retro, Run record, Ticket record, Provider, Palantír and Isengard in `CONTEXT.md`.
 
