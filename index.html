@@ -59,6 +59,11 @@
   .review-label { font: 8px var(--pixel); padding: 2px 4px 1px; border: 2px dashed currentColor; white-space: nowrap; text-transform: uppercase; }
   .rv-ready { color: #1d6b27; } .rv-look-first { color: #8a5a00; } .rv-none { color: #666; }
   .review-reason { font-size: 12px; }
+  .size-badge { font: 14px/1 var(--text); padding: 1px 5px; border: 2px solid var(--ink); background: #f4f4ee; color: var(--ink); white-space: nowrap; }
+  .sz-small { border-color: var(--run); background: #eef9ef; color: #1d6b27; }
+  .sz-medium { border-color: var(--stall); background: #fdf6e3; color: #8a5a00; }
+  .sz-large { border-color: var(--check-fail); background: #faeef6; color: var(--check-fail); }
+  .estimate-line { font-size: 15px; margin-top: 2px; }
   .t-failed { color: var(--fail); } .t-paused { color: var(--pause); }
   .blink { animation: blink 1s steps(1) infinite; } @keyframes blink { 50% { opacity: 0; } }
 
@@ -695,6 +700,42 @@ const keptBranchHtml = (t) => {
   const n = keptCount(t);
   return `<div class="muted">branch <code>${esc(t.branch)}</code>${n === null ? "" : ` · ${n} ${n === 1 ? "commit" : "commits"}`}</div>`;
 };
+// Pre-run size badge and estimate ranges on open agent tickets (tickets list schema 10).
+const ESTIMATE_EXCLUDED_STATES = new Set(["done", "awaiting-review", "check-failed", "not-for-agent"]);
+const SIZE_LABELS = { small: "Small", medium: "Medium", large: "Large" };
+const isPreRunTicket = (t, now) => !now && Boolean(t?.state) && !ESTIMATE_EXCLUDED_STATES.has(t.state);
+const fmtEstimateDuration = (r) => {
+  const lo = Math.round(r.low), hi = Math.round(r.high);
+  return hi === 0 ? "<1 min" : lo === hi ? `${hi} min` : `${lo}–${hi} min`;
+};
+const fmtEstimateScaled = (n) => (n >= 10 ? String(Math.round(n)) : n.toFixed(1).replace(/\.0$/, ""));
+const fmtEstimateTokens = (r, label) => {
+  const [div, unit] = r.high >= 1e9 ? [1e9, "B"] : r.high >= 1e6 ? [1e6, "M"] : r.high >= 1e3 ? [1e3, "k"] : [1, ""];
+  const lo = unit ? fmtEstimateScaled(r.low / div) : String(Math.round(r.low));
+  const hi = unit ? fmtEstimateScaled(r.high / div) : String(Math.round(r.high));
+  return `${lo === hi ? hi : `${lo}–${hi}`}${unit} ${label}`;
+};
+const estimateRangeParts = (e) => {
+  const parts = [fmtEstimateDuration(e.durationMin)];
+  if (e.outputTokens) parts.push(fmtEstimateTokens(e.outputTokens, "out"));
+  if (e.totalTokens) parts.push(fmtEstimateTokens(e.totalTokens, "total"));
+  return parts;
+};
+const ticketSizeHtml = (t, now) => {
+  if (!isPreRunTicket(t, now) || !t?.size || !Object.hasOwn(SIZE_LABELS, t.size.label)) return "";
+  const lines = Number.isInteger(t.size.estimatedLines) && t.size.estimatedLines > 0 ? ` ~${t.size.estimatedLines} lines` : "";
+  return `<span class="size-badge sz-${t.size.label}">${SIZE_LABELS[t.size.label]}${lines}</span>`;
+};
+const ticketEstimateHtml = (t, now) => {
+  const e = t?.estimate;
+  if (!isPreRunTicket(t, now) || t.state === "blocked" || !e?.durationMin) return "";
+  const parts = estimateRangeParts(e);
+  if (typeof e.reworkRate === "number" && Number.isFinite(e.reworkRate)) parts.push(`~${Math.round(e.reworkRate * 100)}% rework`);
+  if (typeof e.failureRate === "number" && Number.isFinite(e.failureRate) && e.failureRate > 0) parts.push(`~${Math.max(1, Math.round(e.failureRate * 100))}% fail`);
+  const runs = `${e.sampleSize} ${e.sampleSize === 1 ? "run" : "runs"}`;
+  const who = e.model ? `${e.provider} / ${e.model}` : e.provider;
+  return `<div class="muted estimate-line" title="${esc(`based on ${runs} on ${who}`)}">${esc(parts.join(" · "))}</div>`;
+};
 const ticketCard = (p, t, listed = false) => {
   const pr = safeUrl(t.pullRequest);
   // An unsuccessful fix leaves the ticket as it was: `standing` is the outcome from before it.
@@ -784,7 +825,9 @@ const fixBtn = (p, id) => isAlive(p) || id?.endsWith("/plan") ? "" : actionBtn(p
 const openFileBtn = (p, path, label) => path ? `<button class="linkbtn" data-open="${esc(path)}" data-project="${esc(p.name)}">${esc(label)}</button>` : "";
 const listedTicketHtml = (p, t) => {
   const now = runningNow(p, t.id);
-  const head = `<div class="row"><b>${esc(t.title ?? t.id)}</b>${now ? runningChip(now) : t.state ? `<span class="chip c-${STATE_CHIP[t.state] ?? "stalled"}">${esc(STATE_WORDS[t.state] ?? t.state)}</span>` : ""}${openFileBtn(p, t.path, "open ticket")}</div>${ticketActionsHtml(p, t)}`;
+  const size = ticketSizeHtml(t, now);
+  const estimate = ticketEstimateHtml(t, now);
+  const head = `<div class="row"><b>${esc(t.title ?? t.id)}</b>${now ? runningChip(now) : t.state ? `<span class="chip c-${STATE_CHIP[t.state] ?? "stalled"}">${esc(STATE_WORDS[t.state] ?? t.state)}</span>` : ""}${size}${openFileBtn(p, t.path, "open ticket")}</div>${ticketActionsHtml(p, t)}`;
   const checkFailedPr = t.state === "check-failed" ? safeUrl(t.pullRequest ?? t.record?.pullRequest) : null;
   const why = !now && t.state && t.reason && !(checkFailedPr && t.reason.includes(checkFailedPr)) ? `<div class="muted">${esc(t.reason)}</div>` : "";
   // A fixed ticket whose pull request was merged by hand has no later record: only the list knows it's past review.
@@ -798,7 +841,7 @@ const listedTicketHtml = (p, t) => {
   const listedChip = !now && (t.state === "paused" || t.state === "check-failed");
   // The label sits beside a drawn pull request instead of on the card, and goes once the list says the ticket is done (merged).
   const rec = base && (t.state === "done" || (label && pull)) ? { ...base, reviewHidden: true } : base;
-  return rec ? ticketCard(p, rec, Boolean(now) || (listedChip && (rec.standing ?? rec.outcome) === t.state)).replace('<div class="row">', head + why + pull + '<div class="row">') : `<div class="ticket${listedChip ? ` ${t.state}` : ""}">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${why}${fallbackPause}${now ? "" : `<div class="muted">has not run</div>`}${lastFixWhy}${pull}</div>`;
+  return rec ? ticketCard(p, rec, Boolean(now) || (listedChip && (rec.standing ?? rec.outcome) === t.state)).replace('<div class="row">', head + estimate + why + pull + '<div class="row">') : `<div class="ticket${listedChip ? ` ${t.state}` : ""}">${head}<div class="muted">${esc(t.id)}${t.status ? ` · ${esc(t.status)}` : ""}</div>${estimate}${why}${fallbackPause}${now ? "" : `<div class="muted">has not run</div>`}${lastFixWhy}${pull}</div>`;
 };
 // ---- actions: each a call to the project's own Isengard through POST /action ----
 const ACTION_NEEDS = { run: null, "run-ticket": "0.6.0", watch: "0.5.0", stop: "0.6.0", "stop-now": "0.6.0", retry: "0.5.0", plan: "0.8.0", merge: "0.10.0", fix: "0.17.0" };
