@@ -6,12 +6,14 @@ Add optional `TicketRecord.changedLines` in `engine/src/records.ts`. Use the ada
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] New Ticket records hold the measured count for their pipeline commits and leave it absent when none are measurable.
-- [ ] Batched totals sum the same included lines as the single-ticket adapter. Missing commits are skipped and never turn a measurement failure into a ticket failure.
-- [ ] A real temporary Git repo test covers multiple and shared SHAs, added/deleted text, excluded directories, lockfiles, binary entries, generated attributes changing between revisions, conflicting local attributes, measured zero, and valid and missing SHAs in one batch. A fake-agent ticket session test checks the appended count against real commits including `.scratch/` and `package-lock.json` changes.
+- [x] New Ticket records hold the measured count for their pipeline commits and leave it absent when none are measurable.
+- [x] Batched totals sum the same included lines as the single-ticket adapter. Missing commits are skipped and never turn a measurement failure into a ticket failure.
+- [x] A real temporary Git repo test covers multiple and shared SHAs, added/deleted text, excluded directories, lockfiles, binary entries, generated attributes changing between revisions, conflicting local attributes, measured zero, and valid and missing SHAs in one batch. A fake-agent ticket session test checks the appended count against real commits including `.scratch/` and `package-lock.json` changes.
 
 ## Comments
 
 Git numstat does not carry attributes. Keep the numstat read batched and group any needed attribute lookup by revision and path. Use committed `.gitattributes` for the generated marker. `git check-attr --source` still reads local overrides such as `.git/info/attributes`, so isolate those if using that command. Check availability on the Git versions Isengard supports before depending on newer flags. A ticket with a mix of measurable and missing commits uses the available commits as the spec directs.
+
+Implementation note: To support Git 2.38+ (where `git check-attr --source` and `git cat-file -Z` are unavailable) and isolate `.git/info/attributes`, working-tree `.gitattributes`, and global/local `core.attributesFile`, historical `linguist-generated` evaluation resolves committed ancestor `.gitattributes` blobs with `git cat-file --batch-check`, groups revisions sharing identical `.gitattributes` snapshots, loads only those blobs into a temporary index inside an isolated temporary `GIT_DIR` pointing at the repository's objects directory, and runs `git check-attr --cached --stdin -z linguist-generated`. Deleted paths are detected against `commit:path` and evaluated against `commit^1`.
