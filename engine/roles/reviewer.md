@@ -28,6 +28,7 @@ Check that the changes:
 Also:
 
 - Read the whole diff line by line, looking for repeated, leftover or stray lines; harmless ones pass every check, so only reading finds them.
+- Check each claim in changed documentation against the code, including the options, shortcuts and early exits that make a general statement untrue, and against other sections and code comments on the same subject. Where it is safe, never against live or user data or a live service, try the commands it gives, also in the failure that they should detect.
 - Re-run a failing test several times before deciding it is flaky, and ask whether the flake is real behaviour.
 - Run the changed behaviour once against real data or real output where you can, not only the tests.
 - Ask what a change to a fixture or to test setup hides, and look for that effect once with input that was not prepared for it. See that a test on order fails when the action comes too early, and that a test that something never appears in the output searches all of it, not only the first entry.
