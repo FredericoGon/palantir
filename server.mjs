@@ -690,10 +690,8 @@ async function ticketList(url, res) {
     return fromRecords(`isengard tickets failed: ${(r.err || r.out).trim().slice(0, 300) || `exit ${r.code}`}. Showing the tickets that have run.`);
   }
   const seen = new Set();
-  const hasEstimates = hasEstimateSchema(list.schemaVersion);
   const features = list.features.map((f) => ({
     ...newFeature(f.slug), specPath: f.specPath ?? null, specStatus: f.specStatus ?? null, plan: f.plan ?? null, planPaused: f.planPaused ?? null, planBranch: f.planBranch ?? null, planRun: records.get(`${f.slug}/plan`) ?? null,
-    estimate: hasEstimates ? featureEstimateOf(f.estimate) : null,
     tickets: (f.tickets ?? []).map((t) => { seen.add(t.id); return mergeTicket(t, records.get(t.id) ?? null, list.schemaVersion); }),
   }));
   for (const t of records.values()) {
@@ -722,7 +720,7 @@ async function quotaReport(url, res) {
   reply(res, 200, { project: name, quota, reason: null });
 }
 // A feature as /tickets shows it. Version 1 of `isengard tickets --json` has no spec status or plan state: they stay null.
-const newFeature = (slug) => ({ slug, specPath: null, specStatus: null, plan: null, planPaused: null, planBranch: null, planRun: null, estimate: null, tickets: [] });
+const newFeature = (slug) => ({ slug, specPath: null, specStatus: null, plan: null, planPaused: null, planBranch: null, planRun: null, tickets: [] });
 // Isengard's `lastFix` (tickets list schema 7): how the latest fix ended, never with a note. Lists of schema 6 have none.
 const lastFixOf = (x) => (x && typeof x === "object" && (x.outcome === "fixed" || x.outcome === "not-fixed")
   ? { outcome: x.outcome, reason: typeof x.reason === "string" ? x.reason : null, failedRef: typeof x.failedRef === "string" ? x.failedRef : null } : null);
@@ -759,21 +757,8 @@ const ticketEstimateOf = (x) => {
   if (!isNullableRate(x.failureRate) || !isNullableRate(x.reworkRate)) return null;
   return { provider: x.provider, model: x.model, method: x.method, sampleSize: x.sampleSize, durationMin, outputTokens, totalTokens, failureRate: x.failureRate, reworkRate: x.reworkRate };
 };
-const hasEstimateSchema = (schemaVersion) => typeof schemaVersion === "number" && Number.isFinite(schemaVersion) && schemaVersion >= 10;
-const featureEstimateOf = (x) => {
-  if (!isPlainObject(x)) return null;
-  if (!Number.isInteger(x.estimatedCount) || !Number.isInteger(x.totalCount)) return null;
-  if (x.estimatedCount <= 0 || x.estimatedCount > x.totalCount) return null;
-  const durationMin = estimateRangeOf(x.durationMin);
-  if (!durationMin) return null;
-  const outputTokens = x.outputTokens === null ? null : estimateRangeOf(x.outputTokens);
-  if (x.outputTokens !== null && !outputTokens) return null;
-  const totalTokens = x.totalTokens === null ? null : estimateRangeOf(x.totalTokens);
-  if (x.totalTokens !== null && !totalTokens) return null;
-  return { estimatedCount: x.estimatedCount, totalCount: x.totalCount, durationMin, outputTokens, totalTokens };
-};
 const mergeTicket = (t, rec, schemaVersion = 0) => {
-  const hasEstimates = hasEstimateSchema(schemaVersion);
+  const hasEstimates = typeof schemaVersion === "number" && Number.isFinite(schemaVersion) && schemaVersion >= 10;
   return {
     id: t?.id ?? rec.id, path: t?.path ?? rec?.ticketPath ?? null, title: t?.title ?? null, branch: t?.branch ?? rec?.branch ?? null, status: t?.status ?? null,
     blockedBy: t?.blockedBy ?? [], ready: t?.ready ?? null, state: t?.state ?? null, reason: t?.reason ?? null, provider: t?.provider ?? null, paused: t?.paused ?? null, pullRequest: t?.pullRequest ?? null, lastFix: lastFixOf(t?.lastFix), commitsAhead: t?.commitsAhead ?? null,

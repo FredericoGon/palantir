@@ -1185,22 +1185,6 @@ const progressText = (f, source) => {
   const done = f.tickets.filter((t) => t.state === "done").length;
   return `${done ? `${done} of ${n} done` : count} · ${f.tickets.filter((t) => t.ready).length} ready`;
 };
-const isEstimateRange = (r) => Boolean(r) && typeof r === "object" && !Array.isArray(r)
-  && typeof r.low === "number" && typeof r.median === "number" && typeof r.high === "number"
-  && Number.isFinite(r.low) && Number.isFinite(r.median) && Number.isFinite(r.high)
-  && r.low >= 0 && r.low <= r.median && r.median <= r.high;
-// Combined feature estimate next to feature progress (tickets list schema 10).
-const featureEstimateHtml = (f, d) => {
-  if ((d?.source && d.source !== "isengard") || (d?.listVersion != null && d.listVersion < 10)) return "";
-  const e = f?.estimate;
-  if (!e || typeof e !== "object" || Array.isArray(e) || !isEstimateRange(e.durationMin)) return "";
-  if (!Number.isInteger(e.estimatedCount) || !Number.isInteger(e.totalCount) || e.estimatedCount <= 0 || e.estimatedCount > e.totalCount) return "";
-  if (e.outputTokens != null && !isEstimateRange(e.outputTokens)) return "";
-  if (e.totalTokens != null && !isEstimateRange(e.totalTokens)) return "";
-  const parts = estimateRangeParts(e);
-  const coverage = e.estimatedCount < e.totalCount ? ` (${e.estimatedCount} of ${e.totalCount} tickets)` : "";
-  return ` <span class="muted feature-estimate">· ${esc(parts.join(" · ") + coverage)}</span>`;
-};
 // The tickets only the developer can unblock, and what each one holds up, in Isengard's order. A ticket an agent is on now isn't waiting.
 let foundTicket = null; // { project, id, until }: the card last opened from the group, outlined for a moment
 const isFound = (p, id) => foundTicket?.id === id && foundTicket.project === p.name && Date.now() < foundTicket.until;
@@ -1220,7 +1204,7 @@ const ticketListHtml = (p) => {
   const open = d.features.filter((f) => !isFinished(p, f));
   return `<div class="tickets"><b>TICKETS</b>${d.note ? `<div class="muted tnote">${esc(d.note)}</div>` : ""}${d.features.length && !open.length ? `<div class="muted tnote">Every ticket is done.</div>` : ""}${waitingHtml(p, d)}${open.map((f) => {
     const k = `feat|${p.name}|${f.slug}`;
-    return `<details class="feature" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><b>${esc(f.slug)}</b> <span class="muted">${progressText(f, d.source)}</span>${featureEstimateHtml(f, d)} ${planChip(f, p)} ${openFileBtn(p, f.specPath, "open spec")} ${planButton(p, f)}</summary>${planRunHtml(p, f)}${f.tickets.map((t) => `<div class="listed${isFound(p, t.id) ? " found" : ""}" data-listed="${esc(t.id)}">${listedTicketHtml(p, t)}</div>`).join("")}</details>`;
+    return `<details class="feature" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><b>${esc(f.slug)}</b> <span class="muted">${progressText(f, d.source)}</span> ${planChip(f, p)} ${openFileBtn(p, f.specPath, "open spec")} ${planButton(p, f)}</summary>${planRunHtml(p, f)}${f.tickets.map((t) => `<div class="listed${isFound(p, t.id) ? " found" : ""}" data-listed="${esc(t.id)}">${listedTicketHtml(p, t)}</div>`).join("")}</details>`;
   }).join("")}</div>`;
 };
 
