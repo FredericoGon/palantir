@@ -43,7 +43,7 @@ Follow the Context's rule for the project's check when it gives one. If the Cont
 Isengard pushes everything on this branch once you finish, so look for private details before it does. The Context says which kinds to look for in this project. Search all of what the branch would publish:
 
 - the diff, `git diff <base>...HEAD`;
-- the messages of the branch's commits, `git log <base>..HEAD`;
+- the messages of the branch's commits, `git log --format=%B <base>..HEAD`, which prints the messages alone;
 - the ticket file.
 
 Values that are plainly made up, such as those in a test fixture or an example, are not findings. Nobody gives you the names of the developer's other projects: judge by reading.
