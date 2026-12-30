@@ -141,7 +141,7 @@ describe("failureRate: inclusions and exclusions", () => {
       // Included successes (denominator only): 2
       { index: 1, outcome: "done" },
       { index: 2, outcome: "ready-for-human" },
-      // Included failures (numerator and denominator): 6
+      // Included failures (numerator and denominator): 7
       { index: 3, outcome: "failed" },
       { index: 4, outcome: "failed", failureKind: "went-silent" },
       { index: 5, outcome: "failed", failureKind: "other" },
@@ -149,7 +149,7 @@ describe("failureRate: inclusions and exclusions", () => {
       { index: 7, outcome: "check-failed" },
       { index: 8, outcome: "blocked" },
       { index: 9, outcome: "no-commits" },
-      // Excluded from both numerator and denominator: 5
+      // Excluded from both numerator and denominator: 6
       { index: 10, outcome: "paused" },
       { index: 11, outcome: "paused", failureKind: "limit-reached" },
       { index: 12, outcome: "asked" },
