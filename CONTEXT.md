@@ -153,7 +153,7 @@ Something a retro found that should change how future runs go.
 The place on a human's own machine where role lessons and glossary suggestions wait to be reviewed. Never part of a project's repo.
 
 **Lesson review**:
-A step a human starts that gathers role lessons from the lesson inbox, rewords them generically and proposes one change to Isengard's role descriptions for the human to approve. It also lists the glossary suggestions, and changes no glossary.
+A step a human starts that gathers role lessons from the lesson inbox, rewords them generically and proposes changes to Isengard's role descriptions, one for each clear pattern, for the human to approve. It also lists the glossary suggestions, and changes no glossary.
 
 **Project lesson**:
 A lesson that only holds for one project, such as a quirk of its build. The retro writes it into the project's own guidance on the ticket branch, so it is reviewed in the ticket's pull request. When the ticket limits which files may change, the retro only reports it, and it goes to the lesson inbox instead. A project that sets `projectLessons` to `inbox` keeps retros out of its files: they only report project lessons, and every one goes to the lesson inbox.

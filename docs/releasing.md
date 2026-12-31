@@ -37,11 +37,12 @@ Merging a pull request never releases anything. A release starts when an `isenga
 6. Get the developer's approval through a link, so that they don't have to look for it on npmjs.com:
    1. Check `npm whoami`. If it fails, start `npm login` and give the developer its link too.
    2. Take the stage id and the shasum from the workflow's `stage` job. `npm stage view <stage-id>` must show the same shasum.
-   3. Run `npm stage approve <stage-id>` in an interactive terminal. It prints an `Authenticate your account at:` link and waits. Give the developer that link, on their phone if they have that set up, and say which version it approves. The two-factor step is always theirs.
+   3. Wait until `npm stage view <stage-id> --json` no longer gives the status `validating`. npm checks each staged version by itself first, usually for a few minutes, and refuses an approval meanwhile (`E409`).
+   4. Run `npm stage approve <stage-id>` in an interactive terminal. It prints an `Authenticate your account at:` link and waits. Give the developer that link and say which version it approves. The two-factor step is always theirs.
+
+   A developer who has `npm-phone` gets all of this on their phone from one command, which signs in, waits, compares the shasum and sends the link: `npm-phone approve @fredericogon/isengard@<version> --stage-id <stage-id> --shasum <shasum>`.
 
    If it gives no link, use the backup, [publishing from a terminal](#publishing-from-a-terminal). The developer can also approve on npmjs.com, under **Staged Packages** in their account settings (not on the package's page).
-
-   npm checks each staged version by itself first, and shows it as **Validating** meanwhile. If it can't be approved yet, wait a few minutes and try again.
 7. Check it installs in a scratch folder: `npm install --save-exact @fredericogon/isengard@<version>`, then `npx --no isengard run --dry-run` inside a git repo. A new version can take a few minutes to show up on the registry.
 8. Publish the release notes, which the workflow left as a draft: `gh release edit isengard-v<version> --draft=false`.
 
