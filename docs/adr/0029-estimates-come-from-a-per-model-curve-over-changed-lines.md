@@ -10,6 +10,8 @@ Isengard computes pre-run estimates per `(provider, model)` from the project's r
 
 **One estimate per provider where the developer chooses.** Palantír's Run dialog offers a choice of provider, so Isengard also lists an estimate for each configured provider, and the dialog shows the one for the current choice. Each number is labelled with its provider, so it doesn't mislead the way a guessed provider would. Palantír shows estimates on the ticket and in that dialog, not in a feature's title.
 
+**Show how often and how much the reviewer changes.** The ticket card and the Run dialog show the reviewer rework rate and, when there is enough history, the typical reviewer correction size. Use the same group of comparable tickets for both. Take the median across tickets in that group with at least one reviewer commit and a complete line count, with a minimum of five measured tickets. This gives each corrected ticket equal weight and keeps unusually large corrections from dominating the estimate. Count additions plus deletions across unique reviewer commits using the existing changed-line exclusions. A missing commit makes the ticket's size unknown. If too few corrections can be measured in the group used for the rate, show the rate alone so the two figures never describe different groups.
+
 **Same project and matching pipeline shape.** Comparable runs come from the same project's `.isengard/runs.jsonl`, matching `(provider, model)` and whether `check` ran, capped to a recent window. Records stay append-only (ADR 0005): new runs save `size`, `changedLines`, `effort` and streamed tokens on failed runs, while recent older records lacking `changedLines` are measured lazily from Git on read so estimates work on day one.
 
 ## Considered options

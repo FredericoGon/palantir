@@ -138,6 +138,12 @@ The role that solves what stops an accepted pull request from merging: a conflic
 What the reviewer says about a ticket when it finishes: whether the work is ready for the human or what to look at first, and how each acceptance criterion was checked or why it wasn't. Isengard puts it at the top of the pull request. It covers the code as it was at one commit, and it only informs: it never makes a pull request a draft or stops a merge.
 _Avoid_: retro (that looks at how the work went), check (that is the project's own commands), final check
 
+**Reviewer rework rate**:
+The share of comparable finished tickets where the reviewer committed a change.
+
+**Typical reviewer correction size**:
+How many lines the reviewer typically changes on comparable finished tickets where it committed a change.
+
 **Private detail**:
 Something that must not be published with a project: a password or key in any project, and in a public one also a person's name, another project's name or a detail of somebody's work. The reviewer looks for them before anything is pushed and asks a Question when it finds one, without repeating it.
 _Avoid_: secret (that is only a password or key), leak
