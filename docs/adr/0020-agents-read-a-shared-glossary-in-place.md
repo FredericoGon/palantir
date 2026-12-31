@@ -28,4 +28,4 @@ Some projects share one glossary, kept in a repo of its own, and hold only a poi
 
 ## Consequences
 
-With the `no-sandbox` option nothing enforces read-only: the agent is only told not to edit the file. Mounting a single file still has to be tried with Docker on macOS.
+With the `no-sandbox` option nothing enforces read-only: the agent is only told not to edit the file. Mounting a single file was never tried with Docker on macOS, and no trial is planned: the Mac runs with `no-sandbox`.
