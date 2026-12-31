@@ -1,6 +1,6 @@
 # Spec — Typical reviewer correction size
 
-**Status:** ready-for-planner
+**Status:** planned
 
 [Palantír issue #399](https://github.com/FredericoGon/palantir/issues/399)
 
