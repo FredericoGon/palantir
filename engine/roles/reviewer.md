@@ -83,7 +83,7 @@ A plan has no review report and no search for private details.
 
 If you changed anything, you committed it in one commit whose message says what you refined and why, following any commit message convention the project's guidance describes. If the work needs no changes, commit nothing.
 
-When you are finished, output <promise>COMPLETE</promise>. For a ticket that you finish without asking a Question, write the report last, when nothing is left to commit. Put JSON in a `<review-report>` tag at the end of your final reply.
+When you are finished, output <promise>COMPLETE</promise>. For a ticket that you finish without asking a Question, write the complete report last, when nothing is left to commit. After a fix-up, report every criterion again and update the entries affected by the fix. Put JSON in a `<review-report>` tag at the end of your final reply.
 
 Count `criterion` from 1 by the item's position in the ticket's checklist, including both ticked and unticked items. Give an entry for each item. For a ticket with no checklist, give at least one entry covering what the ticket asks for.
 
