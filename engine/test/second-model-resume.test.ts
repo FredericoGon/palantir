@@ -405,6 +405,70 @@ describe("isengard answer: both quotas low", () => {
   });
 });
 
+describe("isengard answer: role removed from pipeline", () => {
+  it("ignores a handed-over model chosen for a removed role and checks the actual starting role", async () => {
+    const { publisher } = setupTicketWithQuestion();
+    const agents = {
+      implementer: { model: "claude-sonnet-5-5-medium" },
+      reviewer: { model: "gemini-4-neon-high" },
+    };
+    writeConfig({
+      retro: false,
+      pipeline: ["implementer", "reviewer"],
+      providers: [{ name: "antigravity", agents }],
+    });
+
+    const asked = await run({
+      cwd: dir,
+      dryRun: false,
+      providerRefusal: () => undefined,
+      now: () => NOW,
+      readQuota: () => agyQuota(0.8, 0.8),
+      log: quiet,
+      warn: quiet,
+      sandbox: noSandbox(),
+      publisher,
+      agent: (role, settings: AgentSettings) =>
+        scriptedAgyAgent(settings.model, [
+          {
+            shell: role === "implementer" ? markDone(T1) : askQuestion(T1),
+            lines: agyOkLines(`conv-${role}`, "ok"),
+          },
+        ]),
+    });
+    expect(asked.results.map((r) => r.outcome)).toEqual(["asked"]);
+
+    writeConfig({
+      retro: false,
+      pipeline: ["implementer"],
+      providers: [{ name: "antigravity", agents }],
+    });
+
+    const built: { role: string; model: string }[] = [];
+    const res = await answer({
+      cwd: dir,
+      ticket: "f/01",
+      text: "Pick A.",
+      providerRefusal: () => undefined,
+      now: () => NOW,
+      readQuota: () => agyQuota(0.8, 0.8),
+      log: quiet,
+      warn: quiet,
+      sandbox: noSandbox(),
+      publisher,
+      agent: (role, settings: AgentSettings) => {
+        built.push({ role, model: settings.model });
+        return scriptedAgyAgent(settings.model, [
+          { shell: markDone(T1), lines: agyOkLines("conv-impl-2", "done") },
+        ]);
+      },
+    });
+
+    expect(res.resumed).toBe(true);
+    expect(built).toEqual([{ role: "implementer", model: "claude-sonnet-5-5-medium" }]);
+  });
+});
+
 describe("Antigravity session continuation fallback: answer resume", () => {
   it("falls back to a fresh session with startReason when Antigravity refuses to resume with the new model", async () => {
     const { publisher } = setupTicketWithQuestion();
@@ -457,10 +521,18 @@ describe("Antigravity session continuation fallback: answer resume", () => {
   });
 });
 
-describe("Antigravity session continuation fallback: clean wrappers and check fix-up", () => {
-  it("uses clean wrappers for the fresh fallback so the failed resume's error signal does not leak", async () => {
+describe("Antigravity session continuation fallback: clean wrappers", () => {
+  it("uses clean wrappers for the fresh fallback so the failed resume's signals do not leak", async () => {
     const { publisher } = setupTicketWithQuestion();
     await askOnTicket(publisher);
+    const refusalLine = JSON.stringify({
+      event: "result",
+      result: {
+        status: "ERROR",
+        error:
+          'AGY_ERROR: {"status":"INVALID_ARGUMENT","error_code":400,"message":"model mismatch on resume"}',
+      },
+    });
 
     await answer({
       cwd: dir,
@@ -475,17 +547,27 @@ describe("Antigravity session continuation fallback: clean wrappers and check fi
       publisher,
       agent: (_role, settings: AgentSettings) =>
         scriptedAgyAgent(settings.model, [
-          { lines: agyErrorLines("model mismatch on resume"), exitCode: 1 },
-          { lines: agyErrorLines("fresh crash unrelated"), exitCode: 1 },
+          {
+            lines: [
+              JSON.stringify({ event: "init", conversation_id: "conv-refused" }),
+              refusalLine,
+            ],
+            exitCode: 1,
+          },
+          {
+            shell: "printf '5-hour usage limit reached. Resets in 1h.\\n' >&2",
+            lines: [],
+            exitCode: 1,
+          },
         ]),
     });
 
     const failedFresh = runRecords().at(1);
     expect(failedFresh?.start).toBe("fresh");
     expect(failedFresh?.startReason).toContain("model mismatch on resume");
-    expect(failedFresh?.failure?.kind).toBe("other");
-    expect(failedFresh?.failure?.message).toContain("fresh crash unrelated");
-    expect(failedFresh?.failure?.message).not.toContain("model mismatch on resume");
+    expect(failedFresh?.agentSession).toBeUndefined();
+    expect(failedFresh?.failure?.kind).toBe("limit-reached");
+    expect(ticketRecords().at(-1)?.outcome).toBe("paused");
   });
 });
 
@@ -556,6 +638,41 @@ describe("Antigravity session continuation fallback: non-fallback failures", () 
         status: "ERROR",
         error:
           'AGY_ERROR: {"status":"RESOURCE_EXHAUSTED","error_code":429,"message":"5-hour usage limit reached. Resets in 1h."}',
+      },
+    });
+
+    await answer({
+      cwd: dir,
+      ticket: "f/01",
+      text: "Pick A.",
+      providerRefusal: () => undefined,
+      now: () => NOW,
+      readQuota: () => agyQuota(0.8, 0.03),
+      log: quiet,
+      warn: quiet,
+      sandbox: noSandbox(),
+      publisher,
+      agent: (_role, settings: AgentSettings) =>
+        scriptedAgyAgent(settings.model, [{ lines: [limitLine], exitCode: 1 }], limitCalls),
+    });
+
+    expect(limitCalls).toHaveLength(1);
+    expect(ticketRecords().at(-1)?.outcome).toBe("paused");
+    expect(runRecords().at(-1)?.failure?.kind).toBe("limit-reached");
+  });
+});
+
+describe("Antigravity session continuation fallback: limit mentioning resumeSession", () => {
+  it("does not fall back when a limit error mentions resumeSession", async () => {
+    const { publisher } = setupTicketWithQuestion();
+    await askOnTicket(publisher);
+    const limitCalls: CallRecord[] = [];
+    const limitLine = JSON.stringify({
+      event: "result",
+      result: {
+        status: "ERROR",
+        error:
+          'AGY_ERROR: {"status":"RESOURCE_EXHAUSTED","error_code":429,"message":"5-hour usage limit reached while loading resumeSession conv-ask. Resets in 1h."}',
       },
     });
 

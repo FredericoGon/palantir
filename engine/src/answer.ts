@@ -196,7 +196,7 @@ async function checkResumeQuota(
     secondModel: models.secondModel,
   });
   return decision.ok
-    ? { ok: true, firstRoleModel: toChosenModel(decision) }
+    ? { ok: true, firstRoleModel: toChosenModel(asked.role, provider, decision) }
     : { ok: false, reason: decision.low.reason };
 }
 

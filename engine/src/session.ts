@@ -110,6 +110,8 @@ function checkProviderUpFront(options: RefusalOptions, config: Config, provider:
 
 /** The model decided for a role before it starts, with switch details when Antigravity switched. */
 export interface ChosenModel {
+  readonly role: string;
+  readonly provider: ProviderName;
   readonly model: string;
   readonly switchedFrom?: SwitchedFrom;
 }
@@ -120,12 +122,28 @@ export interface RoleModels {
 }
 
 export function toChosenModel(
+  role: string,
+  provider: ProviderName,
   decision: Extract<ModelChoiceResult, { readonly ok: true }>,
 ): ChosenModel {
   return {
+    role,
+    provider,
     model: decision.model,
     ...(decision.switchedFrom !== undefined ? { switchedFrom: decision.switchedFrom } : {}),
   };
+}
+
+export function matchingFirstRoleModel(
+  firstRoleModel: ChosenModel | undefined,
+  role: string | undefined,
+  provider: ProviderName,
+): ChosenModel | undefined {
+  return firstRoleModel !== undefined &&
+    firstRoleModel.role === role &&
+    firstRoleModel.provider === provider
+    ? firstRoleModel
+    : undefined;
 }
 
 export interface RunOptions {
@@ -614,8 +632,13 @@ async function prepareNamedTicket(
   const held = await tryHoldForTicket(options, config, ticket, provider);
   if (!held.taken) throw new Error(held.refusal);
   try {
-    if (options.firstRoleModel !== undefined) {
-      return { hold: held.handle, firstRoleModel: options.firstRoleModel };
+    const handedOver = matchingFirstRoleModel(
+      options.firstRoleModel,
+      startingRole(config, ticket),
+      provider,
+    );
+    if (handedOver !== undefined) {
+      return { hold: held.handle, firstRoleModel: handedOver };
     }
     const decision = await chooseFirstRoleModel(options, config, ticket, provider);
     if (!decision.ok) throw new Error(decision.reason);
@@ -676,7 +699,12 @@ async function takeTicketHold(
     if (!held.taken) return { ok: false, reason: held.refusal };
     hold = held.handle;
   }
-  if (options.firstRoleModel !== undefined) return acquiredTicket(hold, options.firstRoleModel);
+  const handedOver = matchingFirstRoleModel(
+    options.firstRoleModel,
+    startingRole(config, ticket),
+    provider,
+  );
+  if (handedOver !== undefined) return acquiredTicket(hold, handedOver);
   if (options.ticket !== undefined) return acquiredTicket(hold, prepared?.firstRoleModel);
   try {
     const decision = await chooseFirstRoleModel(options, config, ticket, provider, session);
@@ -765,13 +793,19 @@ async function chooseStepModel(params: {
   readonly options: RunOptions;
   readonly config: Config;
   readonly provider: ProviderName;
+  readonly role: string;
   readonly settings: AgentSettings;
   readonly isFirstRoleStep: boolean;
   readonly session: string;
   readonly now: Date;
 }): Promise<StepModelDecision> {
-  if (params.isFirstRoleStep && params.options.firstRoleModel !== undefined) {
-    return { ok: true, chosen: params.options.firstRoleModel };
+  if (params.isFirstRoleStep) {
+    const handedOver = matchingFirstRoleModel(
+      params.options.firstRoleModel,
+      params.role,
+      params.provider,
+    );
+    if (handedOver !== undefined) return { ok: true, chosen: handedOver };
   }
   const decision = await chooseModelBeforeRun({
     cwd: params.options.cwd,
@@ -786,7 +820,7 @@ async function chooseStepModel(params: {
     ...(params.options.readQuota ? { readQuota: params.options.readQuota } : {}),
   });
   return decision.ok
-    ? { ok: true, chosen: toChosenModel(decision) }
+    ? { ok: true, chosen: toChosenModel(params.role, params.provider, decision) }
     : { ok: false, lowLimit: toRecordedLowLimit(decision.low) };
 }
 
@@ -938,7 +972,7 @@ async function chooseFirstRoleModel(
     ...(options.readQuota ? { readQuota: options.readQuota } : {}),
   });
   return decision.ok
-    ? { ok: true, chosen: toChosenModel(decision) }
+    ? { ok: true, chosen: toChosenModel(firstRole, provider, decision) }
     : { ok: false, reason: decision.low.reason };
 }
 
@@ -1469,6 +1503,13 @@ function classifyResumeError(params: {
   });
 }
 
+function isSandcastleResumePrecheckError(message: string): boolean {
+  return (
+    /^resumeSession ".*" not found\b/.test(message) ||
+    message.endsWith(" does not support resumeSession")
+  );
+}
+
 function resumeFallbackReason(params: {
   readonly error: unknown;
   readonly provider: ProviderName;
@@ -1479,14 +1520,14 @@ function resumeFallbackReason(params: {
   readonly signals: FailureSignals;
   readonly committed: boolean;
 }): string | undefined {
-  const message = params.error instanceof Error ? params.error.message : String(params.error);
-  if (/resumeSession/.test(message)) return message;
-  if (!isAntigravityModelChange(params.provider, params.sessionModel, params.model)) return undefined;
   if (params.aborted || params.committed || params.error instanceof UnreadableCommitsError) {
     return undefined;
   }
   const classified = classifyResumeError(params);
   if (classified.kind !== "other") return undefined;
+  const message = params.error instanceof Error ? params.error.message : String(params.error);
+  if (isSandcastleResumePrecheckError(message)) return message;
+  if (!isAntigravityModelChange(params.provider, params.sessionModel, params.model)) return undefined;
   const detail = params.signals.streamError ?? classified.message;
   return `could not resume ${params.sessionModel} session with ${params.model}: ${detail}`;
 }
@@ -1784,6 +1825,7 @@ export async function runTicket(
           options,
           config,
           provider,
+          role,
           settings: settingsFor(role),
           isFirstRoleStep: runCount === 0 && step.fixUp === undefined,
           session,
@@ -2048,10 +2090,11 @@ export async function runTicket(
     if (!ticketFailure) {
       failureEndedAt = clock();
       const firstRole = roles.at(0) ?? pipeline.at(0) ?? "";
+      const firstChosen = matchingFirstRoleModel(options.firstRoleModel, firstRole, provider);
       ticketFailure = await resolveRunFailure({
         error,
         provider: runCount === 0 ? provider : null,
-        model: runCount === 0 ? (options.firstRoleModel?.model ?? settingsFor(firstRole).model) : null,
+        model: runCount === 0 ? (firstChosen?.model ?? settingsFor(firstRole).model) : null,
         aborted: options.signal?.aborted === true,
         started: runCount > 0,
         endedAt: failureEndedAt,
@@ -2076,16 +2119,17 @@ export async function runTicket(
     if (runCount === 0 && outcome === "failed") {
       const now = (failureEndedAt ?? clock()).toISOString();
       const firstRole = roles.at(0) ?? pipeline.at(0) ?? "";
+      const firstChosen = matchingFirstRoleModel(options.firstRoleModel, firstRole, provider);
       const firstSettings: AgentSettings = {
         ...settingsFor(firstRole),
-        model: options.firstRoleModel?.model ?? settingsFor(firstRole).model,
+        model: firstChosen?.model ?? settingsFor(firstRole).model,
       };
       record({
         role: firstRole,
         roleHash: roleHash(firstRole),
         provider: agentFor(firstRole, firstSettings).name,
         model: firstSettings.model,
-        ...(options.firstRoleModel?.switchedFrom ? { switchedFrom: options.firstRoleModel.switchedFrom } : {}),
+        ...(firstChosen?.switchedFrom ? { switchedFrom: firstChosen.switchedFrom } : {}),
         startedAt: now,
         endedAt: now,
         outcome: "failed",

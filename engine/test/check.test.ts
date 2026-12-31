@@ -463,7 +463,7 @@ describe("when the check never runs", () => {
   it("skips the check for a paused ticket", async () => {
     configureSentinelCheck();
     const { result } = await runTicketOnce(setStatus("done"), {
-      firstRoleModel: { model: "opus" },
+      firstRoleModel: { role: "implementer", provider: "claude-code", model: "opus" },
       readQuota: () => ({
         provider: "claude-code",
         limits: [

@@ -22,6 +22,7 @@ import { pausedTicketRecords, type RecordedLowLimit, type RunFailure, type Ticke
 import type { ProviderName } from "./roles.ts";
 import {
   checkProvider,
+  matchingFirstRoleModel,
   openPullRequestOn,
   ownInterrupts,
   preflight,
@@ -258,8 +259,9 @@ async function checkPlanQuota(
   ticket: Ticket,
   provider: ProviderName,
 ): Promise<ChosenModel | undefined> {
-  if (options.firstRoleModel !== undefined) return options.firstRoleModel;
   const firstRole = startingRole(config, ticket);
+  const handedOver = matchingFirstRoleModel(options.firstRoleModel, firstRole, provider);
+  if (handedOver !== undefined) return handedOver;
   if (!firstRole) return undefined;
   const models = roleModels(config, provider, firstRole, options.rolesDir);
   if (!models) return undefined;
@@ -275,7 +277,7 @@ async function checkPlanQuota(
     ...(options.readQuota ? { readQuota: options.readQuota } : {}),
   });
   if (!decision.ok) throw new Error(decision.low.reason);
-  return toChosenModel(decision);
+  return toChosenModel(firstRole, provider, decision);
 }
 
 async function resolvePlanTicket(options: PlanOptions, config: Config): Promise<Ticket> {

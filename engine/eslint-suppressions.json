@@ -236,9 +236,6 @@
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 6
     },
-    "@typescript-eslint/prefer-includes": {
-      "count": 1
-    },
     "@typescript-eslint/prefer-nullish-coalescing": {
       "count": 2
     },
