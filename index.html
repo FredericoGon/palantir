@@ -131,6 +131,7 @@
   /* ---------- C: realms (maps) ---------- */
   .town { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 500px), 1fr)); gap: 20px; }
   .plot { display: flex; flex-direction: column; gap: 10px; }
+  .plot > [data-issues]:empty { display: none; }
   .plot-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
   .plot-head .count { margin-left: auto; }
   .screen { background: #101018; padding: 6px; border-radius: 6px 6px 18px 6px; }
@@ -1457,9 +1458,10 @@ const VARIANTS = {
       <section class="plot win" data-p="${esc(p.name)}">
         <div class="plot-head"><span class="place-title">${esc(places[p.name].name.toUpperCase())}</span><span class="muted">${esc(p.name)}</span><span class="count" data-count></span></div>
         <div class="screen"><canvas class="map" width="${COLS * T}" height="${ROWS * T}" data-p="${esc(p.name)}"></canvas></div>
-        <div data-queue></div>
         <div class="dialog" data-dialog></div>
+        <div data-queue></div>
         <div class="bench" data-bench></div>
+        <div data-issues></div>
       </section>`).join("")}</div>`,
     update: (s) => {
       for (const p of s.projects) {
@@ -1471,8 +1473,8 @@ const VARIANTS = {
         el.querySelector("[data-queue]").innerHTML = watchLine(p.watch) + queueBanner(p.session)
           + ((p.questions ?? []).length ? `<div class="queue win"><b>OPEN QUESTIONS</b> ${p.questions.map((q) => questionHtml(p, q)).join("")}</div>` : "")
           + ((p.tickets ?? []).some((t) => t.answered) ? `<div class="queue win"><b>ANSWERED</b> ${p.tickets.filter((t) => t.answered).map((t) => `<div><b>${esc(t.id)}</b> ${answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`))}</div>`).join("")}</div>` : "")
-          + (issues.length ? `<div class="queue win"><b>SETUP ISSUES</b> ${issues.map((i) => `<div title="${esc(i.detail)}">${esc(i.summary)}</div>`).join("")}</div>` : "")
           + ticketsHtml(p) + ideasHtml(p);
+        el.querySelector("[data-issues]").innerHTML = issues.length ? `<div class="queue win"><b>SETUP ISSUES</b> ${issues.map((i) => `<div title="${esc(i.detail)}">${esc(i.summary)}</div>`).join("")}</div>` : "";
         const se = p.session, headline = se ? `<div class="line headline"><b>${esc(sessionHeadline(se))}</b>${sessionChip(se.state)}</div>` : "";
         el.querySelector("[data-dialog]").innerHTML = headline + (live.length
           ? (se?.current ? sessionActions(se) : "") + (se?.current ? "" : live.map((r) => `<div class="line">${spr(r, "sm", p.name)}<b>${esc(character(r.role).name.toUpperCase())}:</b><span class="ellipsis">${r.error ? esc(r.error) : lastAction(r)}</span></div>`).join("")) + `<span class="more blink">▼</span>`
