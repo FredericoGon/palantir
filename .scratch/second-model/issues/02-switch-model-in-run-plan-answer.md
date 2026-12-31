@@ -31,16 +31,19 @@ Covers user stories 1, 2, 3, 5 (CLI, `--dry-run`, run records), and 6.
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** medium (~400 lines)
 
-- [ ] `isengard plan` on Antigravity switches the planner (or reviewer) to its second model when the usual model's quota is low (in both directions), builds the fake agent with the switched model, prints the one-line switch notice, and records `model` and `switchedFrom` on the run record.
-- [ ] `isengard run` and `isengard run <ticket>` check each role before it starts (first role, later role, check fix-up, analysis fix-up): the implementer can run on its usual model while the reviewer switches, a later role returns to its usual model after a reset, and both-low before a later role pauses with both reasons and the first known reset.
-- [ ] `isengard answer` for a ticket or plan uses the shared decision and passes the chosen model to the resumed run; when the model changes on an Antigravity session resume (answer or fix-up), Isengard tries continuing the session with the new model and falls back to a fresh session with `start: "fresh"` and `startReason` if Antigravity refuses (without swallowing aborts, `limit-reached`, or `went-silent`).
-- [ ] Retro and review-report follow-ups run on the same model their role ran on; `--ignore-quota` and `minQuotaPercent: 0` start on the usual model without reading quota; `isengard run --dry-run` names the switched model for a ticket's first role when it would switch.
-- [ ] Engine tests (in `engine/test/quota-commands.test.ts`, `engine/test/pause.test.ts`, `engine/test/plan.test.ts`, `engine/test/answer.test.ts`, and `engine/test/dry-run.test.ts` or new focused test files) use fake agents and fixed quota readings, assert the exact `settings.model` passed to the agent factory (not only log text), and `npm run check` in `engine/` and `npm test` at the root pass.
+- [x] `isengard plan` on Antigravity switches the planner (or reviewer) to its second model when the usual model's quota is low (in both directions), builds the fake agent with the switched model, prints the one-line switch notice, and records `model` and `switchedFrom` on the run record.
+- [x] `isengard run` and `isengard run <ticket>` check each role before it starts (first role, later role, check fix-up, analysis fix-up): the implementer can run on its usual model while the reviewer switches, a later role returns to its usual model after a reset, and both-low before a later role pauses with both reasons and the first known reset.
+- [x] `isengard answer` for a ticket or plan uses the shared decision and passes the chosen model to the resumed run; when the model changes on an Antigravity session resume (answer or fix-up), Isengard tries continuing the session with the new model and falls back to a fresh session with `start: "fresh"` and `startReason` if Antigravity refuses (without swallowing aborts, `limit-reached`, or `went-silent`).
+- [x] Retro and review-report follow-ups run on the same model their role ran on; `--ignore-quota` and `minQuotaPercent: 0` start on the usual model without reading quota; `isengard run --dry-run` names the switched model for a ticket's first role when it would switch.
+- [x] Engine tests (in `engine/test/quota-commands.test.ts`, `engine/test/pause.test.ts`, `engine/test/plan.test.ts`, `engine/test/answer.test.ts`, and `engine/test/dry-run.test.ts` or new focused test files) use fake agents and fixed quota readings, assert the exact `settings.model` passed to the agent factory (not only log text), and `npm run check` in `engine/` and `npm test` at the root pass.
 
 ## Comments
 
 - Leaving `PULL_REQUEST_ROLES` (`merger` and `fixer`) in `answer.ts` and `takeResumeHold` (`session.ts`) unchanged until ticket 03 ensures the spec invariant ("No command may check one model and run another") holds at every commit.
+- Added new focused test suites `engine/test/second-model-run.test.ts` and `engine/test/second-model-resume.test.ts` (and updated legacy tests that intentionally exercise single-group Antigravity blocking to set `secondModel: false`).
+- On `isengard run --dry-run`, switched Antigravity tickets print `<ticket.path>: <formatModelSwitchLine(...)>`.
+- On an Antigravity model-changed session resume refusal, `startReason` records `could not resume <previousModel> session with <chosenModel>: <detail>` where `<detail>` prefers the provider's `streamError` when present.

@@ -333,7 +333,12 @@ describe("isengard retry on every other state", () => {
 
   it("leaves a paused branch alone", async () => {
     writeConfig({
-      providers: [{ name: "antigravity", agents: { reviewer: { model: "gemini-4-neon-high" } } }],
+      providers: [
+        {
+          name: "antigravity",
+          agents: { reviewer: { model: "gemini-4-neon-high", secondModel: false } },
+        },
+      ],
     });
     await runWith(() => fakeAgent(markDone), { readQuota: () => quota(0.04) });
     untouched("paused");

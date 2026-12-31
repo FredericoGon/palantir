@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { refusalCheck } from "./agents.ts";
 import { refuseExposedAnalysisEnv } from "./adapters/analysis-env.ts";
-import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
+import { chooseModelBeforeRun } from "./adapters/quota-check.ts";
 import { holdCodexForWork } from "./adapters/codex-hold.ts";
 import { checkDocker } from "./adapters/docker-ready.ts";
 import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
@@ -22,14 +22,16 @@ import { pausedTicketRecords, type RecordedLowLimit, type RunFailure, type Ticke
 import type { ProviderName } from "./roles.ts";
 import {
   checkProvider,
-  modelForRole,
   openPullRequestOn,
   ownInterrupts,
   preflight,
   removeIfEmpty,
+  roleModels,
   rolesFor,
   runTicket,
   startingRole,
+  toChosenModel,
+  type ChosenModel,
   type Outcome,
   type RunOptions,
   type RunResult,
@@ -250,20 +252,30 @@ async function planProvider(
   return askPlanProvider(options, config, ticket, options.terminal);
 }
 
-async function checkPlanQuota(options: PlanOptions, config: Config, ticket: Ticket, provider: ProviderName): Promise<void> {
+async function checkPlanQuota(
+  options: PlanOptions,
+  config: Config,
+  ticket: Ticket,
+  provider: ProviderName,
+): Promise<ChosenModel | undefined> {
+  if (options.firstRoleModel !== undefined) return options.firstRoleModel;
   const firstRole = startingRole(config, ticket);
-  if (options.firstRoleQuotaChecked || !firstRole) return;
-  const quotaCheck = await checkQuotaBeforeRun({
+  if (!firstRole) return undefined;
+  const models = roleModels(config, provider, firstRole, options.rolesDir);
+  if (!models) return undefined;
+  const decision = await chooseModelBeforeRun({
     cwd: options.cwd,
     provider,
-    model: modelForRole(config, provider, firstRole, options.rolesDir),
+    model: models.model,
+    secondModel: models.secondModel,
     minQuotaPercent: config.minQuotaPercent,
     signal: options.signal,
     ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
     now: options.now ? options.now() : new Date(),
     ...(options.readQuota ? { readQuota: options.readQuota } : {}),
   });
-  if (!quotaCheck.ok) throw new Error(quotaCheck.low.reason);
+  if (!decision.ok) throw new Error(decision.low.reason);
+  return toChosenModel(decision);
 }
 
 async function resolvePlanTicket(options: PlanOptions, config: Config): Promise<Ticket> {
@@ -311,7 +323,7 @@ async function planHeld(options: PlanOptions, loaded: FeatureConfig, ticket: Tic
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
   const { cwd, feature } = options;
-  await checkPlanQuota(options, config, ticket, choice.provider);
+  const firstRoleModel = await checkPlanQuota(options, config, ticket, choice.provider);
   const glossary = checkGlossary(cwd, config.glossary);
   await checkDocker(options, config, [choice.provider]);
   await checkDockerGlossary(options, config, glossary);
@@ -327,6 +339,7 @@ async function planHeld(options: PlanOptions, loaded: FeatureConfig, ticket: Tic
     const runOptions: RunOptions = {
       ...interrupts.options,
       startedBy: options.startedBy ?? "plan",
+      ...(firstRoleModel !== undefined ? { firstRoleModel } : {}),
       ...(cache.kind === "ready" ? { packageCache: { copy: cache, warn: packageCacheWarningScope(warn) } } : {}),
     };
     if (config.providers.length >= 2) {

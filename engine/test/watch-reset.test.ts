@@ -774,7 +774,9 @@ describe("watch: daily cap for continued tickets", () => {
 
 describe("watch: daily cap for retried tickets", () => {
   it("counts a retried ticket when its run starts, preserves its retry if still quota-skipped, and keeps the count after restart", async () => {
-    writeConfig({ providers: [{ name: "antigravity" }] });
+    writeConfig({
+      providers: [{ name: "antigravity", agents: { implementer: { secondModel: false } } }],
+    });
     mergeOnRemote((clone) => {
       writeFileSync(join(clone, T2), ticketText("Second"));
     });

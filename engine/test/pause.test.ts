@@ -223,7 +223,7 @@ describe("pausing when a later role's quota is low", () => {
           name: "antigravity",
           agents: {
             implementer: { model: "claude-sonnet-5-5-medium" },
-            reviewer: { model: "gemini-4-neon-high" },
+            reviewer: { model: "gemini-4-neon-high", secondModel: false },
           },
         },
       ],
@@ -762,7 +762,9 @@ describe("continuing a paused ticket with --ignore-quota and single-ticket run",
 
 describe("continuing a paused ticket with `isengard run <ticket>`", () => {
   it("refuses `isengard run <ticket>` on a paused ticket before reset and continues it after reset", async () => {
-    writeConfig({ providers: [{ name: "antigravity" }] });
+    writeConfig({
+      providers: [{ name: "antigravity", agents: { reviewer: { secondModel: false } } }],
+    });
     const { requests, publisher } = fakePublisher();
 
     // Implementer finishes; reviewer hits a limit -> paused.

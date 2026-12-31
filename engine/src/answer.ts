@@ -7,7 +7,7 @@ import { dockerProblem, type DockerRunner } from "./adapters/docker-ready.ts";
 import { dockerGlossaryProblem, resolveGlossary } from "./adapters/glossary.ts";
 import { claimHolder, tryClaimProject } from "./adapters/project-claim.ts";
 import { holdCodexForWork, releaseIfThrows, type CodexHoldHandle } from "./adapters/codex-hold.ts";
-import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
+import { checkQuotaBeforeRun, chooseModelBeforeRun } from "./adapters/quota-check.ts";
 import type { QuotaReader } from "./adapters/run-failure.ts";
 import { resumeProvider } from "./choice.ts";
 import { loadFeatureConfig } from "./adapters/feature-config.ts";
@@ -24,7 +24,7 @@ import { plan, PLAN_PIPELINE } from "./plan.ts";
 import { asPublisher, type PullRequestOpener } from "./publisher.ts";
 import { appendRecord, lastAskedRun, openQuestionRecords, RECORD_SCHEMA_VERSION, RECORDS_DIR } from "./records.ts";
 import type { AgentSettings, ProviderName } from "./roles.ts";
-import { modelForRole, preflight, run } from "./session.ts";
+import { modelForRole, preflight, roleModels, run, toChosenModel, type ChosenModel } from "./session.ts";
 import { ANSWERED_PLAN_STATUS, ANSWERED_STATUS, listTickets, normalizeId, parseOpenQuestion, planTicket, withAnswer, type Ticket } from "./tickets.ts";
 
 export interface AnswerOptions {
@@ -109,6 +109,8 @@ interface Resumable {
   hold?: string;
   /** The Codex hold taken for the resume, handed to the command that carries on. */
   codexHold?: CodexHoldHandle;
+  /** The decided first-role model for a ticket or plan resume. */
+  firstRoleModel?: ChosenModel;
 }
 
 interface AskedRole {
@@ -161,6 +163,43 @@ async function checkResumable(
   return { ...checked, codexHold };
 }
 
+type ResumeQuotaDecision =
+  | { readonly ok: true; readonly firstRoleModel?: ChosenModel }
+  | { readonly ok: false; readonly reason: string };
+
+async function checkResumeQuota(
+  options: AnswerOptions,
+  config: Config,
+  asked: AskedRole,
+  provider: ProviderName,
+): Promise<ResumeQuotaDecision> {
+  const shared = {
+    cwd: options.cwd,
+    provider,
+    minQuotaPercent: config.minQuotaPercent,
+    ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
+    now: options.now ? options.now() : new Date(),
+    ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+  };
+  if (PULL_REQUEST_ROLES.has(asked.role)) {
+    const checked = await checkQuotaBeforeRun({
+      ...shared,
+      model: modelForRole(config, provider, asked.role, options.rolesDir, asked.small),
+    });
+    return checked.ok ? { ok: true } : { ok: false, reason: checked.low.reason };
+  }
+  const models = roleModels(config, provider, asked.role, options.rolesDir, asked.small);
+  if (!models) return { ok: true };
+  const decision = await chooseModelBeforeRun({
+    ...shared,
+    model: models.model,
+    secondModel: models.secondModel,
+  });
+  return decision.ok
+    ? { ok: true, firstRoleModel: toChosenModel(decision) }
+    : { ok: false, reason: decision.low.reason };
+}
+
 /** The quota and environment checks of a resume on `provider`. */
 async function quotaAndEnvironment(
   options: AnswerOptions,
@@ -168,23 +207,18 @@ async function quotaAndEnvironment(
   asked: AskedRole,
   provider: ProviderName,
   next: string,
-): Promise<{ resume: boolean; hold?: string }> {
-  const quotaCheck = await checkQuotaBeforeRun({
-    cwd: options.cwd,
-    provider,
-    model: modelForRole(config, provider, asked.role, options.rolesDir, asked.small),
-    minQuotaPercent: config.minQuotaPercent,
-    ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
-    now: options.now ? options.now() : new Date(),
-    ...(options.readQuota ? { readQuota: options.readQuota } : {}),
-  });
+): Promise<{ resume: boolean; hold?: string; firstRoleModel?: ChosenModel }> {
+  const quotaCheck = await checkResumeQuota(options, config, asked, provider);
   if (!quotaCheck.ok) {
     return {
       resume: false,
-      hold: `The answer is recorded, but the resume did not start: ${quotaCheck.low.reason}. ${next}`,
+      hold: `The answer is recorded, but the resume did not start: ${quotaCheck.reason}. ${next}`,
     };
   }
-  return environmentResumable(options, config, provider);
+  const env = await environmentResumable(options, config, provider);
+  return env.resume && quotaCheck.firstRoleModel !== undefined
+    ? { ...env, firstRoleModel: quotaCheck.firstRoleModel }
+    : env;
 }
 
 /** The message of the commit that records an answer: it starts with the ticket key's prefix when there is a key. */
@@ -258,6 +292,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
     let number: number;
     let resume = false;
     let hold: string | undefined;
+    let firstRoleModel: ChosenModel | undefined;
     const worktree = mkdtempSync(join(tmpdir(), `isengard-answer-${basename(cwd)}-`));
     try {
       try {
@@ -282,7 +317,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
       number = open.number;
       if (options.noResume) hold = undefined;
       else if (heldByOther) hold = heldByOther;
-      else ({ resume, hold, codexHold } = await checkResumable(options, config, { ...asked, ...(ticket.small ? { small: true as const } : {}) }, questionId, id, onSpec));
+      else ({ resume, hold, codexHold, firstRoleModel } = await checkResumable(options, config, { ...asked, ...(ticket.small ? { small: true as const } : {}) }, questionId, id, onSpec));
       appendRecord(cwd, {
         schemaVersion: RECORD_SCHEMA_VERSION,
         kind: "answer",
@@ -331,7 +366,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
         feature: id,
         resume: true,
         ...(options.publisher ? { publisher: options.publisher } : {}),
-        firstRoleQuotaChecked: true,
+        ...(firstRoleModel !== undefined ? { firstRoleModel } : {}),
         ...forwarded,
       });
     } else if (resume) {
@@ -339,7 +374,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
         dryRun: false,
         only: id,
         ...(options.publisher ? { publisher: options.publisher } : {}),
-        firstRoleQuotaChecked: true,
+        ...(firstRoleModel !== undefined ? { firstRoleModel } : {}),
         ...forwarded,
       });
     }
