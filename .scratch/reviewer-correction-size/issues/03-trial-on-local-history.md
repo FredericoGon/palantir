@@ -4,14 +4,16 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-human
+**Status:** done
 **Size:** small (~10 lines)
 
-- [ ] The card and Run dialog agree with `isengard tickets --json`, including whole-line rounding for the provider with a size and rate-only wording for the provider without one. Changing the selected provider updates the two figures together.
-- [ ] Opening the ticket list remains responsive on the local history used for the trial. The trial result contains only anonymized observations.
+- [x] The card and Run dialog agree with `isengard tickets --json`, including whole-line rounding for the provider with a size and rate-only wording for the provider without one. Changing the selected provider updates the two figures together.
+- [x] Opening the ticket list remains responsive on the local history used for the trial. The trial result contains only anonymized observations.
 
 ## Comments
 
 Compare the card's `estimate` and the Run dialog's selected `estimatesByProvider` entry by eye. Use a provider with enough history for both figures and a provider with a rate but no size. Record a short, anonymized result here and keep raw run records and local project details out of the repo.
+
+The developer accepted the local-history trial. The card matched the CLI, and switching providers in the Run dialog updated the rate and size together. A fractional size rounded to a whole line, and the provider with an unavailable size showed only the rate. The ticket list felt responsive by eye. Three local requests for the ticket list took 0.93–1.17 seconds.
 
 Once this ticket is merged and the complete feature is on `main`, propose the Isengard minor release under `docs/releasing.md`. The developer chooses the version and approves the staged npm package.
