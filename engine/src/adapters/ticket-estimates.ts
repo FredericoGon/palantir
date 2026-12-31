@@ -18,7 +18,7 @@ import { RECORDS_DIR, RECORDS_FILE } from "../records.ts";
 import type { ProviderName } from "../roles.ts";
 import { modelForRole } from "../session.ts";
 import type { TicketSize } from "../tickets.ts";
-import { batchChangedLines } from "./changed-lines.ts";
+import { batchChangedLinesDetailed, type ChangedLinesMeasurement } from "./changed-lines.ts";
 
 export const ESTIMATABLE_TICKET_STATES: ReadonlySet<string> = new Set([
   "ready",
@@ -30,12 +30,13 @@ export const ESTIMATABLE_TICKET_STATES: ReadonlySet<string> = new Set([
 ]);
 
 const FINISHED_OUTCOMES: ReadonlySet<string> = new Set(["done", "ready-for-human"]);
+const CORRECTION_KEY_PREFIX = "correction:";
 
 export type ChangedLinesBatcher = (
   cwd: string,
   commitLists: ReadonlyMap<string, readonly string[]>,
   ticketsDir: string,
-) => Map<string, number>;
+) => ReadonlyMap<string, number | ChangedLinesMeasurement>;
 
 export interface TicketEstimateSubject {
   readonly id: string;
@@ -61,6 +62,17 @@ interface ResolvedSubject {
   readonly size: TicketSize | null;
 }
 
+interface CollectedCommitLists {
+  readonly commitLists: Map<string, readonly string[]>;
+  readonly backfillKeys: Set<string>;
+  readonly correctionKeys: Map<string, string>;
+}
+
+interface MeasuredEstimateLines {
+  readonly changedLines: Map<string, number>;
+  readonly correctionLines: Map<string, number>;
+}
+
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -79,19 +91,25 @@ function parseTokens(raw: unknown): EstimateTokens | undefined {
   };
 }
 
-function parseCommits(raw: unknown): readonly string[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
+function parseCommits(raw: unknown): {
+  readonly commits: readonly string[] | undefined;
+  readonly hasInvalidRef: boolean;
+} {
+  if (raw === undefined) return { commits: undefined, hasInvalidRef: false };
+  if (!Array.isArray(raw)) return { commits: undefined, hasInvalidRef: true };
   const commits: string[] = [];
+  let hasInvalidRef = false;
   for (const item of raw) {
     if (typeof item === "string" && item !== "") commits.push(item);
+    else hasInvalidRef = true;
   }
-  return commits;
+  return { commits, hasInvalidRef };
 }
 
 function parseRetro(raw: unknown): EstimateRetroRecord | undefined {
   if (!isJsonObject(raw)) return undefined;
   const tokens = parseTokens(raw.tokens);
-  const commits = parseCommits(raw.commits);
+  const commits = parseCommits(raw.commits).commits;
   if (tokens === undefined && commits === undefined) return undefined;
   return {
     ...(tokens === undefined ? {} : { tokens }),
@@ -109,7 +127,7 @@ function parseRunRecord(raw: Record<string, unknown>): EstimateRunRecord | undef
     return undefined;
   }
   const tokens = parseTokens(raw.tokens);
-  const commits = parseCommits(raw.commits);
+  const { commits, hasInvalidRef } = parseCommits(raw.commits);
   const retro = parseRetro(raw.retro);
   return {
     kind: "run",
@@ -121,6 +139,7 @@ function parseRunRecord(raw: Record<string, unknown>): EstimateRunRecord | undef
     outcome: raw.outcome,
     ...(tokens === undefined ? {} : { tokens }),
     ...(commits === undefined ? {} : { commits }),
+    ...(hasInvalidRef ? { hasInvalidCommitRef: true } : {}),
     ...(retro === undefined ? {} : { retro }),
   };
 }
@@ -212,6 +231,28 @@ export function collectSessionTicketCommits(runs: readonly EstimateRunRecord[]):
   return commits;
 }
 
+/**
+ * Collects deduplicated work commit SHAs from built-in `reviewer` Run records in one
+ * `(session, ticket)`, excluding `retro.commits`. Returns null when no reviewer run committed
+ * or any reviewer run has missing or invalid commit references.
+ */
+export function collectReviewerCorrectionCommits(
+  runs: readonly EstimateRunRecord[],
+): string[] | null {
+  const reviewerRuns = runs.filter((run) => run.role === "reviewer");
+  if (!reviewerRuns.some((run) => run.outcome === "committed")) return null;
+  const seen = new Set<string>();
+  const commits: string[] = [];
+  for (const run of reviewerRuns) {
+    if (run.hasInvalidCommitRef === true) return null;
+    if (run.outcome === "committed" && (run.commits === undefined || run.commits.length === 0)) {
+      return null;
+    }
+    addUniqueCommits(commits, seen, run.commits);
+  }
+  return commits.length > 0 ? commits : null;
+}
+
 function hasValidDuration(ticket: EstimateTicketRecord): boolean {
   const startMs = Date.parse(ticket.startedAt);
   const endMs = Date.parse(ticket.endedAt);
@@ -230,44 +271,96 @@ function hasEnoughFinishedSamples(history: readonly ComparableTicketRecord[]): b
 }
 
 function addMissingHistoryCommits(
-  commitLists: Map<string, readonly string[]>,
+  collected: CollectedCommitLists,
   history: readonly ComparableTicketRecord[],
 ): void {
   for (const entry of history) {
     if (!FINISHED_OUTCOMES.has(entry.ticket.outcome)) continue;
     if (entry.ticket.changedLines !== undefined) continue;
-    if (commitLists.has(entry.key)) continue;
+    if (collected.backfillKeys.has(entry.key)) continue;
     const commits = collectSessionTicketCommits(entry.runs);
-    if (commits.length > 0) commitLists.set(entry.key, commits);
+    if (commits.length === 0) continue;
+    collected.commitLists.set(entry.key, commits);
+    collected.backfillKeys.add(entry.key);
   }
 }
 
-function collectMissingCommitLists(
+function addCohortCorrectionCommits(
+  collected: CollectedCommitLists,
+  history: readonly ComparableTicketRecord[],
+): void {
+  const candidates: { readonly key: string; readonly commits: readonly string[] }[] = [];
+  for (const entry of history) {
+    if (!FINISHED_OUTCOMES.has(entry.ticket.outcome)) continue;
+    const commits = collectReviewerCorrectionCommits(entry.runs);
+    if (commits !== null) candidates.push({ key: entry.key, commits });
+  }
+  if (candidates.length < MIN_RUNS_FOR_ESTIMATE) return;
+  for (const candidate of candidates) {
+    const corrKey = `${CORRECTION_KEY_PREFIX}${candidate.key}`;
+    if (collected.correctionKeys.has(corrKey)) continue;
+    collected.commitLists.set(corrKey, candidate.commits);
+    collected.correctionKeys.set(corrKey, candidate.key);
+  }
+}
+
+function collectCommitLists(
   records: readonly EstimateRecord[],
   cohorts: readonly ComparableHistoryTarget[],
-): Map<string, readonly string[]> {
-  const commitLists = new Map<string, readonly string[]>();
+): CollectedCommitLists {
+  const collected: CollectedCommitLists = {
+    commitLists: new Map<string, readonly string[]>(),
+    backfillKeys: new Set<string>(),
+    correctionKeys: new Map<string, string>(),
+  };
   for (const cohort of cohorts) {
     const history = selectComparableHistory(records, cohort);
     if (!hasEnoughFinishedSamples(history)) continue;
-    addMissingHistoryCommits(commitLists, history);
+    addMissingHistoryCommits(collected, history);
+    addCohortCorrectionCommits(collected, history);
   }
-  return commitLists;
+  return collected;
 }
 
-function measureMissingChangedLines(
+function splitMeasuredLines(
+  raw: ReadonlyMap<string, number | ChangedLinesMeasurement>,
+  collected: CollectedCommitLists,
+): MeasuredEstimateLines {
+  const changedLines = new Map<string, number>();
+  for (const key of collected.backfillKeys) {
+    const value = raw.get(key);
+    if (value === undefined) continue;
+    changedLines.set(key, typeof value === "number" ? value : value.lines);
+  }
+  const correctionLines = new Map<string, number>();
+  for (const [corrKey, entryKey] of collected.correctionKeys) {
+    const value = raw.get(corrKey);
+    if (value !== undefined && typeof value !== "number" && value.complete) {
+      correctionLines.set(entryKey, value.lines);
+    }
+  }
+  return { changedLines, correctionLines };
+}
+
+function measureEstimateLines(
   cwd: string,
-  commitLists: ReadonlyMap<string, readonly string[]>,
+  collected: CollectedCommitLists,
   ticketsDir: string,
   measureChangedLines: ChangedLinesBatcher | undefined,
-): Map<string, number> {
-  if (commitLists.size === 0) return new Map<string, number>();
-  const batcher = measureChangedLines ?? batchChangedLines;
+): MeasuredEstimateLines {
+  const empty: MeasuredEstimateLines = {
+    changedLines: new Map<string, number>(),
+    correctionLines: new Map<string, number>(),
+  };
+  if (collected.commitLists.size === 0) return empty;
+  const batcher: ChangedLinesBatcher = measureChangedLines ?? batchChangedLinesDetailed;
+  let raw: ReadonlyMap<string, number | ChangedLinesMeasurement>;
   try {
-    return batcher(cwd, commitLists, ticketsDir);
+    raw = batcher(cwd, collected.commitLists, ticketsDir);
   } catch {
-    return new Map<string, number>();
+    return empty;
   }
+  return splitMeasuredLines(raw, collected);
 }
 
 function resolveSubjects(
@@ -307,10 +400,10 @@ export function computeTicketEstimates(
 
   const records = readEstimateRecords(options.cwd);
 
-  const commitLists = collectMissingCommitLists(records, cohorts);
-  const measuredLines = measureMissingChangedLines(
+  const collected = collectCommitLists(records, cohorts);
+  const measured = measureEstimateLines(
     options.cwd,
-    commitLists,
+    collected,
     options.config.ticketsDir,
     options.measureChangedLines,
   );
@@ -320,7 +413,12 @@ export function computeTicketEstimates(
     for (const cohort of item.cohorts) {
       byProvider.set(
         cohort.provider,
-        estimateTicket(records, { ...cohort, size: item.size }, measuredLines),
+        estimateTicket(
+          records,
+          { ...cohort, size: item.size },
+          measured.changedLines,
+          measured.correctionLines,
+        ),
       );
     }
     estimates.set(item.id, byProvider);

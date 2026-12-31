@@ -60,6 +60,7 @@ export interface EstimateRunRecord {
   readonly outcome: string;
   readonly tokens?: EstimateTokens | undefined;
   readonly commits?: readonly string[] | undefined;
+  readonly hasInvalidCommitRef?: boolean | undefined;
   readonly retro?: EstimateRetroRecord | undefined;
 }
 
@@ -116,6 +117,7 @@ export interface TicketRangePrediction {
 export interface TicketEstimate extends TicketRangePrediction {
   readonly failureRate: number | null;
   readonly reworkRate: number | null;
+  readonly reviewerCorrectionSize?: number | null | undefined;
 }
 
 export interface FeatureEstimateRanges {
@@ -140,6 +142,12 @@ export interface FeatureEstimate {
 interface ReworkSample {
   readonly reworked: boolean;
   readonly bucket: EstimateSizeLabel | null;
+  readonly correctionLines: number | null;
+}
+
+interface ReworkStats {
+  readonly reworkRate: number | null;
+  readonly reviewerCorrectionSize: number | null;
 }
 
 interface FinishedSample {
@@ -539,9 +547,20 @@ export function failureRate(
   return computeFailureRate(selectComparableHistory(records, target));
 }
 
+function resolveCorrectionLines(
+  key: string,
+  reworked: boolean,
+  measuredCorrectionLines: ReadonlyMap<string, number> | undefined,
+): number | null {
+  if (!reworked) return null;
+  const measured = measuredCorrectionLines?.get(key);
+  return measured !== undefined && Number.isFinite(measured) && measured >= 0 ? measured : null;
+}
+
 function extractReworkSamples(
   history: readonly ComparableTicketRecord[],
   measuredLines: ReadonlyMap<string, number> | undefined,
+  measuredCorrectionLines: ReadonlyMap<string, number> | undefined,
 ): readonly ReworkSample[] {
   const samples: ReworkSample[] = [];
   for (const entry of history) {
@@ -550,9 +569,11 @@ function extractReworkSamples(
     if (reviewerRuns.length === 0) continue;
     const lines = resolveChangedLines(entry.ticket, entry.key, measuredLines);
     const bucket = lines !== null && lines >= 0 ? bucketForLines(lines) : null;
+    const reworked = reviewerRuns.some((run) => run.outcome === "committed");
     samples.push({
-      reworked: reviewerRuns.some((run) => run.outcome === "committed"),
+      reworked,
       bucket,
+      correctionLines: resolveCorrectionLines(entry.key, reworked, measuredCorrectionLines),
     });
   }
   return samples;
@@ -566,20 +587,45 @@ function ratioReworked(samples: readonly ReworkSample[]): number {
   return reworked / samples.length;
 }
 
-function computeReworkRate(
+function medianCorrectionSize(samples: readonly ReworkSample[]): number | null {
+  const corrections: number[] = [];
+  for (const sample of samples) {
+    if (sample.reworked && sample.correctionLines !== null) {
+      corrections.push(sample.correctionLines);
+    }
+  }
+  return corrections.length < MIN_RUNS_FOR_ESTIMATE ? null : percentile(corrections, 0.5);
+}
+
+function selectReworkSamples(
   history: readonly ComparableTicketRecord[],
   size: EstimateSize | null | undefined,
   measuredLines: ReadonlyMap<string, number> | undefined,
-): number | null {
-  const samples = extractReworkSamples(history, measuredLines);
+  measuredCorrectionLines: ReadonlyMap<string, number> | undefined,
+): readonly ReworkSample[] | null {
+  const samples = extractReworkSamples(history, measuredLines, measuredCorrectionLines);
   if (samples.length < MIN_RUNS_FOR_ESTIMATE) return null;
   if (size !== null && size !== undefined) {
     const bucketSamples = samples.filter((sample) => sample.bucket === size.label);
     if (bucketSamples.length >= MIN_RUNS_FOR_ESTIMATE) {
-      return ratioReworked(bucketSamples);
+      return bucketSamples;
     }
   }
-  return ratioReworked(samples);
+  return samples;
+}
+
+function computeReworkStats(
+  history: readonly ComparableTicketRecord[],
+  size: EstimateSize | null | undefined,
+  measuredLines: ReadonlyMap<string, number> | undefined,
+  measuredCorrectionLines: ReadonlyMap<string, number> | undefined,
+): ReworkStats {
+  const selected = selectReworkSamples(history, size, measuredLines, measuredCorrectionLines);
+  if (selected === null) return { reworkRate: null, reviewerCorrectionSize: null };
+  return {
+    reworkRate: ratioReworked(selected),
+    reviewerCorrectionSize: medianCorrectionSize(selected),
+  };
 }
 
 /**
@@ -594,17 +640,36 @@ export function reworkRate(
 ): number | null {
   if (target.provider === null) return null;
   const history = selectComparableHistory(records, target);
-  return computeReworkRate(history, target.size, measuredLines);
+  return computeReworkStats(history, target.size, measuredLines, undefined).reworkRate;
 }
 
 /**
- * Computes the complete pre-run estimate (ranges plus failure and rework rates) for a target
- * ticket from one comparable history selection, or null when ranges cannot be estimated.
+ * Computes the median reviewer correction size over reworked tickets in the same comparable group
+ * selected for `reworkRate`, returning null when fewer than `MIN_RUNS_FOR_ESTIMATE` reworked
+ * tickets in that group have complete measured corrections.
+ */
+export function reviewerCorrectionSize(
+  records: readonly EstimateRecord[],
+  target: EstimateTarget,
+  measuredLines?: ReadonlyMap<string, number>,
+  measuredCorrectionLines?: ReadonlyMap<string, number>,
+): number | null {
+  if (target.provider === null) return null;
+  const history = selectComparableHistory(records, target);
+  return computeReworkStats(history, target.size, measuredLines, measuredCorrectionLines)
+    .reviewerCorrectionSize;
+}
+
+/**
+ * Computes the complete pre-run estimate (ranges plus failure rate, rework rate and typical
+ * reviewer correction size) for a target ticket from one comparable history selection, or null
+ * when ranges cannot be estimated.
  */
 export function estimateTicket(
   records: readonly EstimateRecord[],
   target: EstimateTarget,
   measuredLines?: ReadonlyMap<string, number>,
+  measuredCorrectionLines?: ReadonlyMap<string, number>,
 ): TicketEstimate | null {
   if (target.provider === null) return null;
   const history = selectComparableHistory(records, target);
@@ -614,10 +679,12 @@ export function estimateTicket(
     measuredLines,
   );
   if (ranges === null) return null;
+  const rework = computeReworkStats(history, target.size, measuredLines, measuredCorrectionLines);
   return {
     ...ranges,
     failureRate: computeFailureRate(history),
-    reworkRate: computeReworkRate(history, target.size, measuredLines),
+    reworkRate: rework.reworkRate,
+    reviewerCorrectionSize: rework.reviewerCorrectionSize,
   };
 }
 

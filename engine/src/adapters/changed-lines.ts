@@ -15,6 +15,13 @@ export interface CommitNumstat {
   readonly entries: readonly NumstatEntry[];
 }
 
+export interface ChangedLinesMeasurement {
+  /** Sum of non-excluded additions plus deletions across unique measured commits. */
+  readonly lines: number;
+  /** True only when every requested commit resolved and was measured. */
+  readonly complete: boolean;
+}
+
 interface GitObjectInfo {
   readonly type: "commit" | "blob" | "tree" | "tag";
   readonly sha: string;
@@ -34,6 +41,14 @@ interface AttrSnapshot {
   readonly blobs: readonly AttrBlob[];
   readonly revisions: string[];
   readonly paths: Set<string>;
+}
+
+interface MeasurementContext {
+  readonly cwd: string;
+  readonly ticketsDir: string;
+  readonly isoGitDir: string;
+  readonly env: NodeJS.ProcessEnv;
+  nextIndex: number;
 }
 
 const MAX_GIT_BUFFER = 64 * 1024 * 1024;
@@ -388,20 +403,16 @@ function parseGeneratedCheckAttr(output: string): Set<string> {
   return generated;
 }
 
-function evaluateSnapshot(
-  snapshot: AttrSnapshot,
-  isoGitDir: string,
-  isolatedEnv: NodeJS.ProcessEnv,
-  index: number,
-): Set<string> {
-  const indexFile = join(isoGitDir, `index-${String(index)}`);
-  const env = { ...isolatedEnv, GIT_INDEX_FILE: indexFile };
+function evaluateSnapshot(snapshot: AttrSnapshot, ctx: MeasurementContext): Set<string> {
+  const indexFile = join(ctx.isoGitDir, `index-${String(ctx.nextIndex)}`);
+  ctx.nextIndex += 1;
+  const env = { ...ctx.env, GIT_INDEX_FILE: indexFile };
   const indexInput = snapshot.blobs
     .map((blob) => `100644 blob ${blob.sha}\t${blob.path}\0`)
     .join("");
-  execGit(isoGitDir, ["update-index", "-z", "--index-info"], { input: indexInput, env });
+  execGit(ctx.isoGitDir, ["update-index", "-z", "--index-info"], { input: indexInput, env });
   const attrOut = execGit(
-    isoGitDir,
+    ctx.isoGitDir,
     ["check-attr", "--cached", "--stdin", "-z", "linguist-generated"],
     { input: `${[...snapshot.paths].join("\0")}\0`, env },
   );
@@ -409,21 +420,60 @@ function evaluateSnapshot(
 }
 
 function findGeneratedPaths(
-  cwd: string,
   pathsByRev: ReadonlyMap<string, ReadonlySet<string>>,
-  isoGitDir: string,
-  env: NodeJS.ProcessEnv,
+  ctx: MeasurementContext,
 ): Set<string> {
-  const snapshots = groupAttributeSnapshots(cwd, pathsByRev);
+  const snapshots = groupAttributeSnapshots(ctx.cwd, pathsByRev);
   const generated = new Set<string>();
-  for (const [index, snapshot] of snapshots.entries()) {
+  for (const snapshot of snapshots) {
     if (snapshot.paths.size === 0) continue;
-    const marked = evaluateSnapshot(snapshot, isoGitDir, env, index);
+    const marked = evaluateSnapshot(snapshot, ctx);
     for (const rev of snapshot.revisions) {
       for (const filePath of marked) generated.add(entryKey(rev, filePath));
     }
   }
   return generated;
+}
+
+function measureCommitBatch(
+  uniqueShas: readonly string[],
+  ctx: MeasurementContext,
+): Map<string, number> {
+  const numstatOut = execGit(
+    ctx.isoGitDir,
+    [
+      "show",
+      "--root",
+      "--no-show-signature",
+      "--numstat",
+      "-z",
+      "--format=%H",
+      ...uniqueShas,
+      "--",
+    ],
+    { env: ctx.env },
+  );
+  const parsed = parseNumstat(numstatOut);
+  const candidates = collectCandidates(parsed, ctx.ticketsDir);
+  const { revByCandidate, pathsByRev } = buildAttributeQueries(ctx.cwd, candidates);
+  const generated = findGeneratedPaths(pathsByRev, ctx);
+  return sumCommits(parsed, ctx.ticketsDir, revByCandidate, generated);
+}
+
+function measureCommitsResilient(
+  uniqueShas: readonly string[],
+  ctx: MeasurementContext,
+): Map<string, number> {
+  try {
+    return measureCommitBatch(uniqueShas, ctx);
+  } catch {
+    if (uniqueShas.length <= 1) return new Map<string, number>();
+    const mid = Math.floor(uniqueShas.length / 2);
+    const left = measureCommitsResilient(uniqueShas.slice(0, mid), ctx);
+    const right = measureCommitsResilient(uniqueShas.slice(mid), ctx);
+    for (const [sha, count] of right) left.set(sha, count);
+    return left;
+  }
 }
 
 function measureCommits(
@@ -434,25 +484,8 @@ function measureCommits(
   const isoGitDir = mkdtempSync(join(tmpdir(), "isengard-numstat-"));
   try {
     const env = prepareIsolatedGit(cwd, isoGitDir);
-    const numstatOut = execGit(
-      isoGitDir,
-      [
-        "show",
-        "--root",
-        "--no-show-signature",
-        "--numstat",
-        "-z",
-        "--format=%H",
-        ...uniqueShas,
-        "--",
-      ],
-      { env },
-    );
-    const parsed = parseNumstat(numstatOut);
-    const candidates = collectCandidates(parsed, ticketsDir);
-    const { revByCandidate, pathsByRev } = buildAttributeQueries(cwd, candidates);
-    const generated = findGeneratedPaths(cwd, pathsByRev, isoGitDir, env);
-    return sumCommits(parsed, ticketsDir, revByCandidate, generated);
+    const ctx: MeasurementContext = { cwd, ticketsDir, isoGitDir, env, nextIndex: 0 };
+    return measureCommitsResilient(uniqueShas, ctx);
   } finally {
     rmSync(isoGitDir, { recursive: true, force: true });
   }
@@ -475,6 +508,61 @@ function sumCommits(
   return linesByCommit;
 }
 
+function aggregateCommitList(
+  shas: readonly string[],
+  resolved: ReadonlyMap<string, string>,
+  linesByCommit: ReadonlyMap<string, number>,
+): ChangedLinesMeasurement | undefined {
+  const seen = new Set<string>();
+  let complete = shas.length > 0;
+  let sum = 0;
+  let measured = 0;
+  for (const requested of shas) {
+    const fullSha = resolved.get(requested);
+    if (fullSha === undefined) {
+      complete = false;
+      continue;
+    }
+    const count = linesByCommit.get(fullSha);
+    if (count === undefined) {
+      complete = false;
+      continue;
+    }
+    if (seen.has(fullSha)) continue;
+    seen.add(fullSha);
+    sum += count;
+    measured += 1;
+  }
+  return measured > 0 ? { lines: sum, complete } : undefined;
+}
+
+/**
+ * Measures changed lines for many commit lists in one batched `git show --numstat` read across unique
+ * available commits, isolating unreadable commits if a batch fails. Each returned entry records both
+ * the measured sum and whether every requested commit resolved and was measured.
+ */
+export function batchChangedLinesDetailed(
+  cwd: string,
+  commitLists: ReadonlyMap<string, readonly string[]>,
+  ticketsDir: string,
+): Map<string, ChangedLinesMeasurement> {
+  const totals = new Map<string, ChangedLinesMeasurement>();
+  if (commitLists.size === 0) return totals;
+  try {
+    const resolved = resolveAvailableCommits(cwd, commitLists);
+    const uniqueShas = [...new Set(resolved.values())];
+    if (uniqueShas.length === 0) return totals;
+    const linesByCommit = measureCommits(cwd, uniqueShas, ticketsDir);
+    for (const [key, shas] of commitLists) {
+      const measurement = aggregateCommitList(shas, resolved, linesByCommit);
+      if (measurement !== undefined) totals.set(key, measurement);
+    }
+  } catch {
+    return new Map<string, ChangedLinesMeasurement>();
+  }
+  return totals;
+}
+
 /**
  * Measures changed lines for many commit lists in one batched `git show --numstat` read across unique
  * available commits. Missing commits are skipped quietly; keys with no measurable commits are omitted.
@@ -485,29 +573,8 @@ export function batchChangedLines(
   ticketsDir: string,
 ): Map<string, number> {
   const totals = new Map<string, number>();
-  if (commitLists.size === 0) return totals;
-  try {
-    const resolved = resolveAvailableCommits(cwd, commitLists);
-    const uniqueShas = [...new Set(resolved.values())];
-    if (uniqueShas.length === 0) return totals;
-    const linesByCommit = measureCommits(cwd, uniqueShas, ticketsDir);
-    for (const [key, shas] of commitLists) {
-      const seen = new Set<string>();
-      let sum = 0;
-      let measured = 0;
-      for (const requested of shas) {
-        const fullSha = resolved.get(requested);
-        if (fullSha === undefined || seen.has(fullSha)) continue;
-        seen.add(fullSha);
-        const count = linesByCommit.get(fullSha);
-        if (count === undefined) continue;
-        sum += count;
-        measured += 1;
-      }
-      if (measured > 0) totals.set(key, sum);
-    }
-  } catch {
-    return new Map<string, number>();
+  for (const [key, measurement] of batchChangedLinesDetailed(cwd, commitLists, ticketsDir)) {
+    totals.set(key, measurement.lines);
   }
   return totals;
 }
