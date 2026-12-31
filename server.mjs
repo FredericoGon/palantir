@@ -755,7 +755,11 @@ const ticketEstimateOf = (x) => {
   const totalTokens = x.totalTokens === null ? null : estimateRangeOf(x.totalTokens);
   if (x.totalTokens !== null && !totalTokens) return null;
   if (!isNullableRate(x.failureRate) || !isNullableRate(x.reworkRate)) return null;
-  return { provider: x.provider, model: x.model, method: x.method, sampleSize: x.sampleSize, durationMin, outputTokens, totalTokens, failureRate: x.failureRate, reworkRate: x.reworkRate };
+  const { reviewerCorrectionSize } = x;
+  return {
+    provider: x.provider, model: x.model, method: x.method, sampleSize: x.sampleSize, durationMin, outputTokens, totalTokens, failureRate: x.failureRate, reworkRate: x.reworkRate,
+    ...(Number.isFinite(reviewerCorrectionSize) && reviewerCorrectionSize >= 0 ? { reviewerCorrectionSize } : {}),
+  };
 };
 const estimatesByProviderOf = (x) => {
   if (!isPlainObject(x)) return null;

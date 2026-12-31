@@ -726,7 +726,14 @@ const estimateRangeParts = (e) => {
 const formatEstimateText = (e) => {
   if (!e?.durationMin) return null;
   const parts = estimateRangeParts(e);
-  if (typeof e.reworkRate === "number" && Number.isFinite(e.reworkRate)) parts.push(`~${Math.round(e.reworkRate * 100)}% rework`);
+  if (typeof e.reworkRate === "number" && Number.isFinite(e.reworkRate)) {
+    parts.push(`~${Math.round(e.reworkRate * 100)}% rework`);
+    const size = e.reviewerCorrectionSize;
+    if (Number.isFinite(size) && size >= 0) {
+      const lines = Math.round(size);
+      parts.push(`typically ${lines} ${lines === 1 ? "line" : "lines"} when changed`);
+    }
+  }
   if (typeof e.failureRate === "number" && Number.isFinite(e.failureRate) && e.failureRate > 0) parts.push(`~${Math.max(1, Math.round(e.failureRate * 100))}% fail`);
   return parts.join(" · ");
 };

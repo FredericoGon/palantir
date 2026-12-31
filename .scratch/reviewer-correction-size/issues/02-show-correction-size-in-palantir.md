@@ -6,14 +6,16 @@ In `index.html`, extend the existing `formatEstimateText` used by `ticketEstimat
 
 **Blocked by:** None
 
-**Status:** ready-for-agent
+**Status:** done
 **Size:** small (~120 lines)
 
-- [ ] `GET /tickets` carries the size in both the ticket estimate and provider-specific estimates when finite and nonnegative. Null, missing, negative, nonfinite and nonnumeric values leave each otherwise-valid estimate usable without a size.
-- [ ] The ticket card and Run dialog show the available rework rate and rounded conditional size together, including `0 lines when changed`. The rate stands on its own when a size is unavailable. Existing estimates still render with older schema 10 responses that omit the field.
-- [ ] Switching between providers with different rates and sizes updates both figures from the selected provider. Switching to a provider with a rate but no size removes the previous size. Returning to the suggested provider restores its own figures. Continuing tickets keep their own provider’s estimate.
-- [ ] Extend `test/estimates.test.mjs` using its `makeStubProject` and card rendering fixtures to exercise `GET /tickets` with valid, zero, null, malformed and absent values. Include a fractional value so the endpoint test checks that it forwards the median as received and the rendering test checks rounding. Extend the existing provider-switching and single-provider coverage in `test/action.test.mjs` using the Run action test harness and shared formatter. Run `node --test test/estimates.test.mjs test/action.test.mjs` and `npm test` from the repository root, and `npm run check` from `engine/`.
+- [x] `GET /tickets` carries the size in both the ticket estimate and provider-specific estimates when finite and nonnegative. Null, missing, negative, nonfinite and nonnumeric values leave each otherwise-valid estimate usable without a size.
+- [x] The ticket card and Run dialog show the available rework rate and rounded conditional size together, including `0 lines when changed`. The rate stands on its own when a size is unavailable. Existing estimates still render with older schema 10 responses that omit the field.
+- [x] Switching between providers with different rates and sizes updates both figures from the selected provider. Switching to a provider with a rate but no size removes the previous size. Returning to the suggested provider restores its own figures. Continuing tickets keep their own provider’s estimate.
+- [x] Extend `test/estimates.test.mjs` using its `makeStubProject` and card rendering fixtures to exercise `GET /tickets` with valid, zero, null, malformed and absent values. Include a fractional value so the endpoint test checks that it forwards the median as received and the rendering test checks rounding. Extend the existing provider-switching and single-provider coverage in `test/action.test.mjs` using the Run action test harness and shared formatter. Run `node --test test/estimates.test.mjs test/action.test.mjs` and `npm test` from the repository root, and `npm run check` from `engine/`.
 
 ## Comments
 
 The schema 10 field is additive and optional for consumers, so this ticket can be built and tested with stubbed Isengard output before ticket 01 is merged. Existing captured fixtures without the field cover the older-engine response.
+
+Palantír omits unavailable sizes from `GET /tickets` and rounds available sizes in the shared formatter. A trial passed current `isengard tickets --json` output from a synthetic Git history through the endpoint and card renderer. The targeted tests, root test suite and engine check passed. Ticket 03 covers the visual trial on local run history.

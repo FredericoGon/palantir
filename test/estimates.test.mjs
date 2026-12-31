@@ -493,6 +493,47 @@ test("GET /tickets passes through estimates from captured schema 10 CLI output",
   assert.doesNotMatch(summary, /feature-estimate|\bmin\b|\bout\b|\btotal\b|of \d+ tickets/);
 });
 
+test("GET /tickets and ticket cards keep usable reviewer correction sizes", async () => {
+  const [feature] = BY_PROVIDER_LISTING.features;
+  const [ready] = feature.tickets;
+  const cases = [
+    { name: "fractional", size: 11.5, lines: "12 lines" },
+    { name: "singular", size: 0.5, lines: "1 line" },
+    { name: "zero", size: 0, lines: "0 lines" },
+    { name: "null", size: null },
+    { name: "negative", size: -1 },
+    { name: "nonfinite", size: "1e400" },
+    { name: "nonnumeric", size: "12" },
+    { name: "absent" },
+  ];
+  const tickets = cases.map(({ name, size }) => {
+    const estimate = { ...ready.estimate, reviewerCorrectionSize: size };
+    return {
+      ...ready,
+      id: `est/${name}`,
+      estimate,
+      estimatesByProvider: { ...ready.estimatesByProvider, [ready.provider]: estimate },
+    };
+  });
+  const listing = { ...BY_PROVIDER_LISTING, features: [{ ...feature, tickets }] };
+  // A JSON exponent can overflow to Infinity on parse. Stringifying Infinity would yield null.
+  const rawJson = JSON.stringify(listing).replaceAll('"1e400"', "1e400");
+  await makeStubProject("correction-sizes", null, { rawJson });
+
+  const t = byId(await getJson("/tickets?project=correction-sizes"));
+  const { listedTicketHtml } = await loadPageHelpers();
+  for (const { name, size, lines } of cases) {
+    const ticket = t[`est/${name}`];
+    const expected = lines ? { ...ready.estimate, reviewerCorrectionSize: size } : ready.estimate;
+    assert.deepEqual(ticket.estimate, expected, name);
+    assert.deepEqual(ticket.estimatesByProvider[ready.provider], expected, name);
+    const card = listedTicketHtml(PROJECT, ticket);
+    assert.match(card, /~33% rework/, name);
+    if (lines) assert.ok(card.includes(`~33% rework · typically ${lines} when changed`), name);
+    else assert.doesNotMatch(card, /typically|when changed/, name);
+  }
+});
+
 test("listedTicketHtml renders size badge, ranges, rework, positive failure rate and escaped tooltip", async () => {
   const { listedTicketHtml } = await loadPageHelpers();
   const ticket = {
