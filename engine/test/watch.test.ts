@@ -416,7 +416,7 @@ describe("isengard watch", () => {
       await watch(options(DONE));
       const record = records().find((r) => r.kind === "ticket");
       expect(record).toMatchObject({
-        schemaVersion: 12,
+        schemaVersion: 13,
         startedBy: "watch",
         ticketBlob: git(dir, "rev-parse", `origin/main:${T1}`),
         size: { label: "large", estimatedLines: 750 },
@@ -472,7 +472,7 @@ describe("isengard watch", () => {
       expect(retried).toEqual(["f/01"]);
       expect(result.sessions.map((s) => s.results.map((r) => r.ticket.id))).toEqual([["f/01"]]);
       expect(requests).toHaveLength(1);
-      expect(records().find((r) => r.kind === "retry")).toMatchObject({ schemaVersion: 12, ticket: "f/01" });
+      expect(records().find((r) => r.kind === "retry")).toMatchObject({ schemaVersion: 13, ticket: "f/01" });
     });
 
     const logs: string[] = [];

@@ -8,13 +8,17 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { plan } from "../src/plan.ts";
 import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
 import {
+  appendRecord,
   lastAskedRun,
+  lastRoleSession,
   lastTicketOutcomes,
   lastTicketRecords,
   latestAttempts,
   openQuestionRecords,
   pausedTicketRecords,
   RECORD_SCHEMA_VERSION,
+  UNKNOWN_TOKENS,
+  type RunRecord,
   type TicketRecord,
 } from "../src/records.ts";
 import { run, type RunOptions } from "../src/session.ts";
@@ -172,7 +176,7 @@ describe("passing check", () => {
     expect(requirePr(requests).draft).toBeUndefined();
 
     const record = requireRecord();
-    expect(record.schemaVersion).toBe(12);
+    expect(record.schemaVersion).toBe(13);
     expect(record.outcome).toBe("done");
     expect(record.check?.outcome).toBe("passed");
     const cmds = record.check?.attempts.at(0)?.commands ?? [];
@@ -576,11 +580,28 @@ const LEGACY_RECORDS = [
     outcome: "done",
     pullRequest: "https://example.test/pull/11",
   },
+  {
+    schemaVersion: 12,
+    kind: "run",
+    ticket: "a/12",
+    role: "implementer",
+    provider: "antigravity",
+    model: "claude-sonnet-5-5-medium",
+    outcome: "committed",
+    agentSession: "s-12",
+  },
+  {
+    schemaVersion: 12,
+    kind: "ticket",
+    ticket: "a/12",
+    outcome: "done",
+    pullRequest: "https://example.test/pull/12",
+  },
 ];
 
-describe("record schema version 12 compatibility", () => {
-  it("reads records of versions 1 to 11 without rewriting them", () => {
-    expect(RECORD_SCHEMA_VERSION).toBe(12);
+describe("record schema version 13 compatibility", () => {
+  it("reads records of versions 1 to 12 without rewriting them", () => {
+    expect(RECORD_SCHEMA_VERSION).toBe(13);
     mkdirSync(join(dir, ".isengard"), { recursive: true });
     const path = join(dir, ".isengard/runs.jsonl");
     const original = `${LEGACY_RECORDS.map((entry) => JSON.stringify(entry)).join("\n")}\n`;
@@ -597,6 +618,7 @@ describe("record schema version 12 compatibility", () => {
       outcomes.get("a/07"),
       outcomes.get("a/08"),
       outcomes.get("a/09"),
+      outcomes.get("a/12"),
     ]).toEqual([
       "done",
       "blocked",
@@ -607,6 +629,7 @@ describe("record schema version 12 compatibility", () => {
       "merged",
       "paused",
       "look-again",
+      "done",
     ]);
     expect(openQuestionRecords(dir).get("a/04")).toEqual({
       number: 1,
@@ -614,6 +637,7 @@ describe("record schema version 12 compatibility", () => {
       role: "implementer",
     });
     expect(lastAskedRun(dir, "a/04")).toMatchObject({ role: "implementer", agentSession: "s-4" });
+    expect(lastRoleSession(dir, "a/12", "implementer", "antigravity")).toBe("s-12");
     expect(latestAttempts(dir).get("a/05")).toEqual({
       outcome: "failed",
       ticketBlob: "abc",
@@ -627,6 +651,47 @@ describe("record schema version 12 compatibility", () => {
       outcome: "done",
       pullRequest: "https://example.test/pull/11",
     });
+    expect(lastTicketRecords(dir).get("a/12")).toMatchObject({
+      outcome: "done",
+      pullRequest: "https://example.test/pull/12",
+    });
     expect(readFileSync(path, "utf8")).toBe(original);
+  });
+});
+
+describe("record schema version 13 switchedFrom", () => {
+  it("writes and reads back a run record carrying optional switchedFrom", () => {
+    const runRecord: RunRecord = {
+      schemaVersion: RECORD_SCHEMA_VERSION,
+      kind: "run",
+      session: "s-13",
+      project: "p",
+      ticket: "f/01",
+      ticketPath: TICKET,
+      role: "planner",
+      roleHash: "abc123456789",
+      provider: "antigravity",
+      model: "gemini-4-neon-high",
+      switchedFrom: {
+        model: "claude-opus-5-5-medium",
+        reason: "antigravity's Weekly Limit is at 3% (minimum 10%), resets 2027-01-01 19:21",
+      },
+      startedAt: "2026-12-31T16:00:00.000Z",
+      endedAt: "2026-12-31T16:05:00.000Z",
+      outcome: "committed",
+      start: "new",
+      agentSession: "conv-13",
+      tokens: UNKNOWN_TOKENS,
+      branch: BRANCH,
+      commits: ["deadbeef"],
+      retro: { outcome: "skipped", tokens: UNKNOWN_TOKENS, commits: [], findings: [] },
+    };
+    appendRecord(dir, runRecord);
+    const stored = JSON.parse(
+      readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8").trim(),
+    ) as RunRecord;
+    expect(stored.schemaVersion).toBe(13);
+    expect(stored.switchedFrom).toEqual(runRecord.switchedFrom);
+    expect(lastRoleSession(dir, "f/01", "planner", "antigravity")).toBe("conv-13");
   });
 });

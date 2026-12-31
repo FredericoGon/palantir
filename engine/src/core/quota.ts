@@ -46,6 +46,43 @@ export interface LowLimit {
 export type QuotaCheckResult =
   { readonly ok: true } | { readonly ok: false; readonly low: LowLimit };
 
+/** The usual model and low-quota reason recorded when Antigravity runs a role on its second model. */
+export interface SwitchedFrom {
+  readonly model: string;
+  readonly reason: string;
+}
+
+export interface ModelChoiceInput {
+  readonly provider: string;
+  readonly model: string;
+  readonly secondModel?: string | undefined;
+  readonly minQuotaPercent: number;
+  readonly now: Date;
+  readonly quota: ProviderQuotaReading | undefined;
+  readonly hitLimits?: readonly HitLimit[] | undefined;
+  readonly currentSession?: string | undefined;
+}
+
+export type ModelChoiceResult =
+  | { readonly ok: true; readonly model: string; readonly switchedFrom?: SwitchedFrom }
+  | { readonly ok: false; readonly low: LowLimit };
+
+export interface RestartQuotaInput {
+  readonly provider: string;
+  readonly usualModel: string;
+  readonly secondModel?: string | undefined;
+  readonly currentModel: string;
+  readonly minQuotaPercent: number;
+  readonly ignoreQuota?: boolean | undefined;
+  readonly now: Date;
+  readonly quota: ProviderQuotaReading | undefined;
+  readonly hitLimits?: readonly HitLimit[] | undefined;
+  readonly currentSession?: string | undefined;
+}
+
+export type RestartQuotaResult =
+  { readonly ok: true; readonly model: string } | { readonly ok: false; readonly low?: LowLimit };
+
 /** Low fixer-model quota detected from a provider's known quota readings. */
 export interface FixerAdvisory {
   readonly model: string;
@@ -223,6 +260,25 @@ function formatRemainingPercent(remaining: number, minQuotaPercent: number): num
   return rounded >= minQuotaPercent ? Math.floor(remaining * 100 + 1e-9) : rounded;
 }
 
+function formatLowLimit(provider: string, chosen: LowCandidate, minQuotaPercent: number): LowLimit {
+  const remainingPercent = formatRemainingPercent(chosen.remaining, minQuotaPercent);
+  const resetText =
+    chosen.resetsAt !== null
+      ? `resets ${formatLocalDateTime(chosen.resetsAt)}`
+      : "reset time unknown";
+  const minText = minQuotaPercent > 0 ? ` (minimum ${String(minQuotaPercent)}%)` : "";
+  const reason = `${provider}'s ${chosen.label} is at ${String(remainingPercent)}%${minText}, ${resetText}`;
+  return {
+    provider,
+    limit: chosen.label,
+    remaining: chosen.remaining,
+    remainingPercent,
+    minQuotaPercent,
+    resetsAt: chosen.resetsAt,
+    reason,
+  };
+}
+
 /**
  * Decides whether a provider's quota is enough to start a run for a role's model.
  * Unknown figures, unreadable providers, unknown model groups, and expired readings never block.
@@ -242,23 +298,9 @@ export function checkQuota(input: QuotaCheckInput): QuotaCheckResult {
   if (lowCandidates.length === 0) return { ok: true };
 
   const chosen = pickReportedLow(lowCandidates);
-  const remainingPercent = formatRemainingPercent(chosen.remaining, input.minQuotaPercent);
-  const resetText =
-    chosen.resetsAt !== null
-      ? `resets ${formatLocalDateTime(chosen.resetsAt)}`
-      : "reset time unknown";
-  const reason = `${input.provider}'s ${chosen.label} is at ${String(remainingPercent)}% (minimum ${String(input.minQuotaPercent)}%), ${resetText}`;
   return {
     ok: false,
-    low: {
-      provider: input.provider,
-      limit: chosen.label,
-      remaining: chosen.remaining,
-      remainingPercent,
-      minQuotaPercent: input.minQuotaPercent,
-      resetsAt: chosen.resetsAt,
-      reason,
-    },
+    low: formatLowLimit(input.provider, chosen, input.minQuotaPercent),
   };
 }
 
@@ -281,4 +323,127 @@ export function evaluateFixerAdvisory(input: FixerAdvisoryInput): FixerAdvisory 
     limit: checked.low.limit,
     remainingPercent: checked.low.remainingPercent,
   };
+}
+
+const DEFAULT_SECOND_MODELS: ReadonlyMap<string, Readonly<Record<ModelGroup, string>>> = new Map([
+  ["implementer", { "claude-and-gpt": "gemini-4-neon-high", gemini: "claude-sonnet-5-5-medium" }],
+  ["reviewer", { "claude-and-gpt": "gemini-4-neon-high", gemini: "claude-sonnet-5-5-medium" }],
+  ["planner", { "claude-and-gpt": "gemini-4-neon-high", gemini: "claude-opus-5-5-medium" }],
+  ["fixer", { "claude-and-gpt": "gemini-4-neon-high", gemini: "claude-opus-5-5-medium" }],
+  ["merger", { "claude-and-gpt": "gemini-4-neon-high", gemini: "claude-opus-5-5-medium" }],
+]);
+
+/** Returns Antigravity's default second model for a built-in role from the other model group, or undefined. */
+export function defaultAntigravitySecondModel(
+  role: string,
+  usualModel: string | null,
+): string | undefined {
+  const group = antigravityModelGroup(usualModel);
+  if (group === undefined) return undefined;
+  const byGroup = DEFAULT_SECOND_MODELS.get(role);
+  return byGroup === undefined ? undefined : byGroup[group];
+}
+
+function quotaInputFor(
+  input: Pick<
+    ModelChoiceInput,
+    "provider" | "minQuotaPercent" | "now" | "quota" | "hitLimits" | "currentSession"
+  >,
+  model: string,
+): QuotaCheckInput {
+  return {
+    provider: input.provider,
+    model,
+    minQuotaPercent: input.minQuotaPercent,
+    now: input.now,
+    quota: input.quota,
+    ...(input.hitLimits !== undefined ? { hitLimits: input.hitLimits } : {}),
+    ...(input.currentSession !== undefined ? { currentSession: input.currentSession } : {}),
+  };
+}
+
+function pickEarlierResetLow(usual: LowLimit, second: LowLimit): LowLimit {
+  const usualMs = parseIsoMs(usual.resetsAt);
+  const secondMs = parseIsoMs(second.resetsAt);
+  if (usualMs === null && secondMs === null) return usual;
+  if (usualMs === null) return second;
+  if (secondMs === null) return usual;
+  return secondMs < usualMs ? second : usual;
+}
+
+function combineLowLimits(usual: LowLimit, second: LowLimit): LowLimit {
+  const first = pickEarlierResetLow(usual, second);
+  const resetsAt = parseIsoMs(first.resetsAt) === null ? null : first.resetsAt;
+  const base = `${usual.reason}; ${second.reason}`;
+  const reason = resetsAt !== null ? `${base}; first reset ${formatLocalDateTime(resetsAt)}` : base;
+  return {
+    provider: first.provider,
+    limit: first.limit,
+    remaining: first.remaining,
+    remainingPercent: first.remainingPercent,
+    minQuotaPercent: first.minQuotaPercent,
+    resetsAt,
+    reason,
+  };
+}
+
+/** Chooses the model for a role, switching to an Antigravity second model when only the usual model is low. */
+export function chooseModel(input: ModelChoiceInput): ModelChoiceResult {
+  const usual = checkQuota(quotaInputFor(input, input.model));
+  if (usual.ok) return { ok: true, model: input.model };
+  if (input.provider !== ANTIGRAVITY || !input.secondModel) {
+    return { ok: false, low: usual.low };
+  }
+  const second = checkQuota(quotaInputFor(input, input.secondModel));
+  if (second.ok) {
+    return {
+      ok: true,
+      model: input.secondModel,
+      switchedFrom: { model: input.model, reason: usual.low.reason },
+    };
+  }
+  return { ok: false, low: combineLowLimits(usual.low, second.low) };
+}
+
+/** Formats the one-line terminal announcement when a role runs on another model instead of its usual one. */
+export function formatModelSwitchLine(
+  role: string,
+  model: string,
+  switchedFrom: SwitchedFrom,
+): string {
+  const detail = switchedFrom.reason.trimEnd();
+  const suffix = detail.endsWith(".") ? "" : ".";
+  return `The ${role} runs on ${model} instead of ${switchedFrom.model}: ${detail}${suffix}`;
+}
+
+function checkActiveHitsOnly(
+  input: RestartQuotaInput,
+  otherModel: string,
+  targetGroup: ModelGroup,
+): QuotaCheckResult {
+  const checkInput = quotaInputFor({ ...input, quota: undefined }, otherModel);
+  const nowMs = input.now.getTime();
+  const activeHits = (input.hitLimits ?? []).filter((h) =>
+    isHitActive(h, checkInput, targetGroup, nowMs),
+  );
+  const lowCandidates = collectLowCandidates([], activeHits, 0, nowMs);
+  if (lowCandidates.length === 0) return { ok: true };
+  return {
+    ok: false,
+    low: formatLowLimit(input.provider, pickReportedLow(lowCandidates), input.minQuotaPercent),
+  };
+}
+
+/** Decides whether a role that hit a limit during a run can restart once on Antigravity's other model. */
+export function checkRestartQuota(input: RestartQuotaInput): RestartQuotaResult {
+  if (input.provider !== ANTIGRAVITY || !input.secondModel) return { ok: false };
+  if (antigravityModelGroup(input.usualModel) === undefined) return { ok: false };
+  const otherModel = input.currentModel === input.usualModel ? input.secondModel : input.usualModel;
+  const otherGroup = antigravityModelGroup(otherModel);
+  if (otherGroup === undefined) return { ok: false };
+  const checked =
+    input.ignoreQuota === true || input.minQuotaPercent <= 0
+      ? checkActiveHitsOnly(input, otherModel, otherGroup)
+      : checkQuota(quotaInputFor(input, otherModel));
+  return checked.ok ? { ok: true, model: otherModel } : { ok: false, low: checked.low };
 }

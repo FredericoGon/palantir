@@ -14,6 +14,7 @@ import type {
 } from "./core/check.ts";
 import type { FailureKind, RunFailure } from "./core/failure.ts";
 import type { MergeQuestionStart, MergeRecord } from "./core/merge-check.ts";
+import type { SwitchedFrom } from "./core/quota.ts";
 import type { ReviewReport, ReviewVerdict } from "./core/review-report.ts";
 import type { TicketSize } from "./tickets.ts";
 
@@ -29,9 +30,10 @@ export type {
   FailureKind,
   MergeRecord,
   RunFailure,
+  SwitchedFrom,
 };
 
-export const RECORD_SCHEMA_VERSION = 12;
+export const RECORD_SCHEMA_VERSION = 13;
 export const RECORDS_DIR = ".isengard";
 export const RECORDS_FILE = "runs.jsonl";
 
@@ -136,6 +138,8 @@ export interface RunRecord {
   effort?: string;
   /** The exact model identifier reported by the Provider when it differs from the configured model. */
   resolvedModel?: string;
+  /** When Antigravity ran the role on another model instead of its usual one, the usual model and why. */
+  switchedFrom?: SwitchedFrom;
   startedAt: string;
   endedAt: string;
   outcome: RunOutcome;

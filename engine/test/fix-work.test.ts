@@ -485,7 +485,7 @@ describe("isengard fix with a note", () => {
         retro: { outcome: "done", tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 } },
       });
       expect(all.at(-1)).toMatchObject({
-        schemaVersion: 12,
+        schemaVersion: 13,
         kind: "ticket",
         startedBy: "fix",
         outcome: "fixed",

@@ -290,14 +290,14 @@ describe("isengard plan", () => {
     const all = records();
     const runs = all.filter((r) => r.kind === "run");
     expect(runs.map((r) => [r.ticket, r.role, r.schemaVersion])).toEqual([
-      ["f/plan", "planner", 12],
-      ["f/plan", "reviewer", 12],
+      ["f/plan", "planner", 13],
+      ["f/plan", "reviewer", 13],
     ]);
     const roleFiles = loadRoles();
     expect(runs.map((r) => r.roleHash)).toEqual([hashRoleText(roleFiles.planner!.text), hashRoleText(roleFiles.reviewer!.text)]);
     expect(runs[0]).toMatchObject({ ticketPath: SPEC, branch: BRANCH, effort: "medium", retro: { outcome: expect.any(String) } });
     const ticket = all.find((r) => r.kind === "ticket");
-    expect(ticket).toMatchObject({ ticket: "f/plan", outcome: "done", pullRequest: "https://example.test/pull/1", startedBy: "plan", schemaVersion: 12 });
+    expect(ticket).toMatchObject({ ticket: "f/plan", outcome: "done", pullRequest: "https://example.test/pull/1", startedBy: "plan", schemaVersion: 13 });
     expect(ticket).not.toHaveProperty("size");
   });
 

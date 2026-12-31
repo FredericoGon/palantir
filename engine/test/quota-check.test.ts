@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { claudeCode, codex, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { chooseModelBeforeRun } from "../src/adapters/quota-check.ts";
 import { CLAIM_FILE } from "../src/adapters/claim-files.ts";
 import { codexHoldHolder } from "../src/adapters/codex-hold.ts";
 import type { QuotaReader } from "../src/adapters/run-failure.ts";
@@ -14,7 +15,13 @@ import { CODEX_DEFAULT_MODEL } from "../src/core/codex.ts";
 import { formatLocalDateTime } from "../src/core/quota.ts";
 import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
 import type { ProviderQuota } from "../src/quota.ts";
-import { RECORDS_DIR, RECORDS_FILE } from "../src/records.ts";
+import {
+  appendRecord,
+  RECORD_SCHEMA_VERSION,
+  RECORDS_DIR,
+  RECORDS_FILE,
+  UNKNOWN_TOKENS,
+} from "../src/records.ts";
 import { RunCommandError, runCommand } from "../src/run-command.ts";
 import { run, type RunOptions } from "../src/session.ts";
 import { readStatus } from "../src/status.ts";
@@ -1059,5 +1066,99 @@ describe("isengard watch and stop: fixer advisory guards", () => {
     expect(logs.join("\n")).not.toMatch(/Low fixer quota/i);
     expect(existsSync(claimPath)).toBe(false);
     expect(branchList()).toEqual(["main"]);
+  });
+});
+
+function recordLimitHit(model: string, limitLabel: string, resetsAt: string): void {
+  appendRecord(dir, {
+    schemaVersion: RECORD_SCHEMA_VERSION,
+    kind: "run",
+    session: "s-1",
+    project: "p",
+    ticket: "f/01",
+    ticketPath: T1,
+    role: "implementer",
+    roleHash: "abc123456789",
+    provider: "antigravity",
+    model,
+    startedAt: "2026-12-15T14:55:00.000Z",
+    endedAt: "2026-12-15T14:58:00.000Z",
+    outcome: "failed",
+    failure: { kind: "limit-reached", message: "limit reached", limit: limitLabel, resetsAt },
+    start: "new",
+    tokens: UNKNOWN_TOKENS,
+    branch: B1,
+    commits: [],
+    retro: { outcome: "skipped", tokens: UNKNOWN_TOKENS, commits: [], findings: [] },
+  });
+}
+
+describe("chooseModelBeforeRun: reading quota and hits", () => {
+  it("reads quota and recorded limit hits, switching to secondModel when only usual is low", async () => {
+    const switched = await chooseModelBeforeRun({
+      cwd: dir,
+      provider: "antigravity",
+      model: "claude-sonnet-5-5-medium",
+      secondModel: "gemini-4-neon-high",
+      minQuotaPercent: 10,
+      now: NOW,
+      readQuota: () => agyQuota(0.6, 0.04),
+    });
+    expect(switched).toEqual({
+      ok: true,
+      model: "gemini-4-neon-high",
+      switchedFrom: {
+        model: "claude-sonnet-5-5-medium",
+        reason: `antigravity's Claude and GPT models: Five Hour Limit Remaining is at 4% (minimum 10%), resets ${formatLocalDateTime(RESET_EARLY)}`,
+      },
+    });
+
+    recordLimitHit("gemini-4-neon-high", "5-hour gemini", RESET_EARLY);
+    const bothLow = await chooseModelBeforeRun({
+      cwd: dir,
+      provider: "antigravity",
+      model: "claude-sonnet-5-5-medium",
+      secondModel: "gemini-4-neon-high",
+      minQuotaPercent: 10,
+      now: NOW,
+      readQuota: () => agyQuota(0.6, 0.04, RESET_LATE, "2026-12-15T14:50:00.000Z"),
+    });
+    expect(bothLow.ok).toBe(false);
+    if (!bothLow.ok) {
+      expect(bothLow.low.resetsAt).toBe(RESET_EARLY);
+      expect(bothLow.low.reason).toContain("Gemini Models: Five Hour Limit Remaining is at 0%");
+    }
+  });
+});
+
+describe("chooseModelBeforeRun: skipping quota reads", () => {
+  it("skips reading quota and returns usual model when ignoreQuota is true or minQuotaPercent is 0", async () => {
+    const failRead: QuotaReader = () => {
+      throw new Error("readQuota should not be called");
+    };
+    expect(
+      await chooseModelBeforeRun({
+        cwd: dir,
+        provider: "antigravity",
+        model: "claude-sonnet-5-5-medium",
+        secondModel: "gemini-4-neon-high",
+        minQuotaPercent: 10,
+        ignoreQuota: true,
+        now: NOW,
+        readQuota: failRead,
+      }),
+    ).toEqual({ ok: true, model: "claude-sonnet-5-5-medium" });
+
+    expect(
+      await chooseModelBeforeRun({
+        cwd: dir,
+        provider: "antigravity",
+        model: "claude-sonnet-5-5-medium",
+        secondModel: "gemini-4-neon-high",
+        minQuotaPercent: 0,
+        now: NOW,
+        readQuota: failRead,
+      }),
+    ).toEqual({ ok: true, model: "claude-sonnet-5-5-medium" });
   });
 });

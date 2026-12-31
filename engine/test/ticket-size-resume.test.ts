@@ -135,7 +135,7 @@ it("appends the ticket size after an answer while preserving the previous sessio
   if (!line) throw new Error("Expected the answer to append a ticket record");
   const record: unknown = JSON.parse(line);
   expect(record).toMatchObject({
-    schemaVersion: 12,
+    schemaVersion: 13,
     kind: "ticket",
     startedBy: "answer",
     outcome: "done",
