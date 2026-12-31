@@ -206,6 +206,13 @@ describe("the retro", () => {
     expect(prompt).toMatch(/cause that nobody confirmed[\s\S]*guess/);
   });
 
+  it("tells every retro to report a setup issue only when the human has something to do", () => {
+    const prompt = retroPrompt();
+    expect(prompt).toMatch(/setup issue in your findings only when the human has something to do/);
+    expect(prompt).toMatch(/got around it[^.]*leave it out of the findings/);
+    expect(prompt).toMatch(/one cause once/);
+  });
+
   it("records the retro in a version 3 run record, with its tokens kept apart from the run's", async () => {
     await runWith({
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(RETRO_JSON))],
