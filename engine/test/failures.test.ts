@@ -742,6 +742,7 @@ describe("reading older schema version 7 records", () => {
       question: 1,
       agentSession: "conv-old",
       provider: "antigravity",
+      model: "claude-sonnet-5-5-medium",
     });
     expect(latestTicketProvider(dir)).toBe("antigravity");
   });

@@ -457,7 +457,7 @@ const RESERVE_RESET = "2026-12-25T15:00:00.000Z";
 const quiet = (): void => undefined;
 
 const writeProviders = (
-  providers: readonly { name: ProviderName; reserve?: boolean; agents?: Record<string, { model: string }> }[],
+  providers: readonly { name: ProviderName; reserve?: boolean; agents?: Record<string, { model?: string; secondModel?: string | false }> }[],
   minQuotaPercent = 10,
 ): void => {
   mkdirSync(join(dir, ".isengard"), { recursive: true });
@@ -852,7 +852,7 @@ describe("isengard run: assigned advisory guards, unknown readings and stops", (
   it.each([
     { label: "--ignore-quota", args: ["--provider", "antigravity", "--ignore-quota"], minimum: 10 },
     { label: "zero minimum", args: ["--provider", "antigravity"], minimum: 0 },
-    { label: "--dry-run", args: ["--provider", "antigravity", "--dry-run"], minimum: 10 },
+    { label: "--dry-run", args: ["--provider", "claude-code", "--dry-run"], minimum: 10 },
   ])("performs no advisory-only read or warning for $label", async ({ args, minimum }) => {
     configureFixerChoice(minimum);
     const logs: string[] = [];
@@ -1004,7 +1004,10 @@ describe("run(): reserve suggestion with available non-reserve providers", () =>
   });
 
   it("leaves the suggestion unchanged without reserves even when a provider has low quota", async () => {
-    writeProviders([{ name: "claude-code" }, { name: "antigravity" }]);
+    writeProviders([
+      { name: "claude-code" },
+      { name: "antigravity", agents: { implementer: { secondModel: false } } },
+    ]);
     const printed: string[] = [];
     const built: string[] = [];
     const terminal: Terminal = { print: (l) => printed.push(l), ask: () => Promise.resolve("") };
@@ -1068,7 +1071,11 @@ describe("run(): reserve fallback, none available and per-provider checks", () =
   });
 
   it("cycles non-reserve providers when none is available, says so, and lets ordinary checks skip or refuse", async () => {
-    writeProviders([{ name: "claude-code", reserve: true }, { name: "antigravity" }, { name: "codex" }]);
+    writeProviders([
+      { name: "claude-code", reserve: true },
+      { name: "antigravity", agents: { implementer: { secondModel: false } } },
+      { name: "codex" },
+    ]);
     signInCodexForTest();
     const other = holdForOtherProject();
     try {

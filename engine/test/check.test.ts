@@ -463,7 +463,7 @@ describe("when the check never runs", () => {
   it("skips the check for a paused ticket", async () => {
     configureSentinelCheck();
     const { result } = await runTicketOnce(setStatus("done"), {
-      firstRoleQuotaChecked: true,
+      firstRoleModel: { role: "implementer", provider: "claude-code", model: "opus" },
       readQuota: () => ({
         provider: "claude-code",
         limits: [
@@ -637,7 +637,10 @@ describe("record schema version 13 compatibility", () => {
       role: "implementer",
     });
     expect(lastAskedRun(dir, "a/04")).toMatchObject({ role: "implementer", agentSession: "s-4" });
-    expect(lastRoleSession(dir, "a/12", "implementer", "antigravity")).toBe("s-12");
+    expect(lastRoleSession(dir, "a/12", "implementer", "antigravity")).toEqual({
+      sessionId: "s-12",
+      model: "claude-sonnet-5-5-medium",
+    });
     expect(latestAttempts(dir).get("a/05")).toEqual({
       outcome: "failed",
       ticketBlob: "abc",
@@ -692,6 +695,9 @@ describe("record schema version 13 switchedFrom", () => {
     ) as RunRecord;
     expect(stored.schemaVersion).toBe(13);
     expect(stored.switchedFrom).toEqual(runRecord.switchedFrom);
-    expect(lastRoleSession(dir, "f/01", "planner", "antigravity")).toBe("conv-13");
+    expect(lastRoleSession(dir, "f/01", "planner", "antigravity")).toEqual({
+      sessionId: "conv-13",
+      model: "gemini-4-neon-high",
+    });
   });
 });

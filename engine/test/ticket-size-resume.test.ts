@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { checkQuotaBeforeRun } from "../src/adapters/quota-check.ts";
+import { chooseModelBeforeRun } from "../src/adapters/quota-check.ts";
 import { answer } from "../src/answer.ts";
 import type { PullRequestOpener } from "../src/publisher.ts";
 import { run } from "../src/session.ts";
@@ -112,7 +112,7 @@ const answerTicket = () =>
   answer({ ...options(), ticket: "f/01", text: "Memory.", agent: agent(finish) });
 
 /** The model named in each quota check since the last clear, in order. */
-const checkedModels = () => vi.mocked(checkQuotaBeforeRun).mock.calls.map(([p]) => p.model);
+const checkedModels = () => vi.mocked(chooseModelBeforeRun).mock.calls.map(([p]) => p.model);
 
 const SMALL_RESUME_LINES = [
   "**Size:** small",
@@ -146,7 +146,7 @@ it("appends the ticket size after an answer while preserving the previous sessio
 describe("a small ticket that asked a Question", () => {
   beforeEach(() => {
     models.length = 0;
-    vi.mocked(checkQuotaBeforeRun).mockClear();
+    vi.mocked(chooseModelBeforeRun).mockClear();
   });
 
   it.each(SMALL_RESUME_LINES)(
@@ -182,7 +182,7 @@ describe("a small ticket that asked a Question", () => {
     async (sizeLine) => {
       writeTicket(sizeLine);
       await runTicket();
-      vi.mocked(checkQuotaBeforeRun).mockClear();
+      vi.mocked(chooseModelBeforeRun).mockClear();
       await answerTicket();
       expect(checkedModels().at(0)).toBe("haiku");
     },

@@ -16,8 +16,8 @@ import {
 import { withFixerAdvisories } from "./adapters/fixer-advisory.ts";
 import { readChoiceQuotas, runStoppableChoice } from "./adapters/provider-choice.ts";
 import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
-import { formatQuotas, withQuotaRecording, type QuotaReport } from "./quota.ts";
-import type { AgentProvider, SandboxProvider } from "@ai-hero/sandcastle";
+import { formatQuotas, readProviderQuota, withQuotaRecording, type QuotaReport } from "./quota.ts";
+import type { AgentProvider, Sandbox, SandboxProvider } from "@ai-hero/sandcastle";
 import { refusalCheck, type RefusalOptions, buildAgent, hasAttributionPreference, buildSandbox, readyCommands, runModelFields, withSignInReady, withRunTotals, withSessionId } from "./agents.ts";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
@@ -28,14 +28,14 @@ import { analysisEnvPreflight, resolveAnalysisEnv } from "./adapters/analysis-en
 import { fetchBaseBranch, logIfReadyToFinish } from "./adapters/feature-state.ts";
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
 import { countChangedLinesForCommits } from "./adapters/changed-lines.ts";
-import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
+import { checkQuotaBeforeRun, chooseModelBeforeRun, readLimitHits } from "./adapters/quota-check.ts";
 import { checkFixUpPrompt, runProjectCheck } from "./adapters/check-fixup.ts";
 import { prepareSessionPackageCache, type PackageCacheResult } from "./adapters/package-cache-fill.ts";
 import { createReadySandbox, packageCacheWarningScope, type PackageCacheCopy } from "./adapters/ready-sandbox.ts";
 import { checkDocker, type DockerRunner } from "./adapters/docker-ready.ts";
 import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
 import { glossarySandboxPath } from "./core/glossary.ts";
-import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
+import { resolveRunFailure, withFailureSignals, type FailureSignals, type QuotaReader } from "./adapters/run-failure.ts";
 import { readWatchTicketStates } from "./adapters/watch-history.ts";
 import { ticketReviewReports } from "./adapters/review-report-run.ts";
 import {
@@ -53,15 +53,23 @@ import {
   withCheckResults,
   type CheckRecord,
 } from "./core/check.ts";
+import { classifyFailure } from "./core/failure.ts";
 import { questionLine } from "./core/question-line.ts";
-import { formatLocalDateTime, type LowLimit } from "./core/quota.ts";
+import {
+  chooseModel,
+  formatLocalDateTime,
+  formatModelSwitchLine,
+  type LowLimit,
+  type ModelChoiceResult,
+  type SwitchedFrom,
+} from "./core/quota.ts";
 import { decideWatchSkip } from "./core/watch.ts";
 import { dropBranch, removeBranchWorktrees } from "./adapters/branches.ts";
 import { git, gitOk } from "./git.ts";
 import { asPublisher, ghPublisher, type OpenPullRequest, type PullRequestOpener, type Visibility } from "./publisher.ts";
 import { fix } from "./adapters/fix.ts";
 import { merge } from "./merge.ts";
-import { appendRecord, latestTicketProvider, lastRoleSession, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type RecordedLowLimit, type RecordedReviewReport, type StartedBy, type TicketPause, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
+import { appendRecord, latestTicketProvider, lastRoleSession, UNKNOWN_TOKENS, RECORD_SCHEMA_VERSION, type RecordedLowLimit, type RecordedReviewReport, type RoleSession, type StartedBy, type TicketPause, type Tokens, type RunFailure, type RunRecord, type RunOutcome, type RunStart, type TicketRecord } from "./records.ts";
 import { writeFinding, type FindingSource } from "./home.ts";
 import { runRetro, type Finding } from "./retro.ts";
 import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "./core/project-lessons.ts";
@@ -100,6 +108,44 @@ function checkProviderUpFront(options: RefusalOptions, config: Config, provider:
   if (provider !== "codex") checkProvider(options, config, provider);
 }
 
+/** The model decided for a role before it starts, with switch details when Antigravity switched. */
+export interface ChosenModel {
+  readonly role: string;
+  readonly provider: ProviderName;
+  readonly model: string;
+  readonly switchedFrom?: SwitchedFrom;
+}
+
+export interface RoleModels {
+  readonly model: string;
+  readonly secondModel?: string;
+}
+
+export function toChosenModel(
+  role: string,
+  provider: ProviderName,
+  decision: Extract<ModelChoiceResult, { readonly ok: true }>,
+): ChosenModel {
+  return {
+    role,
+    provider,
+    model: decision.model,
+    ...(decision.switchedFrom !== undefined ? { switchedFrom: decision.switchedFrom } : {}),
+  };
+}
+
+export function matchingFirstRoleModel(
+  firstRoleModel: ChosenModel | undefined,
+  role: string | undefined,
+  provider: ProviderName,
+): ChosenModel | undefined {
+  return firstRoleModel !== undefined &&
+    firstRoleModel.role === role &&
+    firstRoleModel.provider === provider
+    ? firstRoleModel
+    : undefined;
+}
+
 export interface RunOptions {
   /** The project's root directory. */
   cwd: string;
@@ -110,8 +156,8 @@ export interface RunOptions {
   dryRun: boolean;
   /** `--ignore-quota`: skip the quota check before starting runs, including limits just hit. */
   ignoreQuota?: boolean;
-  /** Internal: caller already checked the first role's quota just before handing over; later roles still check. */
-  firstRoleQuotaChecked?: boolean;
+  /** Internal: caller already chose the first role's model before handing over; later roles still check. */
+  firstRoleModel?: ChosenModel;
   /** `--provider`: a listed provider's name puts every ticket on it; `alternate` takes the suggestion. */
   provider?: string;
   /** The provider each ticket (by id) runs on, already chosen; tickets it leaves out take the primary. Resumed tickets ignore it. */
@@ -333,7 +379,7 @@ async function runClaimed(
   }
   const needing = ticketsNeedingChoice(taken);
   if (options.dryRun) {
-    await logDryRunSuggestion(options, config, needing, log);
+    await logDryRunSuggestion(options, config, taken, needing, log);
     return { ready, results: [], skipped: [...skipped, ...skippedForLimit], setupIssues: [] };
   }
   if (options.watch && taken.length === 0) {
@@ -455,10 +501,10 @@ async function runClaimed(
 
   options = { ...options, visibility: await sessionVisibility(options, config.pipeline, taken) };
   const single = options.ticket !== undefined ? taken.at(0) : undefined;
-  let singleHold: CodexHoldHandle | undefined;
+  let singlePrepared: PreparedNamedTicket | undefined;
   if (single !== undefined) {
     try {
-      singleHold = await prepareNamedTicket(options, config, single, providerOf(single).provider);
+      singlePrepared = await prepareNamedTicket(options, config, single, providerOf(single).provider);
     } catch (error) {
       interrupts.release();
       throw error;
@@ -492,7 +538,7 @@ async function runClaimed(
         continue;
       }
       const provider = providerOf(ticket).provider;
-      const acquired = await takeTicketHold(options, config, ticket, provider, session, ticket === single ? singleHold : undefined);
+      const acquired = await takeTicketHold(options, config, ticket, provider, session, ticket === single ? singlePrepared : undefined);
       if (!acquired.ok) {
         log(`Skipping ${ticket.path}: ${acquired.reason}`);
         skippedInLoop.push({ ticket, reason: acquired.reason });
@@ -504,7 +550,11 @@ async function runClaimed(
         if (stoppingBeforeTicket(options)) break;
         cache ??= await prepareSessionPackageCache(options, loaded, log);
         if (cache.kind === "stopped" || stoppingBeforeTicket(options)) break;
-        const ticketOptions = cache.kind === "ready" ? { ...options, packageCache: { copy: cache, warn: warnAboutUnpack } } : options;
+        const ticketOptions: RunOptions = {
+          ...options,
+          ...(cache.kind === "ready" ? { packageCache: { copy: cache, warn: warnAboutUnpack } } : {}),
+          ...(acquired.firstRoleModel !== undefined ? { firstRoleModel: acquired.firstRoleModel } : {}),
+        };
         if (capRemaining !== undefined) capRemaining--;
         if (options.watch) options.watch.startedToday++;
         const result = await executeTicket({ options: ticketOptions, ticket, config, session, status, setupIssues, provider, baseRef, log, warn });
@@ -515,7 +565,7 @@ async function runClaimed(
       }
     }
   } finally {
-    singleHold?.release();
+    singlePrepared?.hold?.release();
     interrupts.release();
     status?.end();
   }
@@ -568,18 +618,31 @@ async function tryHoldForTicket(options: RunOptions, config: Config, ticket: Tic
   return tryHoldCodexForWork({ kind: "work", project: cwd, ticket: ticket.id }, now ? { now } : undefined);
 }
 
+interface PreparedNamedTicket {
+  readonly hold: CodexHoldHandle | undefined;
+  readonly firstRoleModel: ChosenModel | undefined;
+}
+
 async function prepareNamedTicket(
   options: RunOptions,
   config: Config,
   ticket: Ticket,
   provider: ProviderName,
-): Promise<CodexHoldHandle | undefined> {
+): Promise<PreparedNamedTicket> {
   const held = await tryHoldForTicket(options, config, ticket, provider);
   if (!held.taken) throw new Error(held.refusal);
   try {
-    const lowReason = options.firstRoleQuotaChecked ? undefined : await quotaSkipReason(options, config, ticket, provider);
-    if (lowReason !== undefined) throw new Error(lowReason);
-    return held.handle;
+    const handedOver = matchingFirstRoleModel(
+      options.firstRoleModel,
+      startingRole(config, ticket),
+      provider,
+    );
+    if (handedOver !== undefined) {
+      return { hold: held.handle, firstRoleModel: handedOver };
+    }
+    const decision = await chooseFirstRoleModel(options, config, ticket, provider);
+    if (!decision.ok) throw new Error(decision.reason);
+    return { hold: held.handle, firstRoleModel: decision.chosen };
   } catch (error) {
     held.handle?.release();
     throw error;
@@ -587,7 +650,7 @@ async function prepareNamedTicket(
 }
 
 type AcquireTicketOutcome =
-  | { readonly ok: true; readonly hold: CodexHoldHandle | undefined }
+  | { readonly ok: true; readonly hold: CodexHoldHandle | undefined; readonly firstRoleModel?: ChosenModel }
   | { readonly ok: false; readonly reason: string };
 
 /** Holds Codex for a merge or a fix resumed after its Question, then checks the quota: neither counts as a start. */
@@ -599,7 +662,6 @@ async function takeResumeHold(
 ): Promise<AcquireTicketOutcome> {
   const held = await tryHoldForTicket(options, config, ticket, provider);
   if (!held.taken) return { ok: false, reason: held.refusal };
-  if (options.firstRoleQuotaChecked) return { ok: true, hold: held.handle };
   let ready = false;
   try {
     const role = ticket.resume?.role ?? "merger";
@@ -612,32 +674,49 @@ async function takeResumeHold(
   }
 }
 
+function acquiredTicket(
+  hold: CodexHoldHandle | undefined,
+  firstRoleModel: ChosenModel | undefined,
+): AcquireTicketOutcome {
+  return {
+    ok: true,
+    hold,
+    ...(firstRoleModel !== undefined ? { firstRoleModel } : {}),
+  };
+}
+
 async function takeTicketHold(
   options: RunOptions,
   config: Config,
   ticket: Ticket,
   provider: ProviderName,
   session: string,
-  preheld: CodexHoldHandle | undefined,
+  prepared: PreparedNamedTicket | undefined,
 ): Promise<AcquireTicketOutcome> {
-  let hold = preheld;
+  let hold = prepared?.hold;
   if (hold === undefined) {
     const held = await tryHoldForTicket(options, config, ticket, provider);
     if (!held.taken) return { ok: false, reason: held.refusal };
     hold = held.handle;
   }
-  if (options.ticket !== undefined || options.firstRoleQuotaChecked) return { ok: true, hold };
+  const handedOver = matchingFirstRoleModel(
+    options.firstRoleModel,
+    startingRole(config, ticket),
+    provider,
+  );
+  if (handedOver !== undefined) return acquiredTicket(hold, handedOver);
+  if (options.ticket !== undefined) return acquiredTicket(hold, prepared?.firstRoleModel);
   try {
-    const lowReason = await quotaSkipReason(options, config, ticket, provider, session);
-    if (lowReason !== undefined) {
+    const decision = await chooseFirstRoleModel(options, config, ticket, provider, session);
+    if (!decision.ok) {
       hold?.release();
-      return { ok: false, reason: lowReason };
+      return { ok: false, reason: decision.reason };
     }
+    return acquiredTicket(hold, decision.chosen);
   } catch (error) {
     hold?.release();
     throw error;
   }
-  return { ok: true, hold };
 }
 
 interface RunLoopTicketInput {
@@ -706,20 +785,33 @@ function formatPausedDetail(lowLimit: RecordedLowLimit | undefined, failure: Run
   return `limit reached${limitPart}, ${resetPart}`;
 }
 
-async function laterRoleLowLimit(params: {
-  options: RunOptions;
-  config: Config;
-  provider: ProviderName;
-  model: string | null;
-  runCount: number;
-  session: string;
-  now: Date;
-}): Promise<RecordedLowLimit | undefined> {
-  if (params.runCount === 0) return undefined;
-  const quotaCheck = await checkQuotaBeforeRun({
+type StepModelDecision =
+  | { readonly ok: true; readonly chosen: ChosenModel }
+  | { readonly ok: false; readonly lowLimit: RecordedLowLimit };
+
+async function chooseStepModel(params: {
+  readonly options: RunOptions;
+  readonly config: Config;
+  readonly provider: ProviderName;
+  readonly role: string;
+  readonly settings: AgentSettings;
+  readonly isFirstRoleStep: boolean;
+  readonly session: string;
+  readonly now: Date;
+}): Promise<StepModelDecision> {
+  if (params.isFirstRoleStep) {
+    const handedOver = matchingFirstRoleModel(
+      params.options.firstRoleModel,
+      params.role,
+      params.provider,
+    );
+    if (handedOver !== undefined) return { ok: true, chosen: handedOver };
+  }
+  const decision = await chooseModelBeforeRun({
     cwd: params.options.cwd,
     provider: params.provider,
-    model: params.model,
+    model: params.settings.model,
+    secondModel: params.settings.secondModel,
     minQuotaPercent: params.config.minQuotaPercent,
     ...(params.options.ignoreQuota ? { ignoreQuota: true } : {}),
     now: params.now,
@@ -727,7 +819,9 @@ async function laterRoleLowLimit(params: {
     signal: params.options.signal,
     ...(params.options.readQuota ? { readQuota: params.options.readQuota } : {}),
   });
-  return quotaCheck.ok ? undefined : toRecordedLowLimit(quotaCheck.low);
+  return decision.ok
+    ? { ok: true, chosen: toChosenModel(params.role, params.provider, decision) }
+    : { ok: false, lowLimit: toRecordedLowLimit(decision.low) };
 }
 
 function pauseForLimitFailure(
@@ -764,9 +858,9 @@ function initialSteps(roles: readonly string[], ticket: Ticket): PipelineStep[] 
   return [...roles.map((role) => ({ role })), CHECK_STEP];
 }
 
-/** The agent session a continued fix-up resumes: the last role's latest run on the ticket. */
-function sessionsForContinuedFixUp(cwd: string, ticket: Ticket, provider: ProviderName): Map<string, string> {
-  const sessions = new Map<string, string>();
+/** The agent session and model a continued fix-up resumes: the last role's latest run on the ticket. */
+function sessionsForContinuedFixUp(cwd: string, ticket: Ticket, provider: ProviderName): Map<string, RoleSession> {
+  const sessions = new Map<string, RoleSession>();
   const role = continuedFixUpRole(ticket.pause);
   const found = role === undefined ? undefined : lastRoleSession(cwd, ticket.id, role, provider);
   if (role !== undefined && found !== undefined) sessions.set(role, found);
@@ -798,6 +892,26 @@ async function sessionVisibility(options: RunOptions, pipeline: string[], taken:
   return publisher?.readVisibility({ cwd: options.cwd });
 }
 
+export function roleModels(
+  config: Config,
+  provider: ProviderName,
+  role: string,
+  rolesDir?: string,
+  small?: boolean,
+): RoleModels | undefined {
+  const providerRoles = new Map(Object.entries(config.providerAgents)).get(provider);
+  const settings =
+    (providerRoles ? new Map(Object.entries(providerRoles)).get(role) : undefined) ??
+    new Map(Object.entries(config.agents)).get(role) ??
+    new Map(Object.entries(loadRoles(rolesDir))).get(role)?.defaults;
+  if (!settings) return undefined;
+  const resolved = settingsForTicket(settings, small);
+  return {
+    model: resolved.model,
+    ...(resolved.secondModel !== undefined ? { secondModel: resolved.secondModel } : {}),
+  };
+}
+
 export function modelForRole(
   config: Config,
   provider: ProviderName,
@@ -805,12 +919,7 @@ export function modelForRole(
   rolesDir?: string,
   small?: boolean,
 ): string | null {
-  const providerRoles = new Map(Object.entries(config.providerAgents)).get(provider);
-  const settings =
-    (providerRoles ? new Map(Object.entries(providerRoles)).get(role) : undefined) ??
-    new Map(Object.entries(config.agents)).get(role) ??
-    new Map(Object.entries(loadRoles(rolesDir))).get(role)?.defaults;
-  return settings ? settingsForTicket(settings, small).model : null;
+  return roleModels(config, provider, role, rolesDir, small)?.model ?? null;
 }
 
 async function quotaSkipReasonForRole(
@@ -835,16 +944,36 @@ async function quotaSkipReasonForRole(
   return result.ok ? undefined : result.low.reason;
 }
 
-async function quotaSkipReason(
+type FirstRoleDecision =
+  | { readonly ok: true; readonly chosen?: ChosenModel }
+  | { readonly ok: false; readonly reason: string };
+
+async function chooseFirstRoleModel(
   options: RunOptions,
   config: Config,
   ticket: Ticket,
   provider: ProviderName,
   currentSession?: string,
-): Promise<string | undefined> {
+): Promise<FirstRoleDecision> {
   const firstRole = startingRole(config, ticket);
-  if (!firstRole) return undefined;
-  return quotaSkipReasonForRole(options, config, provider, firstRole, currentSession, ticket.small);
+  if (!firstRole) return { ok: true };
+  const models = roleModels(config, provider, firstRole, options.rolesDir, ticket.small);
+  if (!models) return { ok: true };
+  const decision = await chooseModelBeforeRun({
+    cwd: options.cwd,
+    provider,
+    model: models.model,
+    secondModel: models.secondModel,
+    minQuotaPercent: config.minQuotaPercent,
+    ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
+    now: options.now ? options.now() : new Date(),
+    ...(currentSession !== undefined ? { currentSession } : {}),
+    signal: options.signal,
+    ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+  });
+  return decision.ok
+    ? { ok: true, chosen: toChosenModel(firstRole, provider, decision) }
+    : { ok: false, reason: decision.low.reason };
 }
 
 interface SessionSuggestion {
@@ -894,17 +1023,103 @@ async function suggestForSession(
   return (await suggestForSessionWithReadings(options, config, existingReport)).suggestion;
 }
 
+function dryRunProviderFor(
+  options: RunOptions,
+  config: Config,
+  ticket: Ticket,
+  suggestedByTicket: ReadonlyMap<string, ProviderName>,
+): ProviderName {
+  if (ticket.pause) return resumeProvider(config.providers, ticket.pause).provider;
+  if (ticket.resume) return resumeProvider(config.providers, ticket.resume).provider;
+  const primary = config.providers.at(0) ?? "claude-code";
+  if (config.providers.length < 2) return primary;
+  if (options.providerFor) return new Map(Object.entries(options.providerFor)).get(ticket.id) ?? primary;
+  if (options.provider !== undefined && options.provider !== "alternate") {
+    return config.providers.find((p) => p === options.provider) ?? primary;
+  }
+  return suggestedByTicket.get(ticket.id) ?? primary;
+}
+
+function dryRunSwitchLine(
+  config: Config,
+  ticket: Ticket,
+  context: {
+    readonly rolesDir: string | undefined;
+    readonly now: Date;
+    readonly quota: Awaited<ReturnType<typeof readProviderQuota>> | undefined;
+    readonly hitLimits: ReturnType<typeof readLimitHits>;
+  },
+): string | undefined {
+  const role = isPullRequestResume(ticket) ? ticket.resume?.role : startingRole(config, ticket);
+  if (role === undefined) return undefined;
+  const models = roleModels(config, "antigravity", role, context.rolesDir, ticket.small);
+  if (!models) return undefined;
+  const decision = chooseModel({
+    provider: "antigravity",
+    model: models.model,
+    secondModel: models.secondModel,
+    minQuotaPercent: config.minQuotaPercent,
+    now: context.now,
+    quota: context.quota,
+    hitLimits: context.hitLimits,
+  });
+  return decision.ok && decision.switchedFrom !== undefined
+    ? `${ticket.path}: ${formatModelSwitchLine(role, decision.model, decision.switchedFrom)}`
+    : undefined;
+}
+
+function readDryRunAntigravityQuota(
+  options: RunOptions,
+  now: Date,
+  existing: ExistingQuotaReadings | undefined,
+) {
+  const fromExisting = existing?.quotas.find((q) => q.provider === "antigravity");
+  if (fromExisting !== undefined) return Promise.resolve(fromExisting);
+  const reader = options.readQuota ?? readProviderQuota;
+  return Promise.resolve(reader("antigravity", now, options.signal));
+}
+
+async function logDryRunModelSwitches(
+  options: RunOptions,
+  config: Config,
+  tickets: readonly Ticket[],
+  existing: ExistingQuotaReadings | undefined,
+  log: (line: string) => void,
+): Promise<void> {
+  if (tickets.length === 0 || options.ignoreQuota || config.minQuotaPercent <= 0) return;
+  const now = existing?.now ?? (options.now ? options.now() : new Date());
+  const quota = await readDryRunAntigravityQuota(options, now, existing);
+  const context = { rolesDir: options.rolesDir, now, quota, hitLimits: readLimitHits(options.cwd) };
+  for (const ticket of tickets) {
+    const line = dryRunSwitchLine(config, ticket, context);
+    if (line !== undefined) log(line);
+  }
+}
+
 async function logDryRunSuggestion(
   options: RunOptions,
   config: Config,
+  taken: readonly Ticket[],
   needing: readonly Ticket[],
   log: (line: string) => void,
 ): Promise<void> {
-  if (config.providers.length < 2 || needing.length === 0) return;
-  const suggested = await suggestForSession(options, config);
-  const assigned = assignFromCycle(suggested.providers, needing.length);
-  log(`Suggested providers:\n${needing.map((t, i) => `  ${t.path} -> ${assigned.at(i) ?? ""}`).join("\n")}`);
-  if (suggested.reason !== undefined) log(suggested.reason);
+  const suggestedByTicket = new Map<string, ProviderName>();
+  let readings: ExistingQuotaReadings | undefined;
+  if (config.providers.length >= 2 && needing.length > 0) {
+    const resolved = await suggestForSessionWithReadings(options, config);
+    readings = resolved.readings;
+    const assigned = assignFromCycle(resolved.suggestion.providers, needing.length);
+    needing.forEach((t, i) => {
+      const provider = assigned.at(i);
+      if (provider !== undefined) suggestedByTicket.set(t.id, provider);
+    });
+    log(`Suggested providers:\n${needing.map((t, i) => `  ${t.path} -> ${assigned.at(i) ?? ""}`).join("\n")}`);
+    if (resolved.suggestion.reason !== undefined) log(resolved.suggestion.reason);
+  }
+  const antigravityTickets = taken.filter(
+    (t) => dryRunProviderFor(options, config, t, suggestedByTicket) === "antigravity",
+  );
+  await logDryRunModelSwitches(options, config, antigravityTickets, readings, log);
 }
 
 /** `chooseProviders`, ended by Ctrl-C or `isengard stop` while it asks: undefined then, and nothing has started. */
@@ -1180,15 +1395,12 @@ function questionAnalysisProgress(
     : {};
 }
 
-const sessionOf = (sessions: ReadonlyMap<string, string>, role: string): string | undefined => {
-  const session = sessions.get(role);
-  return session === "" ? undefined : session;
-};
-
 interface FollowUp {
   readonly prompt: string;
   readonly freshSuffix: string;
   readonly session: string | undefined;
+  /** The model that created `session`, when known. */
+  readonly sessionModel: string | undefined;
   /** Why the follow-up cannot resume, known before trying. */
   readonly unresumable: string | undefined;
   /** The reason to record when no session id was captured. */
@@ -1203,12 +1415,20 @@ function followUpFor(
     readonly resume: Ticket["resume"];
     readonly provider: ProviderName;
     readonly providers: readonly ProviderName[];
-    readonly lastSessions: ReadonlyMap<string, string>;
+    readonly lastSessions: ReadonlyMap<string, RoleSession>;
     readonly glossary: string | undefined;
   },
 ): FollowUp | undefined {
   if (step.fixUp !== undefined) {
-    return { prompt: step.fixUp, freshSuffix: step.fixUp, session: sessionOf(context.lastSessions, step.role), unresumable: undefined, missing: "no agent session was captured for the role" };
+    const previous = context.lastSessions.get(step.role);
+    return {
+      prompt: step.fixUp,
+      freshSuffix: step.fixUp,
+      session: previous?.sessionId,
+      sessionModel: previous?.model,
+      unresumable: undefined,
+      missing: "no agent session was captured for the role",
+    };
   }
   const { resume, provider } = context;
   if (resume === undefined) return undefined;
@@ -1221,9 +1441,177 @@ function followUpFor(
     prompt: answerPrompt(ticket, resume.question, context.glossary),
     freshSuffix: answerPrompt(ticket, resume.question),
     session: resume.agentSession,
+    sessionModel: resume.model,
     unresumable: stale,
     missing: "no agent session was captured for the run that asked",
   };
+}
+
+function wrapRoleAgent(baseAgent: AgentProvider, clock: () => Date) {
+  const stream = withSessionId(baseAgent);
+  const signals = withFailureSignals(stream.agent);
+  const totals = withRunTotals(withQuotaRecording(signals.agent, clock));
+  return { ...totals, stream, signals };
+}
+
+interface RoleAttemptState {
+  runStarted: boolean;
+  start: RunStart;
+  startReason?: string;
+  wrapped: ReturnType<typeof wrapRoleAgent>;
+}
+
+function headChangedSince(branchHead: () => string, before: string): boolean {
+  try {
+    return branchHead() !== before;
+  } catch {
+    return true;
+  }
+}
+
+function isAntigravityModelChange(
+  provider: ProviderName,
+  sessionModel: string | undefined,
+  model: string,
+): sessionModel is string {
+  return provider === "antigravity" && sessionModel !== undefined && sessionModel !== model;
+}
+
+function classifyResumeError(params: {
+  readonly error: unknown;
+  readonly provider: ProviderName;
+  readonly model: string;
+  readonly aborted: boolean;
+  readonly endedAt: Date;
+  readonly signals: FailureSignals;
+}) {
+  const isErr = params.error instanceof Error;
+  const errorMessage = isErr ? params.error.message : String(params.error);
+  return classifyFailure({
+    provider: params.provider,
+    model: params.model,
+    errorMessage,
+    ...(isErr && params.error.name ? { errorName: params.error.name } : {}),
+    aborted: params.aborted,
+    started: true,
+    endedAt: params.endedAt,
+    ...(params.signals.streamError !== undefined ? { streamError: params.signals.streamError } : {}),
+    ...(params.signals.agentOutputs.length > 0 ? { agentOutputs: params.signals.agentOutputs } : {}),
+    ...(params.signals.lastRateLimitEvent !== undefined
+      ? { lastRateLimitEvent: params.signals.lastRateLimitEvent }
+      : {}),
+  });
+}
+
+function isSandcastleResumePrecheckError(message: string): boolean {
+  return (
+    /^resumeSession ".*" not found\b/.test(message) ||
+    message.endsWith(" does not support resumeSession")
+  );
+}
+
+function resumeFallbackReason(params: {
+  readonly error: unknown;
+  readonly provider: ProviderName;
+  readonly model: string;
+  readonly sessionModel: string | undefined;
+  readonly aborted: boolean;
+  readonly endedAt: Date;
+  readonly signals: FailureSignals;
+  readonly committed: boolean;
+}): string | undefined {
+  if (params.aborted || params.committed || params.error instanceof UnreadableCommitsError) {
+    return undefined;
+  }
+  const classified = classifyResumeError(params);
+  if (classified.kind !== "other") return undefined;
+  const message = params.error instanceof Error ? params.error.message : String(params.error);
+  if (isSandcastleResumePrecheckError(message)) return message;
+  if (!isAntigravityModelChange(params.provider, params.sessionModel, params.model)) return undefined;
+  const detail = params.signals.streamError ?? classified.message;
+  return `could not resume ${params.sessionModel} session with ${params.model}: ${detail}`;
+}
+
+function preResumeUnresumable(followUp: FollowUp, agent: AgentProvider): string | undefined {
+  if (followUp.unresumable !== undefined) return followUp.unresumable;
+  if (!agent.sessionStorage) return `${agent.name} cannot resume a session`;
+  if (!followUp.session) return followUp.missing;
+  return undefined;
+}
+
+interface RunRoleStepParams {
+  readonly sandbox: Sandbox;
+  readonly baseAgent: AgentProvider;
+  readonly provider: ProviderName;
+  readonly model: string;
+  readonly name: string;
+  readonly followUp: FollowUp | undefined;
+  readonly runControls: { readonly idleTimeoutSeconds?: number; readonly signal?: AbortSignal };
+  readonly branchHead: () => string;
+  readonly aborted: () => boolean;
+  readonly clock: () => Date;
+  readonly buildNewPrompt: () => string;
+  readonly buildFreshPrompt: () => string;
+}
+
+async function runFollowUpStep(
+  params: RunRoleStepParams & { readonly followUp: FollowUp },
+  state: RoleAttemptState,
+): Promise<Awaited<ReturnType<Sandbox["run"]>>> {
+  let unresumable = preResumeUnresumable(params.followUp, state.wrapped.agent);
+  if (unresumable === undefined && params.followUp.session) {
+    const headBefore = params.branchHead();
+    try {
+      state.runStarted = true;
+      const result = await params.sandbox.run({
+        agent: state.wrapped.agent,
+        prompt: params.followUp.prompt,
+        name: params.name,
+        resumeSession: params.followUp.session,
+        ...params.runControls,
+      });
+      state.start = "resumed";
+      return result;
+    } catch (error) {
+      unresumable = resumeFallbackReason({
+        error,
+        provider: params.provider,
+        model: params.model,
+        sessionModel: params.followUp.sessionModel,
+        aborted: params.aborted(),
+        endedAt: params.clock(),
+        signals: state.wrapped.signals.signals(),
+        committed: headChangedSince(params.branchHead, headBefore),
+      });
+      if (unresumable === undefined) throw error;
+      state.wrapped = wrapRoleAgent(params.baseAgent, params.clock);
+    }
+  }
+  state.start = "fresh";
+  if (unresumable !== undefined) state.startReason = unresumable;
+  state.runStarted = true;
+  return params.sandbox.run({
+    agent: state.wrapped.agent,
+    prompt: `${params.buildFreshPrompt()}\n\n${params.followUp.freshSuffix}`,
+    name: params.name,
+    ...params.runControls,
+  });
+}
+
+function runRoleStep(
+  params: RunRoleStepParams,
+  state: RoleAttemptState,
+): Promise<Awaited<ReturnType<Sandbox["run"]>>> {
+  if (params.followUp !== undefined) {
+    return runFollowUpStep({ ...params, followUp: params.followUp }, state);
+  }
+  state.runStarted = true;
+  return params.sandbox.run({
+    agent: state.wrapped.agent,
+    prompt: params.buildNewPrompt(),
+    name: params.name,
+    ...params.runControls,
+  });
 }
 
 function ticketPullRequestIntro(ticketPath: string, humanCheck: boolean): string {
@@ -1310,8 +1698,8 @@ export async function runTicket(
     }
   };
   const settingsFor = (role: string) => settingsForTicket(config.providerAgents[provider]?.[role] ?? config.agents[role]!, ticket.small);
-  const agentFor = (role: string) =>
-    options.agent ? options.agent(role, settingsFor(role)) : buildAgent(role, settingsFor(role), projectHasAttribution());
+  const agentFor = (role: string, settings: AgentSettings) =>
+    options.agent ? options.agent(role, settings) : buildAgent(role, settings, projectHasAttribution());
   const project = basename(cwd);
   const resume = ticket.resume;
   const pause = ticket.pause;
@@ -1433,26 +1821,28 @@ export async function runTicket(
         }
         const role = step.role;
         if (runCount > 0 && lastCommits === 0 && step.fixUp === undefined) continue;
-        const lowLimit = await laterRoleLowLimit({
+        const stepModel = await chooseStepModel({
           options,
           config,
           provider,
-          model: settingsFor(role).model,
-          runCount: step.fixUp === undefined ? runCount : Math.max(runCount, 1),
+          role,
+          settings: settingsFor(role),
+          isFirstRoleStep: runCount === 0 && step.fixUp === undefined,
           session,
           now: clock(),
         });
-        if (lowLimit) {
+        if (!stepModel.ok) {
           pausedAt = pauseAt(step, provider, analysisFixUpsUsed);
-          pausedLowLimit = lowLimit;
+          pausedLowLimit = stepModel.lowLimit;
           break;
         }
+        const chosen = stepModel.chosen;
+        const roleSettings: AgentSettings = { ...settingsFor(role), model: chosen.model };
+        if (chosen.switchedFrom) log(formatModelSwitchLine(role, chosen.model, chosen.switchedFrom));
         runCount++;
         if (step.analysisFixUp && step.fixUp !== undefined) analysisFixUpsUsed = (analysisFixUpsUsed ?? 0) + 1;
-        const baseAgent = agentFor(role);
-        const stream = withSessionId(baseAgent);
-        const signals = withFailureSignals(stream.agent);
-        const { agent, tokens, model } = withRunTotals(withQuotaRecording(signals.agent, clock));
+        const baseAgent = agentFor(role, roleSettings);
+        const attempt: RoleAttemptState = { runStarted: false, start: "new", wrapped: wrapRoleAgent(baseAgent, clock) };
         const startedAt = clock().toISOString();
         live.setRole(role, "working");
         let commits: string[] = [];
@@ -1460,64 +1850,43 @@ export async function runTicket(
         let runOutcome: RunOutcome = "failed";
         let sessionId: string | undefined;
         let asked: OpenQuestion | undefined;
-        let start: RunStart = "new";
-        let startReason: string | undefined;
-        let runStarted = false;
         let runFailure: RunFailure | undefined;
         let runEndedAt: Date | undefined;
         let report: RecordedReviewReport | null = null;
         try {
           const name = `${role}-${ticket.feature}-${ticket.number}`;
           const followUp = followUpFor(step, ticket, { resume: runCount === 1 ? resume : undefined, provider, providers: config.providers, lastSessions, glossary: glossaryInSandbox });
-          let result;
-          if (followUp) {
-            let unresumable = followUp.unresumable;
-            if (!unresumable && !agent.sessionStorage) unresumable = `${agent.name} cannot resume a session`;
-            else if (!unresumable && !followUp.session) unresumable = followUp.missing;
-            if (!unresumable && followUp.session) {
-              try {
-                runStarted = true;
-                result = await sandbox.run({ agent, prompt: followUp.prompt, name, resumeSession: followUp.session, ...runControls });
-                start = "resumed";
-              } catch (error) {
-                if (!/resumeSession/.test((error as Error).message)) throw error;
-                unresumable = (error as Error).message;
-              }
-            }
-            if (!result) {
-              start = "fresh";
-              startReason = unresumable;
-              const ticketText = git(cwd, "show", `${ticket.branch}:${ticket.path}`);
-              runStarted = true;
-              result = await sandbox.run({
-                agent,
-                prompt: `${buildPrompt(role, { projectDir: checkout, ticketsDir: config.ticketsDir, ticket, baseBranch, ticketText, check: config.check, analysis: config.analysis !== undefined, ticketKey: key, glossary: glossaryInSandbox, visibility: options.visibility }, options.rolesDir)}\n\n${followUp.freshSuffix}`,
-                name,
-                ...runControls,
-              });
-            }
-          } else {
-            const prompt = buildPrompt(role, { projectDir: checkout, ticketsDir: config.ticketsDir, ticket, baseBranch, check: config.check, analysis: config.analysis !== undefined, ticketKey: key, glossary: glossaryInSandbox, visibility: options.visibility }, options.rolesDir);
-            runStarted = true;
-            result = await sandbox.run({
-              agent,
-              prompt,
+          const promptContext = { projectDir: checkout, ticketsDir: config.ticketsDir, ticket, baseBranch, check: config.check, analysis: config.analysis !== undefined, ticketKey: key, glossary: glossaryInSandbox, visibility: options.visibility };
+          const result = await runRoleStep(
+            {
+              sandbox,
+              baseAgent,
+              provider,
+              model: chosen.model,
               name,
-              ...runControls,
-            });
-          }
+              followUp,
+              runControls,
+              branchHead,
+              aborted: () => options.signal?.aborted === true,
+              clock,
+              buildNewPrompt: () => buildPrompt(role, promptContext, options.rolesDir),
+              buildFreshPrompt: () => buildPrompt(role, { ...promptContext, ticketText: git(cwd, "show", `${ticket.branch}:${ticket.path}`) }, options.rolesDir),
+            },
+            attempt,
+          );
           sessionId = [
             result.iterations.at(-1)?.sessionId,
-            stream.sessionId(),
-            start === "resumed" ? followUp?.session : undefined,
+            attempt.wrapped.stream.sessionId(),
+            attempt.start === "resumed" ? followUp?.session : undefined,
           ].find(Boolean);
-          lastSessions.set(role, sessionId ?? "");
+          if (sessionId) lastSessions.set(role, { sessionId, model: chosen.model });
+          else lastSessions.delete(role);
           commits = result.commits.map((c) => c.sha);
-          runTokens = tokens(result.iterations) ?? { ...UNKNOWN_TOKENS };
+          runTokens = attempt.wrapped.tokens(result.iterations) ?? { ...UNKNOWN_TOKENS };
           asked = openQuestionOnBranch(cwd, ticket.branch, ticket);
           ({ report, tokens: runTokens } = await reviews.capture(
             { role, stdout: result.stdout, asked: asked !== undefined, commits, tokens: runTokens },
-            { agent: baseAgent, sandbox, sessionId: lastSessions.get(role), signal: options.signal, idleTimeoutSeconds: options.idleTimeoutSeconds, clock },
+            { agent: baseAgent, sandbox, sessionId: lastSessions.get(role)?.sessionId, signal: options.signal, idleTimeoutSeconds: options.idleTimeoutSeconds, clock },
           ));
           options.signal?.throwIfAborted();
           runOutcome = commits.length > 0 ? "committed" : "no-commits";
@@ -1528,12 +1897,12 @@ export async function runTicket(
           runEndedAt = clock();
           runFailure = await resolveRunFailure({
             error,
-            provider: agent.name,
-            model: settingsFor(role).model,
+            provider: attempt.wrapped.agent.name,
+            model: chosen.model,
             aborted: options.signal?.aborted === true,
-            started: runStarted,
+            started: attempt.runStarted,
             endedAt: runEndedAt,
-            signals: signals.signals(),
+            signals: attempt.wrapped.signals.signals(),
             ...(options.readQuota ? { readQuota: options.readQuota } : {}),
           });
           pausedAt = pauseForLimitFailure(ticket, step, provider, runCount, runFailure, analysisFixUpsUsed);
@@ -1546,7 +1915,7 @@ export async function runTicket(
             enabled: config.retro,
             sandbox,
             agent: baseAgent,
-            sessionId: sessionId || stream.sessionId(),
+            sessionId: sessionId || attempt.wrapped.stream.sessionId(),
             name: `${role}-${ticket.feature}-${ticket.number}`,
             signal: options.signal,
             skipReason:
@@ -1577,22 +1946,23 @@ export async function runTicket(
             }
           }
           live.setRole(role, runOutcome === "failed" ? "failed" : "done");
-          const agentSession = sessionId || stream.sessionId();
+          const agentSession = sessionId || attempt.wrapped.stream.sessionId();
           record({
             role,
             roleHash: roleHash(role),
-            provider: agent.name,
-            ...runModelFields(settingsFor(role), model()),
+            provider: attempt.wrapped.agent.name,
+            ...runModelFields(roleSettings, attempt.wrapped.model()),
+            ...(chosen.switchedFrom ? { switchedFrom: chosen.switchedFrom } : {}),
             startedAt,
             endedAt: (runEndedAt ?? clock()).toISOString(),
             outcome: runOutcome,
             ...(runFailure ? { failure: runFailure } : {}),
             ...(asked ? { question: asked.number } : {}),
-            start,
-            ...(startReason ? { startReason } : {}),
+            start: attempt.start,
+            ...(attempt.startReason ? { startReason: attempt.startReason } : {}),
             ...fixUpRecord(step),
             ...(agentSession ? { agentSession } : {}),
-            tokens: runTokens ?? tokens() ?? { ...UNKNOWN_TOKENS },
+            tokens: runTokens ?? attempt.wrapped.tokens() ?? { ...UNKNOWN_TOKENS },
             commits,
             retro,
             ...reviews.recordFields(role, report),
@@ -1720,10 +2090,11 @@ export async function runTicket(
     if (!ticketFailure) {
       failureEndedAt = clock();
       const firstRole = roles.at(0) ?? pipeline.at(0) ?? "";
+      const firstChosen = matchingFirstRoleModel(options.firstRoleModel, firstRole, provider);
       ticketFailure = await resolveRunFailure({
         error,
         provider: runCount === 0 ? provider : null,
-        model: runCount === 0 ? settingsFor(firstRole).model : null,
+        model: runCount === 0 ? (firstChosen?.model ?? settingsFor(firstRole).model) : null,
         aborted: options.signal?.aborted === true,
         started: runCount > 0,
         endedAt: failureEndedAt,
@@ -1748,11 +2119,17 @@ export async function runTicket(
     if (runCount === 0 && outcome === "failed") {
       const now = (failureEndedAt ?? clock()).toISOString();
       const firstRole = roles.at(0) ?? pipeline.at(0) ?? "";
+      const firstChosen = matchingFirstRoleModel(options.firstRoleModel, firstRole, provider);
+      const firstSettings: AgentSettings = {
+        ...settingsFor(firstRole),
+        model: firstChosen?.model ?? settingsFor(firstRole).model,
+      };
       record({
         role: firstRole,
         roleHash: roleHash(firstRole),
-        provider: agentFor(firstRole).name,
-        model: settingsFor(firstRole).model,
+        provider: agentFor(firstRole, firstSettings).name,
+        model: firstSettings.model,
+        ...(firstChosen?.switchedFrom ? { switchedFrom: firstChosen.switchedFrom } : {}),
         startedAt: now,
         endedAt: now,
         outcome: "failed",

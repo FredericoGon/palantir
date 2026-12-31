@@ -535,7 +535,7 @@ describe("isengard plan: planner hits a limit", () => {
         {
           name: "antigravity",
           agents: {
-            planner: { model: "claude-opus-5-5-medium" },
+            planner: { model: "claude-opus-5-5-medium", secondModel: false },
             reviewer: { model: "gemini-4-neon" },
           },
         },

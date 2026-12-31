@@ -561,7 +561,9 @@ describe("isengard run: --ignore-quota after a limit hit", () => {
       event: "result",
       result: { status: "ERROR", error: "5-hour third-party usage limit reached. Resets in 3h." },
     });
-    writeConfig({ providers: [{ name: "antigravity" }] });
+    writeConfig({
+      providers: [{ name: "antigravity", agents: { implementer: { secondModel: false } } }],
+    });
     const { requests, publisher } = fakePublisher();
 
     await run({
@@ -739,7 +741,7 @@ describe("isengard run: ticket resumed after an answer", () => {
           name: "antigravity",
           agents: {
             implementer: { model: "claude-sonnet-5-5-medium" },
-            reviewer: { model: "gemini-4-neon-high" },
+            reviewer: { model: "gemini-4-neon-high", secondModel: false },
           },
         },
       ],
@@ -869,7 +871,7 @@ describe("isengard watch: daily cap with quota-skipped ticket", () => {
           name: "antigravity",
           agents: {
             implementer: { model: "claude-sonnet-5-5-medium" },
-            reviewer: { model: "gemini-4-neon-high" },
+            reviewer: { model: "gemini-4-neon-high", secondModel: false },
           },
         },
       ],

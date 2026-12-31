@@ -559,20 +559,38 @@ export function openQuestionRecords(projectDir: string): Map<string, RecordedQue
   return open;
 }
 
-/** The agent session of a ticket's latest run record of a role and provider that has one. */
-export function lastRoleSession(projectDir: string, ticketId: string, role: string, provider: string): string | undefined {
+export interface RoleSession {
+  readonly sessionId: string;
+  readonly model?: string;
+}
+
+function recordModel(raw: unknown): string | undefined {
+  return isJsonObject(raw) && typeof raw.model === "string" && raw.model !== "" ? raw.model : undefined;
+}
+
+/** The agent session and model of a ticket's latest run record of a role and provider that has a session. */
+export function lastRoleSession(
+  projectDir: string,
+  ticketId: string,
+  role: string,
+  provider: string,
+): RoleSession | undefined {
   let text: string;
   try {
     text = readFileSync(join(projectDir, RECORDS_DIR, RECORDS_FILE), "utf8");
   } catch {
     return undefined;
   }
-  let found: string | undefined;
+  let found: RoleSession | undefined;
   for (const line of text.split("\n")) {
     try {
-      const r = JSON.parse(line) as Record<string, unknown> | null;
-      const match = r?.kind === "run" && r.ticket === ticketId && r.role === role && r.provider === provider;
-      if (match && typeof r.agentSession === "string" && r.agentSession !== "") found = r.agentSession;
+      const r: unknown = JSON.parse(line);
+      if (!isJsonObject(r)) continue;
+      const match = r.kind === "run" && r.ticket === ticketId && r.role === role && r.provider === provider;
+      if (match && typeof r.agentSession === "string" && r.agentSession !== "") {
+        const model = recordModel(r);
+        found = { sessionId: r.agentSession, ...(model !== undefined ? { model } : {}) };
+      }
     } catch {
       // A torn or foreign line says nothing about a run.
     }
@@ -609,6 +627,7 @@ interface AskedRun {
   question?: number;
   agentSession?: string;
   provider?: string;
+  model?: string;
   mergeQuestion?: MergeQuestionStart;
 }
 
@@ -624,7 +643,23 @@ function parseMergeQuestion(run: unknown): MergeQuestionStart | undefined {
   };
 }
 
-/** The role, provider and agent session of a ticket's latest run record that asked a Question. */
+function parseAskedRun(raw: unknown): AskedRun | undefined {
+  if (!isJsonObject(raw) || raw.kind !== "run" || raw.outcome !== "asked" || typeof raw.role !== "string") {
+    return undefined;
+  }
+  const mergeQuestion = parseMergeQuestion(raw);
+  const model = recordModel(raw);
+  return {
+    role: raw.role,
+    ...(typeof raw.question === "number" ? { question: raw.question } : {}),
+    ...(typeof raw.agentSession === "string" ? { agentSession: raw.agentSession } : {}),
+    ...(typeof raw.provider === "string" ? { provider: raw.provider } : {}),
+    ...(model !== undefined ? { model } : {}),
+    ...(mergeQuestion ? { mergeQuestion } : {}),
+  };
+}
+
+/** The role, provider, model and agent session of a ticket's latest run record that asked a Question. */
 export function lastAskedRun(
   projectDir: string,
   ticketId: string,
@@ -639,16 +674,10 @@ export function lastAskedRun(
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
-      const r = JSON.parse(line);
-      if (r?.kind === "run" && r.ticket === ticketId && r.outcome === "asked" && typeof r.role === "string") {
-        const mergeQuestion = parseMergeQuestion(r);
-        found = {
-          role: r.role,
-          question: r.question,
-          agentSession: r.agentSession,
-          ...(typeof r.provider === "string" ? { provider: r.provider } : {}),
-          ...(mergeQuestion ? { mergeQuestion } : {}),
-        };
+      const r: unknown = JSON.parse(line);
+      if (isJsonObject(r) && r.ticket === ticketId) {
+        const asked = parseAskedRun(r);
+        if (asked) found = asked;
       }
     } catch {
       // A torn or foreign line says nothing about a run.

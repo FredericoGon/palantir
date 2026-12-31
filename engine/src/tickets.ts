@@ -49,7 +49,7 @@ export interface Ticket {
   /** Set on the stand-in ticket of a planning session: its path is the spec's and its id is `<feature>/plan`. */
   plan?: true;
   /** Set on a ready ticket whose Question was answered: where its pipeline picks up again. */
-  resume?: { role: string; question: number; agentSession?: string | undefined; answer: string; provider?: string; mergeQuestion?: MergeQuestionStart; analysisQuestion?: RecordedQuestion };
+  resume?: { role: string; question: number; agentSession?: string | undefined; answer: string; provider?: string; model?: string; mergeQuestion?: MergeQuestionStart; analysisQuestion?: RecordedQuestion };
   /** Set on a paused ticket whose branch still exists: where its pipeline continues from. */
   pause?: TicketPauseInfo;
   /** Redacted Analysis history when continuing an unfinished Analysis phase. */
@@ -332,6 +332,17 @@ export function branchExistsOffline(projectDir: string, branch: string): boolean
   );
 }
 
+function askedSessionFields(
+  asked: ReturnType<typeof lastAskedRun>,
+  question: number,
+): { agentSession?: string; model?: string } {
+  if (asked?.question !== question) return {};
+  return {
+    ...(asked.agentSession !== undefined ? { agentSession: asked.agentSession } : {}),
+    ...(asked.model !== undefined ? { model: asked.model } : {}),
+  };
+}
+
 export function resumeForPausedAnswer(
   projectDir: string,
   checkout: string,
@@ -350,9 +361,7 @@ export function resumeForPausedAnswer(
   return {
     role: pauseRecord.role,
     question: pauseRecord.question,
-    ...(asked?.question === pauseRecord.question && asked.agentSession !== undefined
-      ? { agentSession: asked.agentSession }
-      : {}),
+    ...askedSessionFields(asked, pauseRecord.question),
     answer: answered?.text ?? "",
     provider: pauseRecord.provider,
     ...(analysisQuestion ? { analysisQuestion } : {}),
@@ -385,6 +394,7 @@ export function resumeFor(
   return {
     role: asked.role, question: answered.number, agentSession: asked.agentSession, answer: answered.answer,
     ...(asked.provider === undefined ? {} : { provider: asked.provider }),
+    ...(asked.model === undefined ? {} : { model: asked.model }),
     ...(mergeQuestion ? { mergeQuestion } : {}),
     ...(analysisQuestion ? { analysisQuestion } : {}),
   };
