@@ -39,7 +39,7 @@ Merging a pull request never releases anything. A release starts when an `isenga
    2. Take the stage id and the shasum from the workflow's `stage` job. `npm stage view <stage-id>` must show the same shasum.
    3. Run `npm stage approve <stage-id>` in an interactive terminal. It prints an `Authenticate your account at:` link and waits. Give the developer that link, on their phone if they have that set up, and say which version it approves. The two-factor step is always theirs.
 
-   This way of approving has not been used for a release yet. If it gives no link, use the backup, [publishing from a terminal](#publishing-from-a-terminal). The developer can also approve on npmjs.com, under **Staged Packages** in their account settings (not on the package's page).
+   If it gives no link, use the backup, [publishing from a terminal](#publishing-from-a-terminal). The developer can also approve on npmjs.com, under **Staged Packages** in their account settings (not on the package's page).
 
    npm checks each staged version by itself first, and shows it as **Validating** meanwhile. If it can't be approved yet, wait a few minutes and try again.
 7. Check it installs in a scratch folder: `npm install --save-exact @fredericogon/isengard@<version>`, then `npx --no isengard run --dry-run` inside a git repo. A new version can take a few minutes to show up on the registry.
