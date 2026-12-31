@@ -73,11 +73,13 @@ export function buildAgent(_role: string, settings: AgentSettings, projectHasAtt
     case "cursor":
       return cursor(model);
     case "opencode":
-      return opencode(model, { variant: effort });
+      return opencode(model, effort === undefined ? undefined : { variant: effort });
     case "pi":
       return pi(model, { thinking: effort as never });
-    case "antigravity":
-      return antigravity(model, { command: findAgy() });
+    case "antigravity": {
+      const command = findAgy();
+      return antigravity(model, command === undefined ? undefined : { command });
+    }
   }
 }
 

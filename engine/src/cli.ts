@@ -380,9 +380,10 @@ if (args[0] === "answer") {
     fail((error as Error).message, 1);
   }
 } else if (args[0] === "retry") {
-  if (args.length !== 2) fail("Usage: isengard retry <ticket>", 2);
+  const ticket = args.at(1);
+  if (args.length !== 2 || ticket === undefined) fail("Usage: isengard retry <ticket>", 2);
   try {
-    retry({ cwd: process.cwd(), ticket: args[1] });
+    retry({ cwd: process.cwd(), ticket });
   } catch (error) {
     fail((error as Error).message, 1);
   }
@@ -402,17 +403,23 @@ if (args[0] === "answer") {
   }
 } else if (args[0] === "watch") {
   const usage = "Usage: isengard watch [--interval <minutes>] [--max-tickets-per-day <n>]";
-  const flags: Record<string, number> = {};
+  const flags = new Map<string, number>();
   const rest = args.slice(1);
   for (let i = 0; i < rest.length; i += 2) {
     const name = rest[i];
     const value = Number(rest[i + 1]);
     if (name !== "--interval" && name !== "--max-tickets-per-day") fail(usage, 2);
     if (!Number.isInteger(value) || value < 1) fail(`${name} needs a positive whole number`, 2);
-    flags[name] = value;
+    flags.set(name, value);
   }
+  const intervalMinutes = flags.get("--interval");
+  const maxTicketsPerDay = flags.get("--max-tickets-per-day");
   try {
-    await watch({ cwd: process.cwd(), intervalMinutes: flags["--interval"], maxTicketsPerDay: flags["--max-tickets-per-day"] });
+    await watch({
+      cwd: process.cwd(),
+      ...(intervalMinutes === undefined ? {} : { intervalMinutes }),
+      ...(maxTicketsPerDay === undefined ? {} : { maxTicketsPerDay }),
+    });
   } catch (error) {
     fail((error as Error).message, 1);
   }

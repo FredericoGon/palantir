@@ -1,39 +1,5 @@
 {
   "files": {
-    "src/agents.ts": {
-      "TS2379": 2
-    },
-    "src/answer.ts": {
-      "TS2379": 3
-    },
-    "src/cli.ts": {
-      "TS2322": 1,
-      "TS2379": 1
-    },
-    "src/merge.ts": {
-      "TS2379": 3,
-      "TS2532": 2
-    },
-    "src/overview.ts": {
-      "TS2379": 1
-    },
-    "src/retro.ts": {
-      "TS2379": 1
-    },
-    "src/run-command.ts": {
-      "TS2379": 1
-    },
-    "src/session.ts": {
-      "TS2375": 1,
-      "TS2379": 7
-    },
-    "src/tickets.ts": {
-      "TS2379": 1,
-      "TS2532": 10
-    },
-    "src/watch.ts": {
-      "TS2379": 1
-    },
     "test/antigravity-sandbox.test.ts": {
       "TS18048": 3
     },

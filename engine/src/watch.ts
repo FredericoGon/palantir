@@ -172,6 +172,18 @@ function initialWatchSection(
   };
 }
 
+function watchRunOverrides(options: WatchOptions) {
+  return {
+    ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+    ...(options.providerRefusal ? { providerRefusal: options.providerRefusal } : {}),
+    ...(options.dockerRunner ? { dockerRunner: options.dockerRunner } : {}),
+    ...(options.statusRefreshMs === undefined ? {} : { statusRefreshMs: options.statusRefreshMs }),
+    ...(options.agent ? { agent: options.agent } : {}),
+    ...(options.sandbox ? { sandbox: options.sandbox } : {}),
+    ...(options.publisher ? { publisher: options.publisher } : {}),
+  };
+}
+
 async function watchHeld(options: WatchOptions, config: Config, feature: Feature | undefined): Promise<WatchResult> {
   const log = options.log ?? console.log;
   const warn = options.warn ?? console.warn;
@@ -261,19 +273,13 @@ async function watchHeld(options: WatchOptions, config: Config, feature: Feature
         watch: section,
         startedBy: "watch",
         now,
-        ...(options.readQuota ? { readQuota: options.readQuota } : {}),
-        ...(options.providerRefusal ? { providerRefusal: options.providerRefusal } : {}),
-        ...(options.dockerRunner ? { dockerRunner: options.dockerRunner } : {}),
+        ...watchRunOverrides(options),
         cap: { remaining: Math.max(0, maxTicketsPerDay - section.startedToday), reason: `daily cap of ${maxTicketsPerDay} reached` },
         shouldStop: () => stopping,
         stopBeforeTicketSignal: wake.signal,
         signal: abort.signal,
-        statusRefreshMs: options.statusRefreshMs,
         log,
         warn,
-        agent: options.agent,
-        sandbox: options.sandbox,
-        publisher: options.publisher,
       });
       if (session.ready.length > 0) result.sessions.push(session);
     } catch (error) {

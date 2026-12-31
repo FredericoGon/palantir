@@ -76,11 +76,11 @@ export interface Readiness {
 /** Matches `**Status:** x`, `Status: x` and `**Status**: x`. */
 function readField(text: string, name: string): string | undefined {
   const match = text.match(new RegExp(`^\\*{0,2}${name}(?::\\*{0,2}|\\*{1,2}:)[ \\t]*(.*)$`, "im"));
-  return match?.[1].replace(/\*/g, "").trim();
+  return match?.at(1)?.replace(/\*/g, "").trim();
 }
 
 export function parseStatus(text: string): string {
-  return readField(text, "Status")?.split(/\s/)[0].toLowerCase() ?? "";
+  return readField(text, "Status")?.split(/\s/, 1).at(0)?.toLowerCase() ?? "";
 }
 
 const SMALL_MAX_LINES = 150;
@@ -159,6 +159,14 @@ function blockerLabel(id: string, feature: string): string {
   return id.startsWith(prefix) ? id.slice(prefix.length) : id;
 }
 
+function ticketNumber(file: string): string | undefined {
+  return /^(\d+)-.+\.md$/.exec(file)?.at(1)?.padStart(2, "0");
+}
+
+function ticketTitle(text: string, fallback: string): string {
+  return /^#\s+(.+)$/m.exec(text)?.at(1)?.trim() ?? fallback;
+}
+
 export function listTickets(projectDir: string, config: Config): Ticket[] {
   const { ticketsDir } = config;
   const root = join(projectDir, ticketsDir);
@@ -169,19 +177,18 @@ export function listTickets(projectDir: string, config: Config): Ticket[] {
     const dir = join(projectDir, issuesDir(ticketsDir, feature));
     if (!existsSync(dir)) continue;
     for (const file of readdirSync(dir).sort()) {
-      const match = file.match(/^(\d+)-.+\.md$/);
-      if (!match) continue;
+      const number = ticketNumber(file);
+      if (number === undefined) continue;
       const path = ticketPath(ticketsDir, feature, file);
       const text = readFileSync(join(projectDir, path), "utf8");
       const name = file.replace(/\.md$/, "");
-      const number = match[1].padStart(2, "0");
       tickets.push({
         feature,
         number,
         id: `${feature}/${number}`,
         name,
         path,
-        title: text.match(/^#\s+(.+)$/m)?.[1].trim() ?? name,
+        title: ticketTitle(text, name),
         status: parseStatus(text),
         blockedBy: parseBlockedBy(readField(text, "Blocked by"), feature),
         ...sizeFields(text),
@@ -214,10 +221,10 @@ export function parseOpenQuestion(ticketText: string): OpenQuestion | undefined 
   if (parseStatus(ticketText) !== "needs-info") return undefined;
   const entries = [...ticketText.matchAll(/^### Question (\d+)[^\n]*\n([\s\S]*?)(?=^#{1,3} |(?![\s\S]))/gm)];
   const last = entries.at(-1);
-  if (!last) return undefined;
-  const text = last[2].trim();
-  if (/^\*\*Answer\*\*/m.test(text)) return undefined;
-  return { number: Number(last[1]), text };
+  const number = last?.at(1);
+  const text = last?.at(2)?.trim();
+  if (number === undefined || text === undefined || /^\*\*Answer\*\*/m.test(text)) return undefined;
+  return { number: Number(number), text };
 }
 
 /** The status an answer sets on a ticket, and on a spec. */
@@ -247,10 +254,10 @@ export function parseAnsweredQuestion(
   if (parseStatus(ticketText) !== readyStatus) return undefined;
   const entries = [...ticketText.matchAll(/^### Question (\d+)[^\n]*\n([\s\S]*?)(?=^#{1,3} |(?![\s\S]))/gm)];
   const last = entries.at(-1);
-  if (!last) return undefined;
-  const answer = last[2].match(/^\*\*Answer\*\*[^\n]*\n?([\s\S]*)$/m);
-  if (!answer) return undefined;
-  return { number: Number(last[1]), answer: answer[1].trim() };
+  const number = last?.at(1);
+  const answer = last?.at(2)?.match(/^\*\*Answer\*\*[^\n]*\n?([\s\S]*)$/m)?.at(1)?.trim();
+  if (number === undefined || answer === undefined) return undefined;
+  return { number: Number(number), answer };
 }
 
 /** A ticket's open Question as committed on a branch. */
@@ -276,7 +283,7 @@ function existingBranchReason(
   branch: string,
   ticketId: string,
   commitsAhead: () => number | null,
-): { reason: string; kind?: Skipped["kind"]; commitsAhead?: number | null } {
+): Omit<Skipped, "ticket"> {
   if (status === "needs-info") return { reason: "waiting for an answer", kind: "waiting-for-answer" };
   const lastOutcome = lastRecord?.outcome;
   if (lastOutcome === "check-failed") {
@@ -396,8 +403,11 @@ export interface ReadinessSource {
 
 /** `<feature>/<n>` with the number padded the way ticket ids are. */
 export function normalizeId(id: string): string {
-  const match = id.trim().match(/^(.+)\/(\d+)$/);
-  return match ? `${match[1]}/${match[2].padStart(2, "0")}` : id.trim();
+  const trimmed = id.trim();
+  const match = trimmed.match(/^(.+)\/(\d+)$/);
+  const feature = match?.at(1);
+  const number = match?.at(2);
+  return feature === undefined || number === undefined ? trimmed : `${feature}/${number.padStart(2, "0")}`;
 }
 
 export function blockerStatus(
@@ -530,16 +540,15 @@ export function ticketsOnBranch(projectDir: string, branch: string, feature: str
   }
   const found: BranchTicket[] = [];
   for (const file of listing.split("\0").sort()) {
-    const match = file.match(/^(\d+)-.+\.md$/);
-    if (!match) continue;
+    const number = ticketNumber(file);
+    if (number === undefined) continue;
     const path = ticketPath(ticketsDir, feature, file);
     const text = git(projectDir, "show", `${branch}:${path}`);
-    const number = match[1].padStart(2, "0");
     found.push({
       id: `${feature}/${number}`,
       path,
       number,
-      title: text.match(/^#\s+(.+)$/m)?.[1].trim() ?? file.replace(/\.md$/, ""),
+      title: ticketTitle(text, file.replace(/\.md$/, "")),
       status: parseStatus(text),
       blockedBy: parseBlockedBy(readField(text, "Blocked by"), feature),
     });
