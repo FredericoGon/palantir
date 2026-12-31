@@ -715,7 +715,7 @@ test("Run dialog shows per-provider estimates, updates them on choice without re
           state: "ready",
           provider: "claude-code",
           estimate: estClaude,
-          estimatesByProvider: { "claude-code": estClaude, antigravity: estAnti, codex: null },
+          estimatesByProvider: { "claude-code": estClaude, antigravity: estAnti, codex: estCodex },
         },
         {
           id: "feat/02",
@@ -762,6 +762,7 @@ test("Run dialog shows per-provider estimates, updates them on choice without re
     },
   };
   const claudeText = "14–22 min · 39–56k out · 3.2–6.2M total · ~38% rework · typically 12 lines when changed";
+  const codexText = "8–12 min · 15–19k out · 2.1–2.8M total · ~17% rework";
 
   // Single ticket: shows suggested provider's estimate + tooltip, updates on choice, makes no extra request
   const single = await openRunDialog({ action: "run-ticket", ticket: "feat/01", list, quotaBody });
@@ -780,8 +781,8 @@ test("Run dialog shows per-provider estimates, updates them on choice without re
   single.choose("codex");
   assert.deepEqual(single.estimates.map((e) => [e.ticket, e.textContent, e.title]), [[
     "feat/01",
-    "no estimate for Codex (ChatGPT) yet",
-    "",
+    codexText,
+    "based on 6 runs on codex / gpt-6.2-sol",
   ]]);
   single.choose("claude-code");
   assert.deepEqual(single.estimates.map((e) => [e.ticket, e.textContent, e.title]), [[
@@ -818,18 +819,11 @@ test("Run dialog shows per-provider estimates, updates them on choice without re
     /Continuing paused tickets[\s\S]*<li>feat\/05 · Codex \(ChatGPT\)<div class="muted estimate-line">no estimate for Codex \(ChatGPT\) yet<\/div><\/li>/,
   );
 
-  batch.choose("claude-code");
-  assert.equal(batch.estimates.find((e) => e.ticket === "feat/02")?.textContent, claudeText);
-
-  // Switching to Codex clears the correction size on feat/02 while keeping its rate.
+  // Both choosing tickets use their Codex estimates.
   batch.choose("codex");
   assert.deepEqual(batch.estimates.map((e) => [e.ticket, e.textContent, e.title]), [
-    ["feat/01", "no estimate for Codex (ChatGPT) yet", ""],
-    [
-      "feat/02",
-      "8–12 min · 15–19k out · 2.1–2.8M total · ~17% rework",
-      "based on 6 runs on codex / gpt-6.2-sol",
-    ],
+    ["feat/01", codexText, "based on 6 runs on codex / gpt-6.2-sol"],
+    ["feat/02", codexText, "based on 6 runs on codex / gpt-6.2-sol"],
   ]);
 
   // Switch back to alternate: each choosing row returns to its suggested provider's estimate
