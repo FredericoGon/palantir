@@ -518,7 +518,7 @@ test("a redraw keeps keyboard focus on the same agent's sprite button", async ()
   const env = new Function(
     "document", "VARIANTS",
     `let variant = "A", demo = false, layoutKey = "", redrawing = false, current, places, PROJECT_TO_PLACE, ROLE_TO_CHARACTER;
-    const BUILTIN_ROLES = {}, assignPlaces = () => ({}), isLive = () => false, openQuestionCount = () => 0, syncHover = () => {}, clearHover = () => {};
+    const BUILTIN_ROLES = {}, assignPlaces = () => ({}), isLive = () => false, openQuestionCount = () => 0, syncHover = () => {}, clearHover = () => {}, syncPaneQueue = () => {};
     const state = { projects: [{ name: "alpha", runs: [] }], scannedAt: 0 };
     ${spriteElForSrc}
     ${drawSrc}

@@ -436,21 +436,44 @@ test("starting normally gives visible feedback while waiting and there is no but
   assert.doesNotMatch(serverSrc, /ignore-quota|ignoreQuota/i);
 });
 
-test("queueBanner and watchLine show quota skip reasons where other skipped tickets appear", async () => {
+test("the spec queue shows quota skips from a session or Watch", async () => {
   const { queueBanner, watchLine } = await loadPageHelpers();
   const s = await get("/state");
   const sess = s.projects.find((p) => p.name === "session-quota-skip").session;
   const watch = s.projects.find((p) => p.name === "watch-quota-skip").watch;
 
-  const sessHtml = queueBanner(sess);
+  const sessHtml = queueBanner({ session: sess }, "feat");
   assert.match(sessHtml, /<b>SKIPPED<\/b>/);
   assert.match(sessHtml, /feat\/01/);
   assert.match(sessHtml, /Five Hour Limit Remaining is at 4%/);
 
-  const watchHtml = watchLine(watch);
+  const watchHtml = queueBanner({ watch }, "feat");
   assert.match(watchHtml, /<b>SKIPPED<\/b>/);
   assert.match(watchHtml, /feat\/01/);
   assert.match(watchHtml, /Five Hour Limit Remaining is at 4%/);
+  assert.match(watchLine(watch), /<b>WATCH<\/b>/);
+  assert.doesNotMatch(watchLine(watch), /SKIPPED|feat\/01/);
+});
+
+test("the spec queue filters queued and skipped tickets by exact feature", async () => {
+  const { queueBanner } = await loadPageHelpers();
+  const skip = { ticket: "feat/02", reason: "blocked by <review>" };
+  const project = {
+    session: {
+      queue: [{ ticket: "feat/01" }, { ticket: "feat-next/01" }],
+      skipped: [skip, { ticket: "feat-next/02", reason: "awaiting review" }],
+    },
+    watch: { skipped: [skip, { ticket: "feat/03", reason: "daily cap reached" }] },
+  };
+
+  const html = queueBanner(project, "feat");
+  assert.match(html, /<b>QUEUED<\/b> feat\/01/);
+  assert.match(html, /<b>SKIPPED<\/b> feat\/02.*blocked by &lt;review&gt;/);
+  assert.match(html, /feat\/03.*daily cap reached/);
+  assert.doesNotMatch(html, /feat-next/);
+  assert.equal(html.match(/feat\/02/g).length, 1);
+  assert.equal(queueBanner(project, "empty"), "");
+  assert.equal(queueBanner(project), "");
 });
 
 test("demo data includes a paused ticket", async () => {

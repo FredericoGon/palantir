@@ -258,7 +258,7 @@
 <div class="legend win" id="legend"></div>
 <main id="app"></main>
 <div id="hover-label" role="tooltip" hidden></div>
-<div id="pane" hidden><header><b id="pane-title"></b><button id="pane-close">close</button></header><div class="md" id="pane-body"></div></div>
+<div id="pane" hidden><header><b id="pane-title"></b><button id="pane-close">close</button></header><div class="md"><div id="pane-queue"></div><div id="pane-body"></div></div></div>
 <aside id="activity-panel" role="dialog" aria-modal="false" aria-labelledby="act-title" hidden><header id="act-head"></header><div id="act-term" hidden></div><div id="act-chat" hidden></div><div id="act-notice" role="status" hidden></div><div id="act-body"></div><footer id="act-foot" hidden><button type="button" id="act-jump" hidden>Jump to latest</button><button type="button" id="act-next" class="linkbtn" hidden></button></footer></aside>
 
 <div id="switcher">
@@ -850,7 +850,7 @@ const planPullHtml = (p, f) => f.plan === "awaiting-review" && (!runningNow(p, `
 const planRunHtml = (p, f) => planPullHtml(p, f) + (f.planRun ? ticketCard(p, f.planRun, f.plan === "paused").replace(`<b>${esc(f.planRun.id)}</b>`, `<b>plan</b>`) : f.planPaused ? `<div class="ticket paused"><div class="row"><b>plan</b><span class="muted">paused at ${esc(f.planPaused.role)}</span></div><div class="failure t-paused">${esc(lowLimitLine(f.planPaused))}</div></div>` : "");
 // Fix starts the fixer on a ticket's open pull request: beside Merge, and on a check-failed ticket (whose draft has no Merge). Not for a plan.
 const fixBtn = (p, id) => isAlive(p) || id?.endsWith("/plan") ? "" : actionBtn(p, "fix", "Fix", { ticket: id });
-const openFileBtn = (p, path, label) => path ? `<button class="linkbtn" data-open="${esc(path)}" data-project="${esc(p.name)}">${esc(label)}</button>` : "";
+const openFileBtn = (p, path, label, feature) => path ? `<button class="linkbtn" data-open="${esc(path)}" data-project="${esc(p.name)}"${feature ? ` data-spec-feature="${esc(feature)}"` : ""}>${esc(label)}</button>` : "";
 const listedTicketHtml = (p, t) => {
   const now = runningNow(p, t.id);
   const size = ticketSizeHtml(t, now);
@@ -1268,7 +1268,7 @@ const ticketListHtml = (p) => {
   const open = d.features.filter((f) => !isFinished(p, f));
   return `<div class="tickets"><b>TICKETS</b>${d.note ? `<div class="muted tnote">${esc(d.note)}</div>` : ""}${d.features.length && !open.length ? `<div class="muted tnote">Every ticket is done.</div>` : ""}${waitingHtml(p, d)}${open.map((f) => {
     const k = `feat|${p.name}|${f.slug}`;
-    return `<details class="feature" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><b>${esc(f.slug)}</b> <span class="muted">${progressText(f, d.source)}</span> ${planChip(f, p)} ${openFileBtn(p, f.specPath, "open spec")} ${planButton(p, f)}</summary>${planRunHtml(p, f)}${f.tickets.map((t) => `<div class="listed${isFound(p, t.id) ? " found" : ""}" data-listed="${esc(t.id)}">${listedTicketHtml(p, t)}</div>`).join("")}</details>`;
+    return `<details class="feature" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}><summary><b>${esc(f.slug)}</b> <span class="muted">${progressText(f, d.source)}</span> ${planChip(f, p)} ${openFileBtn(p, f.specPath, "open spec", f.slug)} ${planButton(p, f)}</summary>${planRunHtml(p, f)}${f.tickets.map((t) => `<div class="listed${isFound(p, t.id) ? " found" : ""}" data-listed="${esc(t.id)}">${listedTicketHtml(p, t)}</div>`).join("")}</details>`;
   }).join("")}</div>`;
 };
 
@@ -1357,22 +1357,33 @@ function renderMarkdown(src) {
 }
 const DEMO_SPEC = "# Demo spec\n\nA **fake** spec for the demo, with `code`, a [link](https://example.com) and <b>HTML that stays text</b>.\n\n## Steps\n\n- first\n- second\n\n1. one\n2. two\n\n```\nnpm test\n```\n";
 const paneEl = document.getElementById("pane");
-async function openPane(project, path) {
+let paneFile = null;
+function syncPaneQueue() {
+  if (!paneFile) return;
+  const project = current?.projects.find((p) => p.name === paneFile.project);
+  document.getElementById("pane-queue").innerHTML = queueBanner(project, paneFile.feature);
+}
+async function openPane(project, path, feature) {
+  const file = { project, feature };
+  paneFile = file;
   document.getElementById("pane-title").textContent = `${project} · ${path}`;
   const body = document.getElementById("pane-body");
   paneEl.hidden = false;
+  syncPaneQueue();
   if (/ \(fake\)$/.test(project)) { body.innerHTML = renderMarkdown(DEMO_SPEC); return; }
   body.textContent = "Loading…";
   try {
     const r = await fetch(`/file?project=${encodeURIComponent(project)}&path=${encodeURIComponent(path)}`);
-    body.innerHTML = r.ok ? renderMarkdown(await r.text()) : `<p>${esc((await r.json()).error ?? "could not open the file")}</p>`;
-  } catch (e) { body.textContent = String(e); }
+    const content = r.ok ? renderMarkdown(await r.text()) : `<p>${esc((await r.json()).error ?? "could not open the file")}</p>`;
+    if (paneFile === file) body.innerHTML = content;
+  } catch (e) { if (paneFile === file) body.textContent = String(e); }
 }
-document.getElementById("pane-close").onclick = () => { paneEl.hidden = true; };
-addEventListener("keydown", (e) => { if (e.key === "Escape" && !paneEl.hidden) { paneEl.hidden = true; e.stopImmediatePropagation?.(); } });
+function closePane() { paneEl.hidden = true; paneFile = null; }
+document.getElementById("pane-close").onclick = closePane;
+addEventListener("keydown", (e) => { if (e.key === "Escape" && !paneEl.hidden) { closePane(); e.stopImmediatePropagation?.(); } });
 addEventListener("click", (e) => {
   const b = e.target.closest?.("[data-open]");
-  if (b) { e.preventDefault(); e.stopPropagation(); openPane(b.dataset.project, b.dataset.open); }
+  if (b) { e.preventDefault(); e.stopPropagation(); openPane(b.dataset.project, b.dataset.open, b.dataset.specFeature); }
 }, true);
 // A ticket under "Waiting for you" opens its feature and brings its card into view.
 addEventListener("click", (e) => {
@@ -1412,12 +1423,16 @@ const watchLine = (w) => {
   const next = mins === null ? "" : ` · next check in ${mins} min`;
   const fail = w.fetchFailure ? `<div class="t-failed"><b>FETCH FAILED</b> ${esc(w.fetchFailure.reason)}${w.fetchFailure.since ? ` <span class="muted">since ${ago(w.fetchFailure.since)}</span>` : ""}</div>` : "";
   const capped = w.capReached ? `<div><b>DAILY CAP</b> ${w.maxTicketsPerDay} reached</div>` : "";
-  const skips = w.skipped.length ? `<div><b>SKIPPED</b> ${w.skipped.map((q) => `${esc(q.ticket)} <span class="muted">(${esc(q.reason)})</span>`).join(", ")}</div>` : "";
-  return `<div class="queue win watch"><div><b>WATCH</b> watching${next}${cap}</div>${capped}${fail}${skips}</div>`;
+  return `<div class="queue win watch"><div><b>WATCH</b> watching${next}${cap}</div>${capped}${fail}</div>`;
 };
-const queueBanner = (se) => {
-  if (!se || (!se.queue.length && !se.skipped.length)) return "";
-  return `<div class="queue win">${se.queue.length ? `<div><b>QUEUED</b> ${se.queue.map((q) => esc(q.ticket)).join(", ")}</div>` : ""}${se.skipped.length ? `<div><b>SKIPPED</b> ${se.skipped.map((q) => `${esc(q.ticket)} <span class="muted">(${esc(q.reason)})</span>`).join(", ")}</div>` : ""}</div>`;
+const queueBanner = (project, feature) => {
+  if (!project || !feature) return "";
+  const belongs = ({ ticket }) => ticket.slice(0, ticket.lastIndexOf("/")) === feature;
+  const queued = (project.session?.queue ?? []).filter(belongs);
+  const skips = [...(project.session?.skipped ?? []), ...(project.watch?.skipped ?? [])].filter(belongs);
+  const skipped = [...new Set(skips.map((q) => `${esc(q.ticket)} <span class="muted">(${esc(q.reason)})</span>`))];
+  if (!queued.length && !skipped.length) return "";
+  return `<div class="queue win">${queued.length ? `<div><b>QUEUED</b> ${queued.map((q) => esc(q.ticket)).join(", ")}</div>` : ""}${skipped.length ? `<div><b>SKIPPED</b> ${skipped.join(", ")}</div>` : ""}</div>`;
 };
 const banner = (place, project, extra = "") =>
   `<div class="banner" style="background-image:url(${bannerURL(place.id)})"><div class="label"><span class="place">${esc(place.name.toUpperCase())}</span>${esc(project)}</div>${extra}</div>`;
@@ -1438,7 +1453,6 @@ const VARIANTS = {
       return `<section class="col win">${banner(places[p.name], p.name, `<span class="count">${chip(live.length ? "running" : "done").replace(/>[^<]*</, `>${live.length} on the road<`)}</span>`)}
         ${sessionSummary(p.session)}
         ${watchLine(p.watch)}
-        ${queueBanner(p.session)}
         ${(p.questions ?? []).length ? `<div class="queue win"><b>QUESTIONS</b> ${p.questions.length} open</div>` : ""}
         ${live.map(card).join("") || (p.runs.length ? `<div>${esc(places[p.name].quiet)}</div>` : noRunsHtml(p))}
         ${rest.length ? `<details class="older"${live.length ? "" : " open"}><summary>${rest.length} TALES TOLD</summary>
@@ -1479,7 +1493,7 @@ const VARIANTS = {
         const live = p.runs.filter(isLive), rest = p.runs.filter((r) => !isLive(r)).slice(0, 12);
         el.querySelector("[data-count]").innerHTML = live.length ? `<span class="chip c-running">${live.length} on the road</span>` : `<span class="chip c-done">at rest</span>`;
         const issues = p.setupIssues ?? [];
-        el.querySelector("[data-queue]").innerHTML = watchLine(p.watch) + queueBanner(p.session)
+        el.querySelector("[data-queue]").innerHTML = watchLine(p.watch)
           + ((p.questions ?? []).length ? `<div class="queue win"><b>OPEN QUESTIONS</b> ${p.questions.map((q) => questionHtml(p, q)).join("")}</div>` : "")
           + ((p.tickets ?? []).some((t) => t.answered) ? `<div class="queue win"><b>ANSWERED</b> ${p.tickets.filter((t) => t.answered).map((t) => `<div><b>${esc(t.id)}</b> ${answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`))}</div>`).join("")}</div>` : "")
           + ticketsHtml(p) + ideasHtml(p);
@@ -2727,6 +2741,7 @@ function draw() {
   PROJECT_TO_PLACE = { ...(s.config?.places ?? {}), ...Object.fromEntries(fakes.map((p) => [p.name, p.demoPlace])) };
   ROLE_TO_CHARACTER = { ...BUILTIN_ROLES, ...(s.config?.roles ?? {}) };
   places = assignPlaces(s.projects.map((p) => p.name)); current = s;
+  syncPaneQueue();
   const all = s.projects.flatMap((p) => p.runs), live = all.filter(isLive).length;
   document.getElementById("orb").classList.toggle("live", live > 0);
   document.getElementById("meta").textContent = `${live ? `${live} of the company on the road` : "the company rests"} · ${s.projects.length} realms${openQuestionCount(s) ? ` · ${openQuestionCount(s)} question${openQuestionCount(s) === 1 ? "" : "s"} open` : ""}${s.lessonInbox?.count ? ` · ${s.lessonInbox.count} lesson${s.lessonInbox.count === 1 ? "" : "s"} waiting` : ""} · seen ${new Date(s.scannedAt).toLocaleTimeString()}`;
