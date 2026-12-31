@@ -5,6 +5,7 @@
     {
       "name": "antigravity",
       "agents": {
+        "planner": { "model": "gemini-4-neon-high" },
         "implementer": { "model": "gemini-4-neon-high" },
         "reviewer": { "model": "gemini-4-neon-high" },
         "fixer": { "model": "gemini-4-neon-high" },
