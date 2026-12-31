@@ -82,9 +82,9 @@ export async function runRetro(params: {
   sessionId: string | undefined;
   name: string;
   /** Skips the retro for this reason, before anything else is checked. */
-  skipReason?: string;
+  skipReason?: string | undefined;
   /** Aborted when the session is stopped at once; no retro runs after that. */
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
   /** Added to the retro prompt, for what only this role's retro needs to be told. */
   promptExtra?: string | undefined;
 }): Promise<RetroRun> {
@@ -111,7 +111,7 @@ export async function runRetro(params: {
         prompt,
         resumeSession: sessionId,
         name: `${params.name}-retro`,
-        signal: params.signal,
+        ...(params.signal ? { signal: params.signal } : {}),
       });
       commits.push(...result.commits.map((c) => c.sha));
       tokens = addTokens(tokens, totals.tokens(result.iterations) ?? { ...UNKNOWN_TOKENS });

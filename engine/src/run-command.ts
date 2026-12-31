@@ -60,7 +60,7 @@ export async function runCommand(
       if (!provider || provider.startsWith("--")) throw new RunCommandError(RUN_USAGE, 2);
     } else positional.push(a);
   }
-  const ticket = positional[0];
+  const ticket = positional.at(0);
   if (positional.length > 1 || (ticket !== undefined && (maxTickets !== undefined || !/^.+\/\d+$/.test(ticket)))) {
     throw new RunCommandError(RUN_USAGE, 2);
   }
@@ -69,10 +69,10 @@ export async function runCommand(
       cwd,
       dryRun,
       ...(ignoreQuota ? { ignoreQuota: true } : {}),
-      maxTickets,
-      ticket,
-      provider,
-      terminal,
+      ...(maxTickets === undefined ? {} : { maxTickets }),
+      ...(ticket === undefined ? {} : { ticket }),
+      ...(provider === undefined ? {} : { provider }),
+      ...(terminal === undefined ? {} : { terminal }),
       requireChoice: terminal === undefined,
       ...overrides,
     });

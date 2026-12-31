@@ -369,7 +369,7 @@ export function tickets(
   const found = findReadyTickets(cwd, config, {
     checkout,
     baseRef,
-    skip: watching ? overviewWatchSkip(watchSkip(cwd, checkout, baseRef), cwd, config, paused, latestRecords) : undefined,
+    ...(watching ? { skip: overviewWatchSkip(watchSkip(cwd, checkout, baseRef), cwd, config, paused, latestRecords) } : {}),
     offline: true,
   });
 

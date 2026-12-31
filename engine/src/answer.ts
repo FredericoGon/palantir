@@ -303,6 +303,14 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
       gitOk(cwd, "worktree", "prune");
     }
     const forwarded = {
+      cwd,
+      startedBy: "answer" as const,
+      codexHold,
+      log,
+      ...(held ? { claim: held } : {}),
+      ...(options.warn ? { warn: options.warn } : {}),
+      ...(options.agent ? { agent: options.agent } : {}),
+      ...(options.sandbox ? { sandbox: options.sandbox } : {}),
       ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
       ...(options.now ? { now: options.now } : {}),
       ...(options.readQuota ? { readQuota: options.readQuota } : {}),
@@ -311,49 +319,26 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
       ...(options.dockerRunner ? { dockerRunner: options.dockerRunner } : {}),
     };
     if (resume && PULL_REQUEST_ROLES.has(asked.role)) {
+      const publisher = asPublisher(options.publisher);
       await resumePullRequest(asked.role, {
-        cwd,
         ticket: questionId,
-        startedBy: "answer",
-        claim: held,
-        codexHold,
-        log,
-        warn: options.warn,
-        agent: options.agent,
-        sandbox: options.sandbox,
-        publisher: asPublisher(options.publisher),
+        ...(publisher ? { publisher } : {}),
         quotaChecked: true,
         ...forwarded,
       });
     } else if (resume && onSpec) {
       await plan({
-        cwd,
         feature: id,
         resume: true,
-        startedBy: "answer",
-        claim: held,
-        codexHold,
-        log,
-        warn: options.warn,
-        agent: options.agent,
-        sandbox: options.sandbox,
-        publisher: options.publisher,
+        ...(options.publisher ? { publisher: options.publisher } : {}),
         firstRoleQuotaChecked: true,
         ...forwarded,
       });
     } else if (resume) {
       await run({
-        cwd,
         dryRun: false,
         only: id,
-        startedBy: "answer",
-        claim: held,
-        codexHold,
-        log,
-        warn: options.warn,
-        agent: options.agent,
-        sandbox: options.sandbox,
-        publisher: options.publisher,
+        ...(options.publisher ? { publisher: options.publisher } : {}),
         firstRoleQuotaChecked: true,
         ...forwarded,
       });

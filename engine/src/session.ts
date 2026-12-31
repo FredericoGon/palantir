@@ -412,28 +412,29 @@ async function runClaimed(
     }
     if (capRemaining !== undefined) capRemaining--;
     try {
+      const publisher = asPublisher(options.publisher);
       const resumeOptions = {
         cwd: options.cwd,
         ticket: ticket.id,
         startedBy: options.startedBy ?? "run",
-        watch: options.watch,
-        claim: options.claim,
+        ...(options.watch ? { watch: options.watch } : {}),
+        ...(options.claim ? { claim: options.claim } : {}),
         codexHold: options.codexHold ?? acquired.hold,
-        signal: options.signal,
-        statusRefreshMs: options.statusRefreshMs,
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.statusRefreshMs === undefined ? {} : { statusRefreshMs: options.statusRefreshMs }),
         log,
         warn,
-        agent: options.agent,
-        providerRefusal: options.providerRefusal,
-        dockerRunner: options.dockerRunner,
+        ...(options.agent ? { agent: options.agent } : {}),
+        ...(options.providerRefusal ? { providerRefusal: options.providerRefusal } : {}),
+        ...(options.dockerRunner ? { dockerRunner: options.dockerRunner } : {}),
         ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
         quotaChecked: true,
         ...(options.now ? { now: options.now } : {}),
         ...(options.readQuota ? { readQuota: options.readQuota } : {}),
         ...(options.idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds: options.idleTimeoutSeconds } : {}),
-        rolesDir: options.rolesDir,
-        sandbox: options.sandbox,
-        publisher: asPublisher(options.publisher),
+        ...(options.rolesDir === undefined ? {} : { rolesDir: options.rolesDir }),
+        ...(options.sandbox ? { sandbox: options.sandbox } : {}),
+        ...(publisher ? { publisher } : {}),
       };
       if (ticket.resume?.role === "fixer") {
         await fix({ ...resumeOptions, stopBeforeTicketSignal: options.stopBeforeTicketSignal });
@@ -1382,7 +1383,10 @@ export async function runTicket(
   };
   const reviews = ticketReviewReports(cwd, ticket, pipeline);
   const lastSessions = sessionsForContinuedFixUp(cwd, ticket, provider);
-  const idle = options.idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds: options.idleTimeoutSeconds } : {};
+  const runControls = {
+    ...(options.idleTimeoutSeconds === undefined ? {} : { idleTimeoutSeconds: options.idleTimeoutSeconds }),
+    ...(options.signal ? { signal: options.signal } : {}),
+  };
   try {
     const builtByIsengard = options.sandbox === undefined;
     const created = await createReadySandbox({
@@ -1391,7 +1395,7 @@ export async function runTicket(
       sandbox: options.sandbox ?? (await buildTicketSandbox(config, provider, glossary, options.packageCache?.copy)),
       cwd,
       keepInterrupts: options.signal !== undefined,
-      copyToWorktree: config.copyToWorktree.length ? config.copyToWorktree : undefined,
+      ...(config.copyToWorktree.length ? { copyToWorktree: config.copyToWorktree } : {}),
     }, readyCommands(provider, config.setup, builtByIsengard), options.packageCache?.warn);
     const sandbox = withSignInReady(
       withOwnCommitList(created, warn, (shas) => pipelineCommits.push(...shas)),
@@ -1470,10 +1474,10 @@ export async function runTicket(
             let unresumable = followUp.unresumable;
             if (!unresumable && !agent.sessionStorage) unresumable = `${agent.name} cannot resume a session`;
             else if (!unresumable && !followUp.session) unresumable = followUp.missing;
-            if (!unresumable) {
+            if (!unresumable && followUp.session) {
               try {
                 runStarted = true;
-                result = await sandbox.run({ agent, prompt: followUp.prompt, name, resumeSession: followUp.session, signal: options.signal, ...idle });
+                result = await sandbox.run({ agent, prompt: followUp.prompt, name, resumeSession: followUp.session, ...runControls });
                 start = "resumed";
               } catch (error) {
                 if (!/resumeSession/.test((error as Error).message)) throw error;
@@ -1489,8 +1493,7 @@ export async function runTicket(
                 agent,
                 prompt: `${buildPrompt(role, { projectDir: checkout, ticketsDir: config.ticketsDir, ticket, baseBranch, ticketText, check: config.check, analysis: config.analysis !== undefined, ticketKey: key, glossary: glossaryInSandbox, visibility: options.visibility }, options.rolesDir)}\n\n${followUp.freshSuffix}`,
                 name,
-                signal: options.signal,
-                ...idle,
+                ...runControls,
               });
             }
           } else {
@@ -1500,8 +1503,7 @@ export async function runTicket(
               agent,
               prompt,
               name,
-              signal: options.signal,
-              ...idle,
+              ...runControls,
             });
           }
           sessionId = [
@@ -1575,6 +1577,7 @@ export async function runTicket(
             }
           }
           live.setRole(role, runOutcome === "failed" ? "failed" : "done");
+          const agentSession = sessionId || stream.sessionId();
           record({
             role,
             roleHash: roleHash(role),
@@ -1588,7 +1591,7 @@ export async function runTicket(
             start,
             ...(startReason ? { startReason } : {}),
             ...fixUpRecord(step),
-            ...(sessionId || stream.sessionId() ? { agentSession: sessionId || stream.sessionId() } : {}),
+            ...(agentSession ? { agentSession } : {}),
             tokens: runTokens ?? tokens() ?? { ...UNKNOWN_TOKENS },
             commits,
             retro,
@@ -1652,7 +1655,7 @@ export async function runTicket(
     if (status !== "done" && !humanCheck) {
       log(`${ticket.path} ended with status ${status ?? "unknown"}, not done; no pull request opened, branch ${ticket.branch} kept.`);
       outcome = "blocked";
-      return { outcome, status };
+      return { outcome, ...(status === undefined ? {} : { status }) };
     }
     const checkSandbox = options.sandbox?.name ?? config.sandbox;
     if (checkRecord?.outcome === "failed") {

@@ -124,7 +124,7 @@ export interface MergeResult {
   reason?: string;
 }
 
-const MIN_GIT = [2, 38];
+const MIN_GIT = [2, 38] as const;
 
 function checkGitVersion(cwd: string): void {
   const match = git(cwd, "version").match(/(\d+)\.(\d+)/);
@@ -415,7 +415,7 @@ async function runMerger(params: {
         ({ result, start } = again);
       } else {
         runStarted = true;
-        result = await sandbox.run({ agent, prompt, name, signal, ...idle });
+        result = await sandbox.run({ agent, prompt, name, ...(signal ? { signal } : {}), ...idle });
       }
       sessionId = result.iterations.at(-1)?.sessionId;
       commits = result.commits.map((c) => c.sha);
@@ -1391,7 +1391,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
   const { interrupts, status } = await releaseIfThrows(codexHold, async () => {
     if (provider && !options.quotaChecked) await checkMergerQuota(options, config, provider);
     return {
-      interrupts: ownInterrupts({ cwd, dryRun: false, signal: options.signal }, log, true),
+      interrupts: ownInterrupts({ cwd, dryRun: false, ...(options.signal ? { signal: options.signal } : {}) }, log, true),
       status: new StatusWriter(cwd, session, [ticket], [], options.statusRefreshMs, options.watch),
     };
   });

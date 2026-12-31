@@ -213,9 +213,6 @@
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
     },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
     },
@@ -285,7 +282,7 @@
   },
   "src/tickets.ts": {
     "@typescript-eslint/prefer-regexp-exec": {
-      "count": 7
+      "count": 2
     },
     "@typescript-eslint/restrict-template-expressions": {
       "count": 1
