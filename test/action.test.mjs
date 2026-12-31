@@ -677,6 +677,7 @@ test("Run dialog shows per-provider estimates, updates them on choice without re
     totalTokens: { low: 3_200_000, median: 4_700_000, high: 6_200_000 },
     failureRate: 0,
     reworkRate: 0.38,
+    reviewerCorrectionSize: 11.5,
   };
   const estAnti = {
     provider: "antigravity",
@@ -688,6 +689,7 @@ test("Run dialog shows per-provider estimates, updates them on choice without re
     totalTokens: { low: 1_900_000, median: 2_500_000, high: 3_400_000 },
     failureRate: 0.08,
     reworkRate: 0.25,
+    reviewerCorrectionSize: 0,
   };
   const estCodex = {
     provider: "codex",
@@ -713,7 +715,7 @@ test("Run dialog shows per-provider estimates, updates them on choice without re
           state: "ready",
           provider: "claude-code",
           estimate: estClaude,
-          estimatesByProvider: { "claude-code": estClaude, antigravity: estAnti, codex: null },
+          estimatesByProvider: { "claude-code": estClaude, antigravity: estAnti, codex: estCodex },
         },
         {
           id: "feat/02",
@@ -759,31 +761,33 @@ test("Run dialog shows per-provider estimates, updates them on choice without re
       suggestion: { providers: ["claude-code", "antigravity"] },
     },
   };
+  const claudeText = "14–22 min · 39–56k out · 3.2–6.2M total · ~38% rework · typically 12 lines when changed";
+  const codexText = "8–12 min · 15–19k out · 2.1–2.8M total · ~17% rework";
 
   // Single ticket: shows suggested provider's estimate + tooltip, updates on choice, makes no extra request
   const single = await openRunDialog({ action: "run-ticket", ticket: "feat/01", list, quotaBody });
   assert.deepEqual(single.urls, ["/quota?project=demo"]);
   assert.deepEqual(single.estimates.map((e) => [e.ticket, e.textContent, e.title]), [[
     "feat/01",
-    "14–22 min · 39–56k out · 3.2–6.2M total · ~38% rework",
+    claudeText,
     "based on 18 runs on claude-code / opus",
   ]]);
   single.choose("antigravity");
   assert.deepEqual(single.estimates.map((e) => [e.ticket, e.textContent, e.title]), [[
     "feat/01",
-    "10–16 min · 21–31k out · 1.9–3.4M total · ~25% rework · ~8% fail",
+    "10–16 min · 21–31k out · 1.9–3.4M total · ~25% rework · typically 0 lines when changed · ~8% fail",
     "based on 12 runs on antigravity / claude-sonnet-5-5-medium",
   ]]);
   single.choose("codex");
   assert.deepEqual(single.estimates.map((e) => [e.ticket, e.textContent, e.title]), [[
     "feat/01",
-    "no estimate for Codex (ChatGPT) yet",
-    "",
+    codexText,
+    "based on 6 runs on codex / gpt-6.2-sol",
   ]]);
   single.choose("claude-code");
   assert.deepEqual(single.estimates.map((e) => [e.ticket, e.textContent, e.title]), [[
     "feat/01",
-    "14–22 min · 39–56k out · 3.2–6.2M total · ~38% rework",
+    claudeText,
     "based on 18 runs on claude-code / opus",
   ]]);
   assert.deepEqual(single.urls, ["/quota?project=demo"], "switching provider makes no request");
@@ -794,7 +798,7 @@ test("Run dialog shows per-provider estimates, updates them on choice without re
   assert.deepEqual(batch.estimates.map((e) => [e.ticket, e.textContent, e.title]), [
     [
       "feat/01",
-      "14–22 min · 39–56k out · 3.2–6.2M total · ~38% rework",
+      claudeText,
       "based on 18 runs on claude-code / opus",
     ],
     [
@@ -808,22 +812,18 @@ test("Run dialog shows per-provider estimates, updates them on choice without re
   // Resuming and paused tickets show their fixed provider's estimate (or "no estimate" if another provider has one)
   assert.match(
     batch.dlg.innerHTML,
-    /Resuming after a Question[\s\S]*<li>feat\/04 · Claude Code<div class="muted estimate-line" title="based on 18 runs on claude-code \/ opus">14–22 min · 39–56k out · 3\.2–6\.2M total · ~38% rework<\/div><\/li>/,
+    /Resuming after a Question[\s\S]*<li>feat\/04 · Claude Code<div class="muted estimate-line" title="based on 18 runs on claude-code \/ opus">14–22 min · 39–56k out · 3\.2–6\.2M total · ~38% rework · typically 12 lines when changed<\/div><\/li>/,
   );
   assert.match(
     batch.dlg.innerHTML,
     /Continuing paused tickets[\s\S]*<li>feat\/05 · Codex \(ChatGPT\)<div class="muted estimate-line">no estimate for Codex \(ChatGPT\) yet<\/div><\/li>/,
   );
 
-  // Switch to codex: choosing rows update, resuming/paused rows are not in [data-estimate-for] and stay fixed
+  // Both choosing tickets use their Codex estimates.
   batch.choose("codex");
   assert.deepEqual(batch.estimates.map((e) => [e.ticket, e.textContent, e.title]), [
-    ["feat/01", "no estimate for Codex (ChatGPT) yet", ""],
-    [
-      "feat/02",
-      "8–12 min · 15–19k out · 2.1–2.8M total · ~17% rework",
-      "based on 6 runs on codex / gpt-6.2-sol",
-    ],
+    ["feat/01", codexText, "based on 6 runs on codex / gpt-6.2-sol"],
+    ["feat/02", codexText, "based on 6 runs on codex / gpt-6.2-sol"],
   ]);
 
   // Switch back to alternate: each choosing row returns to its suggested provider's estimate
@@ -831,7 +831,7 @@ test("Run dialog shows per-provider estimates, updates them on choice without re
   assert.deepEqual(batch.estimates.map((e) => [e.ticket, e.textContent, e.title]), [
     [
       "feat/01",
-      "14–22 min · 39–56k out · 3.2–6.2M total · ~38% rework",
+      claudeText,
       "based on 18 runs on claude-code / opus",
     ],
     ["feat/02", "no estimate for Antigravity yet", ""],
@@ -871,6 +871,7 @@ test("Single-provider Run confirmation includes plain-text estimates alongside f
     totalTokens: { low: 3_200_000, median: 4_700_000, high: 6_200_000 },
     failureRate: 0,
     reworkRate: 0.38,
+    reviewerCorrectionSize: 1,
   };
   const tickets = [
     {
@@ -898,7 +899,7 @@ test("Single-provider Run confirmation includes plain-text estimates alongside f
     providers: ["claude-code"],
     quotaBody: singleProviderQuotaBody,
   });
-  assert.match(single.confirmations[0], /Estimate: 14–22 min · 39–56k out · 3\.2–6\.2M total · ~38% rework/);
+  assert.match(single.confirmations[0], /Estimate: 14–22 min · 39–56k out · 3\.2–6\.2M total · ~38% rework · typically 1 line when changed/);
   assert.match(single.confirmations[0], fixerWarning);
 
   const batch = await clickAction({
@@ -908,7 +909,7 @@ test("Single-provider Run confirmation includes plain-text estimates alongside f
     providers: ["claude-code"],
     quotaBody: singleProviderQuotaBody,
   });
-  assert.match(batch.confirmations[0], /feat\/04\n  14–22 min · 39–56k out · 3\.2–6\.2M total · ~38% rework\nfeat\/05/);
+  assert.match(batch.confirmations[0], /feat\/04\n  14–22 min · 39–56k out · 3\.2–6\.2M total · ~38% rework · typically 1 line when changed\nfeat\/05/);
   assert.match(batch.confirmations[0], fixerWarning);
 });
 
