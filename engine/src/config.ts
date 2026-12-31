@@ -4,6 +4,7 @@ import { ANTIGRAVITY_DEFAULT_MODELS } from "./antigravity.ts";
 import { codexDefaults } from "./core/codex.ts";
 import type { PackageCacheCommands } from "./core/package-cache.ts";
 import { PROJECT_LESSONS, type ProjectLessons } from "./core/project-lessons.ts";
+import { antigravityModelGroup, defaultAntigravitySecondModel } from "./core/quota.ts";
 import { featureBranchProblem } from "./core/feature-branch.ts";
 import { ticketKeyProblem } from "./core/ticket-key.ts";
 import { normalizeTicketsDir } from "./core/ticket-paths.ts";
@@ -136,6 +137,10 @@ function mergeInto(merged: AgentSettings, where: string, value: unknown, withLis
         if (typeof setting !== "string" || setting === "") fail(`"${where}.${key}" must be a non-empty string`);
         merged[key] = setting as string;
         break;
+      case "secondModel":
+        parseSecondModel(where, setting);
+        if (!withList) fail(`"${where}.secondModel" is only valid for antigravity`);
+        break;
       case "tools":
         merged.tools = stringList(`${where}.tools`, setting);
         break;
@@ -155,6 +160,61 @@ function mergeInto(merged: AgentSettings, where: string, value: unknown, withLis
 }
 
 const PROVIDER_ENTRY_KEYS = ["name", "agents", "reserve"];
+const PROVIDER_AGENT_KEYS: ReadonlySet<string> = new Set(["model", "effort", "secondModel"]);
+
+interface ConfiguredSecondModel {
+  readonly value: string | false;
+  readonly where: string;
+}
+
+function parseSecondModel(where: string, value: unknown): string | false {
+  if (value === false) return false;
+  if (typeof value === "string" && value !== "") return value;
+  return fail(`"${where}.secondModel" must be a non-empty string or false`);
+}
+
+function readSecondModel(where: string, value: unknown): ConfiguredSecondModel | undefined {
+  if (!isObject(value) || !("secondModel" in value)) return undefined;
+  return { value: parseSecondModel(where, value.secondModel), where };
+}
+
+function configuredSecondModel(
+  index: number,
+  where: string,
+  role: string,
+  topLevel: unknown,
+  own: unknown,
+): ConfiguredSecondModel | undefined {
+  const fromOwn = readSecondModel(where, own);
+  if (fromOwn !== undefined) return fromOwn;
+  return index === 0 ? readSecondModel(`agents.${role}`, topLevel) : undefined;
+}
+
+function rejectForeignSecondModel(provider: ProviderName, configured: ConfiguredSecondModel | undefined): void {
+  if (configured !== undefined && provider !== "antigravity") {
+    fail(`"${configured.where}.secondModel" is only valid for antigravity`);
+  }
+}
+
+function applySecondModel(merged: AgentSettings, role: string, configured: ConfiguredSecondModel | undefined): void {
+  if (merged.provider !== "antigravity") return;
+  if (configured === undefined) {
+    const fallback = defaultAntigravitySecondModel(role, merged.model);
+    if (fallback !== undefined) merged.secondModel = fallback;
+    return;
+  }
+  if (configured.value === false) return;
+  const secondGroup = antigravityModelGroup(configured.value);
+  if (secondGroup === undefined) {
+    return fail(`"${configured.where}.secondModel" ("${configured.value}") has no known antigravity model group`);
+  }
+  if (secondGroup === antigravityModelGroup(merged.model)) {
+    return fail(
+      `"${configured.where}.secondModel" ("${configured.value}") is in the same antigravity model group (${secondGroup}) as "${merged.model}"`,
+    );
+  }
+  merged.secondModel = configured.value;
+}
 
 interface ProviderEntry {
   name: ProviderName;
@@ -188,7 +248,7 @@ function parseProviders(value: unknown, roles: Record<string, Role>): ProviderEn
       if (!(role in roles)) fail(`"${where}.agents" names unknown role "${role}". Available roles: ${roleList(roles)}`);
       if (!isObject(settings)) fail(`"${where}.agents.${role}" must be an object`);
       for (const key of Object.keys(settings as object)) {
-        if (key !== "model" && key !== "effort") fail(`unknown key "${where}.agents.${role}.${key}"`);
+        if (!PROVIDER_AGENT_KEYS.has(key)) fail(`unknown key "${where}.agents.${role}.${key}"`);
       }
     }
     const reserve = parseProviderReserve(item.reserve, where);
@@ -216,12 +276,15 @@ function providerSettings(roles: Record<string, Role>, entry: ProviderEntry, ind
   if (index === 0 && topLevel !== undefined) merged = mergeInto(merged, `agents.${role}`, topLevel, true);
   const own = entry.agents[role];
   if (own !== undefined) merged = mergeInto(merged, where, own, true);
+  const configured = configuredSecondModel(index, where, role, topLevel, own);
+  rejectForeignSecondModel(merged.provider, configured);
   if (entry.name === "antigravity" && merged.effort !== undefined) {
     fail(`"${where}.effort" is not available for antigravity: the level is part of its model names (for example "claude-sonnet-5-5-medium")`);
   }
   if (merged.model === "") {
     fail(`${entry.name} has no default model: set "model" for role "${role}" in providers[${index}].agents.${role}`);
   }
+  applySecondModel(merged, role, configured);
   return merged;
 }
 

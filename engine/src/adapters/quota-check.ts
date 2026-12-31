@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkQuota, type HitLimit, type QuotaCheckResult } from "../core/quota.ts";
+import {
+  checkQuota,
+  chooseModel,
+  type HitLimit,
+  type ModelChoiceResult,
+  type QuotaCheckResult,
+} from "../core/quota.ts";
 import { readProviderQuota } from "../quota.ts";
 import { RECORDS_DIR, RECORDS_FILE } from "../records.ts";
 import type { QuotaReader } from "./run-failure.ts";
@@ -69,6 +75,19 @@ export function readLimitHits(projectDir: string): HitLimit[] {
   return hits;
 }
 
+export interface ModelChoiceParams {
+  readonly cwd: string;
+  readonly provider: string;
+  readonly model: string;
+  readonly secondModel?: string | undefined;
+  readonly minQuotaPercent: number;
+  readonly ignoreQuota?: boolean | undefined;
+  readonly now: Date;
+  readonly currentSession?: string | undefined;
+  readonly readQuota?: QuotaReader | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
 /**
  * Checks whether the provider has enough quota left for a role's model before starting a run.
  * Does not read the quota when `--ignore-quota` is set or `minQuotaPercent` is 0.
@@ -89,5 +108,31 @@ export async function checkQuotaBeforeRun(params: QuotaCheckParams): Promise<Quo
     quota,
     hitLimits,
     ...(params.currentSession !== undefined ? { currentSession: params.currentSession } : {}),
+  });
+}
+
+/**
+ * Chooses the model for a role before starting a run, delegating to `chooseModel`.
+ * Does not read the quota when `--ignore-quota` is set or `minQuotaPercent` is 0.
+ */
+export async function chooseModelBeforeRun(params: ModelChoiceParams): Promise<ModelChoiceResult> {
+  if (params.ignoreQuota === true || params.minQuotaPercent <= 0) {
+    return { ok: true, model: params.model };
+  }
+  const quota = await (params.readQuota ?? readProviderQuota)(
+    params.provider,
+    params.now,
+    params.signal,
+  );
+  const hitLimits = readLimitHits(params.cwd);
+  return chooseModel({
+    provider: params.provider,
+    model: params.model,
+    secondModel: params.secondModel,
+    minQuotaPercent: params.minQuotaPercent,
+    now: params.now,
+    quota,
+    hitLimits,
+    currentSession: params.currentSession,
   });
 }

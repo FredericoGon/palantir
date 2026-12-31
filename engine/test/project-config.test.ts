@@ -273,13 +273,13 @@ describe("project config: providers", () => {
     expect(claude.implementer!.model).toBe("haiku");
     expect(config.agents.reviewer).toEqual(claude.reviewer);
     const agy = config.providerAgents["antigravity"]!;
-    expect(agy.reviewer).toEqual({ provider: "antigravity", model: "gemini-4-carbon-high" });
-    expect(agy.implementer).toEqual({ provider: "antigravity", model: "claude-sonnet-5-5-medium" });
-    expect(agy.planner).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
+    expect(agy.reviewer).toEqual({ provider: "antigravity", model: "gemini-4-carbon-high", secondModel: "claude-sonnet-5-5-medium" });
+    expect(agy.implementer).toEqual({ provider: "antigravity", model: "claude-sonnet-5-5-medium", secondModel: "gemini-4-neon-high" });
+    expect(agy.planner).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium", secondModel: "gemini-4-neon-high" });
     const primary = load({ providers: [{ name: "antigravity" }] }).providerAgents["antigravity"]!;
     expect(primary.planner!.model).toBe("claude-opus-5-5-medium");
     expect(primary.merger!.model).toBe("claude-opus-5-5-medium");
-    expect(agy.merger).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
+    expect(agy.merger).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium", secondModel: "gemini-4-neon-high" });
   });
 
   it("lets an entry's agents win over the top-level ones for the primary", () => {
@@ -295,7 +295,7 @@ describe("project config: providers", () => {
       agents: { reviewer: { model: "gemini-x" } },
       providers: [{ name: "antigravity" }, { name: "claude-code" }],
     });
-    expect(config.agents.reviewer).toEqual({ provider: "antigravity", model: "gemini-x" });
+    expect(config.agents.reviewer).toEqual({ provider: "antigravity", model: "gemini-x", secondModel: "claude-sonnet-5-5-medium" });
     expect(config.providerAgents["claude-code"]!.reviewer!.model).toBe("sonnet");
   });
 
@@ -315,11 +315,11 @@ describe("project config: providers", () => {
       ],
     });
     expect(fixerOf(config, "claude-code")).toEqual({ provider: "claude-code", model: "opus", effort: "high" });
-    expect(fixerOf(config, "antigravity")).toEqual({ provider: "antigravity", model: "gemini-x" });
+    expect(fixerOf(config, "antigravity")).toEqual({ provider: "antigravity", model: "gemini-x", secondModel: "claude-opus-5-5-medium" });
     expect(fixerOf(config, "copilot")).toEqual({ provider: "copilot", model: "gpt-5" });
     const defaults = load({ providers: [{ name: "claude-code" }, { name: "antigravity" }] });
     expect(fixerOf(defaults, "claude-code")).toEqual({ provider: "claude-code", model: "opus", effort: "medium" });
-    expect(fixerOf(defaults, "antigravity")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
+    expect(fixerOf(defaults, "antigravity")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium", secondModel: "gemini-4-neon-high" });
   });
 
   it("still loads a provider with no default fixer model, leaving its fixer settings absent", () => {
@@ -739,8 +739,8 @@ describe("project config: reserve providers", () => {
     const agy = new Map(Object.entries(new Map(Object.entries(config.providerAgents)).get("antigravity") ?? {}));
     expect(claude.get("planner")).toMatchObject({ provider: "claude-code", effort: "high" });
     expect(claude.get("merger")?.provider).toBe("claude-code");
-    expect(agy.get("planner")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
-    expect(agy.get("merger")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
+    expect(agy.get("planner")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium", secondModel: "gemini-4-neon-high" });
+    expect(agy.get("merger")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium", secondModel: "gemini-4-neon-high" });
     expect(new Map(Object.entries(config.agents)).get("implementer")?.provider).toBe("claude-code");
   });
 
@@ -779,7 +779,7 @@ describe("project config: planner settings on every provider", () => {
       providers: [{ name: "claude-code" }, { name: "antigravity" }, { name: "codex" }],
     });
     expect(roleOf(config, "claude-code", "planner")).toEqual({ provider: "claude-code", model: "opus", effort: "medium" });
-    expect(roleOf(config, "antigravity", "planner")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
+    expect(roleOf(config, "antigravity", "planner")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium", secondModel: "gemini-4-neon-high" });
     expect(roleOf(config, "codex", "planner")).toEqual(CODEX_DEFAULT);
 
     const agyFirst = loadProvidersConfig({ providers: [{ name: "antigravity" }, { name: "claude-code" }] });
@@ -796,7 +796,7 @@ describe("project config: planner settings on every provider", () => {
       ],
     });
     expect(roleOf(overridden, "claude-code", "planner")).toEqual({ provider: "claude-code", model: "sonnet", effort: "high" });
-    expect(roleOf(overridden, "antigravity", "planner")).toEqual({ provider: "antigravity", model: "gemini-plan" });
+    expect(roleOf(overridden, "antigravity", "planner")).toEqual({ provider: "antigravity", model: "gemini-plan", secondModel: "claude-opus-5-5-medium" });
     expect(roleOf(overridden, "codex", "planner")).toEqual({ provider: "codex", model: "gpt-plan", effort: "high" });
 
     const topOnly = loadProvidersConfig({
@@ -804,7 +804,7 @@ describe("project config: planner settings on every provider", () => {
       providers: [{ name: "claude-code" }, { name: "antigravity" }, { name: "codex" }],
     });
     expect(roleOf(topOnly, "claude-code", "planner")).toEqual({ provider: "claude-code", model: "sonnet", effort: "low" });
-    expect(roleOf(topOnly, "antigravity", "planner")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
+    expect(roleOf(topOnly, "antigravity", "planner")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium", secondModel: "gemini-4-neon-high" });
     expect(roleOf(topOnly, "codex", "planner")).toEqual(CODEX_DEFAULT);
   });
 
@@ -840,11 +840,11 @@ describe("project config: merger settings on every provider", () => {
       providers: [{ name: "claude-code" }, { name: "antigravity" }, { name: "codex" }],
     });
     expect(roleOf(config, "claude-code", "merger")).toEqual({ provider: "claude-code", model: "opus", effort: "medium" });
-    expect(roleOf(config, "antigravity", "merger")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
+    expect(roleOf(config, "antigravity", "merger")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium", secondModel: "gemini-4-neon-high" });
     expect(roleOf(config, "codex", "merger")).toEqual(CODEX_DEFAULT);
 
     const agyFirst = loadProvidersConfig({ providers: [{ name: "antigravity" }, { name: "claude-code" }] });
-    expect(roleOf(agyFirst, "antigravity", "merger")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
+    expect(roleOf(agyFirst, "antigravity", "merger")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium", secondModel: "gemini-4-neon-high" });
     expect(roleOf(agyFirst, "claude-code", "merger")).toEqual({ provider: "claude-code", model: "opus", effort: "medium" });
   });
 
@@ -858,7 +858,7 @@ describe("project config: merger settings on every provider", () => {
       ],
     });
     expect(roleOf(overridden, "claude-code", "merger")).toEqual({ provider: "claude-code", model: "sonnet", effort: "high" });
-    expect(roleOf(overridden, "antigravity", "merger")).toEqual({ provider: "antigravity", model: "gemini-merge" });
+    expect(roleOf(overridden, "antigravity", "merger")).toEqual({ provider: "antigravity", model: "gemini-merge", secondModel: "claude-opus-5-5-medium" });
     expect(roleOf(overridden, "codex", "merger")).toEqual({ provider: "codex", model: "gpt-merge", effort: "high" });
 
     const topOnly = loadProvidersConfig({
@@ -866,7 +866,7 @@ describe("project config: merger settings on every provider", () => {
       providers: [{ name: "claude-code" }, { name: "antigravity" }, { name: "codex" }],
     });
     expect(roleOf(topOnly, "claude-code", "merger")).toEqual({ provider: "claude-code", model: "sonnet", effort: "low" });
-    expect(roleOf(topOnly, "antigravity", "merger")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
+    expect(roleOf(topOnly, "antigravity", "merger")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium", secondModel: "gemini-4-neon-high" });
     expect(roleOf(topOnly, "codex", "merger")).toEqual(CODEX_DEFAULT);
 
     const entryOnly = loadProvidersConfig({
@@ -877,7 +877,7 @@ describe("project config: merger settings on every provider", () => {
       ],
     });
     expect(roleOf(entryOnly, "claude-code", "merger")).toEqual({ provider: "claude-code", model: "opus", effort: "medium" });
-    expect(roleOf(entryOnly, "antigravity", "merger")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium" });
+    expect(roleOf(entryOnly, "antigravity", "merger")).toEqual({ provider: "antigravity", model: "claude-opus-5-5-medium", secondModel: "gemini-4-neon-high" });
     expect(roleOf(entryOnly, "codex", "merger")).toEqual({ ...CODEX_DEFAULT, effort: "high" });
   });
 
@@ -906,4 +906,137 @@ describe("project config: merger settings on every provider", () => {
       }),
     ).toThrow(/role "merger"/);
   });
+});
+
+function writeCustomRolesDir(baseDir: string, roleName: string): string {
+  const rolesDir = join(baseDir, "custom-roles");
+  mkdirSync(join(rolesDir, "shared"), { recursive: true });
+  writeFileSync(join(rolesDir, "shared", "retro.md"), "Retro prompt.\n");
+  const sections = ["Purpose", "Inputs", "Steps", "Must never", "Done when", "When to ask a Question"]
+    .map((s) => `## ${s}\n\nText.`)
+    .join("\n\n");
+  writeFileSync(
+    join(rolesDir, `${roleName}.md`),
+    `---\nprovider: claude-code\nmodel: sonnet\n---\n\n# Role: ${roleName}\n\n${sections}\n`,
+  );
+  return rolesDir;
+}
+
+describe("project config: Antigravity secondModel defaults and overrides", () => {
+  it("populates default second models in both directions for all five built-in roles", () => {
+    const claudeDefaults = loadProvidersConfig({ providers: [{ name: "antigravity" }] });
+    for (const role of ["implementer", "reviewer", "planner", "fixer", "merger"]) {
+      expect(roleOf(claudeDefaults, "antigravity", role)?.secondModel).toBe("gemini-4-neon-high");
+    }
+
+    const geminiUsual = loadProvidersConfig({
+      providers: [
+        {
+          name: "antigravity",
+          agents: {
+            implementer: { model: "gemini-4-neon-high" },
+            reviewer: { model: "gemini-4-carbon-high" },
+            planner: { model: "gemini-4-neon-high" },
+            fixer: { model: "gemini-4-neon-high" },
+            merger: { model: "gemini-4-carbon-high" },
+          },
+        },
+      ],
+    });
+    expect(roleOf(geminiUsual, "antigravity", "implementer")?.secondModel).toBe("claude-sonnet-5-5-medium");
+    expect(roleOf(geminiUsual, "antigravity", "reviewer")?.secondModel).toBe("claude-sonnet-5-5-medium");
+    expect(roleOf(geminiUsual, "antigravity", "planner")?.secondModel).toBe("claude-opus-5-5-medium");
+    expect(roleOf(geminiUsual, "antigravity", "fixer")?.secondModel).toBe("claude-opus-5-5-medium");
+    expect(roleOf(geminiUsual, "antigravity", "merger")?.secondModel).toBe("claude-opus-5-5-medium");
+  });
+
+  it("leaves secondModel unset for unknown usual groups, custom roles without one, and secondModel: false", () => {
+    const unknownGroup = loadProvidersConfig({
+      providers: [{ name: "antigravity", agents: { reviewer: { model: "custom-model" }, implementer: { secondModel: false } } }],
+    });
+    expect(roleOf(unknownGroup, "antigravity", "reviewer")).toEqual({ provider: "antigravity", model: "custom-model" });
+    expect(roleOf(unknownGroup, "antigravity", "implementer")).toEqual({ provider: "antigravity", model: "claude-sonnet-5-5-medium" });
+
+    const rolesDir = writeCustomRolesDir(dir, "architect");
+    writeFileSync(
+      join(dir, ".isengard/config.json"),
+      JSON.stringify({
+        pipeline: ["architect"],
+        providers: [{ name: "antigravity", agents: { architect: { model: "claude-sonnet-5-5-medium" } } }],
+      }),
+    );
+    expect(roleOf(loadConfig(dir, rolesDir), "antigravity", "architect")).toEqual({
+      provider: "antigravity",
+      model: "claude-sonnet-5-5-medium",
+    });
+
+    writeFileSync(
+      join(dir, ".isengard/config.json"),
+      JSON.stringify({
+        pipeline: ["architect"],
+        providers: [{ name: "antigravity", agents: { architect: { model: "claude-sonnet-5-5-medium", secondModel: "gemini-4-carbon-high" } } }],
+      }),
+    );
+    expect(roleOf(loadConfig(dir, rolesDir), "antigravity", "architect")).toEqual({
+      provider: "antigravity",
+      model: "claude-sonnet-5-5-medium",
+      secondModel: "gemini-4-carbon-high",
+    });
+  });
+});
+
+describe("project config: Antigravity secondModel merging", () => {
+  it("merges top-level and provider-entry secondModel cleanly for an Antigravity primary", () => {
+    const config = loadProvidersConfig({
+      agents: {
+        implementer: { secondModel: "gemini-4-carbon-high" },
+        reviewer: { model: "gemini-4-neon-high", secondModel: "claude-sonnet-5-5-medium" },
+        planner: { secondModel: false },
+        fixer: { secondModel: false },
+      },
+      providers: [
+        {
+          name: "antigravity",
+          agents: {
+            implementer: { secondModel: false },
+            reviewer: { model: "claude-sonnet-5-5-medium", secondModel: "gemini-4-carbon-high" },
+            planner: { model: "gemini-4-neon-high" },
+            fixer: { secondModel: "gemini-4-carbon-high" },
+          },
+        },
+      ],
+    });
+    expect(roleOf(config, "antigravity", "implementer")?.secondModel).toBeUndefined();
+    expect(roleOf(config, "antigravity", "reviewer")).toEqual({
+      provider: "antigravity",
+      model: "claude-sonnet-5-5-medium",
+      secondModel: "gemini-4-carbon-high",
+    });
+    expect(roleOf(config, "antigravity", "planner")?.secondModel).toBeUndefined();
+    expect(roleOf(config, "antigravity", "fixer")?.secondModel).toBe("gemini-4-carbon-high");
+  });
+});
+
+describe("project config: Antigravity secondModel validation", () => {
+  const invalidCases: [string, unknown, RegExp][] = [
+    ["secondModel without providers list", { agents: { reviewer: { secondModel: "gemini-4-neon-high" } } }, /only valid for antigravity/i],
+    ["secondModel: false without providers list", { agents: { reviewer: { secondModel: false } } }, /only valid for antigravity/i],
+    ["secondModel on a claude-code entry", { providers: [{ name: "claude-code", agents: { reviewer: { secondModel: "gemini-4-neon-high" } } }] }, /only valid for antigravity/i],
+    ["secondModel: false on a codex entry", { providers: [{ name: "codex", agents: { ...CODEX_MODELS, reviewer: { model: "m", secondModel: false } } }] }, /only valid for antigravity/i],
+    ["top-level secondModel when primary is claude-code", { agents: { reviewer: { secondModel: "gemini-4-neon-high" } }, providers: [{ name: "claude-code" }, { name: "antigravity" }] }, /only valid for antigravity/i],
+    ["secondModel with no known group", { providers: [{ name: "antigravity", agents: { reviewer: { secondModel: "mystery-model" } } }] }, /no known antigravity model group/i],
+    ["secondModel in same claude-and-gpt group", { providers: [{ name: "antigravity", agents: { reviewer: { model: "claude-sonnet-5-5-medium", secondModel: "gpt-5-high" } } }] }, /same antigravity model group/i],
+    ["secondModel in same gemini group", { providers: [{ name: "antigravity", agents: { reviewer: { model: "gemini-4-neon-high", secondModel: "gemini-4-carbon-high" } } }] }, /same antigravity model group/i],
+    ["secondModel: true", { providers: [{ name: "antigravity", agents: { reviewer: { secondModel: true } } }] }, /non-empty string or false/i],
+    ["empty secondModel string", { providers: [{ name: "antigravity", agents: { reviewer: { secondModel: "" } } }] }, /non-empty string or false/i],
+    ["numeric secondModel", { providers: [{ name: "antigravity", agents: { reviewer: { secondModel: 42 } } }] }, /non-empty string or false/i],
+    ["top-level invalid secondModel", { agents: { reviewer: { secondModel: true } }, providers: [{ name: "antigravity" }] }, /non-empty string or false/i],
+  ];
+
+  for (const [name, config, message] of invalidCases) {
+    it(`rejects ${name}`, () => {
+      expect(() => loadProvidersConfig(config)).toThrow(ConfigError);
+      expect(() => loadProvidersConfig(config)).toThrow(message);
+    });
+  }
 });

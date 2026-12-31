@@ -15,7 +15,7 @@ import {
   type EstimateTokens,
   type TicketRangePrediction,
 } from "../src/core/estimate.ts";
-import type { RunRecord, TicketRecord } from "../src/records.ts";
+import { RECORD_SCHEMA_VERSION, type RunRecord, type TicketRecord } from "../src/records.ts";
 
 interface ScrubbedSampleSpec {
   readonly index: number;
@@ -329,7 +329,7 @@ function makeRealSchemaRecords(count: number): EstimateRecord[] {
     const startIso = new Date(BASE_TIME_MS + i * HOUR_MS).toISOString();
     const endIso = new Date(BASE_TIME_MS + i * HOUR_MS + i * 5 * MINUTE_MS).toISOString();
     const run: RunRecord = {
-      schemaVersion: 12,
+      schemaVersion: RECORD_SCHEMA_VERSION,
       kind: "run",
       session,
       project: "project-a",
@@ -356,7 +356,7 @@ function makeRealSchemaRecords(count: number): EstimateRecord[] {
       },
     };
     const ticketRec: TicketRecord = {
-      schemaVersion: 12,
+      schemaVersion: RECORD_SCHEMA_VERSION,
       kind: "ticket",
       session,
       project: "project-a",

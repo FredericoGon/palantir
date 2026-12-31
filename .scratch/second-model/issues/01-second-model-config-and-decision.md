@@ -34,17 +34,21 @@ Covers user stories 2 (foundation), 6 (combined refusal and first reset), and 8.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** medium (~350 lines)
 
-- [ ] `loadConfig` resolves the default Antigravity `secondModel` for `implementer`, `reviewer`, `planner`, `fixer`, and `merger` in both directions (Claude/GPT -> Gemini and Gemini -> Claude/GPT), leaves it unset for a usual model with no known group or a role with no default unless configured, honours `secondModel: false`, and throws `ConfigError` when `secondModel` is set on a non-Antigravity provider, has no known group, is in the same group as the usual model, or has an invalid type.
-- [ ] `chooseModel` returns the usual model whenever it has enough quota (including exact minimum, unknown figure, `minQuotaPercent: 0`, unknown group, or non-Antigravity provider), switches to `secondModel` with `switchedFrom` when only the usual model is low (in both directions, including when `secondModel`'s quota is unknown), respects active `hitLimits` on either group, and returns both reasons and the first known reset when both models are low.
-- [ ] `checkRestartQuota` allows restarting onto the other model when `--ignore-quota` or `minQuotaPercent: 0` is set unless an active recorded limit hit shows the other model's group is also used up.
-- [ ] `RunRecord` carries optional `switchedFrom` under `RECORD_SCHEMA_VERSION = 13`, and older records without `switchedFrom` remain readable.
-- [ ] Engine unit tests in `engine/test/core-quota.test.ts`, `engine/test/quota-check.test.ts`, `engine/test/project-config.test.ts`, and `engine/test/check.test.ts` cover every case above (usual enough, usual low in both directions, both low with first known reset and unknown reset, second unknown, exact minimum, earlier limit hit on either group, `secondModel: false`, unknown usual group, custom role, invalid configs, and legacy schema readability), and `npm run check` in `engine/` and `npm test` at the root pass.
+- [x] `loadConfig` resolves the default Antigravity `secondModel` for `implementer`, `reviewer`, `planner`, `fixer`, and `merger` in both directions (Claude/GPT -> Gemini and Gemini -> Claude/GPT), leaves it unset for a usual model with no known group or a role with no default unless configured, honours `secondModel: false`, and throws `ConfigError` when `secondModel` is set on a non-Antigravity provider, has no known group, is in the same group as the usual model, or has an invalid type.
+- [x] `chooseModel` returns the usual model whenever it has enough quota (including exact minimum, unknown figure, `minQuotaPercent: 0`, unknown group, or non-Antigravity provider), switches to `secondModel` with `switchedFrom` when only the usual model is low (in both directions, including when `secondModel`'s quota is unknown), respects active `hitLimits` on either group, and returns both reasons and the first known reset when both models are low.
+- [x] `checkRestartQuota` allows restarting onto the other model when `--ignore-quota` or `minQuotaPercent: 0` is set unless an active recorded limit hit shows the other model's group is also used up.
+- [x] `RunRecord` carries optional `switchedFrom` under `RECORD_SCHEMA_VERSION = 13`, and older records without `switchedFrom` remain readable.
+- [x] Engine unit tests in `engine/test/core-quota.test.ts`, `engine/test/quota-check.test.ts`, `engine/test/project-config.test.ts`, and `engine/test/check.test.ts` cover every case above (usual enough, usual low in both directions, both low with first known reset and unknown reset, second unknown, exact minimum, earlier limit hit on either group, `secondModel: false`, unknown usual group, custom role, invalid configs, and legacy schema readability), and `npm run check` in `engine/` and `npm test` at the root pass.
 
 ## Comments
 
 - `RECORD_SCHEMA_VERSION` is bumped to `13` for the new optional `switchedFrom` field on `RunRecord`, matching how prior optional record fields (schema 8–12) were introduced in `engine/src/records.ts` and `engine/README.md`. Update existing tests that assert the literal `12` for newly written records, while keeping legacy fixtures at their original versions.
 - Putting `defaultAntigravitySecondModel`, `chooseModel`, `checkRestartQuota`, and `formatModelSwitchLine` in `engine/src/core/quota.ts` keeps pure decision logic inside `core/` (satisfying `dependency-cruiser`) so `config.ts`, `quota-check.ts`, and later commands share one implementation.
+- Implementation notes:
+  - When both models are low, `chooseModel` returns `{ ok: false, low }` with `low.resetsAt` set to the earlier valid ISO reset (or sole known reset, or `null` when neither is known), `low.limit`/`remaining`/`remainingPercent` taken from that first-resetting limit, and `low.reason` combining both reasons (`<usual>; <second>`) with `; first reset <YYYY-MM-DD HH:MM>` appended when a reset is known.
+  - `checkRestartQuota` returns `{ ok: true, model }` or `{ ok: false, low? }`; under `--ignore-quota` or `minQuotaPercent <= 0`, live quota is skipped and only active recorded hits on the other model's group refuse the restart (omitting `(minimum 0%)` from the reason when `minQuotaPercent <= 0`).
+  - `rejectForeignSecondModel` runs before the missing-model check in `providerSettings`, so setting `secondModel` on a non-Antigravity provider without a configured model reports the Antigravity-only error directly.

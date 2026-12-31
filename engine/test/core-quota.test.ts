@@ -4,8 +4,12 @@ import {
   antigravityLimitGroup,
   antigravityModelGroup,
   checkQuota,
+  checkRestartQuota,
+  chooseModel,
+  defaultAntigravitySecondModel,
   evaluateFixerAdvisory,
   formatLocalDateTime,
+  formatModelSwitchLine,
   type HitLimit,
   type ProviderQuotaReading,
   type QuotaLimit,
@@ -761,6 +765,479 @@ describe("evaluateFixerAdvisory: no advisory cases", () => {
           quota,
         }),
       ).toBeUndefined();
+    }
+  });
+});
+
+const AGY_CLAUDE_LOW = reading("antigravity", [
+  limit({
+    label: "Gemini Models: Five Hour Limit Remaining",
+    group: "Gemini Models",
+    remaining: 0.42,
+    resetsAt: FUTURE_EARLY,
+  }),
+  limit({
+    label: "Claude and GPT models: Weekly Limit Remaining",
+    group: "Claude and GPT models",
+    remaining: 0.03,
+    resetsAt: FUTURE_LATE,
+  }),
+]);
+
+const AGY_GEMINI_LOW = reading("antigravity", [
+  limit({
+    label: "Gemini Models: Five Hour Limit Remaining",
+    group: "Gemini Models",
+    remaining: 0.04,
+    resetsAt: FUTURE_EARLY,
+  }),
+  limit({
+    label: "Claude and GPT models: Weekly Limit Remaining",
+    group: "Claude and GPT models",
+    remaining: 0.55,
+    resetsAt: FUTURE_LATE,
+  }),
+]);
+
+describe("defaultAntigravitySecondModel", () => {
+  it.each([
+    ["implementer", "claude-sonnet-5-5-medium", "gemini-4-neon-high"],
+    ["reviewer", "gpt-5-high", "gemini-4-neon-high"],
+    ["implementer", "gemini-4-neon-high", "claude-sonnet-5-5-medium"],
+    ["reviewer", "gemini-4-carbon-high", "claude-sonnet-5-5-medium"],
+    ["planner", "claude-opus-5-5-medium", "gemini-4-neon-high"],
+    ["fixer", "claude-opus-5-5-medium", "gemini-4-neon-high"],
+    ["merger", "gpt-5-high", "gemini-4-neon-high"],
+    ["planner", "gemini-4-neon-high", "claude-opus-5-5-medium"],
+    ["fixer", "gemini-4-neon-high", "claude-opus-5-5-medium"],
+    ["merger", "gemini-4-carbon-high", "claude-opus-5-5-medium"],
+    ["architect", "claude-sonnet-5-5-medium", undefined],
+    ["implementer", "custom-model", undefined],
+    ["implementer", null, undefined],
+  ] as const)("maps (%j, %j) to %j", (role, usualModel, expected) => {
+    expect(defaultAntigravitySecondModel(role, usualModel)).toBe(expected);
+  });
+});
+
+const AGY_LOW_BOTH = reading("antigravity", [
+  limit({
+    label: "Gemini Models: Five Hour Limit Remaining",
+    group: "Gemini Models",
+    remaining: 0.01,
+    resetsAt: FUTURE_EARLY,
+  }),
+  limit({
+    label: "Claude and GPT models: Five Hour Limit Remaining",
+    group: "Claude and GPT models",
+    remaining: 0.01,
+    resetsAt: FUTURE_EARLY,
+  }),
+]);
+
+describe("chooseModel: usual model wins", () => {
+  it("keeps the usual model when it has enough quota, is at exact minimum, or is unknown", () => {
+    const exactMin = reading("antigravity", [
+      limit({
+        label: "Claude and GPT models: Five Hour Limit Remaining",
+        group: "Claude and GPT models",
+        remaining: 0.1,
+        resetsAt: FUTURE_EARLY,
+      }),
+    ]);
+    const unknown = reading("antigravity", [
+      limit({
+        label: "Claude and GPT models: Five Hour Limit Remaining",
+        group: "Claude and GPT models",
+        remaining: null,
+        resetsAt: FUTURE_EARLY,
+      }),
+    ]);
+    for (const quota of [AGY_GEMINI_LOW, exactMin, unknown, undefined]) {
+      expect(
+        chooseModel({
+          provider: "antigravity",
+          model: "claude-sonnet-5-5-medium",
+          secondModel: "gemini-4-neon-high",
+          minQuotaPercent: 10,
+          now: NOW,
+          quota,
+        }),
+      ).toEqual({ ok: true, model: "claude-sonnet-5-5-medium" });
+    }
+  });
+});
+
+describe("chooseModel: guards and refusals without switching", () => {
+  it("never switches when minQuotaPercent is 0 or the usual model has no known group", () => {
+    expect(
+      chooseModel({
+        provider: "antigravity",
+        model: "claude-sonnet-5-5-medium",
+        secondModel: "gemini-4-neon-high",
+        minQuotaPercent: 0,
+        now: NOW,
+        quota: AGY_CLAUDE_LOW,
+        hitLimits: [
+          hit({
+            provider: "antigravity",
+            model: "claude-sonnet-5-5-medium",
+            limit: "5-hour third-party",
+          }),
+        ],
+      }),
+    ).toEqual({ ok: true, model: "claude-sonnet-5-5-medium" });
+
+    expect(
+      chooseModel({
+        provider: "antigravity",
+        model: "custom-model",
+        secondModel: "gemini-4-neon-high",
+        minQuotaPercent: 10,
+        now: NOW,
+        quota: AGY_CLAUDE_LOW,
+      }),
+    ).toEqual({ ok: true, model: "custom-model" });
+  });
+
+  it("refuses without switching on non-Antigravity providers or when secondModel is unset", () => {
+    const claudeResult = chooseModel({
+      provider: "claude-code",
+      model: "opus",
+      secondModel: "gemini-4-neon-high",
+      minQuotaPercent: 10,
+      now: NOW,
+      quota: reading("claude-code", [limit({ remaining: 0.03 })]),
+    });
+    expect(claudeResult.ok).toBe(false);
+
+    const noSecond = chooseModel({
+      provider: "antigravity",
+      model: "claude-sonnet-5-5-medium",
+      minQuotaPercent: 10,
+      now: NOW,
+      quota: AGY_CLAUDE_LOW,
+    });
+    expect(noSecond.ok).toBe(false);
+    if (!noSecond.ok) {
+      expect(noSecond.low.resetsAt).toBe(FUTURE_LATE);
+    }
+  });
+});
+
+describe("chooseModel: switching in both directions", () => {
+  it("switches from Claude/GPT to Gemini and from Gemini to Claude/GPT", () => {
+    const toGemini = chooseModel({
+      provider: "antigravity",
+      model: "claude-opus-5-5-medium",
+      secondModel: "gemini-4-neon-high",
+      minQuotaPercent: 10,
+      now: NOW,
+      quota: AGY_CLAUDE_LOW,
+    });
+    expect(toGemini).toEqual({
+      ok: true,
+      model: "gemini-4-neon-high",
+      switchedFrom: {
+        model: "claude-opus-5-5-medium",
+        reason: `antigravity's Claude and GPT models: Weekly Limit Remaining is at 3% (minimum 10%), resets ${formatLocalDateTime(FUTURE_LATE)}`,
+      },
+    });
+
+    const toClaude = chooseModel({
+      provider: "antigravity",
+      model: "gemini-4-neon-high",
+      secondModel: "claude-sonnet-5-5-medium",
+      minQuotaPercent: 10,
+      now: NOW,
+      quota: AGY_GEMINI_LOW,
+    });
+    expect(toClaude).toEqual({
+      ok: true,
+      model: "claude-sonnet-5-5-medium",
+      switchedFrom: {
+        model: "gemini-4-neon-high",
+        reason: `antigravity's Gemini Models: Five Hour Limit Remaining is at 4% (minimum 10%), resets ${formatLocalDateTime(FUTURE_EARLY)}`,
+      },
+    });
+  });
+});
+
+describe("chooseModel: switching with unknown second quota or hit limits", () => {
+  it("switches when the second model's quota is unknown or at exact minimum, or usual hit a limit", () => {
+    const secondUnknown = reading("antigravity", [
+      limit({
+        label: "Claude and GPT models: Five Hour Limit Remaining",
+        group: "Claude and GPT models",
+        remaining: 0.02,
+        resetsAt: FUTURE_EARLY,
+      }),
+      limit({
+        label: "Gemini Models: Five Hour Limit Remaining",
+        group: "Gemini Models",
+        remaining: null,
+        resetsAt: FUTURE_EARLY,
+      }),
+    ]);
+    expect(
+      chooseModel({
+        provider: "antigravity",
+        model: "claude-sonnet-5-5-medium",
+        secondModel: "gemini-4-neon-high",
+        minQuotaPercent: 10,
+        now: NOW,
+        quota: secondUnknown,
+      }),
+    ).toMatchObject({ ok: true, model: "gemini-4-neon-high" });
+
+    const fromHit = chooseModel({
+      provider: "antigravity",
+      model: "claude-sonnet-5-5-medium",
+      secondModel: "gemini-4-neon-high",
+      minQuotaPercent: 10,
+      now: NOW,
+      quota: reading("antigravity", [
+        limit({
+          label: "Gemini Models: Five Hour Limit Remaining",
+          group: "Gemini Models",
+          remaining: 0.1,
+          resetsAt: FUTURE_EARLY,
+        }),
+      ]),
+      hitLimits: [
+        hit({
+          provider: "antigravity",
+          model: "claude-sonnet-5-5-medium",
+          limit: "5-hour third-party",
+          resetsAt: FUTURE_EARLY,
+        }),
+      ],
+    });
+    expect(fromHit).toEqual({
+      ok: true,
+      model: "gemini-4-neon-high",
+      switchedFrom: {
+        model: "claude-sonnet-5-5-medium",
+        reason: `antigravity's 5-hour third-party is at 0% (minimum 10%), resets ${formatLocalDateTime(FUTURE_EARLY)}`,
+      },
+    });
+  });
+});
+
+describe("chooseModel: both models low with known resets", () => {
+  it("gives both reasons and the earlier known reset when both resets are known", () => {
+    const bothLow = reading("antigravity", [
+      limit({
+        label: "Claude and GPT models: Weekly Limit Remaining",
+        group: "Claude and GPT models",
+        remaining: 0.03,
+        resetsAt: FUTURE_LATE,
+      }),
+      limit({
+        label: "Gemini Models: Five Hour Limit Remaining",
+        group: "Gemini Models",
+        remaining: 0.05,
+        resetsAt: FUTURE_EARLY,
+      }),
+    ]);
+    const result = chooseModel({
+      provider: "antigravity",
+      model: "claude-opus-5-5-medium",
+      secondModel: "gemini-4-neon-high",
+      minQuotaPercent: 10,
+      now: NOW,
+      quota: bothLow,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.low.resetsAt).toBe(FUTURE_EARLY);
+      expect(result.low.reason).toContain("Claude and GPT models: Weekly Limit Remaining is at 3%");
+      expect(result.low.reason).toContain("Gemini Models: Five Hour Limit Remaining is at 5%");
+      expect(result.low.reason).toContain(`first reset ${formatLocalDateTime(FUTURE_EARLY)}`);
+    }
+  });
+});
+
+describe("chooseModel: both models low with unknown resets", () => {
+  it("uses the sole known reset when one reset is unknown, and null when neither is known", () => {
+    const oneKnown = chooseModel({
+      provider: "antigravity",
+      model: "claude-sonnet-5-5-medium",
+      secondModel: "gemini-4-neon-high",
+      minQuotaPercent: 10,
+      now: NOW,
+      quota: reading("antigravity", [
+        limit({
+          label: "Claude and GPT models: Five Hour Limit Remaining",
+          group: "Claude and GPT models",
+          remaining: 0.03,
+          resetsAt: null,
+        }),
+      ]),
+      hitLimits: [
+        hit({
+          provider: "antigravity",
+          model: "gemini-4-neon-high",
+          limit: "5-hour gemini",
+          resetsAt: FUTURE_EARLY,
+        }),
+      ],
+    });
+    expect(oneKnown.ok).toBe(false);
+    if (!oneKnown.ok) {
+      expect(oneKnown.low.resetsAt).toBe(FUTURE_EARLY);
+      expect(oneKnown.low.reason).toContain("reset time unknown");
+      expect(oneKnown.low.reason).toContain("5-hour gemini is at 0%");
+      expect(oneKnown.low.reason).toContain(`first reset ${formatLocalDateTime(FUTURE_EARLY)}`);
+    }
+
+    const neitherKnown = chooseModel({
+      provider: "antigravity",
+      model: "claude-sonnet-5-5-medium",
+      secondModel: "gemini-4-neon-high",
+      minQuotaPercent: 10,
+      now: NOW,
+      quota: reading("antigravity", [
+        limit({
+          label: "Claude and GPT models: Five Hour Limit Remaining",
+          group: "Claude and GPT models",
+          remaining: 0.02,
+          resetsAt: null,
+        }),
+        limit({
+          label: "Gemini Models: Five Hour Limit Remaining",
+          group: "Gemini Models",
+          remaining: 0.04,
+          resetsAt: null,
+        }),
+      ]),
+    });
+    expect(neitherKnown.ok).toBe(false);
+    if (!neitherKnown.ok) {
+      expect(neitherKnown.low.resetsAt).toBeNull();
+      expect(neitherKnown.low.reason).toContain("Claude and GPT models");
+      expect(neitherKnown.low.reason).toContain("Gemini Models");
+      expect(neitherKnown.low.reason).not.toContain("first reset");
+    }
+  });
+});
+
+describe("formatModelSwitchLine", () => {
+  it("formats the terminal switch line without doubling a trailing full stop", () => {
+    const reason = "antigravity's Weekly Limit is at 3% (minimum 10%), resets 2027-01-01 19:21";
+    expect(
+      formatModelSwitchLine("planner", "gemini-4-neon-high", {
+        model: "claude-opus-5-5-medium",
+        reason,
+      }),
+    ).toBe(`The planner runs on gemini-4-neon-high instead of claude-opus-5-5-medium: ${reason}.`);
+    expect(
+      formatModelSwitchLine("reviewer", "claude-sonnet-5-5-medium", {
+        model: "gemini-4-neon-high",
+        reason: `${reason}.`,
+      }),
+    ).toBe(
+      `The reviewer runs on claude-sonnet-5-5-medium instead of gemini-4-neon-high: ${reason}.`,
+    );
+  });
+});
+
+describe("checkRestartQuota: normal quota checks", () => {
+  it("checks the other model in either direction and refuses unknown usual groups or unset second models", () => {
+    expect(
+      checkRestartQuota({
+        provider: "antigravity",
+        usualModel: "claude-sonnet-5-5-medium",
+        secondModel: "gemini-4-neon-high",
+        currentModel: "claude-sonnet-5-5-medium",
+        minQuotaPercent: 10,
+        now: NOW,
+        quota: AGY_CLAUDE_LOW,
+      }),
+    ).toEqual({ ok: true, model: "gemini-4-neon-high" });
+
+    expect(
+      checkRestartQuota({
+        provider: "antigravity",
+        usualModel: "claude-sonnet-5-5-medium",
+        secondModel: "gemini-4-neon-high",
+        currentModel: "gemini-4-neon-high",
+        minQuotaPercent: 10,
+        now: NOW,
+        quota: AGY_GEMINI_LOW,
+      }),
+    ).toEqual({ ok: true, model: "claude-sonnet-5-5-medium" });
+
+    expect(
+      checkRestartQuota({
+        provider: "antigravity",
+        usualModel: "custom-model",
+        secondModel: "gemini-4-neon-high",
+        currentModel: "custom-model",
+        minQuotaPercent: 10,
+        now: NOW,
+        quota: AGY_CLAUDE_LOW,
+      }),
+    ).toEqual({ ok: false });
+
+    expect(
+      checkRestartQuota({
+        provider: "antigravity",
+        usualModel: "claude-sonnet-5-5-medium",
+        currentModel: "claude-sonnet-5-5-medium",
+        minQuotaPercent: 10,
+        now: NOW,
+        quota: AGY_CLAUDE_LOW,
+      }),
+    ).toEqual({ ok: false });
+  });
+});
+
+describe("checkRestartQuota: ignore-quota and minQuotaPercent 0", () => {
+  it("skips live quota and refuses only on an active hit for the other group", () => {
+    const currentHit = hit({
+      provider: "antigravity",
+      model: "claude-sonnet-5-5-medium",
+      limit: "5-hour third-party",
+      resetsAt: FUTURE_EARLY,
+    });
+    const otherHit = hit({
+      provider: "antigravity",
+      model: "gemini-4-neon-high",
+      limit: "5-hour gemini",
+      resetsAt: FUTURE_EARLY,
+    });
+
+    for (const override of [
+      { ignoreQuota: true, minQuotaPercent: 10 },
+      { ignoreQuota: false, minQuotaPercent: 0 },
+    ]) {
+      expect(
+        checkRestartQuota({
+          provider: "antigravity",
+          usualModel: "claude-sonnet-5-5-medium",
+          secondModel: "gemini-4-neon-high",
+          currentModel: "claude-sonnet-5-5-medium",
+          ...override,
+          now: NOW,
+          quota: AGY_LOW_BOTH,
+          hitLimits: [currentHit],
+        }),
+      ).toEqual({ ok: true, model: "gemini-4-neon-high" });
+
+      const refused = checkRestartQuota({
+        provider: "antigravity",
+        usualModel: "claude-sonnet-5-5-medium",
+        secondModel: "gemini-4-neon-high",
+        currentModel: "claude-sonnet-5-5-medium",
+        ...override,
+        now: NOW,
+        quota: AGY_LOW_BOTH,
+        hitLimits: [currentHit, otherHit],
+      });
+      expect(refused.ok).toBe(false);
+      if (!refused.ok) {
+        expect(refused.low?.resetsAt).toBe(FUTURE_EARLY);
+      }
     }
   });
 });

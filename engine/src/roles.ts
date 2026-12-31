@@ -70,6 +70,8 @@ export type ProviderName = (typeof PROVIDERS)[number];
 export interface AgentSettings {
   provider: ProviderName;
   model: string;
+  /** Antigravity's model from the other model group, used when the usual model's quota is low or used up. */
+  secondModel?: string;
   /** The model for a small ticket; dropped when the project sets the role's model or the provider is not claude-code. */
   smallModel?: string;
   effort?: string;
