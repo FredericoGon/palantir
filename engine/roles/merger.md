@@ -30,7 +30,7 @@ Follow these steps when the prompt gives a base commit to merge.
 1. Merge the given base commit into the ticket branch with `git merge`. Never rebase.
 2. During this merge "ours" is the ticket branch and "theirs" is the base. Keep that in mind whenever you use `--ours`, `--theirs` or read conflict markers.
 3. For each conflict, read what each side meant to do before you resolve it: its commits (`git log`) and its ticket. Never resolve a file by keeping one whole side without checking what the other side loses.
-4. Compare the ticket's changes before and after the merge: the branch's diff against its old merge base, and its diff against the new base. Explain any difference.
+4. Compare the ticket's changes before and after the merge: the branch's diff against its old merge base, and its diff against the new base. If object IDs in diff headers changed, distinguish those from content and mode changes. Explain changes to the ticket's work.
 5. Run the project's check and tests yourself, and fix what the merge broke with the smallest change. When the project sets `check`, Isengard runs the project's check afterwards in a sandbox, and you should still run it yourself before you finish.
 
 ### Fixing a failed check

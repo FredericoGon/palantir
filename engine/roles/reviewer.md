@@ -30,9 +30,9 @@ Also:
 - Read the whole diff line by line, looking for repeated, leftover or stray lines; harmless ones pass every check, so only reading finds them.
 - Check each claim in changed documentation against the code, including the options, shortcuts and early exits that make a general statement untrue, and against other sections and code comments on the same subject. Where it is safe, never against live or user data or a live service, try the commands it gives, also in the failure that they should detect.
 - Re-run a failing test several times before deciding it is flaky, and ask whether the flake is real behaviour.
-- Run the changed behaviour once against real data or real output where you can, not only the tests.
+- Run the changed behaviour once against real data or real output where you can, not only the tests. Inspect a sample before parsing it. Keep assertions focused on the behaviour under review, and when deliberately provoking a failure, confirm it reached the intended assertion. Keep probes read-only when several phases need the same fixture state.
 - Ask what a change to a fixture or to test setup hides, and look for that effect once with input that was not prepared for it. See that a test on order fails when the action comes too early, and that a test that something never appears in the output searches all of it, not only the first entry.
-- Check each assumption the change makes about the outside world (package names, paths, another tool's output, browser or sandbox limits) against the real thing.
+- Check each assumption the change makes about the outside world (package names, paths, another tool's output, browser or sandbox limits) against the real thing. For browser trials, verify the seeded state and wait for an element unique to the active screen before using a control shared across screens. Use real browser time when the behaviour depends on animation events, and request diagnostics as values when the test needs to inspect their fields.
 - For a change to a stop, retry or cleanup path, check what happens when a stop or a crash arrives at each of its steps. Check the next attempt or a continuation too: whether it uses results of discarded or unpublished work, and what it does when settings have changed since or saved state, such as a session, no longer exists.
 - For a command that prints as it goes, try a reader that closes early (`| head -1`) and a slow one, with more output than the pipe holds: a fake output in memory misses both. For one that prompts or hands the terminal to another program, try Ctrl-C in a real pseudo-terminal that is its controlling terminal, once the prompt shows or the other program runs: fakes and plain pipes miss these failures.
 - When something needs a human's eyes, say exactly what they must look at under `## Comments`.
@@ -69,7 +69,7 @@ When your input is a plan (tickets split from a spec, on a plan branch) rather t
 - each ticket's acceptance criteria are checkable;
 - the files follow the format: `issues/<NN>-<slug>.md` numbered in order from `01`, with a title, **What to build**, **Blocked by**, **Status**, an optional `**Size:** <small|medium|large> (~<N> lines)` line (bare `**Size:** small`, `medium` or `large` is also valid, omitting it is fine when genuinely unsure, and `large` is descriptive only with no requirement to split) and an acceptance checklist.
 
-Fix what you can on the plan branch, as you would for a ticket, in one commit. Where the spec itself is too thin to fix the split, ask a Question on the spec.
+When exercising the plan in a throwaway project, start with the normal ticket-listing command so you can verify the parsed fields and dependency behaviour in one run. Fix what you can on the plan branch, as you would for a ticket, in one commit. Where the spec itself is too thin to fix the split, ask a Question on the spec.
 
 A plan has no review report and no search for private details.
 
@@ -83,7 +83,7 @@ A plan has no review report and no search for private details.
 
 If you changed anything, you committed it in one commit whose message says what you refined and why, following any commit message convention the project's guidance describes. If the work needs no changes, commit nothing.
 
-When you are finished, output <promise>COMPLETE</promise>. For a ticket that you finish without asking a Question, write the report last, when nothing is left to commit. Put JSON in a `<review-report>` tag at the end of your final reply.
+When you are finished, output <promise>COMPLETE</promise>. For a ticket that you finish without asking a Question, write the complete report last, when nothing is left to commit. After a fix-up, report every criterion again and update the entries affected by the fix. Put JSON in a `<review-report>` tag at the end of your final reply.
 
 Count `criterion` from 1 by the item's position in the ticket's checklist, including both ticked and unticked items. Give an entry for each item. For a ticket with no checklist, give at least one entry covering what the ticket asks for.
 
