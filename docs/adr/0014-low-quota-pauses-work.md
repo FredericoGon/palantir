@@ -1,5 +1,7 @@
 # When a provider's quota is low, Isengard waits for the reset and never switches provider
 
+*ADR 0030 changes this for Antigravity: Isengard tries the role's second model before it waits. The rest stands.*
+
 Before every run, Isengard looks at what is left on the limits that apply to that role's model. If one of them is below a minimum (10% by default), the run doesn't start. A ticket whose first role can't start is skipped. A ticket that already has finished work is paused: its branch is kept, and the pipeline continues from the next role after the reset, on the same provider. The session goes on to its other tickets, checking each one.
 
 An unknown quota never holds a run back. Claude Code only reports its limits during a run, so blocking on an unknown figure would stop a project that has never run from ever starting. The check lowers the number of runs that die halfway; it can't prevent them all, because a run that starts just above the minimum can still use up what is left.

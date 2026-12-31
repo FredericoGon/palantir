@@ -113,13 +113,20 @@ The first provider a project lists. The watch always uses it for new tickets, be
 
 **Reserve provider**:
 A provider a project keeps for last: Isengard suggests it for a ticket or a plan, and takes it for the merger, only when none of the project's other providers can run. A human can still choose it for any of them. The primary provider can also be a reserve provider; the watch then still uses it.
-_Avoid_: fallback provider (Isengard never switches by itself)
+_Avoid_: fallback provider (Isengard never switches provider by itself)
 
 **Limit**:
 One cap a provider sets on how much can be used over a period, such as five hours or a week, with a time when it resets. A provider can have separate limits for different groups of models.
 
 **Quota**:
 What is left on all of a provider's limits. It can be unknown, and an unknown quota never stops a run.
+
+**Model group**:
+The models of one provider that share the same limits. Antigravity has two: Gemini models, and Claude and GPT models.
+
+**Second model**:
+The model from Antigravity's other model group that a role runs on when the quota of its usual model is low or used up. The provider stays the same.
+_Avoid_: fallback model, backup model
 
 **Planner**:
 The role that splits a spec into tickets, from the spec and the codebase alone. Only a human starts it, one spec at a time, and its tickets reach the base branch only through a pull request the human merges.
