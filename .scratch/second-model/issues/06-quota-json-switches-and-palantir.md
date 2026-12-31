@@ -2,9 +2,10 @@
 
 **What to build:** Expose Antigravity's currently switching roles in `isengard quota --json` (and text output), forward run `switchedFrom` data from Palantír's server, and display both in Palantír's Run dialog, Plan dialog, and ticket details while staying backward compatible with older Isengard versions and records.
 
-1. **`isengard quota --json` and text output** in `engine/src/quota.ts` (and `engine/src/core/quota.ts` / `engine/src/adapters/quota-check.ts`):
+1. **`isengard quota --json` and text output** in `engine/src/quota.ts` (and `engine/src/core/quota.ts` / `engine/src/adapters/quota-check.ts` / `engine/src/session.ts` / `engine/src/plan.ts`):
    - Add `RoleModelSwitch = { readonly role: string; readonly from: string; readonly to: string; readonly reason: string }` and optional `switches?: RoleModelSwitch[]` on `ProviderQuota` (keeping `QuotaReport.schemaVersion: 1`).
-   - In `projectQuotas(cwd, now)`: for the `antigravity` quota entry when `config.minQuotaPercent > 0`, evaluate every role configured in `config.providerAgents.antigravity` (pipeline roles in configured order, then any remaining roles such as `planner`, `fixer`, `merger`) using `chooseModel` with the Antigravity quota reading just taken and `readLimitHits(cwd)`. Attach `switches` when at least one role would switch; omit it when none would switch or when `minQuotaPercent === 0`.
+   - Add a reusable helper (for example `withAntigravitySwitches(quotas, config, cwd, now, ignoreQuota)`, mirroring `withFixerAdvisories`): for the `antigravity` quota entry when `config.minQuotaPercent > 0` and `!ignoreQuota`, evaluate every role configured in `config.providerAgents.antigravity` (pipeline roles in configured order, then any remaining roles such as `planner`, `fixer`, `merger`) using `chooseModel` with the Antigravity quota reading just taken and `readLimitHits(cwd)`. Attach `switches` when at least one role would switch; omit it when none would switch or when `minQuotaPercent === 0`.
+   - Call `withAntigravitySwitches` in `projectQuotas(cwd, now)` (`engine/src/quota.ts`) and in the interactive provider pickers (`chooseInteractively` in `engine/src/session.ts` and `askPlanProvider` in `engine/src/plan.ts`), so both `isengard quota` and the interactive pickers receive `switches`.
    - In `formatQuotas`: when `q.switches` is non-empty, print one indented line per switch under that provider (for example `  <role> would run on <to> instead of <from>: <reason>`), so both `isengard quota` and the interactive provider picker show it.
 
 2. **Palantír server** in `server.mjs`:
@@ -13,7 +14,7 @@
 
 3. **Palantír UI** in `index.html`:
    - In `quotaHtml` and `askProvider`: when Antigravity's quota entry includes `switches`, show the roles relevant to the dialog (`planner` and `reviewer` in the Plan dialog; ticket pipeline roles — roles other than `planner`, `fixer`, and `merger` — in the Run and Run-ticket dialogs) with both models and the switch reason before the developer confirms.
-   - For single-provider Antigravity projects (where Palantír uses `confirm(...)` instead of `askProvider`): fetch `/quota` for both Run and Plan actions when `singleProviderOfList(list) === "antigravity"` and include any relevant role switches in the confirmation prompt before the developer confirms.
+   - In the `confirm(...)` branch (used for single-provider Antigravity projects, and when continuing paused or resumed tickets/plans on Antigravity where `askProvider` is skipped): fetch `/quota` for Run and Plan actions when `singleProviderOfList(list) === "antigravity"` or when continuing paused/resumed work on `"antigravity"`, and include any relevant role switches in the confirmation prompt before the developer confirms.
    - In `ticketCard`: when a run carries `switchedFrom`, show the model that actually ran, that it ran instead of `switchedFrom.model`, and `switchedFrom.reason` (escaped as plain text).
    - When `switches` or `switchedFrom` is absent (older Isengard or older records), render identically to today.
 
