@@ -1,6 +1,6 @@
 # Use Antigravity's other models when one quota is used up
 
-**Status:** ready-for-planner
+**Status:** planned
 
 Decision record: `docs/adr/0030-antigravity-switches-to-its-other-model-group.md`.
 

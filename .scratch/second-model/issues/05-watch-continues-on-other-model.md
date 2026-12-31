@@ -1,0 +1,31 @@
+# 05: Continue paused and limit-failed tickets in watch when the other model is available
+
+**What to build:** Update `isengard watch` so a ticket paused, skipped, or failed on a limit no longer waits for that limit's reset when Antigravity's other model has enough quota, while preserving the daily cap and single-retry rules.
+
+1. **Watch history and skip logic** in `engine/src/adapters/watch-history.ts` and `engine/src/core/watch.ts`:
+   - In `engine/src/adapters/watch-history.ts` (`parseTicketEvent`), read optional `pauseProvider?: string` from `pause.provider` on paused ticket records and include it on `WatchHistoryEvent`. Older records without `pause.provider` stay valid.
+   - In `engine/src/core/watch.ts`, add `pauseProvider?: string` to `WatchHistoryEvent` and `WatchTicketState`, and add optional `canRunNow?: boolean` to `WatchSkipInput`:
+     - In `decideWatchSkip`: when `state.outcome === "paused"` and `canRunNow === true`, return `undefined` so the watch continues the paused ticket at this check even if `state.resetsAt` is still in the future or unknown.
+     - When `state.outcome === "failed"` with `state.failureKind === "limit-reached"` and `state.consecutiveLimitFailures === 1` and `canRunNow === true`, return `undefined` so the watch retries the ticket at this check even before `state.resetsAt` (or when `resetsAt` is unknown).
+     - Keep `state.consecutiveLimitFailures > 1` requiring a human (`needs a human after limit reached again...`) regardless of `canRunNow`, so the rule that a first role is retried only once after a limit still holds.
+
+2. **Watch quota probe in `engine/src/session.ts`** (`watchSkip` and `runClaimed`):
+   - Before calling `findReadyTickets` in `runClaimed` when `options.watch` is set: inspect `readWatchTicketStates(options.cwd)`. If any state is `paused` or `failed` (`limit-reached` with `consecutiveLimitFailures === 1`) and its provider (`state.pauseProvider ?? config.providers[0]`) is `"antigravity"` and `config.minQuotaPercent > 0`, read Antigravity's quota once (via `options.readQuota ?? readProviderQuota`) and `readLimitHits(options.cwd)`.
+   - Inside `watchSkip`, for a candidate ticket in one of those states on `"antigravity"`, evaluate `chooseModel` for its target role (`state.pauseRole ?? config.pipeline[0]`, with `settingsForTicket(..., ticket.small)` and the quota reading just taken) and pass `canRunNow: decision.ok` into `decideWatchSkip`.
+   - Verify that when a ticket continues and triggers an automatic mid-run restart (from ticket 04), only one `ticket` record is written and `watch.startedToday` / `capRemaining` counts it as one ticket against `watch.maxTicketsPerDay`.
+
+3. **Docs** in `engine/README.md`:
+   - Update the Watch and Pausing sections to note that `isengard watch` continues a paused, skipped, or first-limit-failed Antigravity ticket at its next check as soon as the other model has enough quota, that an automatic mid-run restart does not count as another ticket against the daily cap, and that the one-retry rule for a first role after a limit still holds.
+
+Covers user stories 3 and 4 (watch).
+
+**Blocked by:** 04
+
+**Status:** ready-for-agent
+
+**Size:** medium (~250 lines)
+
+- [ ] `decideWatchSkip` unblocks a `paused` ticket (with future or unknown `resetsAt`) and a first-time `failed` (`limit-reached`, `consecutiveLimitFailures === 1`) ticket when `canRunNow` is `true`, while still skipping when `canRunNow` is `false`/absent and still leaving `consecutiveLimitFailures > 1` for a human.
+- [ ] `isengard watch` continues a paused Antigravity ticket before its recorded reset time when the other model has enough quota, running the paused role on that available model, and still waits when both models are low.
+- [ ] `isengard watch` retries a first-role limit-failed Antigravity ticket before the reset when the other model has enough quota, still retries a first role only once after a limit, and does not count an automatic mid-run restart as an extra ticket against `watch.maxTicketsPerDay`.
+- [ ] Engine tests in `engine/test/core-watch.test.ts` and `engine/test/watch-reset.test.ts` cover all cases above, and `npm run check` in `engine/` and `npm test` at the root pass.
