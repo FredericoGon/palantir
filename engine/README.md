@@ -977,7 +977,8 @@ Schema 10 adds `size`, `estimate` and `estimatesByProvider` to each ticket and `
             "outputTokens": { "low": 22000, "median": 25000, "high": 28000 },
             "totalTokens": { "low": 5657000, "median": 6410000, "high": 7163000 },
             "failureRate": 0,
-            "reworkRate": 0.3333333333333333
+            "reworkRate": 0.3333333333333333,
+            "reviewerCorrectionSize": null
           },
           "estimatesByProvider": {
             "claude-code": {
@@ -989,7 +990,8 @@ Schema 10 adds `size`, `estimate` and `estimatesByProvider` to each ticket and `
               "outputTokens": { "low": 22000, "median": 25000, "high": 28000 },
               "totalTokens": { "low": 5657000, "median": 6410000, "high": 7163000 },
               "failureRate": 0,
-              "reworkRate": 0.3333333333333333
+              "reworkRate": 0.3333333333333333,
+              "reviewerCorrectionSize": null
             },
             "codex": null
           }
@@ -1011,9 +1013,10 @@ Schema 10 adds `size`, `estimate` and `estimatesByProvider` to each ticket and `
 - Isengard uses the project's own history, capped at the 50 most recent matching pipelines. It matches the implementer's provider and model after ticket-size routing. `model` can be `null` when the implementer uses the provider's default. With a check configured, Isengard matches records where a check ran. Without a check configured, it matches records without a check. It uses ticket pipelines started by `run`, `watch` or `answer`, including legacy pipelines without a recorded starter. `sampleSize` counts the comparable finished pipelines used for duration.
 - Each range has numeric `low`, `median` and `high` values. A `model` range uses the 20th, 50th and 80th percentiles of the comparable values. A `curve` scales the range to the expected changed lines when there is a target line count and at least eight usable samples with varying line counts. For a bare label, the target is the median of at least three positive historical line counts in that size bucket. With fewer counts, the defaults are 75 lines for `small`, 300 for `medium` and 800 for `large`. The ticket's `method` describes its duration range. Token ranges are fitted separately and can be `null` when fewer than five samples have positive usage for that metric. Token counts sum runs and their retros across the pipeline. `totalTokens` includes input, output, cache reads and cache writes.
 - Risk rates are ratios from 0 to 1, each `null` when its sample has fewer than five tickets. `failureRate` counts unsuccessful ticket outcomes, excluding pauses, Questions, quota limits, runs that did not start and stopped runs. `reworkRate` counts finished pipelines where the reviewer committed. It uses the ticket's size bucket if at least five comparable reviewed pipelines are in that bucket, or all comparable reviewed pipelines otherwise.
+- `reviewerCorrectionSize` is a nonnegative number or `null` emitted on every ticket estimate (including each non-null entry of `estimatesByProvider`). It uses the same comparable group already chosen for `reworkRate` (a sparse correction sample in a size bucket never widens the group on its own). Each reworked pipeline in that group contributes one total: added plus deleted lines across the unique work `commits` (excluding `retro.commits`) of its built-in `reviewer` Run records, using the exclusions for the configured tickets directory, `.scratch/`, lockfiles, binaries and historical `linguist-generated` attributes. Complete zero-line corrections count toward the minimum of five; a missing reference on a committed reviewer run, a missing commit object or an unreadable commit leaves that ticket's correction size unknown without removing it from `reworkRate`. With at least five complete totals, Isengard returns their median (the midpoint of the two middle values for an even sample, at full precision); otherwise it emits `null`.
 - A feature estimate combines ranges for the remaining agent tickets that have estimates. `estimatedCount` counts those tickets and `totalCount` counts all remaining agent tickets, including blocked tickets. The feature's `estimate` is `null` when none have estimates. Each total adds the medians and combines the distances to the bounds in quadrature. A feature token range is `null` if any contributing ticket lacks that range. Palantír shows the counts when only part of the feature has estimates.
 
-After an Isengard upgrade, estimates appear as soon as the project has enough comparable history, including records from before the upgrade. For comparable pipelines that ended `done` or `ready-for-human` and lack `changedLines`, Isengard measures available commits from their Run records, including retro commits, in local Git at read time. Missing commits are skipped and the records stay append-only. The terminal text listing stays the same. Palantír continues to list tickets from older Isengard versions, with size and estimates available from schema 10 onward.
+After an Isengard upgrade, estimates appear as soon as the project has enough comparable history, including records from before the upgrade. For comparable pipelines that ended `done` or `ready-for-human` and lack `changedLines`, Isengard measures available commits from their Run records, including retro commits, in local Git at read time. Reviewer correction sizes are measured in the same shared Git batch from built-in `reviewer` Run record `commits`. Missing commits are skipped for whole-ticket backfill (and leave an affected ticket's correction size unknown), and the records stay append-only. The terminal text listing stays the same. Palantír continues to list tickets from older Isengard versions, with size and estimates available from schema 10 onward.
 
 ## One pull request per feature
 

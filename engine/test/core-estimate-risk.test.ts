@@ -5,6 +5,7 @@ import {
   combineFeatureEstimates,
   estimateTicket,
   failureRate,
+  reviewerCorrectionSize,
   reworkRate,
   sessionTicketKey,
   type ComparableHistoryTarget,
@@ -534,6 +535,7 @@ describe("estimateTicket: combined prediction and risk rates", () => {
     expect(estimate?.sampleSize).toBe(5);
     expect(estimate?.failureRate).toBeCloseTo(1 / 6, 10);
     expect(estimate?.reworkRate).toBeCloseTo(1 / 5, 10);
+    expect(estimate?.reviewerCorrectionSize).toBeNull();
 
     // Fewer than 5 finished samples yields null even when failureRate alone would have >=5 eligible.
     const tooFewFinished = buildRecords([
@@ -545,5 +547,159 @@ describe("estimateTicket: combined prediction and risk rates", () => {
     ]);
     expect(failureRate(tooFewFinished, DEFAULT_COHORT)).toBeCloseTo(2 / 5, 10);
     expect(estimateTicket(tooFewFinished, DEFAULT_TARGET)).toBeNull();
+  });
+});
+
+function correctionKeyFor(index: number): string {
+  const num = String(index).padStart(3, "0");
+  return sessionTicketKey(`2026-11-10T${num}`, `feature-r/${num}`);
+}
+
+function buildReviewedMediumRecords(reworkedCount: number, total: number): EstimateRecord[] {
+  return buildRecords(
+    Array.from({ length: total }, (_, i) => ({
+      index: i + 1,
+      outcome: "done",
+      reviewerOutcomes: [i < reworkedCount ? "committed" : "no-commits"],
+      changedLines: 200 + i * 20,
+    })),
+  );
+}
+
+describe("reviewerCorrectionSize: median, zero counts, and eligibility", () => {
+  it("returns exact median for odd and even samples including zero and full-precision midpoints", () => {
+    const oddRecords = buildReviewedMediumRecords(5, 8);
+    const oddCorrections = new Map<string, number>([
+      [correctionKeyFor(1), 100],
+      [correctionKeyFor(2), 2],
+      [correctionKeyFor(3), 16],
+      [correctionKeyFor(4), 8],
+      [correctionKeyFor(5), 12],
+      // Accepted review entry must be ignored even if present in the map.
+      [correctionKeyFor(6), 999],
+    ]);
+
+    const oddEstimate = estimateTicket(oddRecords, DEFAULT_TARGET, undefined, oddCorrections);
+    expect(oddEstimate?.reworkRate).toBeCloseTo(5 / 8, 10);
+    expect(oddEstimate?.reviewerCorrectionSize).toBe(12);
+    expect(reviewerCorrectionSize(oddRecords, DEFAULT_TARGET, undefined, oddCorrections)).toBe(12);
+
+    const evenRecords = buildReviewedMediumRecords(6, 8);
+    const withZero = new Map<string, number>([
+      [correctionKeyFor(1), 0],
+      [correctionKeyFor(2), 2],
+      [correctionKeyFor(3), 8],
+      [correctionKeyFor(4), 12],
+      [correctionKeyFor(5), 16],
+      [correctionKeyFor(6), 100],
+    ]);
+    const evenEstimate = estimateTicket(evenRecords, DEFAULT_TARGET, undefined, withZero);
+    expect(evenEstimate?.reworkRate).toBeCloseTo(6 / 8, 10);
+    expect(evenEstimate?.reviewerCorrectionSize).toBe(10);
+
+    const fractional = new Map<string, number>([
+      [correctionKeyFor(1), 1],
+      [correctionKeyFor(2), 3],
+      [correctionKeyFor(3), 5],
+      [correctionKeyFor(4), 8],
+      [correctionKeyFor(5), 20],
+      [correctionKeyFor(6), 40],
+    ]);
+    expect(reviewerCorrectionSize(evenRecords, DEFAULT_TARGET, undefined, fractional)).toBe(6.5);
+  });
+
+  it("requires five measured reworked tickets and ignores unmeasured, negative, or non-finite values", () => {
+    const records = buildReviewedMediumRecords(7, 7);
+    const onlyFourValid = new Map<string, number>([
+      [correctionKeyFor(1), 0],
+      [correctionKeyFor(2), 5],
+      [correctionKeyFor(3), 10],
+      [correctionKeyFor(4), 15],
+      [correctionKeyFor(5), Number.NaN],
+      [correctionKeyFor(6), -3],
+    ]);
+    const est = estimateTicket(records, DEFAULT_TARGET, undefined, onlyFourValid);
+    expect(est?.reworkRate).toBe(1);
+    expect(est?.reviewerCorrectionSize).toBeNull();
+    expect(
+      reviewerCorrectionSize(
+        records,
+        { ...DEFAULT_TARGET, provider: null },
+        undefined,
+        onlyFourValid,
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("reviewerCorrectionSize: shared bucket selection and fallback", () => {
+  it("shares the rate bucket selection without widening on sparse corrections and follows model-wide fallback", () => {
+    const records = buildRecords([
+      // Small bucket: 5 reviewed tickets (all reworked), only 4 have measured corrections -> rate=1, size=null.
+      { index: 1, outcome: "done", reviewerOutcomes: ["committed"], changedLines: 40 },
+      { index: 2, outcome: "done", reviewerOutcomes: ["committed"], changedLines: 60 },
+      { index: 3, outcome: "done", reviewerOutcomes: ["committed"], changedLines: 80 },
+      { index: 4, outcome: "done", reviewerOutcomes: ["committed"], changedLines: 100 },
+      { index: 5, outcome: "done", reviewerOutcomes: ["committed"], changedLines: 120 },
+      // Medium bucket: 5 reviewed tickets, all 5 measured -> rate=1, size=30.
+      { index: 6, outcome: "done", reviewerOutcomes: ["committed"], changedLines: 200 },
+      { index: 7, outcome: "done", reviewerOutcomes: ["committed"], changedLines: 250 },
+      { index: 8, outcome: "done", reviewerOutcomes: ["committed"], changedLines: 300 },
+      { index: 9, outcome: "done", reviewerOutcomes: ["committed"], changedLines: 350 },
+      { index: 10, outcome: "done", reviewerOutcomes: ["committed"], changedLines: 400 },
+      // Large bucket: 2 reviewed tickets (not reworked) -> falls back to model-wide (10/12, 9 measured).
+      { index: 11, outcome: "done", reviewerOutcomes: ["no-commits"], changedLines: 600 },
+      { index: 12, outcome: "done", reviewerOutcomes: ["no-commits"], changedLines: 700 },
+    ]);
+    const corrections = new Map<string, number>([
+      [correctionKeyFor(1), 2],
+      [correctionKeyFor(2), 4],
+      [correctionKeyFor(3), 6],
+      [correctionKeyFor(4), 8],
+      // index 5 unmeasured -> small bucket has only 4 measured corrections.
+      [correctionKeyFor(6), 10],
+      [correctionKeyFor(7), 20],
+      [correctionKeyFor(8), 30],
+      [correctionKeyFor(9), 40],
+      [correctionKeyFor(10), 50],
+    ]);
+
+    const smallEst = estimateTicket(
+      records,
+      { ...DEFAULT_COHORT, size: { label: "small", estimatedLines: 80 } },
+      undefined,
+      corrections,
+    );
+    expect(smallEst?.reworkRate).toBe(1);
+    expect(smallEst?.reviewerCorrectionSize).toBeNull();
+
+    const mediumEst = estimateTicket(
+      records,
+      { ...DEFAULT_COHORT, size: { label: "medium", estimatedLines: 300 } },
+      undefined,
+      corrections,
+    );
+    expect(mediumEst?.reworkRate).toBe(1);
+    expect(mediumEst?.reviewerCorrectionSize).toBe(30);
+
+    // Large bucket (<5 reviewed) falls back to model-wide: sorted [2,4,6,8,10,20,30,40,50] -> median 10.
+    const largeEst = estimateTicket(
+      records,
+      { ...DEFAULT_COHORT, size: { label: "large", estimatedLines: 700 } },
+      undefined,
+      corrections,
+    );
+    expect(largeEst?.reworkRate).toBeCloseTo(10 / 12, 10);
+    expect(largeEst?.reviewerCorrectionSize).toBe(10);
+
+    // Null size also uses model-wide group.
+    const noSizeEst = estimateTicket(
+      records,
+      { ...DEFAULT_COHORT, size: null },
+      undefined,
+      corrections,
+    );
+    expect(noSizeEst?.reworkRate).toBeCloseTo(10 / 12, 10);
+    expect(noSizeEst?.reviewerCorrectionSize).toBe(10);
   });
 });

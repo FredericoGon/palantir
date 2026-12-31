@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  collectReviewerCorrectionCommits,
   collectSessionTicketCommits,
   computeTicketEstimates,
   readEstimateRecords,
@@ -774,6 +775,7 @@ describe("ticket-estimates adapter: opt-out and fallback safety", () => {
     });
     expect(batchCalls).toBe(1);
     expect(findTicket(jsonView, "f/01").estimate?.method).toBe("model");
+    expect(findTicket(jsonView, "f/01").estimate?.reviewerCorrectionSize).toBeNull();
   });
 });
 
@@ -805,6 +807,10 @@ describe("isengard tickets --json: real Git repo integration", () => {
 
     const medLow = requireDefined(findTicket(overview, "f/02").estimate, "f/02 estimate");
     const medHigh = requireDefined(findTicket(overview, "f/03").estimate, "f/03 estimate");
+    expect(Object.hasOwn(medLow, "reviewerCorrectionSize")).toBe(true);
+    expect(medLow.reviewerCorrectionSize).toBeNull();
+    expect(Object.hasOwn(medHigh, "reviewerCorrectionSize")).toBe(true);
+    expect(medHigh.reviewerCorrectionSize).toBeNull();
     expect(findTicket(overview, "f/02").size).toEqual({ label: "medium", estimatedLines: 200 });
     expect(findTicket(overview, "f/03").size).toEqual({ label: "medium", estimatedLines: 450 });
     expect(medLow).toMatchObject({
@@ -848,6 +854,13 @@ describe("isengard tickets --json: real Git repo integration", () => {
 
     const feature = findFeature(overview, "f");
     expect(feature.estimate).toEqual(combineFeatureEstimates(feature.tickets));
+    expect(Object.keys(requireDefined(feature.estimate, "feature estimate")).sort()).toEqual([
+      "durationMin",
+      "estimatedCount",
+      "outputTokens",
+      "totalCount",
+      "totalTokens",
+    ]);
     expect(feature.estimate?.estimatedCount).toBe(4);
     expect(feature.estimate?.totalCount).toBe(5);
   });
@@ -990,5 +1003,646 @@ describe("isengard tickets --json: model routing and check cohorts", () => {
     expect(findTicket(overview, "f/09").estimate).toBeNull();
     expect(findFeature(overview, "f").estimate?.estimatedCount).toBe(4);
     expect(findFeature(overview, "f").estimate?.totalCount).toBe(6);
+  });
+});
+
+const MISSING_COMMIT_SHA = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+
+interface CorrectionTicketSpec {
+  readonly session: string;
+  readonly ticket: string;
+  readonly index: number;
+  readonly provider?: string;
+  readonly model?: string;
+  readonly implLines: number;
+  readonly reviewerRuns: readonly {
+    readonly role?: string;
+    readonly outcome: "committed" | "no-commits";
+    readonly commits: readonly string[];
+    readonly retroCommits?: readonly string[];
+  }[];
+  readonly changedLines?: number;
+  readonly startedBy?: string;
+  readonly outcome?: string;
+}
+
+function makeRunEntry(
+  spec: CorrectionTicketSpec,
+  meta: {
+    readonly schemaVersion: 11 | 12;
+    readonly provider: string;
+    readonly model: string;
+    readonly startedAt: string;
+    readonly endedAt: string;
+  },
+  run: {
+    readonly role: string;
+    readonly outcome: "committed" | "no-commits";
+    readonly commits: readonly string[];
+    readonly retroCommits?: readonly string[];
+    readonly tokens: { readonly input: number; readonly output: number };
+    readonly retroTokens: { readonly input: number; readonly output: number };
+  },
+): object {
+  return {
+    schemaVersion: meta.schemaVersion,
+    kind: "run",
+    session: spec.session,
+    project: "demo",
+    ticket: spec.ticket,
+    ticketPath: `.scratch/hist/issues/${spec.ticket}.md`,
+    role: run.role,
+    roleHash: "abc123def456",
+    provider: meta.provider,
+    model: meta.model,
+    startedAt: meta.startedAt,
+    endedAt: meta.endedAt,
+    outcome: run.outcome,
+    start: "new",
+    tokens: { ...run.tokens, cacheRead: 0, cacheWrite: 0 },
+    branch: `sandcastle/hist/${spec.session}`,
+    commits: [...run.commits],
+    retro: {
+      outcome: "done",
+      tokens: { ...run.retroTokens, cacheRead: 0, cacheWrite: 0 },
+      commits: [...(run.retroCommits ?? [])],
+      findings: [],
+    },
+  };
+}
+
+function buildCorrectionTicketRows(dir: string, spec: CorrectionTicketSpec): object[] {
+  const startMs = BASE_TIME_MS + spec.index * HOUR_MS;
+  const schemaVersion: 11 | 12 = spec.changedLines === undefined ? 11 : 12;
+  const meta = {
+    schemaVersion,
+    provider: spec.provider ?? "claude-code",
+    model: spec.model ?? "opus",
+    startedAt: new Date(startMs).toISOString(),
+    endedAt: new Date(startMs + (10 + (spec.index % 8)) * MINUTE_MS).toISOString(),
+  };
+  const implSha = commitLines(
+    dir,
+    `src/impl-${spec.session}.txt`,
+    spec.implLines,
+    `impl ${spec.session}`,
+  );
+  const rows: object[] = [
+    makeRunEntry(spec, meta, {
+      role: "implementer",
+      outcome: "committed",
+      commits: [implSha],
+      tokens: { input: 90_000, output: 10_000 },
+      retroTokens: { input: 100, output: 50 },
+    }),
+  ];
+  for (const rev of spec.reviewerRuns) {
+    rows.push(
+      makeRunEntry(spec, meta, {
+        role: rev.role ?? "reviewer",
+        outcome: rev.outcome,
+        commits: rev.commits,
+        ...(rev.retroCommits === undefined ? {} : { retroCommits: rev.retroCommits }),
+        tokens: { input: 200, output: 100 },
+        retroTokens: { input: 0, output: 0 },
+      }),
+    );
+  }
+  rows.push({
+    schemaVersion: meta.schemaVersion,
+    kind: "ticket",
+    session: spec.session,
+    project: "demo",
+    ticket: spec.ticket,
+    ticketPath: `.scratch/hist/issues/${spec.ticket}.md`,
+    branch: `sandcastle/hist/${spec.session}`,
+    startedAt: meta.startedAt,
+    endedAt: meta.endedAt,
+    ticketBlob: null,
+    startedBy: spec.startedBy ?? "run",
+    outcome: spec.outcome ?? "done",
+    pullRequest: null,
+    check: PASSING_CHECK,
+    ...(spec.changedLines === undefined ? {} : { changedLines: spec.changedLines }),
+  });
+  return rows;
+}
+
+function commitExcludedOnly(dir: string, tag: string): string {
+  writeFileSync(join(dir, ".gitattributes"), "*.gen.ts linguist-generated\n");
+  mkdirSync(join(dir, ".scratch/hist/issues"), { recursive: true });
+  const ticketFile = `.scratch/hist/issues/${tag}.md`;
+  const binFile = `asset-${tag}.bin`;
+  const genFile = `schema-${tag}.gen.ts`;
+  writeFileSync(join(dir, ticketFile), "ticket note\nline 2\n");
+  writeFileSync(join(dir, "package-lock.json"), `{"tag":"${tag}"}\nline2\n`);
+  writeFileSync(join(dir, binFile), Buffer.from([0, 1, 2, 0, 3]));
+  writeFileSync(join(dir, genFile), "gen1\ngen2\ngen3\n");
+  git(dir, "add", ".gitattributes");
+  git(dir, "commit", "-qm", `attrs ${tag}`);
+  git(dir, "add", ticketFile, "package-lock.json", binFile, genFile);
+  git(dir, "commit", "-qm", `excluded-only ${tag}`);
+  return git(dir, "rev-parse", "HEAD");
+}
+
+function removeCommitTreeObject(dir: string, sha: string): void {
+  const treeSha = git(dir, "rev-parse", `${sha}^{tree}`);
+  const treePath = join(
+    dir,
+    git(dir, "rev-parse", "--git-path", `objects/${treeSha.slice(0, 2)}/${treeSha.slice(2)}`),
+  );
+  rmSync(treePath);
+}
+
+function reviewedSpec(
+  index: number,
+  changedLines: number,
+  reviewerRuns: CorrectionTicketSpec["reviewerRuns"],
+): CorrectionTicketSpec {
+  return {
+    session: `r${String(index)}`,
+    ticket: `h/${String(index).padStart(2, "0")}`,
+    index,
+    implLines: 180 + index * 20,
+    changedLines,
+    reviewerRuns,
+  };
+}
+
+function eightReviewedSpecs(
+  shas: {
+    readonly c2: string;
+    readonly c8: string;
+    readonly c12: string;
+    readonly c16a: string;
+    readonly c16b: string;
+    readonly c100: string;
+    readonly retroOnly: string;
+    readonly secondRevSha: string;
+    readonly zeroSha: string;
+  },
+  includeZeroSixth: boolean,
+): CorrectionTicketSpec[] {
+  const accepted: CorrectionTicketSpec["reviewerRuns"] = [{ outcome: "no-commits", commits: [] }];
+  return [
+    reviewedSpec(1, 202, [
+      { outcome: "committed", commits: [shas.c2], retroCommits: [shas.retroOnly] },
+    ]),
+    reviewedSpec(2, 228, [
+      { outcome: "no-commits", commits: [] },
+      { outcome: "committed", commits: [shas.c8] },
+      { role: "second-reviewer", outcome: "committed", commits: [shas.secondRevSha] },
+    ]),
+    reviewedSpec(3, 252, [
+      { outcome: "committed", commits: [shas.c12, shas.c12, shas.c12.slice(0, 8)] },
+    ]),
+    reviewedSpec(4, 276, [
+      { outcome: "committed", commits: [shas.c16a] },
+      { outcome: "committed", commits: [shas.c16a, shas.c16b] },
+    ]),
+    reviewedSpec(5, 380, [{ outcome: "committed", commits: [shas.c100] }]),
+    reviewedSpec(
+      6,
+      300,
+      includeZeroSixth ? [{ outcome: "committed", commits: [shas.zeroSha] }] : accepted,
+    ),
+    reviewedSpec(7, 320, accepted),
+    reviewedSpec(8, 340, accepted),
+    {
+      session: "fix-1",
+      ticket: "h/09",
+      index: 9,
+      implLines: 200,
+      startedBy: "fix",
+      reviewerRuns: [{ role: "fixer", outcome: "committed", commits: [shas.secondRevSha] }],
+    },
+    {
+      session: "merge-1",
+      ticket: "h/10",
+      index: 10,
+      implLines: 200,
+      startedBy: "merge",
+      reviewerRuns: [{ role: "merger", outcome: "committed", commits: [shas.secondRevSha] }],
+    },
+  ];
+}
+
+function setupEightReviewedRepo(includeZeroSixth: boolean): {
+  readonly dir: string;
+  readonly rawJsonl: string;
+} {
+  const dir = initRepo("isengard-rev-corr-");
+  writeConfig(dir, {
+    sandbox: "bwrap",
+    check: ["npm test"],
+    providers: [{ name: "claude-code" }],
+  });
+  git(dir, "checkout", "-q", "-b", "history-branch");
+  const shas = {
+    c2: commitLines(dir, "src/rev-2.txt", 2, "rev 2"),
+    c8: commitLines(dir, "src/rev-8.txt", 8, "rev 8"),
+    c12: commitLines(dir, "src/rev-12.txt", 12, "rev 12"),
+    c16a: commitLines(dir, "src/rev-16a.txt", 10, "rev 16a"),
+    c16b: commitLines(dir, "src/rev-16b.txt", 6, "rev 16b"),
+    c100: commitLines(dir, "src/rev-100.txt", 100, "rev 100"),
+    retroOnly: commitLines(dir, "src/retro-lesson.txt", 50, "retro lesson"),
+    secondRevSha: commitLines(dir, "src/second-rev.txt", 77, "second reviewer"),
+    zeroSha: commitExcludedOnly(dir, "zero"),
+  };
+  const rows = eightReviewedSpecs(shas, includeZeroSixth).flatMap((spec) =>
+    buildCorrectionTicketRows(dir, spec),
+  );
+  git(dir, "checkout", "-q", "main");
+  writeTicketFile(dir, "f", "01-ready", { title: "Target", size: "medium (~250 lines)" });
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "target ticket");
+  const rawJsonl = writeRunsJsonl(dir, rows);
+  return { dir, rawJsonl };
+}
+
+describe("reviewer correction size: commit collection rules", () => {
+  it("collects unique built-in reviewer work commits and rejects missing or invalid refs", () => {
+    const base: Omit<EstimateRunRecord, "role" | "outcome" | "commits" | "retro"> = {
+      kind: "run",
+      session: "s1",
+      ticket: "h/01",
+      provider: "claude-code",
+      model: "opus",
+    };
+    const validRuns: EstimateRunRecord[] = [
+      { ...base, role: "implementer", outcome: "committed", commits: ["impl-1"] },
+      { ...base, role: "reviewer", outcome: "no-commits", commits: [] },
+      {
+        ...base,
+        role: "reviewer",
+        outcome: "committed",
+        commits: ["rev-1", "rev-2", "rev-1"],
+        retro: { commits: ["retro-1"] },
+      },
+      { ...base, role: "reviewer", outcome: "committed", commits: ["rev-2", "rev-3"] },
+      { ...base, role: "second-reviewer", outcome: "committed", commits: ["second-1"] },
+      { ...base, role: "fixer", outcome: "committed", commits: ["fix-1"] },
+      { ...base, role: "merger", outcome: "committed", commits: ["merge-1"] },
+    ];
+    expect(collectReviewerCorrectionCommits(validRuns)).toEqual(["rev-1", "rev-2", "rev-3"]);
+    expect(
+      collectReviewerCorrectionCommits([
+        { ...base, role: "reviewer", outcome: "no-commits", commits: [] },
+      ]),
+    ).toBeNull();
+    expect(
+      collectReviewerCorrectionCommits([
+        { ...base, role: "reviewer", outcome: "committed", commits: ["rev-1"] },
+        { ...base, role: "reviewer", outcome: "committed", commits: [] },
+      ]),
+    ).toBeNull();
+
+    const dir = makeTempDir("isengard-invalid-ref-");
+    writeRunsJsonl(dir, [
+      {
+        kind: "run",
+        session: "s1",
+        ticket: "h/01",
+        role: "reviewer",
+        provider: "claude-code",
+        model: "opus",
+        outcome: "committed",
+        commits: ["rev-1", ""],
+      },
+    ]);
+    const parsedRuns = readEstimateRecords(dir).filter((r) => r.kind === "run");
+    expect(collectReviewerCorrectionCommits(parsedRuns)).toBeNull();
+  });
+});
+
+describe("reviewer correction size: completeness guard for custom batchers", () => {
+  it("ignores bare numeric batcher outputs without completeness evidence for corrections", () => {
+    const dir = makeTempDir("isengard-bare-batcher-");
+    writeConfig(dir, {
+      sandbox: "bwrap",
+      check: ["npm test"],
+      providers: [{ name: "claude-code" }],
+    });
+    const rows: object[] = [];
+    for (let i = 1; i <= 6; i += 1) {
+      rows.push(
+        ...buildSampleRecords({
+          schemaVersion: 11,
+          session: `s-${String(i)}`,
+          ticket: `h/${String(i).padStart(2, "0")}`,
+          index: i,
+          provider: "claude-code",
+          model: "opus",
+          durationMin: 10 + i,
+          outputTokens: 5_000,
+          totalTokens: 100_000,
+          implCommits: [`impl-${String(i)}`],
+          reviewerOutcome: "committed",
+          reviewerCommits: [`rev-${String(i)}`],
+          hasCheck: true,
+        }),
+      );
+    }
+    writeRunsJsonl(dir, rows);
+
+    const bareBatcher: ChangedLinesBatcher = (_cwd, commitLists) => {
+      const out = new Map<string, number>();
+      let n = 100;
+      for (const key of commitLists.keys()) {
+        out.set(key, n);
+        n += 10;
+      }
+      return out;
+    };
+    const result = computeTicketEstimates({
+      cwd: dir,
+      config: loadConfig(dir),
+      tickets: [
+        {
+          id: "f/01",
+          state: "ready",
+          size: { label: "medium", estimatedLines: 250 },
+          small: false,
+        },
+      ],
+      measureChangedLines: bareBatcher,
+    });
+    const est = requireDefined(result.get("f/01")?.get("claude-code"), "estimate");
+    expect(est.reworkRate).toBe(1);
+    expect(est.reviewerCorrectionSize).toBeNull();
+  });
+});
+
+describe("reviewer correction size: CLI median, multi-commit, duplicates, and exclusions", () => {
+  it("reports rate 5/8 and size 12 with multi-commit, duplicate refs, exclusions, and intact records", () => {
+    const { dir, rawJsonl } = setupEightReviewedRepo(false);
+    const overview = JSON.parse(runCliTickets(dir, ["--json"])) as TicketsOverview;
+    const est = requireDefined(findTicket(overview, "f/01").estimate, "f/01 estimate");
+
+    expect(overview.schemaVersion).toBe(10);
+    expect(est.reworkRate).toBeCloseTo(5 / 8, 10);
+    expect(est.reviewerCorrectionSize).toBe(12);
+    expect(findTicket(overview, "f/01").estimatesByProvider).toEqual({ "claude-code": est });
+    expect(readFileSync(join(dir, ".isengard/runs.jsonl"), "utf8")).toBe(rawJsonl);
+  });
+
+  it("reports rate 6/8 and size 10 when a complete excluded-only correction measures zero lines", () => {
+    const { dir } = setupEightReviewedRepo(true);
+    const overview = JSON.parse(runCliTickets(dir, ["--json"])) as TicketsOverview;
+    const est = requireDefined(findTicket(overview, "f/01").estimate, "f/01 estimate");
+
+    expect(est.reworkRate).toBeCloseTo(6 / 8, 10);
+    expect(est.reviewerCorrectionSize).toBe(10);
+  });
+});
+
+function seedCodexBucketRows(dir: string): object[] {
+  const rows: object[] = [];
+  for (const [idx, size] of [2, 4, 6, 8, 50].entries()) {
+    const revSha = commitLines(dir, `src/s-rev-${String(idx)}.txt`, size, `s rev ${String(idx)}`);
+    rows.push(
+      ...buildCorrectionTicketRows(dir, {
+        session: `codex-s-${String(idx)}`,
+        ticket: `cs/${String(idx)}`,
+        index: idx + 1,
+        provider: "codex",
+        model: "gpt-6.2-sol",
+        implLines: 50 + idx * 10,
+        changedLines: 50 + idx * 10,
+        reviewerRuns: [
+          { outcome: "committed", commits: idx === 4 ? [revSha, MISSING_COMMIT_SHA] : [revSha] },
+        ],
+      }),
+    );
+  }
+  for (const [idx, size] of [10, 20, 30, 40, 50].entries()) {
+    const revSha = commitLines(dir, `src/m-rev-${String(idx)}.txt`, size, `m rev ${String(idx)}`);
+    rows.push(
+      ...buildCorrectionTicketRows(dir, {
+        session: `codex-m-${String(idx)}`,
+        ticket: `cm/${String(idx)}`,
+        index: 20 + idx,
+        provider: "codex",
+        model: "gpt-6.2-sol",
+        implLines: 200 + idx * 20,
+        changedLines: 200 + idx * 20,
+        reviewerRuns: [{ outcome: "committed", commits: [revSha] }],
+      }),
+    );
+  }
+  for (let idx = 0; idx < 2; idx += 1) {
+    rows.push(
+      ...buildCorrectionTicketRows(dir, {
+        session: `codex-l-${String(idx)}`,
+        ticket: `cl/${String(idx)}`,
+        index: 40 + idx,
+        provider: "codex",
+        model: "gpt-6.2-sol",
+        implLines: 600 + idx * 50,
+        changedLines: 600 + idx * 50,
+        reviewerRuns: [{ outcome: "no-commits", commits: [] }],
+      }),
+    );
+  }
+  return rows;
+}
+
+function setupBucketAndProviderRepo(): string {
+  const dir = initRepo("isengard-bucket-prov-");
+  writeConfig(dir, {
+    sandbox: "bwrap",
+    check: ["npm test"],
+    providers: [{ name: "claude-code" }, { name: "codex" }],
+  });
+  git(dir, "checkout", "-q", "-b", "history-branch");
+  const rows = seedCodexBucketRows(dir);
+  for (let idx = 0; idx < 5; idx += 1) {
+    const revSha = commitLines(dir, `src/cc-rev-${String(idx)}.txt`, 5 + idx, `cc ${String(idx)}`);
+    rows.push(
+      ...buildCorrectionTicketRows(dir, {
+        session: `cc-m-${String(idx)}`,
+        ticket: `cc/${String(idx)}`,
+        index: 60 + idx,
+        provider: "claude-code",
+        model: "opus",
+        implLines: 210 + idx * 25,
+        changedLines: 210 + idx * 25,
+        reviewerRuns:
+          idx < 4
+            ? [{ outcome: "committed", commits: [revSha] }]
+            : [{ outcome: "no-commits", commits: [] }],
+      }),
+    );
+  }
+  git(dir, "checkout", "-q", "main");
+  writeTicketFile(dir, "f", "01-small", { title: "Small", size: "small (~70 lines)" });
+  writeTicketFile(dir, "f", "02-medium", { title: "Medium", size: "medium (~250 lines)" });
+  writeTicketFile(dir, "f", "03-large", { title: "Large", size: "large (~700 lines)" });
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "bucket tickets");
+  writeRunsJsonl(dir, rows);
+  return dir;
+}
+
+describe("reviewer correction size: sparse buckets, model fallback, and per-provider JSON", () => {
+  it("keeps sparse bucket size null, uses model-wide fallback when rate falls back, and emits per-provider JSON", () => {
+    const dir = setupBucketAndProviderRepo();
+    const overview = JSON.parse(runCliTickets(dir, ["--json"])) as TicketsOverview;
+
+    const smallCodex = requireDefined(
+      new Map(
+        Object.entries(requireDefined(findTicket(overview, "f/01").estimatesByProvider, "f/01")),
+      ).get("codex"),
+      "f/01 codex",
+    );
+    expect(smallCodex.reworkRate).toBe(1);
+    expect(Object.hasOwn(smallCodex, "reviewerCorrectionSize")).toBe(true);
+    expect(smallCodex.reviewerCorrectionSize).toBeNull();
+
+    const medByProv = new Map(
+      Object.entries(requireDefined(findTicket(overview, "f/02").estimatesByProvider, "f/02")),
+    );
+    const medCodex = requireDefined(medByProv.get("codex"), "f/02 codex");
+    const medClaude = requireDefined(medByProv.get("claude-code"), "f/02 claude-code");
+    expect(medCodex.reworkRate).toBe(1);
+    expect(medCodex.reviewerCorrectionSize).toBe(30);
+    expect(medClaude.reworkRate).toBeCloseTo(4 / 5, 10);
+    expect(Object.hasOwn(medClaude, "reviewerCorrectionSize")).toBe(true);
+    expect(medClaude.reviewerCorrectionSize).toBeNull();
+
+    // Large bucket (<5 reviewed) falls back to model-wide: 10/12 reworked, 9 complete [2,4,6,8,10,20,30,40,50] -> median 10.
+    const largeCodex = requireDefined(
+      new Map(
+        Object.entries(requireDefined(findTicket(overview, "f/03").estimatesByProvider, "f/03")),
+      ).get("codex"),
+      "f/03 codex",
+    );
+    expect(largeCodex.reworkRate).toBeCloseTo(10 / 12, 10);
+    expect(largeCodex.reviewerCorrectionSize).toBe(10);
+  });
+});
+
+describe("reviewer correction size: Git spy deduplication", () => {
+  it("deduplicates commit lookups in one numstat batch across tickets, providers, and legacy backfill", () => {
+    const dir = initRepo("isengard-dedup-spy-");
+    writeConfig(dir, {
+      sandbox: "bwrap",
+      check: ["npm test"],
+      providers: [{ name: "claude-code" }, { name: "codex" }],
+    });
+    git(dir, "checkout", "-q", "-b", "history-branch");
+    const revShas = [2, 8, 12, 16, 100].map((n, i) =>
+      commitLines(dir, `src/shared-rev-${String(i)}.txt`, n, `rev ${String(n)}`),
+    );
+    const rows: object[] = [];
+    for (const [idx, revSha] of revShas.entries()) {
+      rows.push(
+        ...buildCorrectionTicketRows(dir, {
+          session: `cc-${String(idx)}`,
+          ticket: `h/${String(idx)}`,
+          index: idx + 1,
+          provider: "claude-code",
+          model: "opus",
+          implLines: 150 + idx * 40,
+          reviewerRuns: [{ outcome: "committed", commits: [revSha] }],
+        }),
+        ...buildCorrectionTicketRows(dir, {
+          session: `cx-${String(idx)}`,
+          ticket: `c/${String(idx)}`,
+          index: 20 + idx,
+          provider: "codex",
+          model: "gpt-6.2-sol",
+          implLines: 160 + idx * 40,
+          reviewerRuns: [{ outcome: "committed", commits: [revSha] }],
+        }),
+      );
+    }
+    git(dir, "checkout", "-q", "main");
+    writeTicketFile(dir, "f", "01-a", { title: "A", size: "medium (~250 lines)" });
+    writeTicketFile(dir, "f", "02-b", { title: "B", size: "medium (~350 lines)" });
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "tickets");
+    writeRunsJsonl(dir, rows);
+
+    const gitLog = join(makeTempDir("isengard-dedup-log-"), "git.log");
+    const spyEnv = { PATH: `${makeGitSpyBin(gitLog)}${delimiter}${process.env.PATH ?? ""}` };
+    const overview = JSON.parse(runCliTickets(dir, ["--json"], spyEnv)) as TicketsOverview;
+
+    const numstatCalls = readFileSync(gitLog, "utf8")
+      .split("\n")
+      .filter((line) => line.includes("--numstat"));
+    expect(numstatCalls).toHaveLength(1);
+    const args = requireDefined(numstatCalls.at(0), "numstat line").split(/\s+/);
+    for (const sha of revShas) {
+      expect(args.filter((token) => token === sha)).toHaveLength(1);
+    }
+    expect(findTicket(overview, "f/01").estimate?.reviewerCorrectionSize).toBe(12);
+    expect(findTicket(overview, "f/02").estimate?.reviewerCorrectionSize).toBe(12);
+  });
+});
+
+describe("reviewer correction size: post-lookup measurement failure recovery", () => {
+  it("keeps other corrections and legacy backfill curve when a resolved reviewer-only commit fails during measurement", () => {
+    const dir = initRepo("isengard-bad-tree-");
+    writeConfig(dir, {
+      sandbox: "bwrap",
+      check: ["npm test"],
+      providers: [{ name: "claude-code" }],
+    });
+    git(dir, "checkout", "-q", "-b", "history-branch");
+    const goodRevShas = [2, 8, 12, 16, 100].map((n, i) =>
+      commitLines(dir, `src/good-rev-${String(i)}.txt`, n, `good rev ${String(n)}`),
+    );
+    const rows: object[] = goodRevShas.flatMap((revSha, idx) =>
+      buildCorrectionTicketRows(dir, {
+        session: `ok-${String(idx)}`,
+        ticket: `h/${String(idx)}`,
+        index: idx + 1,
+        implLines: 60 + idx * 90,
+        reviewerRuns: [{ outcome: "committed", commits: [revSha] }],
+      }),
+    );
+    rows.push(
+      ...buildCorrectionTicketRows(dir, {
+        session: "acc-1",
+        ticket: "h/06",
+        index: 7,
+        implLines: 610,
+        reviewerRuns: [{ outcome: "no-commits", commits: [] }],
+      }),
+      ...buildCorrectionTicketRows(dir, {
+        session: "acc-2",
+        ticket: "h/07",
+        index: 8,
+        implLines: 700,
+        reviewerRuns: [{ outcome: "no-commits", commits: [] }],
+      }),
+    );
+    const badRevSha = commitLines(dir, "src/bad-rev.txt", 42, "bad rev");
+    git(dir, "checkout", "-q", "history-branch~1");
+    rows.push(
+      ...buildCorrectionTicketRows(dir, {
+        session: "bad-rev",
+        ticket: "h/05",
+        index: 6,
+        implLines: 520,
+        reviewerRuns: [{ outcome: "committed", commits: [badRevSha] }],
+      }),
+    );
+    git(dir, "checkout", "-q", "main");
+    writeTicketFile(dir, "f", "01-ready", { title: "Ready", size: "medium (~300 lines)" });
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "ticket");
+    removeCommitTreeObject(dir, badRevSha);
+    expect(git(dir, "cat-file", "-t", badRevSha)).toBe("commit");
+    writeRunsJsonl(dir, rows);
+
+    const overview = JSON.parse(runCliTickets(dir, ["--json"])) as TicketsOverview;
+    const est = requireDefined(findTicket(overview, "f/01").estimate, "f/01 estimate");
+    expect(est.method).toBe("curve");
+    expect(est.sampleSize).toBe(8);
+    expect(est.failureRate).toBe(0);
+    expect(est.reworkRate).toBeCloseTo(6 / 8, 10);
+    expect(est.reviewerCorrectionSize).toBe(12);
   });
 });

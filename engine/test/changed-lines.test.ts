@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   batchChangedLines,
+  batchChangedLinesDetailed,
   countChangedLinesForCommits,
   isExcludedChangedPath,
   parseNumstat,
@@ -359,5 +360,71 @@ describe("historical linguist-generated Git attributes", () => {
       git(dir, "worktree", "remove", "--force", wtDir);
       rmSync(wtDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("complete measurements and resilient batch recovery", () => {
+  it("marks complete vs partial lists including deduplicated SHAs, zeroes, and invalid refs", () => {
+    writeRepoFile("src/a.ts", "1\n2\n3\n");
+    const c1 = commitAll("c1");
+    writeRepoFile("src/b.ts", "1\n2\n");
+    const c2 = commitAll("c2");
+    writeRepoFile(".scratch/f/issues/01.md", "ticket\n");
+    const excludedOnly = commitAll("excluded");
+
+    const lists = new Map<string, readonly string[]>([
+      ["complete-multi", [c1, c2, c1, c1.slice(0, 8)]],
+      ["complete-zero", [excludedOnly]],
+      ["partial-missing", [c1, MISSING_SHA]],
+      ["partial-invalid", [c2, "-not-a-sha"]],
+      ["all-missing", [MISSING_SHA]],
+      ["empty", []],
+    ]);
+    const detailed = batchChangedLinesDetailed(dir, lists, ".scratch");
+
+    expect(detailed.get("complete-multi")).toEqual({ lines: 5, complete: true });
+    expect(detailed.get("complete-zero")).toEqual({ lines: 0, complete: true });
+    expect(detailed.get("partial-missing")).toEqual({ lines: 3, complete: false });
+    expect(detailed.get("partial-invalid")).toEqual({ lines: 2, complete: false });
+    expect(detailed.has("all-missing")).toBe(false);
+    expect(detailed.has("empty")).toBe(false);
+  });
+
+  it("isolates a commit that resolves in cat-file but fails during measurement", () => {
+    writeRepoFile(".gitattributes", "*.gen.ts linguist-generated\n");
+    writeRepoFile("src/a.ts", "1\n2\n3\n");
+    writeRepoFile("gen.gen.ts", "ignored\n");
+    const good1 = commitAll("good1");
+    writeRepoFile("src/b.ts", "1\n2\n");
+    const good2 = commitAll("good2");
+    writeRepoFile("src/bad.ts", "1\n2\n3\n4\n5\n");
+    const bad = commitAll("bad");
+
+    const treeSha = git(dir, "rev-parse", `${bad}^{tree}`);
+    const treePath = join(
+      dir,
+      git(dir, "rev-parse", "--git-path", `objects/${treeSha.slice(0, 2)}/${treeSha.slice(2)}`),
+    );
+    rmSync(treePath);
+    // Commit object itself still resolves; reading its tree during diff fails.
+    expect(git(dir, "cat-file", "-t", bad)).toBe("commit");
+
+    const lists = new Map<string, readonly string[]>([
+      ["readable-a", [good1]],
+      ["readable-b", [good2]],
+      ["bad-only", [bad]],
+      ["mixed-bad", [good2, bad]],
+    ]);
+    const detailed = batchChangedLinesDetailed(dir, lists, ".scratch");
+    expect(detailed.get("readable-a")).toEqual({ lines: 4, complete: true });
+    expect(detailed.get("readable-b")).toEqual({ lines: 2, complete: true });
+    expect(detailed.has("bad-only")).toBe(false);
+    expect(detailed.get("mixed-bad")).toEqual({ lines: 2, complete: false });
+
+    const partial = batchChangedLines(dir, lists, ".scratch");
+    expect(partial.get("readable-a")).toBe(4);
+    expect(partial.get("readable-b")).toBe(2);
+    expect(partial.has("bad-only")).toBe(false);
+    expect(partial.get("mixed-bad")).toBe(2);
   });
 });
