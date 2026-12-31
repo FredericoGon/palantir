@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CODEX_HOLD_SCHEMA_VERSION,
   codexHoldHolder,
@@ -128,7 +128,7 @@ describe("isengard watch", () => {
     const result = await watch(options(DONE));
 
     expect(result.checks).toBe(1);
-    expect(result.sessions[0].results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/01", "done"]]);
+    expect(result.sessions.at(0)?.results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/01", "done"]]);
     expect(requests).toMatchObject([{ branch: B1, base: "main" }]);
     expect(git(dir, "--git-dir", remote, "branch", "--list", B1)).toContain(B1);
     expect(git(dir, "branch", "--show-current")).toBe("dev");
@@ -185,16 +185,18 @@ describe("isengard watch", () => {
     );
 
     expect(seen).toHaveLength(1);
-    expect(seen[0].ms).toBe(120_000);
-    expect(seen[0].alive).toBe(true);
-    expect(seen[0].second).toContain(`A watch is running in this project (pid ${process.pid}, since`);
-    expect(seen[0].status).toMatchObject({
+    const sample = seen.at(0);
+    assert.isDefined(sample, "Expected a watch status sample between checks");
+    expect(sample.ms).toBe(120_000);
+    expect(sample.alive).toBe(true);
+    expect(sample.second).toContain(`A watch is running in this project (pid ${process.pid}, since`);
+    expect(sample.status).toMatchObject({
       schemaVersion: 2,
       state: "ended",
       watch: { pid: process.pid, intervalMinutes: 2, fetchFailure: null },
     });
-    expect(seen[0].status.watch.lastCheckAt).toMatch(/^\d{4}-/);
-    expect(seen[0].status.watch.nextCheckAt).toMatch(/^\d{4}-/);
+    expect(sample.status.watch.lastCheckAt).toMatch(/^\d{4}-/);
+    expect(sample.status.watch.nextCheckAt).toMatch(/^\d{4}-/);
     expect(readStatus().watch).toBeUndefined();
     expect(claimHolder(dir)).toBeUndefined();
   });
@@ -294,7 +296,7 @@ describe("isengard watch", () => {
     const result = await watch(options(DONE, { maxChecks: 5, sleep: async (ms) => void slept.push(ms) }));
 
     expect(requests.map((r) => r.branch)).toEqual([B1]);
-    expect(result.sessions[0].results.map((r) => r.ticket.id)).toEqual(["f/01"]);
+    expect(result.sessions.at(0)?.results.map((r) => r.ticket.id)).toEqual(["f/01"]);
     expect(slept).toEqual([]);
     expect(readStatus().watch).toBeUndefined();
   });
@@ -312,7 +314,7 @@ describe("isengard watch", () => {
 
     expect(Date.now() - started).toBeLessThan(30_000);
     expect(requests).toEqual([]);
-    expect(result.sessions[0].results.map((r) => r.outcome)).toEqual(["failed"]);
+    expect(result.sessions.at(0)?.results.map((r) => r.outcome)).toEqual(["failed"]);
     expect(readStatus().watch).toBeUndefined();
   }, timeLimit(40_000));
 
@@ -380,7 +382,7 @@ describe("isengard watch", () => {
       rmSync(join(dir, ".isengard/claim.json"));
       const { options: again } = setup((r) => requests.push(r));
       const second = await watch(again(FINISH, { agent: (role) => resumable(role === "implementer" ? FINISH : "true") }));
-      expect(second.sessions[0].results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/01", "done"]]);
+      expect(second.sessions.at(0)?.results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/01", "done"]]);
       const runs = all().filter((r) => r.kind === "run");
       expect(runs.at(-2)).toMatchObject({ ticket: "f/01", role: "implementer", start: "resumed", agentSession: SESSION });
     });
@@ -449,7 +451,7 @@ describe("isengard watch", () => {
       expect(requests).toEqual([]);
       mergeOnRemote((clone) => writeFileSync(join(clone, T1), `${ticket("First", "None")}\nClarified.\n`));
       const result = await watch(options(DONE));
-      expect(result.sessions[0].results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/01", "done"]]);
+      expect(result.sessions.at(0)?.results.map((r) => [r.ticket.id, r.outcome])).toEqual([["f/01", "done"]]);
       expect(requests).toHaveLength(1);
     });
 

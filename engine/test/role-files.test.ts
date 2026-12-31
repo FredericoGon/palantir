@@ -41,7 +41,7 @@ describe("role files", () => {
     expect(loadConfig(project, roles).agents.planner).toEqual({ provider: "claude-code", model: "opus", effort: "medium" });
     configure({ planner: { model: "sonnet", effort: "high" } });
     expect(loadConfig(project, roles).agents.planner).toEqual({ provider: "claude-code", model: "sonnet", effort: "high" });
-    const text = loadRoles()["planner"].text;
+    const text = new Map(Object.entries(loadRoles())).get("planner")?.text;
     expect(text).toContain("# Spec checklist");
     expect(text).toContain("### Question <n>");
   });
@@ -58,7 +58,7 @@ describe("role files", () => {
     // Only the project's own "pipeline" may not name the merger: Isengard sets this one itself.
     configure({});
     expect(loadConfig(project, roles, ["merger"]).agents.merger).toEqual({ provider: "claude-code", model: "opus", effort: "medium" });
-    const text = loadRoles()["merger"].text;
+    const text = new Map(Object.entries(loadRoles())).get("merger")?.text;
     expect(text).toContain("### Question <n>");
     expect(text).toContain("Never rebase");
     expect(text).toContain('"ours" is the ticket branch and "theirs" is the base');
@@ -67,7 +67,7 @@ describe("role files", () => {
   });
 
   it("give the reviewer a plan check and keep its ticket steps", () => {
-    const text = loadRoles()["reviewer"].text;
+    const text = new Map(Object.entries(loadRoles())).get("reviewer")?.text;
     expect(text).toContain("### Reviewing a plan");
     expect(text).toContain("- do what the ticket asks and meet each acceptance criterion");
   });

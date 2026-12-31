@@ -115,7 +115,7 @@ describe("isengard tickets", () => {
       "f/09": ["ready", null],
     });
     expect(states(overview, "g")).toEqual({ "g/01": ["ready", null] });
-    const f03 = overview.features[0].tickets.find((t) => t.id === "f/03")!;
+    const f03 = overview.features.at(0)?.tickets.find((t) => t.id === "f/03");
     expect(f03).toEqual({
       id: "f/03",
       path: file("03", "ready"),
@@ -136,7 +136,7 @@ describe("isengard tickets", () => {
       estimatesByProvider: { "claude-code": null },
     });
     expect(overview.features.flatMap((f) => f.tickets).every((t) => t.pullRequest === null)).toBe(true);
-    expect(overview.features[0].tickets.find((t) => t.id === "f/02")!.ready).toBe(false);
+    expect(overview.features.at(0)?.tickets.find((t) => t.id === "f/02")?.ready).toBe(false);
     expect(snapshot()).toEqual(before);
   });
 
@@ -145,7 +145,7 @@ describe("isengard tickets", () => {
     const overview = tickets({ cwd: dir });
     expect(overview.schemaVersion).toBe(10);
     expect(overview.features.map((f) => f.planBranch)).toEqual(["sandcastle/f/plan", "sandcastle/g/plan"]);
-    expect(overview.features[0].tickets.find((t) => t.id === "f/07")!.branch).toBe("sandcastle/f/07-review");
+    expect(overview.features.at(0)?.tickets.find((t) => t.id === "f/07")?.branch).toBe("sandcastle/f/07-review");
     expect(states(overview)["f/07"]).toEqual([
       "awaiting-review",
       "branch sandcastle/f/07-review was updated by a merge; look again and merge once more",

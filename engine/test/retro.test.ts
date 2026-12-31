@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeCode, type AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, assert, beforeEach, describe, expect, it } from "vitest";
 import type { PullRequestOpener, PullRequestRequest } from "../src/publisher.ts";
 import { INBOX_RETRO_EXTRA } from "../src/core/project-lessons.ts";
 import { loadRoles, retroPrompt } from "../src/roles.ts";
@@ -58,7 +58,7 @@ const retroText = (json: unknown) => `Looking back.\n<retro>\n${JSON.stringify(j
 
 interface Call {
   prompt: string;
-  resumeSession?: string;
+  resumeSession: string | undefined;
 }
 
 /** Writes a stream to a file so the fake agent's command only has to cat it. */
@@ -80,12 +80,12 @@ interface Step {
 /** A fake Claude Code: real stream parsing, resumable sessions, and one scripted step per call. */
 function fakeAgent(steps: Step[], calls: Call[], opts: { resumable?: boolean } = {}): AgentProvider {
   const real = claudeCode("sonnet");
-  return {
+  const agent = {
     ...real,
     name: "claude-code",
     env: {},
     captureSessions: false,
-    sessionStorage: opts.resumable === false ? undefined : {
+    sessionStorage: {
       captureToHost: async () => {},
       resumeIntoSandbox: async () => {},
       readHostSession: async () => undefined,
@@ -99,7 +99,10 @@ function fakeAgent(steps: Step[], calls: Call[], opts: { resumable?: boolean } =
       const script = `${step.shell ?? "true"}; cat '${stream(step.lines)}'${step.fail ? "; exit 1" : ""}`;
       return { command: `sh -c '${script.replaceAll("'", "'\\''")}'` };
     },
-  };
+  } satisfies AgentProvider;
+  const storage: { sessionStorage?: AgentProvider["sessionStorage"] } = agent;
+  if (opts.resumable === false) delete storage.sessionStorage;
+  return agent;
 }
 
 const setStatus = (status: string) =>
@@ -110,7 +113,7 @@ const workStep = (session: string, shell: string, usage = { in: 10, out: 20, rea
   lines: [init(session), assistant(session, "done"), result(session, "done", usage)],
 });
 const retroStep = (session: string, text: string, shell?: string, usage = { in: 1, out: 2, read: 3, write: 4 }): Step => ({
-  shell,
+  ...(shell === undefined ? {} : { shell }),
   lines: [init(session), assistant(session, text), result(session, text, usage)],
 });
 
@@ -130,7 +133,7 @@ async function runWith(perRole: Record<string, Step[]>, opts: { resumable?: bool
       return "https://example.test/pull/1";
     },
   };
-  const calls: Record<string, Call[]> = { implementer: [], reviewer: [] };
+  const calls: { implementer: Call[]; reviewer: Call[] } = { implementer: [], reviewer: [] };
   const order: string[] = [];
   const logs: string[] = [];
   const results = await run({
@@ -139,6 +142,7 @@ async function runWith(perRole: Record<string, Step[]>, opts: { resumable?: bool
     log: (l) => logs.push(l),
     warn: (l) => logs.push(l),
     agent: (role) => {
+      if (role !== "implementer" && role !== "reviewer") throw new Error(`Unexpected role: ${role}`);
       const agent = fakeAgent(perRole[role] ?? [], calls[role], opts);
       const build = agent.buildPrintCommand;
       return {
@@ -189,8 +193,8 @@ describe("the retro", () => {
       reviewer: [reviewStep(), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
     });
     expect(order).toEqual(["implementer:work", "implementer:retro", "reviewer:work", "reviewer:retro"]);
-    expect(calls.implementer[1]).toEqual({ prompt: retroPrompt(), resumeSession: "s-impl" });
-    expect(calls.reviewer[1].resumeSession).toBe("s-rev");
+    expect(calls.implementer.at(1)).toEqual({ prompt: retroPrompt(), resumeSession: "s-impl" });
+    expect(calls.reviewer.at(1)?.resumeSession).toBe("s-rev");
   });
 
   it("shares one prompt that no role description contains", () => {
@@ -267,7 +271,7 @@ describe("the retro", () => {
         retroStep("s-crash-2", retroText(RETRO_JSON)),
       ],
     });
-    expect(calls.implementer[1].resumeSession).toBe("s-crash");
+    expect(calls.implementer.at(1)?.resumeSession).toBe("s-crash");
     expect(results.results.map((r) => r.outcome)).toEqual(["failed"]);
     expect(requests).toEqual([]);
     expect(runRecord("implementer")).toMatchObject({ outcome: "failed", retro: { outcome: "done" } });
@@ -303,8 +307,9 @@ describe("the retro", () => {
       reviewer: [reviewStep(), retroStep("s-rev-2", retroText({ findings: [], failedCommands: [] }))],
     });
     expect(calls.implementer).toHaveLength(3);
-    expect(calls.implementer[2].resumeSession).toBe("s-impl-2");
-    expect(calls.implementer[2].prompt).toContain("no <retro> tag");
+    const retry = calls.implementer.at(2);
+    expect(retry?.resumeSession).toBe("s-impl-2");
+    expect(retry?.prompt).toContain("no <retro> tag");
     expect(runRecord("implementer").retro).toMatchObject({
       outcome: "done",
       tokens: { input: 2, output: 4, cacheRead: 6, cacheWrite: 8 },
@@ -409,9 +414,10 @@ describe("where findings go", () => {
     });
     const started: string = runRecord("implementer").startedAt;
     const date = started.slice(0, 10);
-    expect(files("lessons/inbox")).toEqual([`${date}-implementer-read-the-ticket-s-blockers-first.md`]);
+    const lessonName = `${date}-implementer-read-the-ticket-s-blockers-first.md`;
+    expect(files("lessons/inbox")).toEqual([lessonName]);
     expect(files("setup-issues")).toEqual([`${date}-implementer-no-docker-in-the-sandbox.md`]);
-    const lesson = readFileSync(join(home, "lessons/inbox", files("lessons/inbox")[0]), "utf8");
+    const lesson = readFileSync(join(home, "lessons/inbox", lessonName), "utf8");
     expect(lesson).toBe(
       [
         "---",
@@ -489,7 +495,9 @@ describe("where findings go", () => {
       implementer: [workStep("s-impl", setStatus("done")), retroStep("s-impl-2", retroText(ROLE_RETRO))],
       reviewer: [reviewStep(), retroStep("s-rev-2", empty)],
     });
-    const file = join(home, "setup-issues", files("setup-issues")[0]);
+    const issueName = files("setup-issues").at(0);
+    assert.isDefined(issueName, "Expected a setup issue file");
+    const file = join(home, "setup-issues", issueName);
     const summary = logs.find((l) => l.includes("=== Summary"))!;
     expect(summary).toContain(`Setup issues:\n  No docker in the sandbox: ${file}`);
     expect(results.setupIssues).toEqual([{ summary: "No docker in the sandbox", file }]);

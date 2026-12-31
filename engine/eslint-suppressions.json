@@ -503,10 +503,10 @@
       "count": 1
     },
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
+      "count": 1
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 2
+      "count": 1
     },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 3
@@ -560,9 +560,6 @@
     }
   },
   "test/role-files.test.ts": {
-    "@typescript-eslint/dot-notation": {
-      "count": 3
-    },
     "@typescript-eslint/no-confusing-void-expression": {
       "count": 2
     }
@@ -627,7 +624,7 @@
       "count": 1
     },
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 5
+      "count": 2
     },
     "max-lines-per-function": {
       "count": 1
