@@ -1229,13 +1229,15 @@ addEventListener("click", async (e) => {
   draw();
 });
 const ticketsHtml = (p) => actionsHtml(p, (p.demoPlace ? { data: demoTicketList(p) } : ticketLists.get(p.name))?.data) + ticketListHtml(p);
-// A feature with nothing left to do: every ticket done, no plan under way and nothing running. It isn't listed.
-const isFinished = (p, f) => f.tickets.length > 0 && f.tickets.every((t) => t.state === "done" && !runningNow(p, t.id))
+// A feature with nothing left to do: every ticket done or left out, at least one done, no plan under way and nothing running. It isn't listed.
+const isFinished = (p, f) => f.tickets.some((t) => t.state === "done") && f.tickets.every((t) => (t.state === "done" || isLeftOut(t)) && !runningNow(p, t.id))
   && (!f.plan || f.plan === "planned") && !runningNow(p, `${f.slug}/plan`);
-// How far a feature is: only Isengard's list knows which tickets are done.
+// A ticket the developer closed without doing it. As in Isengard, it doesn't keep its feature open.
+const isLeftOut = (t) => t.status === "wontfix" && t.state !== "done";
+// How far a feature is, without the tickets left out: only Isengard's list knows which tickets are done.
 const progressText = (f, source) => {
-  const n = f.tickets.length, count = `${n} ticket${n === 1 ? "" : "s"}`;
-  if (!n && f.plan && f.plan !== "planned") return "spec";
+  const n = f.tickets.filter((t) => !isLeftOut(t)).length, count = `${n} ticket${n === 1 ? "" : "s"}`;
+  if (!f.tickets.length && f.plan && f.plan !== "planned") return "spec";
   if (source !== "isengard") return count;
   const done = f.tickets.filter((t) => t.state === "done").length;
   return `${done ? `${done} of ${n} done` : count} · ${f.tickets.filter((t) => t.ready).length} ready`;

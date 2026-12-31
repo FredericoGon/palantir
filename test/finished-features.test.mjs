@@ -24,6 +24,22 @@ test("a feature with any unfinished ticket stays listed", () => {
   for (const state of ["not-for-agent", "awaiting-review", "blocked", "skipped", null]) assert.match(listHtml([feature("shire", "planned", "done", state)]), /shire/, String(state));
 });
 
+const withLeftOut = (f, ...nums) => ({ ...f, tickets: f.tickets.map((t, i) => (nums.includes(i + 1) ? { ...t, state: "not-for-agent", status: "wontfix" } : t)) });
+
+test("a wontfix ticket doesn't keep a feature listed when the others are done", () => {
+  const out = listHtml([withLeftOut(feature("shire", "planned", "done", null), 2)]);
+  assert.doesNotMatch(out, /shire/);
+  assert.match(out, /Every ticket is done\./);
+});
+
+test("a feature with only wontfix tickets stays listed", () => {
+  assert.match(listHtml([withLeftOut(feature("shire", "planned", null, null), 1, 2)]), /shire/);
+});
+
+test("a feature's count leaves out its wontfix tickets", () => {
+  assert.match(listHtml([withLeftOut(feature("shire", "planned", "done", null, "ready"), 2)]), /1 of 2 done · 1 ready/);
+});
+
 test("a project with only finished features says so, and one with none doesn't", () => {
   assert.match(listHtml([feature("shire", "planned", "done")]), /Every ticket is done\./);
   assert.doesNotMatch(listHtml([]), /Every ticket is done/);
