@@ -54,7 +54,7 @@ const askShell = (number = 1, text = QUESTION_TEXT) =>
   `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** needs-info/' ${TICKET} && printf '\\n## Questions\\n\\n### Question ${number}\\n\\n%s\\n' '${text}' >> ${TICKET} && git add -A && git commit -qm "Ask question ${number}"`;
 const doneShell = `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm work`;
 
-const seenRuns: { role: string; prompt: string; resumeSession?: string }[] = [];
+const seenRuns: { role: string; prompt: string; resumeSession: string | undefined }[] = [];
 
 /** A fake agent that runs `shell` (or the shell it returns for each call) and replies `text`. */
 function fakeAgent(shell: string | (() => string), role = "", text = "I need a decision."): AgentProvider {
@@ -234,8 +234,8 @@ describe("a ticket left ready-for-human for a human check", () => {
     const { requests, result, logs } = await runWith(humanCheck);
     expect(result.results.map((r) => r.outcome)).toEqual(["ready-for-human"]);
     expect(requests).toHaveLength(1);
-    expect(requests[0].draft).toBe(true);
-    expect(requests[0].body).toContain("a check only a human can do");
+    expect(requests.at(0)?.draft).toBe(true);
+    expect(requests.at(0)?.body).toContain("a check only a human can do");
     expect(records().at(-1)).toMatchObject({ kind: "ticket", outcome: "ready-for-human", pullRequest: "https://example.test/pull/1" });
     expect(logs.join("\n")).toContain(
       `Draft pull requests opened (a human check remains):\n  ${TICKET}: https://example.test/pull/1`,
@@ -251,7 +251,7 @@ describe("a ticket left ready-for-human for a human check", () => {
   it("opens a normal pull request when the ticket is done", async () => {
     const { requests } = await runWith(doneShell);
     expect(requests).toHaveLength(1);
-    expect(requests[0].draft).toBeUndefined();
+    expect(requests.at(0)?.draft).toBeUndefined();
   });
 });
 
@@ -295,7 +295,7 @@ describe("an answered ticket", () => {
     expect(second.requests).toHaveLength(1);
     expect(seenRuns.map((r) => r.role)).not.toContain("implementer");
     expect(seenRuns[0]).toMatchObject({ role: "reviewer", resumeSession: SESSION });
-    expect(seenRuns[0].prompt).toContain(`Question 1`);
+    expect(seenRuns.at(0)?.prompt).toContain(`Question 1`);
     const runs = records().filter((r) => r.kind === "run");
     expect(runs.at(-1)).toMatchObject({ role: "reviewer", start: "resumed", agentSession: SESSION, outcome: "committed" });
     expect(runs.filter((r) => r.role === "implementer")).toHaveLength(1);
@@ -319,11 +319,16 @@ describe("an answered ticket", () => {
     answerOnBranch();
     seenRuns.length = 0;
     const finish = `perl -pi -e 's/^\\*\\*Status:\\*\\* .*/**Status:** done/' ${TICKET} && git add -A && git commit -qm finish`;
-    const { result } = await runWith(finish, "true", (agent) => ({ ...agent, sessionStorage: undefined }));
+    const { result } = await runWith(finish, "true", (agent) => {
+      const fresh = { ...agent };
+      delete fresh.sessionStorage;
+      return fresh;
+    });
     expect(result.results.map((r) => r.outcome)).toEqual(["done"]);
-    expect(seenRuns[0].resumeSession).toBeUndefined();
-    expect(seenRuns[0].prompt).toContain("Memory.");
-    expect(seenRuns[0].prompt).toContain("continue the ticket");
+    const firstRun = seenRuns.at(0);
+    expect(firstRun?.resumeSession).toBeUndefined();
+    expect(firstRun?.prompt).toContain("Memory.");
+    expect(firstRun?.prompt).toContain("continue the ticket");
     const resumedRun = records().filter((r) => r.kind === "run").find((r) => r.start === "fresh");
     expect(resumedRun).toMatchObject({ role: "implementer", start: "fresh", startReason: "claude-code cannot resume a session" });
   });

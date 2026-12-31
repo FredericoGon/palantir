@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeF
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentProvider, Sandbox } from "@ai-hero/sandcastle";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, assert, beforeEach, describe, expect, it } from "vitest";
 import { antigravityRefusal, buildSandbox, findAgy, readyCommands, withSignInReady } from "../src/agents.ts";
 import { createReadySandbox } from "../src/adapters/ready-sandbox.ts";
 import { antigravityTokenFile } from "../src/home.ts";
@@ -151,6 +151,9 @@ describe.skipIf(!hasBwrap)("a real bwrap sandbox with a stand-in agy and a dummy
       ],
     );
     const [seenBySetup, content, write, remove, home, claude, agy] = out;
+    assert.isDefined(write, report);
+    assert.isDefined(remove, report);
+    assert.isDefined(home, report);
     expect(
       {
         seenBySetup,

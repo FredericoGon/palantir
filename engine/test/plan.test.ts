@@ -276,10 +276,11 @@ describe("isengard plan", () => {
     expect(result).toMatchObject({ feature: "f", outcome: "done", pullRequest: "https://example.test/pull/1" });
     expect(roles).toEqual(["planner", "reviewer"]);
     expect(requests).toHaveLength(1);
-    expect(requests[0]).toMatchObject({ branch: BRANCH, base: "main", title: "f: tickets" });
-    expect(requests[0].draft).toBeUndefined();
-    expect(requests[0].body).toContain(".scratch/f/issues/01-first.md`: 01: First (blocked by: none)");
-    expect(requests[0].body).toContain(".scratch/f/issues/02-second.md`: 02: Second (blocked by: 01)");
+    const request = requests.at(0);
+    expect(request).toMatchObject({ branch: BRANCH, base: "main", title: "f: tickets" });
+    expect(request?.draft).toBeUndefined();
+    expect(request?.body).toContain(".scratch/f/issues/01-first.md`: 01: First (blocked by: none)");
+    expect(request?.body).toContain(".scratch/f/issues/02-second.md`: 02: Second (blocked by: 01)");
     expect(git(dir, "show", `${BRANCH}:${SPEC}`)).toContain("**Status:** planned");
     expect(git(dir, "branch", "--show-current")).toBe("main");
   });
@@ -406,7 +407,7 @@ describe("isengard plan", () => {
       expect(seen[0]).toContain("Isengard changed the spec's status line to `ready-for-planner`");
       expect(seen[0]).toContain("Set the status line to `planned` whatever its current value is");
       expect(requests).toHaveLength(1);
-      expect(requests[0].title).toBe("f: tickets");
+      expect(requests.at(0)?.title).toBe("f: tickets");
       const spec = git(dir, "show", `${BRANCH}:${SPEC}`);
       expect(spec).toContain("**Answer**");
       expect(spec).toContain("Use X.");

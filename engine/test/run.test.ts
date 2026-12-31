@@ -65,7 +65,7 @@ async function runWith(
   const result = await run({
     cwd: dir,
     dryRun: false,
-    maxTickets,
+    ...(maxTickets === undefined ? {} : { maxTickets }),
     log: (l) => logs.push(l),
     warn: (l) => logs.push(l),
     agent: (role) => {
@@ -260,7 +260,7 @@ describe("isengard run", () => {
       base: "main",
       title: "f: Add the thing",
     });
-    expect(requests[0].body).toContain(TICKET);
+    expect(requests.at(0)?.body).toContain(TICKET);
     expect(git(dir, "--git-dir", remote, "branch", "--list", BRANCH)).toContain(BRANCH);
     expect(git(dir, "show", `${BRANCH}:${TICKET}`)).toContain("**Status:** done");
     expect(git(dir, "branch", "--show-current")).toBe("main");
