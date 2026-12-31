@@ -15,6 +15,7 @@ Your work on this ticket has ended. Look back at your own run in this session, t
 - `role-lesson`: would help someone in your role in any project, including that your role description should say more about something. Do not write it into the project.
 - `setup-issue`: only a human can fix it on their machine or in the project's Isengard setup, such as a missing tool, a credential or sandbox access. Do not write it into the project.
   A problem the sandbox caused is a `setup-issue`, never a `project-lesson`, even when it looks like a quirk of the project. Examples: a stale build file left in the sandbox, a container limit (memory, disk or time) that stopped a command, or command output cut off by the sandbox.
+  Report a setup issue in your findings only when the human has something to do: the problem kept you from something the ticket needed, and you found no other way to do it. When you got around it, or the ticket did not need the command, leave it out of the findings and give the failed command the verdict `setup-issue` only. Examples to leave out: a refused cleanup command that you replaced with another one, or a missing service for an optional extra trial. Report one cause once, however many commands it stopped.
 
 When you name a cause that nobody confirmed, such as one you inferred from an error message, say in the finding's `cause` or `detail` that it is a guess (for example, "probably"). Do not state a guess as a fact.
 
