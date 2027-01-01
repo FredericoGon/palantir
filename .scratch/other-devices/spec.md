@@ -1,6 +1,6 @@
 # Use Palantír from another device on a private network
 
-**Status:** draft
+**Status:** ready-for-planner
 
 Decision record: `docs/adr/0031-the-private-network-decides-who-can-use-palantir.md`.
 
