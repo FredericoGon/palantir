@@ -13,6 +13,8 @@ export type WatchHistoryEvent =
       readonly resetsAt?: string;
       /** The role a paused ticket continues from, when outcome is `paused`. */
       readonly pauseRole?: string;
+      /** The provider a paused ticket continues on; absent on older records. */
+      readonly pauseProvider?: string;
     }
   | {
       readonly kind: "retry";
@@ -27,6 +29,7 @@ export interface WatchTicketState {
   readonly failureKind?: FailureKind;
   readonly resetsAt?: string;
   readonly pauseRole?: string;
+  readonly pauseProvider?: string;
   /** Consecutive `failed` (`limit-reached`) attempts on the same ticket blob since the last retry or other outcome. */
   readonly consecutiveLimitFailures: number;
 }
@@ -37,6 +40,8 @@ export interface WatchSkipInput {
   readonly currentBlob: string | null;
   readonly isMergerResume: boolean;
   readonly now: Date;
+  /** True when a model of the ticket's next role has enough quota now, so a limit's reset need not be awaited. */
+  readonly canRunNow?: boolean;
 }
 
 const HUMAN_OUTCOMES = new Set(["failed", "no-commits", "blocked", "check-failed"]);
@@ -73,6 +78,7 @@ function nextTicketState(
     ...(event.failureKind !== undefined ? { failureKind: event.failureKind } : {}),
     ...(event.resetsAt !== undefined ? { resetsAt: event.resetsAt } : {}),
     ...(event.pauseRole !== undefined ? { pauseRole: event.pauseRole } : {}),
+    ...(event.pauseProvider !== undefined ? { pauseProvider: event.pauseProvider } : {}),
     consecutiveLimitFailures: nextLimitFailureCount(prev, event),
   };
 }
@@ -94,6 +100,17 @@ export function buildWatchTicketStates(
     states.set(event.ticket, nextTicketState(prev, event));
   }
   return states;
+}
+
+/** Whether a ticket waits for a limit's reset and may go on earlier when a model has enough quota. */
+export function waitsForLimitReset(state: WatchTicketState): boolean {
+  if (state.retried) return false;
+  if (state.outcome === "paused") return true;
+  return (
+    state.outcome === "failed" &&
+    state.failureKind === "limit-reached" &&
+    state.consecutiveLimitFailures === 1
+  );
 }
 
 function skipForPaused(
@@ -139,6 +156,7 @@ function skipForLimitFailure(
 export function decideWatchSkip(input: WatchSkipInput): string | undefined {
   const { ticketId, state, currentBlob, isMergerResume, now } = input;
   if (!state || state.retried) return undefined;
+  if (input.canRunNow === true && waitsForLimitReset(state)) return undefined;
   const nowMs = now.getTime();
   if (state.outcome === "paused") {
     return skipForPaused(ticketId, state, nowMs);

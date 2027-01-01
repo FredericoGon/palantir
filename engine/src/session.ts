@@ -63,7 +63,7 @@ import {
   type ModelChoiceResult,
   type SwitchedFrom,
 } from "./core/quota.ts";
-import { decideWatchSkip } from "./core/watch.ts";
+import { decideWatchSkip, waitsForLimitReset, type WatchTicketState } from "./core/watch.ts";
 import { dropBranch, removeBranchWorktrees } from "./adapters/branches.ts";
 import { git, gitOk } from "./git.ts";
 import { asPublisher, ghPublisher, type OpenPullRequest, type PullRequestOpener, type Visibility } from "./publisher.ts";
@@ -318,7 +318,7 @@ async function runClaimed(
     if (feature !== undefined && options.watch === undefined) fetchBaseBranch(options.cwd, feature.into, warn);
   }
   const watching = options.watch
-    ? watchSkip(options.cwd, checkout, baseRef, options.now ? options.now() : new Date())
+    ? await watchSkipWithQuota(options, config, checkout, baseRef)
     : undefined;
   const found = findReadyTickets(options.cwd, config, {
     checkout,
@@ -1323,12 +1323,53 @@ export function ownInterrupts(options: RunOptions, log: (line: string) => void, 
 /** Whether a ticket's answered Question goes on as a merge or a fix of its pull request. */
 const isPullRequestResume = (ticket: Ticket): boolean => ticket.resume?.role === "merger" || ticket.resume?.role === "fixer";
 
-/** The watch's skip: leaves alone tickets waiting for a reset time or a human. */
+/** The provider the watch runs a ticket on next: a paused ticket's own while it is listed, otherwise the primary. */
+function nextWatchProvider(config: Config, state: WatchTicketState): ProviderName {
+  return resumeProvider(config.providers, state.pauseProvider === undefined ? undefined : { provider: state.pauseProvider }).provider;
+}
+
+/** `watchSkip`, after one reading of Antigravity's quota when a ticket waiting for a limit's reset might run on its other model. */
+async function watchSkipWithQuota(
+  options: RunOptions,
+  config: Config,
+  checkout: string,
+  baseRef: string,
+): Promise<(ticket: Ticket) => string | undefined> {
+  const now = options.now ? options.now() : new Date();
+  const waitsOnAntigravity = (state: WatchTicketState) =>
+    waitsForLimitReset(state) && nextWatchProvider(config, state) === "antigravity";
+  // A watch never continues a plan, so a paused one is no reason to read the quota.
+  const waiting = [...readWatchTicketStates(options.cwd)].some(([id, state]) => !id.endsWith("/plan") && waitsOnAntigravity(state));
+  if (config.minQuotaPercent <= 0 || !waiting) {
+    return watchSkip(options.cwd, checkout, baseRef, now);
+  }
+  const quota = await (options.readQuota ?? readProviderQuota)("antigravity", now, options.signal);
+  const hitLimits = readLimitHits(options.cwd);
+  return watchSkip(options.cwd, checkout, baseRef, now, (ticket, state) => {
+    if (!waitsOnAntigravity(state)) return false;
+    const role = config.pipeline.find((r) => r === state.pauseRole) ?? config.pipeline.at(0);
+    const models = role === undefined ? undefined : roleModels(config, "antigravity", role, options.rolesDir, ticket.small);
+    // A role without a second model has no other model to go on with: it waits for the reset, as on any provider.
+    if (models?.secondModel === undefined) return false;
+    return chooseModel({
+      provider: "antigravity",
+      model: models.model,
+      secondModel: models.secondModel,
+      minQuotaPercent: config.minQuotaPercent,
+      now,
+      quota,
+      hitLimits,
+    }).ok;
+  });
+}
+
+/** The watch's skip: leaves alone tickets waiting for a human, or for a reset time unless `canRunNow` says they can go on. */
 export function watchSkip(
   projectDir: string,
   checkout: string,
   baseRef: string,
   now: Date = new Date(),
+  canRunNow: (ticket: Ticket, state: WatchTicketState) => boolean = () => false,
 ): (ticket: Ticket) => string | undefined {
   const states = readWatchTicketStates(projectDir);
   return (ticket) => {
@@ -1348,6 +1389,7 @@ export function watchSkip(
       currentBlob: needsBlob ? ticketBlob(checkout, baseRef, ticket) : null,
       isMergerResume,
       now,
+      canRunNow: canRunNow(ticket, state),
     });
   };
 }

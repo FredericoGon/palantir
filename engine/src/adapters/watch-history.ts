@@ -49,6 +49,7 @@ function parseTicketEvent(
   const failureKind = asFailureKind(failure?.kind);
   const resetsAt = asString(lowLimit?.resetsAt) ?? asString(failure?.resetsAt);
   const pauseRole = asString(pause?.role);
+  const pauseProvider = asString(pause?.provider);
 
   return {
     kind: "ticket",
@@ -58,6 +59,7 @@ function parseTicketEvent(
     ...(failureKind !== undefined ? { failureKind } : {}),
     ...(resetsAt !== undefined ? { resetsAt } : {}),
     ...(pauseRole !== undefined ? { pauseRole } : {}),
+    ...(pauseProvider !== undefined ? { pauseProvider } : {}),
   };
 }
 
