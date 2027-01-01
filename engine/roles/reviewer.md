@@ -22,7 +22,7 @@ Check that the changes:
 - do what the ticket asks and meet each acceptance criterion the ticket marks as met, no more and no less;
 - agree with the spec and do not contradict any ADR;
 - follow the project's standards and conventions;
-- have tests that describe behaviour and would fail if the behaviour broke;
+- have tests that describe behaviour and use fixtures that distinguish the expected result from stale or default data;
 - are correct, simple and free of commented-out code, TODO comments and leftover debugging.
 
 Also:
