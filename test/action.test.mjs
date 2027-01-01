@@ -1130,6 +1130,8 @@ async function clickAction({
   providers = planProviders,
   version,
   demo = false,
+  otherDevice = false,
+  session,
   DateType = Date,
 } = {}) {
   const html = await readFile(INDEX, "utf8");
@@ -1142,6 +1144,7 @@ async function clickAction({
     isengardInstalled: true,
     isengardVersion: version ?? minVersion,
     ...(limits ? { limits } : {}),
+    session,
   };
   const feature = demo ? "demo-next" : "feat";
   const list = {
@@ -1165,7 +1168,7 @@ async function clickAction({
     document: dialog.document,
     esc,
     demo,
-    state: { projects: [project] },
+    state: { projects: [project], otherDevice },
     draw() {
       if (!helpers) return;
       draws.push({
@@ -1250,6 +1253,49 @@ async function clickAction({
 }
 
 const clickPlan = clickAction;
+
+for (const otherDevice of [false, true]) {
+  const device = otherDevice ? "another device" : "the local device";
+  test(`Stop now asks before interrupting an agent on ${device}`, async () => {
+    const result = await clickAction({
+      action: "stop-now",
+      otherDevice,
+      session: { state: "running" },
+      confirmResult: false,
+    });
+    const prompt =
+      "Stop now? This interrupts the agent working now at once. Choose Stop after this ticket to let the agent finish the current ticket.";
+    assert.deepEqual(result.confirmations, [prompt]);
+    assert.deepEqual(result.requests, []);
+    assert.match(
+      result.actionsHtml(result.project, result.list),
+      /<button data-act="stop-now" data-project="demo">Stop now<\/button>/,
+    );
+
+    await result.clickAgain();
+    assert.deepEqual(result.confirmations, [prompt, prompt]);
+    assert.deepEqual(result.confirmRequests, [[], []]);
+    assert.deepEqual(result.requests, [
+      ["/action", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ project: "demo", action: "stop-now" }),
+      }],
+    ]);
+  });
+}
+
+test("Stop after this ticket sends the stop action without confirmation", async () => {
+  const result = await clickAction({ action: "stop", session: { state: "running" } });
+  assert.deepEqual(result.confirmations, []);
+  assert.deepEqual(result.requests, [
+    ["/action", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ project: "demo", action: "stop" }),
+    }],
+  ]);
+});
 
 // Matches `isengard quota --json` in a single-provider project with a saved Claude Code limit event.
 const singleProviderQuotaBody = {

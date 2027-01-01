@@ -931,6 +931,7 @@ const ticketActionsHtml = (p, t) => {
 };
 const limitsOf = (p) => p.limits ?? { maxTickets: null, intervalMinutes: 5, maxTicketsPerDay: 10 };
 function confirmText(p, action, ticket, d, feature) {
+  if (action === "stop-now") return "Stop now? This interrupts the agent working now at once. Choose Stop after this ticket to let the agent finish the current ticket.";
   const all = (d?.features ?? []).flatMap((f) => f.tickets);
   const twoProviders = Boolean(providersOfList(d));
   if (action === "plan") {

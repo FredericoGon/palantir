@@ -4,9 +4,15 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 **Size:** small (~40 lines)
 
-- [ ] **Stop now** shows the confirmation on every device and sends one `stop-now` action after acceptance. Cancelling sends no request and leaves the action available.
-- [ ] **Stop after this ticket** sends the `stop` action with no confirmation.
-- [ ] Use `clickAction` in `test/action.test.mjs` to exercise accepting and cancelling **Stop now** and clicking **Stop after this ticket**. Assert the prompt and outgoing requests through the actual click handler. Run the focused root test and the project's check (`npm test` at the root and `npm run check` in `engine/`).
+- [x] **Stop now** shows the confirmation on every device and sends one `stop-now` action after acceptance. Cancelling sends no request and leaves the action available.
+- [x] **Stop after this ticket** sends the `stop` action with no confirmation.
+- [x] Use `clickAction` in `test/action.test.mjs` to exercise accepting and cancelling **Stop now** and clicking **Stop after this ticket**. Assert the prompt and outgoing requests through the actual click handler. Run the focused root test and the project's check (`npm test` at the root and `npm run check` in `engine/`).
+
+## Comments
+
+The shared click handler uses its existing browser confirmation for Stop now on both local and other devices. The prompt names Stop after this ticket as the way to let the agent finish the current ticket.
+
+The 117 focused tests, the engine check, and all 336 root tests passed.
