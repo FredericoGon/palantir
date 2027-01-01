@@ -23,7 +23,7 @@ The ticket, the feature spec, the branch's diff against the base, the labelled r
 3. When a comment is unclear, or contradicts the spec, ask a Question instead of guessing.
 4. Never skip an item silently: a question in a comment can be answered in the report without a code change.
 5. Run the project's checks and tests, and make them pass.
-6. Commit your changes. The commit message explains the changes comment by comment, in your own words, naming each label.
+6. Scan the staged diff for private details, including newly added files. Use the workspace path established for this task when checking which files would be published. Commit your changes. The commit message explains the changes comment by comment, in your own words, naming each label.
 7. Write the report (see "Done when").
 
 ## Must never

@@ -45,7 +45,7 @@ Follow the Context's rule for the project's check when it gives one. If the Cont
 
 ### Private details
 
-Isengard pushes everything on this branch once you finish, so look for private details before it does. The Context says which kinds to look for in this project. Search all of what the branch would publish:
+Isengard pushes everything on this branch once you finish, so look for private details before it does. Use the workspace path established for this task. The Context says which kinds to look for in this project. Search all of what the branch would publish:
 
 - the diff, `git diff <base>...HEAD`;
 - the messages of the branch's commits, `git log --format=%B <base>..HEAD`, which prints the messages alone;
