@@ -31,7 +31,7 @@ let dir, project, configPath, commandsPath, terminal, child, port;
 
 async function installStandIns(bin) {
   const isengard = join(project, "node_modules", ".bin", "isengard");
-  await writeFile(join(project, "node_modules", ".bin", "package.json"), '{"version":"0.32.0"}');
+  await writeFile(join(project, "node_modules", "@fredericogon", "isengard", "package.json"), '{"version":"0.32.0"}');
   const standIn = `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
@@ -60,7 +60,7 @@ before(async () => {
   project = join(projects, "example");
   configPath = join(dir, "palantir.config.json");
   commandsPath = join(dir, "calls.jsonl");
-  for (const folder of [".isengard", ".sandcastle/logs", ".scratch", "node_modules/.bin"]) {
+  for (const folder of [".isengard", ".sandcastle/logs", ".scratch", "node_modules/.bin", "node_modules/@fredericogon/isengard"]) {
     await mkdir(join(project, folder), { recursive: true });
   }
   await mkdir(bin);

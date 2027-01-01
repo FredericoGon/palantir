@@ -14,7 +14,8 @@ let tmp, projects, port, child;
 
 // A project with a stub isengard laid out as npm installs the package. The stub records its arguments and
 // then behaves as its first argument or the ticket says: `refuse` exits 1 with a message, `run` lingers.
-async function makeProject(name, { version, config } = {}) {
+// With `pnpm`, the command is a shell script, as pnpm writes it, and the project has a package.json with its own version.
+async function makeProject(name, { version, config, pnpm = false } = {}) {
   const dir = join(projects, name);
   await mkdir(join(dir, ".isengard"), { recursive: true });
   await writeFile(join(dir, ".isengard", "runs.jsonl"), JSON.stringify({ schemaVersion: 5, kind: "ticket", session: "s1", project: name, ticket: "feat/01", ticketPath: "t.md", branch: "b", endedAt: "2026-04-01T10:00:00Z", outcome: "done", pullRequest: null }) + "\n");
@@ -44,7 +45,11 @@ if (args[0] === "stop") { console.log("Signalled the session."); process.exit(0)
 console.log("Started " + args.join(" "));
 if (args[0] === "run" || args[0] === "watch") setTimeout(() => { require("fs").writeFileSync(${JSON.stringify(join(dir, "outlived"))}, "yes"); }, 1500);
 `);
-  await symlink("../@fredericogon/isengard/dist/cli.js", join(dir, "node_modules", ".bin", "isengard"));
+  const bin = join(dir, "node_modules", ".bin", "isengard");
+  if (pnpm) {
+    await writeFile(join(dir, "package.json"), JSON.stringify({ name, version: "0.0.0" }));
+    await writeFile(bin, `#!/bin/sh\nbasedir=$(dirname "$0")\nexec node "$basedir/../@fredericogon/isengard/dist/cli.js" "$@"\n`, { mode: 0o755 });
+  } else await symlink("../@fredericogon/isengard/dist/cli.js", bin);
   await chmod(cli, 0o755);
   return dir;
 }
@@ -73,6 +78,7 @@ before(async () => {
   await makeProject("slow", { version: "0.10.0" });
   await makeProject("nine", { version: "0.9.0" });
   await makeProject("oldest", { version: "0.2.0" });
+  await makeProject("pnpm", { version: "0.8.0", pnpm: true });
   await makeProject("bare");
   child = spawn(process.execPath, [SERVER], {
     env: { ...process.env, PORT: "0", PROJECTS_DIR: projects, PALANTIR_CONFIG: join(tmp, "none.json"), ISENGARD_HOME: join(tmp, "no-home"), PALANTIR_EARLY_EXIT_MS: "600", PALANTIR_MERGE_WAIT_MS: "2500" },
@@ -100,6 +106,17 @@ test("each action runs the right command in the project", async () => {
     assert.deepEqual(all.at(-1).args, args);
     assert.ok(all.at(-1).cwd.endsWith("/projects/new"));
   }
+});
+
+test("a project installed with pnpm is known by Isengard's version, not its own", async () => {
+  const state = await (await fetch(`http://127.0.0.1:${port}/state`)).json();
+  assert.equal(state.projects.find((p) => p.name === "pnpm").isengardVersion, "0.8.0");
+  const r = await post({ project: "pnpm", action: "stop" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual((await calls("pnpm")).at(-1).args, ["stop"]);
+  const tooNew = await post({ project: "pnpm", action: "merge", ticket: "feat/14" });
+  assert.equal(tooNew.status, 409);
+  assert.match(tooNew.body.error, /has 0\.8\.0/);
 });
 
 test("attached actions reply with Isengard's output", async () => {
