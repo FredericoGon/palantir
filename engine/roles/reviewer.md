@@ -62,7 +62,7 @@ When the developer answers:
 
 ### Reviewing a plan
 
-When your input is a plan (tickets split from a spec, on a plan branch) rather than one ticket, review the split instead of code. Check that:
+When your input is a plan (tickets split from a spec, on a plan branch) rather than one ticket, review the split and verify its technical assumptions against the existing code and tests. Check that:
 
 - every user story in the spec is covered by at least one ticket;
 - the blockers form no cycle and name only earlier tickets of the same feature;
