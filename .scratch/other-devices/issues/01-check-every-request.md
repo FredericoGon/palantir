@@ -27,3 +27,5 @@ For the review of default ports, treat a portless Host header as a browser-defau
 The page reads the warning from `config.allowedAddressesError` in `/state`. Invalid entries are identified by their position in the list. An unreadable config file or invalid JSON also produces a warning. The access decision and state response share a single config read per request.
 
 The HTTP suite uses stand-ins for the project's Isengard, GitHub CLI and terminal. The stand-in for `isengard quota --json` serves output collected from Isengard using a saved reading in a scratch home. The focused tests passed, including the address suite with a symlinked temporary directory. The engine check passed all 11 steps and the root suite passed all 332 tests.
+
+The review exercises every local route with a partially invalid list and a working terminal configuration. It also checks that a refused page omits both the fixture's project name and its path.

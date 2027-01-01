@@ -165,6 +165,7 @@ async function checkDenied(headers, routes = requests, reason) {
       assert.match(r.text, /allowedAddresses.*palantir\.config\.json/);
       assert.ok(r.text.length < 200);
       assert.ok(!r.text.includes(project));
+      assert.ok(!r.text.includes("example"));
     } else {
       assert.match(r.type, /^application\/json/);
       const { error } = r.json();
@@ -290,7 +291,11 @@ test("an invalid setting disables the whole list and the local page shows and cl
     assert.equal(r.json().otherDevice, false);
     assert.match(r.json().config.allowedAddressesError, /allowedAddresses.*palantir\.config\.json/);
   }
-  assert.equal((await send("/action", {}, { action: "stop" })).status, 200);
+  await save([remote, "*.example"]);
+  await checkDenied({ host: remote });
+  await checkReads({}, false);
+  await checkActions({});
+  await checkLocalWindows({});
   await writeFile(configPath, '{"allowedAddresses":');
   assert.equal((await send("/state", { host: remote })).status, 403);
   assert.match((await send("/state")).json().config.allowedAddressesError, /valid JSON object/);
