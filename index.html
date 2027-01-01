@@ -32,6 +32,7 @@
   #orb.live { animation: glow 1.2s steps(2) infinite; }
   @keyframes glow { 50% { filter: drop-shadow(0 0 6px #b090ff) brightness(1.3); } }
   header.top .meta { color: var(--muted); }
+  #allowed-addresses-warning { margin: 0 20px 16px; }
   .legend { display: flex; gap: 6px 16px; flex-wrap: wrap; align-items: center; margin: 0 20px 16px; padding: 8px 14px; }
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
   .legend b { font: 9px var(--pixel); }
@@ -255,6 +256,7 @@
 </head>
 <body>
 <header class="top win"><img id="orb" alt=""><h1>PALANTIR</h1><span class="meta" id="meta">gazing into the stone…</span></header>
+<div id="allowed-addresses-warning" class="win empty" role="status" hidden></div>
 <div class="legend win" id="legend"></div>
 <main id="app"></main>
 <div id="hover-label" role="tooltip" hidden></div>
@@ -2799,7 +2801,25 @@ addEventListener("keydown", (e) => {
   if (e.target.closest?.("input, textarea, [contenteditable]")) return;
   if (e.key === "ArrowLeft") go(-1); if (e.key === "ArrowRight") go(1);
 });
-async function poll() { try { state = await (await fetch("/state")).json(); refreshTicketLists(state.projects); refreshPullLists(state.projects); } catch {} if (!document.activeElement?.matches?.(".answerbox textarea")) draw(); setTimeout(poll, 1500); }
+async function poll() {
+  try {
+    const response = await fetch("/state");
+    const body = await response.json();
+    const warning = document.getElementById("allowed-addresses-warning");
+    const text = (response.ok ? body.config?.allowedAddressesError : body.error) ?? "";
+    if (warning.textContent !== text) warning.textContent = text;
+    warning.hidden = !text;
+    if (!response.ok) return;
+    state = body;
+    refreshTicketLists(state.projects);
+    refreshPullLists(state.projects);
+  } catch {
+    // Keep the last view if the request or decoding fails.
+  } finally {
+    setTimeout(poll, 1500);
+  }
+  if (!document.activeElement?.matches?.(".answerbox textarea")) draw();
+}
 setUrl(); poll();
 </script>
 </body>

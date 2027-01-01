@@ -6,16 +6,26 @@ import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { mkdir, mkdtemp, open, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Optional local settings, gitignored: see palantir.config.example.json.
 const CONFIG_PATH = process.env.PALANTIR_CONFIG ?? fileURLToPath(new URL("./palantir.config.json", import.meta.url));
-async function loadConfig() { try { return JSON.parse(await readFile(CONFIG_PATH, "utf8")); } catch { return {}; } }
+const isPlainObject = (x) => Boolean(x) && typeof x === "object" && !Array.isArray(x);
+async function loadConfig() {
+  try {
+    const config = JSON.parse(await readFile(CONFIG_PATH, "utf8"));
+    if (isPlainObject(config)) return { config, error: null };
+  } catch (e) {
+    if (e.code === "ENOENT") return { config: {}, error: null };
+  }
+  return { config: {}, error: "To set allowedAddresses, make sure palantir.config.json is readable and contains a valid JSON object." };
+}
 const expandHome = (p) => p.replace(/^~(?=$|[\\/])/, homedir());
 
-const START_CONFIG = await loadConfig();
+const { config: START_CONFIG } = await loadConfig();
 const ROOT = expandHome(process.env.PROJECTS_DIR ?? START_CONFIG.projectsDir ?? join(homedir(), "projects"));
 // Isengard's home holds the developer's private lessons and setup issues. Palantír only reads it.
 const isengardHome = () => expandHome(process.env.ISENGARD_HOME || join(homedir(), ".isengard"));
@@ -496,7 +506,7 @@ async function readHome() {
   return { setupIssues, lessonInbox: { count: (await markdown(join("lessons", "inbox"))).length } };
 }
 
-async function scan() {
+async function scan(config) {
   const home = await readHome();
   const projects = [];
   for (const name of (await safeReaddir(ROOT)).sort()) {
@@ -564,7 +574,7 @@ async function scan() {
     const limits = projectLimits(projectConfig);
     projects.push({ name, isengardInstalled, isengardVersion, limits, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets, questions, session, watch, setupIssues });
   }
-  const { places = {}, roles = {}, order = [], terminal } = await loadConfig();
+  const { places = {}, roles = {}, order = [], terminal } = config;
   const term = parseTerminalConfig(terminal);
   // Projects named in "order" come first, in that order; the rest follow by name.
   const rank = (p) => { const i = order.indexOf(p.name); return i < 0 ? order.length : i; };
@@ -581,25 +591,72 @@ const readBody = async (req, limit = 1_000_000) => {
   return Buffer.concat(chunks).toString("utf8");
 };
 
-// Answering acts on a project, so only Palantír's own page may ask for it. Requiring a JSON content type makes a
-// browser on any other site send a preflight first, which this server never approves; checking Host and Origin
-// also turns away other sites and DNS-rebinding tricks that point another name at 127.0.0.1.
+// Check the browser authority before serving data or dispatching a command.
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
-function fromLocalHost(req) {
-  const localAddress = (address) => LOCAL_HOSTS.some((host) => address === `${host}:${req.socket.localPort}`);
-  if (!localAddress(String(req.headers.host ?? "").toLowerCase())) return "the request must be addressed to this Palantír on localhost";
-  const origin = req.headers.origin;
-  if (origin !== undefined && !localAddress(origin.toLowerCase().replace(/^http:\/\//, ""))) return "the request must come from Palantír's own page";
-  return null;
-}
-function fromOwnPage(req) {
-  if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return "the request must be JSON (content-type: application/json)";
-  return fromLocalHost(req);
+const localAddress = (req, address) => LOCAL_HOSTS.some((host) => address === `${host}:${req.socket.localPort}`);
+const addressHelp = "Use localhost or add this address to allowedAddresses in palantir.config.json.";
+
+function validHostname(name) {
+  if (name.startsWith("[")) return isIP(name.slice(1, -1)) === 6;
+  const labels = name.replace(/\.$/, "");
+  if (labels.length > 253 || !labels.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return false;
+  // Browsers normalize or reject some numeric host names. Match what they send verbatim.
+  try { return new URL(`http://${name}`).hostname === name; } catch { return false; }
 }
 
-async function answerQuestion(req, res) {
-  const refused = fromOwnPage(req);
-  if (refused) return reply(res, 403, { error: refused });
+function parseAddress(value) {
+  if (typeof value !== "string" || /\s/.test(value)) return null;
+  const match = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::([0-9]+))?$/i.exec(value);
+  if (!match) return null;
+  const name = match[1].toLowerCase(), port = match[2] === undefined ? null : Number(match[2]);
+  if ((port !== null && (port < 1 || port > 65535)) || !validHostname(name)) return null;
+  return { name, port };
+}
+
+function parseAllowedAddresses(raw) {
+  if (raw === undefined) return { addresses: [], error: null };
+  if (!Array.isArray(raw)) {
+    return { addresses: [], error: "Set allowedAddresses in palantir.config.json to an array of host names with optional ports." };
+  }
+  const addresses = [];
+  for (const [index, entry] of raw.entries()) {
+    const address = parseAddress(entry);
+    if (!address) {
+      return { addresses: [], error: `Entry ${index + 1} of allowedAddresses in palantir.config.json must be a host name with an optional port (1–65535), such as "palantir.example:8443".` };
+    }
+    addresses.push(address);
+  }
+  return { addresses, error: null };
+}
+
+function matchesOrigin(host, origin) {
+  // A serialized Origin is a scheme and authority, without a trailing slash.
+  const match = /^(https?):\/\/(.+)$/i.exec(origin);
+  if (!match) return false;
+  const address = parseAddress(match[2]);
+  const defaultPort = match[1].toLowerCase() === "https" ? 443 : 80;
+  return address?.name === host.name && (address.port ?? defaultPort) === (host.port ?? defaultPort);
+}
+
+function requestAccess(req, addresses) {
+  const host = String(req.headers.host ?? "").toLowerCase();
+  const origin = req.headers.origin;
+  if (localAddress(req, host)) {
+    if (origin === undefined || localAddress(req, origin.toLowerCase().replace(/^http:\/\//, ""))) {
+      return { otherDevice: false };
+    }
+  } else {
+    const address = parseAddress(host);
+    if (!address || !addresses.some(({ name, port }) => name === address.name &&
+      (port === null ? [null, 80, 443].includes(address.port) : port === address.port))) {
+      return { error: addressHelp };
+    }
+    if (origin === undefined || matchesOrigin(address, origin)) return { otherDevice: true };
+  }
+  return { error: "the request must come from Palantír's own page" };
+}
+
+async function answerQuestion(req, res, config) {
   let input;
   try { input = JSON.parse(await readBody(req)); } catch { return reply(res, 400, { error: "the request body must be JSON" }); }
   const { project, feature, text, resume = true } = input ?? {};
@@ -609,7 +666,7 @@ async function answerQuestion(req, res) {
   const target = feature ?? ticket;
   if (typeof project !== "string" || typeof ticket !== "string") return reply(res, 400, { error: "project and ticket or feature are required" });
   if (typeof text !== "string" || !text.trim()) return reply(res, 400, { error: "the answer is empty" });
-  const found = (await scan()).projects.find((p) => p.name === project);
+  const found = (await scan(config)).projects.find((p) => p.name === project);
   if (!found || !found.questions.some((q) => q.ticket === ticket)) {
     return reply(res, found ? 409 : 404, { error: found ? `${feature !== undefined ? `the spec of ${feature}` : ticket} has no open Question` : `unknown project ${project}` });
   }
@@ -670,10 +727,10 @@ const waitingOf = (list) => (Array.isArray(list?.waitingForYou) ? list.waitingFo
   .map((w) => ({ id: w.id, holdsUp: Array.isArray(w.holdsUp) ? w.holdsUp.filter((x) => typeof x === "string") : [] }));
 const knownProject = async (name) => typeof name === "string" && name !== "" && (await safeReaddir(ROOT)).includes(name);
 
-async function ticketList(url, res) {
+async function ticketList(url, res, config) {
   const name = url.searchParams.get("project");
   if (!(await knownProject(name))) return reply(res, 404, { error: `unknown project ${name}` });
-  const found = (await scan()).projects.find((p) => p.name === name);
+  const found = (await scan(config)).projects.find((p) => p.name === name);
   const records = new Map((found?.tickets ?? []).map((t) => [t.id, t]));
   const version = await installedVersion(name);
   const fromRecords = (note) => {
@@ -732,7 +789,6 @@ const lastFixOf = (x) => (x && typeof x === "object" && (x.outcome === "fixed" |
   ? { outcome: x.outcome, reason: typeof x.reason === "string" ? x.reason : null, failedRef: typeof x.failedRef === "string" ? x.failedRef : null } : null);
 // Ticket size and pre-run estimate (tickets list schema 10): validated defensively; older lists and malformed items become null.
 const TICKET_SIZE_LABELS = new Set(["small", "medium", "large"]);
-const isPlainObject = (x) => Boolean(x) && typeof x === "object" && !Array.isArray(x);
 const ticketSizeOf = (x) => {
   if (!isPlainObject(x) || !TICKET_SIZE_LABELS.has(x.label)) return null;
   const lines = x.estimatedLines;
@@ -991,8 +1047,6 @@ async function startDetached(res, project, action, bin, args, waitMs = EARLY_EXI
 }
 
 async function runAction(req, res) {
-  const refused = fromOwnPage(req);
-  if (refused) return reply(res, 403, { error: refused });
   let input;
   try { input = JSON.parse(await readBody(req)); } catch { return reply(res, 400, { error: "the request body must be JSON" }); }
   const { project, action, ticket, feature, head, checked, provider, note } = input ?? {};
@@ -1361,8 +1415,8 @@ function sanitizeTerminalOutput(text, term, expandedCmd) {
 }
 
 // Starts a command (program and its arguments) in the developer's configured terminal, detached, never through a shell.
-async function launchInTerminal(cwd, program, programArgs = []) {
-  const term = parseTerminalConfig((await loadConfig()).terminal);
+async function launchInTerminal(terminal, cwd, program, programArgs) {
+  const term = parseTerminalConfig(terminal);
   if (term.status === "unset") return { ok: false, status: 409, error: "No terminal is configured in palantir.config.json." };
   if (term.status === "invalid") return { ok: false, status: 409, error: term.error };
 
@@ -1455,17 +1509,13 @@ async function fetchChatList(name, ticket) {
   return { ok: true, projectPath, bin, list };
 }
 
-async function chatList(req, url, res) {
-  const refused = fromLocalHost(req);
-  if (refused) return reply(res, 403, { error: refused });
+async function chatList(url, res) {
   const fetched = await fetchChatList(url.searchParams.get("project"), url.searchParams.get("ticket"));
   if (!fetched.ok) return reply(res, fetched.status, fetched.body);
   reply(res, 200, fetched.list);
 }
 
-async function openChat(req, res) {
-  const refused = fromOwnPage(req);
-  if (refused) return reply(res, 403, { error: refused });
+async function openChat(req, res, config) {
   let input;
   try { input = JSON.parse(await readBody(req)); } catch { return reply(res, 400, { error: "the request body must be JSON" }); }
   const { project, ticket, conversation, model } = input ?? {};
@@ -1482,31 +1532,27 @@ async function openChat(req, res) {
   }
   const chatArgs = ["chat", ticket, "--conversation", entry.id];
   if (model !== undefined && model !== null) chatArgs.push("--model", model);
-  const launched = await launchInTerminal(fetched.projectPath, fetched.bin, chatArgs);
+  const launched = await launchInTerminal(config.terminal, fetched.projectPath, fetched.bin, chatArgs);
   if (res.writableEnded) return;
   if (!launched.ok) return reply(res, launched.status, { error: launched.error });
   return reply(res, 200, { ok: true });
 }
 
 // ---------- POST /terminal: opens a run's log in the developer's configured terminal, detached, never through a shell ----------
-async function openTerminal(req, res) {
-  const refused = fromOwnPage(req);
-  if (refused) return reply(res, 403, { error: refused });
+async function openTerminal(req, res, config) {
   let input;
   try { input = JSON.parse(await readBody(req)); } catch { return reply(res, 400, { error: "the request body must be JSON" }); }
   const { project, file } = input ?? {};
   const resolved = await resolveRunLog(project, file);
   if (!resolved.ok) return reply(res, resolved.status, { error: resolved.error });
 
-  const launched = await launchInTerminal(resolved.projectPath, "tail", ["-n", "+1", "-F", resolved.realFile]);
+  const launched = await launchInTerminal(config.terminal, resolved.projectPath, "tail", ["-n", "+1", "-F", resolved.realFile]);
   if (res.writableEnded) return;
   if (!launched.ok) return reply(res, launched.status, { error: launched.error });
   return reply(res, 200, { ok: true });
 }
 
-async function serveActivity(req, url, res) {
-  const refused = fromLocalHost(req);
-  if (refused) return reply(res, 403, { error: refused });
+async function serveActivity(url, res) {
   const name = url.searchParams.get("project"), file = url.searchParams.get("file");
   const resolved = await resolveRunLog(name, file);
   if (!resolved.ok) return reply(res, resolved.status, { error: resolved.error });
@@ -1570,23 +1616,49 @@ async function serveActivity(req, url, res) {
 }
 
 const html = new URL("./index.html", import.meta.url);
+const postRoutes = new Map([
+  ["/answer", answerQuestion], ["/action", runAction], ["/terminal", openTerminal], ["/chat", openChat],
+]);
+const readRoutes = new Map([
+  ["/activity", serveActivity], ["/chat-list", chatList], ["/tickets", ticketList], ["/quota", quotaReport],
+  ["/pulls", pullList], ["/fix-list", fixList], ["/ideas", ideaList], ["/file", serveFile],
+]);
+
+function refuseRequest(req, res, error) {
+  const [path] = req.url.split("?", 1);
+  if (postRoutes.has(path) || readRoutes.has(path) || req.url.startsWith("/state")) {
+    return reply(res, 403, { error });
+  }
+  res.writeHead(403, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+  res.end(`Palantír refused this request. ${addressHelp}\n`);
+}
+
 async function handle(req, res) {
-  if (req.method === "POST" && req.url === "/answer") { await answerQuestion(req, res); return; }
-  if (req.method === "POST" && req.url === "/action") { await runAction(req, res); return; }
-  if (req.method === "POST" && req.url === "/terminal") { await openTerminal(req, res); return; }
-  if (req.method === "POST" && req.url === "/chat") { await openChat(req, res); return; }
-  if (req.method === "GET" && (req.url === "/activity" || req.url.startsWith("/activity?"))) { await serveActivity(req, new URL(req.url, "http://localhost"), res); return; }
-  if (req.method === "GET" && (req.url === "/chat-list" || req.url.startsWith("/chat-list?"))) { await chatList(req, new URL(req.url, "http://localhost"), res); return; }
-  if (req.method === "GET" && req.url.startsWith("/tickets?")) { await ticketList(new URL(req.url, "http://localhost"), res); return; }
-  if (req.method === "GET" && req.url.startsWith("/quota?")) { await quotaReport(new URL(req.url, "http://localhost"), res); return; }
-  if (req.method === "GET" && req.url.startsWith("/pulls?")) { await pullList(new URL(req.url, "http://localhost"), res); return; }
-  if (req.method === "GET" && req.url.startsWith("/fix-list?")) { await fixList(new URL(req.url, "http://localhost"), res); return; }
-  if (req.method === "GET" && req.url.startsWith("/ideas?")) { await ideaList(new URL(req.url, "http://localhost"), res); return; }
-  if (req.method === "GET" && req.url.startsWith("/file?")) { await serveFile(new URL(req.url, "http://localhost"), res); return; }
+  const { config, error: configError } = await loadConfig();
+  const { addresses, error: allowedAddressesError } = parseAllowedAddresses(config.allowedAddresses);
+  const access = requestAccess(req, addresses);
+  if (access.error) return refuseRequest(req, res, access.error);
+
+  const post = req.method === "POST" && postRoutes.get(req.url);
+  if (post) {
+    // A cross-site browser cannot send JSON without a preflight, which Palantír never approves.
+    if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) {
+      return reply(res, 403, { error: "the request must be JSON (content-type: application/json)" });
+    }
+    if (access.otherDevice && (post === openTerminal || post === openChat)) {
+      return reply(res, 403, { error: "Open terminal windows from Palantír on its own computer." });
+    }
+    return post(req, res, config);
+  }
+  const [path, query] = req.url.split("?", 2);
+  if (req.method === "GET" && (query !== undefined || path === "/activity" || path === "/chat-list")) {
+    const read = readRoutes.get(path);
+    if (read) return read(new URL(req.url, "http://localhost"), res, config);
+  }
   if (req.url.startsWith("/state")) {
-    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-    res.end(JSON.stringify(await scan()));
-    return;
+    const state = await scan(config);
+    state.config.allowedAddressesError = configError ?? allowedAddressesError;
+    return reply(res, 200, { ...state, otherDevice: access.otherDevice });
   }
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
   res.end(await readFile(html));
