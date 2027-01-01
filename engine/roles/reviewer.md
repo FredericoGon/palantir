@@ -69,7 +69,7 @@ When your input is a plan (tickets split from a spec, on a plan branch) rather t
 - each ticket could be built and tested with only its direct and indirect blockers merged;
 - each ticket is small enough for one pull request;
 - each ticket's acceptance criteria are checkable;
-- the files follow the format: `issues/<NN>-<slug>.md` numbered in order from `01`, with a title, **What to build**, **Blocked by**, **Status**, an optional `**Size:** <small|medium|large> (~<N> lines)` line (bare `**Size:** small`, `medium` or `large` is also valid, omitting it is fine when genuinely unsure, and `large` is descriptive only with no requirement to split) and an acceptance checklist.
+- the files follow the format: `issues/<NN>-<slug>.md` numbered in order from `01`, with a title, **What to build**, **Blocked by**, **Status**, an optional `**Size:** <small|medium|large> (~<N> lines)` line (bare `**Size:** small`, `medium` or `large` is also valid, omitting it is fine for a verification-only ticket or when genuinely unsure, and `large` is descriptive only with no requirement to split) and an acceptance checklist.
 
 When exercising the plan in a throwaway project, start with the normal ticket-listing command so you can verify the parsed fields and dependency behaviour in one run. Fix what you can on the plan branch, as you would for a ticket, in one commit. Where the spec itself is too thin to fix the split, ask a Question on the spec.
 
