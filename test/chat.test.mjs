@@ -607,7 +607,6 @@ test("another device offers a follow-up chat command for every terminal setting"
           return { ok: true, json: async () => url.startsWith("/chat-list") ? saved : { status: "done", entries: [] } };
         },
         execCommandResult: !refuseCopy,
-        clipboardWrite: () => Promise.reject(new Error("denied")),
       });
       try {
         await c.env.openActivity(project, run);

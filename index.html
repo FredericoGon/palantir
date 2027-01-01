@@ -1614,8 +1614,7 @@ const chatConfirmHtml = ({ project, ticket, conversation, working, termCfg, othe
   const modelPicker = models.length
     ? `<p><label for="chat-model"><b>Model</b> <select id="chat-model">${models.map((m) => `<option value="${esc(m)}"${m === selected ? " selected" : ""}>${esc(m)}</option>`).join("")}</select></label></p>`
     : "";
-  const terminal = otherDevice ? null : termCfg;
-  const goLabel = terminal?.error || terminal?.configured ? "Open in terminal" : "Copy command";
+  const goLabel = termCfg?.error || termCfg?.configured ? "Open in terminal" : "Copy command";
   return `<form method="dialog"><h3>Chat about ${esc(ticket)} in ${esc(project)}</h3>
     <p class="muted">${esc(conversation.role ?? "agent")}${conversation.provider ? ` · ${esc(conversation.provider)}` : ""}</p>
     <p>${esc(sizeLine)}</p>
@@ -1624,10 +1623,10 @@ const chatConfirmHtml = ({ project, ticket, conversation, working, termCfg, othe
     ${modelPicker}
     <p class="muted">Opens a read-only copy of the conversation; nothing said here reaches the ticket.</p>
     ${otherDevice ? `<p>Run this command on the computer running Palantír, including when connected over SSH.</p>` : ""}
-    ${terminal?.error ? `<div class="reply bad">${esc(terminal.error)}</div>` : ""}
+    ${termCfg?.error ? `<div class="reply bad">${esc(termCfg.error)}</div>` : ""}
     <div class="reply bad" data-chat-err hidden></div>
     <div data-chat-fallback hidden></div>
-    <div class="buttons"><button value="cancel">Cancel</button><button type="button" data-chat-go${terminal?.error ? " disabled" : ""}>${esc(goLabel)}</button></div></form>`;
+    <div class="buttons"><button value="cancel">Cancel</button><button type="button" data-chat-go${termCfg?.error ? " disabled" : ""}>${esc(goLabel)}</button></div></form>`;
 };
 const activityTerminalHtml = (st, termCfg, otherDevice) => {
   if (!st || otherDevice) return "";
@@ -1921,15 +1920,14 @@ function handleChatAction() {
   const b = chatButtonState(actState, p);
   if (b.disabled || !b.conversation) return;
   const otherDevice = current?.otherDevice;
-  const terminal = current?.config?.terminal ?? null;
-  const termCfg = otherDevice ? null : terminal;
+  const termCfg = otherDevice ? null : current?.config?.terminal ?? null;
   const project = actState.project;
   const ticket = actState.run.ticket;
   const conversation = b.conversation;
   const working = Boolean(b.list?.working);
   const dlg = document.createElement("dialog");
   dlg.className = "choice";
-  dlg.innerHTML = chatConfirmHtml({ project, ticket, conversation, working, termCfg: terminal, otherDevice });
+  dlg.innerHTML = chatConfirmHtml({ project, ticket, conversation, working, termCfg, otherDevice });
   document.body.append(dlg);
   let busy = false;
   const showErr = (text) => {
