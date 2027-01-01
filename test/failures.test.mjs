@@ -269,6 +269,26 @@ test("ticketCard keeps opened failure details open across redraws and listedTick
   assert.match(listed, /<pre class="failure-msg">Agent idle for 600 seconds<\/pre>/);
 });
 
+test("ticketCard keeps an opened run's details open across redraws, and only that run's", async () => {
+  const { ticketCard, openQs } = await loadPageHelpers();
+  const tokens = { total: 1, input: 1, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const run = { role: "implementer", model: "m", outcome: "committed", tokens };
+  const rec = { id: "f/01", tokens, runs: [run, run] };
+  const runsOf = (project, ticket) => ticketCard({ name: project }, ticket).match(/<details class="run"[^>]*>/g);
+  const closed = runsOf("demo", rec);
+  const keys = closed.map((tag) => tag.match(/data-q="([^"]+)"/)?.[1]);
+  assert.ok(keys.every(Boolean), "every run needs a key for the page to remember it");
+  assert.equal(new Set(keys).size, 2);
+  assert.ok(closed.every((tag) => !tag.includes(" open")));
+
+  openQs.add(keys[1]);
+  const isOpen = (project, ticket) => runsOf(project, ticket).map((tag) => tag.endsWith(" open>"));
+  assert.deepEqual(isOpen("demo", rec), [false, true]);
+  assert.deepEqual(isOpen("demo", { ...rec, runs: [run, run, run] }), [false, true, false], "a new run leaves the open one open");
+  assert.deepEqual(isOpen("other", rec), [false, false]);
+  assert.deepEqual(isOpen("demo", { ...rec, id: "f/02" }), [false, false]);
+});
+
 test("demo data includes a ticket that hit a limit", async () => {
   const { demoTickets, ticketCard } = await loadPageHelpers();
   const tickets = demoTickets("shire");

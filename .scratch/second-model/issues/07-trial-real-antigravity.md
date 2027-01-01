@@ -15,12 +15,24 @@
 
 **Status:** ready-for-human
 
-- [ ] Real `isengard plan` on Antigravity switches to the other model group when one group's quota is low, prints the switch line, and records `model` and `switchedFrom`.
+- [x] Real `isengard plan` on Antigravity switches to the other model group when one group's quota is low, prints the switch line, and records `model` and `switchedFrom`.
 - [ ] Continuing a real Antigravity Gemini session on a Claude model and a Claude session on a Gemini model either succeeds cleanly in-session or falls back cleanly to a fresh session with `startReason`, and the real `agy` behaviour is noted under `## Comments`.
-- [ ] Palantír's Run dialog, Plan dialog, and ticket details render cleanly by eye both with the new fields and against an older Isengard without them.
+- [x] Palantír's Run dialog, Plan dialog, and ticket details render cleanly by eye both with the new fields and against an older Isengard without them.
 - [ ] Trial findings are recorded under `## Comments` with no private details, and the minor release is proposed under `docs/releasing.md` once the feature is merged.
 
 ## Comments
 
 - `**Size:**` is omitted because this is a human verification ticket with no planned code changes; if the real Antigravity trial uncovers an unexpected CLI behaviour, open a small follow-up ticket before releasing.
 - Remember `docs/releasing.md`: run the strict Git test command (`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit npm test` in `engine/`) on a machine with `bwrap`, and wait for developer approval before tagging or pushing `isengard-v*`.
+
+### Trial on 2027-01-01: Gemini to Claude
+
+Run in a throwaway project with a build of `main` after ticket 06 and the real Antigravity sign-in. Gemini's weekly limit was at 5%; the Claude and GPT limits had just reset. The usual models were `gemini-4-neon-high` and the minimum was 10%.
+
+- **Plan: passed.** `isengard plan` ran on `claude-opus-5-5-medium` instead of `gemini-4-neon-high`, printed the switch line, and recorded `model` and `switchedFrom`. `isengard quota`, as text and with `--json`, named the switch beforehand.
+- **Changing model inside a conversation: passed, one run.** With the minimum lowered to 2%, the implementer ran on Gemini and asked a Question. With the minimum back at 10%, the answer continued on `claude-sonnet-5-5-medium`: `start: "resumed"`, the same session id, `switchedFrom` recorded, and the ticket ended `done`. Real `agy --model <new> --conversation <id>` accepted the change, so the fresh-session fallback was not needed and was not seen with the real tool.
+- Claude said it did not remember a number that Gemini had chosen earlier. The request stored by Antigravity did contain the earlier conversation with that number, so the switch lost nothing.
+- **Palantír: passed.** The Run, Run ready tickets and Plan confirmations, and the dialogs for choosing between two providers, showed the switch. The switched run showed both models and the reason. A project on Isengard 0.32.0, which has neither field, looked unchanged. No agent was started from Palantír.
+- **Found and fixed:** a run's details closed by themselves within about 1.5 seconds, at the page's next redraw, too fast to read the reason for a switch. The flaw was older than this feature.
+
+**Still to do:** the same conversation trial from Claude to Gemini, once Gemini's weekly limit resets on 2027-01-05. This ticket stays open until then, and the release is proposed after it.

@@ -769,6 +769,11 @@ const ticketEstimateHtml = (t, now) => {
   const text = formatEstimateText(e);
   return text ? `<div class="muted estimate-line" title="${esc(estimateTooltip(e))}">${esc(text)}</div>` : "";
 };
+// Runs are only ever added at the end, so a run's place in the list names it across redraws.
+const runDetailsTag = (p, t, i) => {
+  const k = `run|${p.name}|${t.id}|${i}`;
+  return `<details class="run" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}>`;
+};
 const ticketCard = (p, t, listed = false) => {
   const pr = safeUrl(t.pullRequest);
   // An unsuccessful fix leaves the ticket as it was: `standing` is the outcome from before it.
@@ -776,7 +781,7 @@ const ticketCard = (p, t, listed = false) => {
   const borderCls = t.question ? " asking" : t.outcome === "paused" ? " paused" : checkFailed ? " check-failed" : "";
   return `<div class="ticket${borderCls}"><div class="row"><b>${esc(t.id)}</b>${t.outcome === "paused" && !listed ? `<span class="chip c-paused">paused</span>` : ""}${checkFailed && !listed ? `<span class="chip c-check-failed">check failed</span>` : ""}${t.question ? `<span class="chip c-stalled">open question</span>` : ""}${t.answered ? answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`)) : ""}${checkMarkerHtml(t)}${reviewLabelHtml(t)}<span class="muted">${t.outcome ? esc(outcomeWord(t)) : "in progress"}${t.attempts ? ` · ran ${t.attempts === 1 ? "once" : `${t.attempts} times`}` : ""}</span></div>
     ${failureHtml(p, t)}<div class="row"><span>${esc(fmtTokens(t.tokens))}${t.retroTokens?.total != null ? ` <span class="muted">+ ${esc(fmtTokens(t.retroTokens))} in retros</span>` : ""}</span>${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">${checkFailed ? "draft pull request" : "pull request"}</a>` : `<span class="muted">no pull request</span>`}</div>
-    ${t.question ? questionHtml(p, t.question) : ""}${t.runs.map((r) => `<details class="run"><summary>${esc(r.role)} · ${esc(r.model ?? "?")}${switchedModelHtml(r)} · ${esc(runWord(r.outcome))}${startWord(r) ? ` · ${esc(startWord(r))}` : ""} · ${fmtDur(r.durationMs)} · ${esc(fmtTokens(r.tokens))}${r.roleHash ? ` <span class="muted" title="role hash">· ${esc(r.roleHash)}</span>` : ""}</summary>
+    ${t.question ? questionHtml(p, t.question) : ""}${t.runs.map((r, i) => `${runDetailsTag(p, t, i)}<summary>${esc(r.role)} · ${esc(r.model ?? "?")}${switchedModelHtml(r)} · ${esc(runWord(r.outcome))}${startWord(r) ? ` · ${esc(startWord(r))}` : ""} · ${fmtDur(r.durationMs)} · ${esc(fmtTokens(r.tokens))}${r.roleHash ? ` <span class="muted" title="role hash">· ${esc(r.roleHash)}</span>` : ""}</summary>
       ${switchedReasonHtml(r)}<div class="muted">input ${fmtNum(r.tokens.input)} · output ${fmtNum(r.tokens.output)} · cache read ${fmtNum(r.tokens.cacheRead)} · cache write ${fmtNum(r.tokens.cacheWrite)}</div></details>${retroHtml(r.retro)}`).join("")}</div>`;
 };
 
