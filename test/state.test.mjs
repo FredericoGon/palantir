@@ -500,6 +500,7 @@ test("a switched run carries switchedFrom, in its ticket and its log; any other 
   for (const [role, start] of [["implementer", "10"], ["reviewer", "20"]]) {
     await writeFile(join(dir, "projects", "p", ".sandcastle", "logs", `${role}-feat-01.log`), log(`${role}-feat-01`, "Run complete\n").replace("2026-01-01T10:00:00Z", at(start)));
   }
+  await writeFile(join(dir, "projects", "p", ".sandcastle", "logs", "planner-plan-later.log"), log("planner-plan-later", "Run complete\n"));
   const srv = spawn(process.execPath, [SERVER], { env: { ...process.env, PORT: "0", PROJECTS_DIR: join(dir, "projects"), PALANTIR_CONFIG: join(dir, "none.json"), ISENGARD_HOME: join(dir, "no-home") }, stdio: ["ignore", "pipe", "inherit"] });
   try {
     const s = await (await fetch(`http://127.0.0.1:${await serverPort(srv)}/state`)).json();
@@ -507,6 +508,6 @@ test("a switched run carries switchedFrom, in its ticket and its log; any other 
     const runsOf = (id) => p.tickets.find((t) => t.id === id).runs.map((r) => r.switchedFrom);
     assert.deepEqual(runsOf("feat/01"), [switchedFrom, null, ...invalid.map(() => null)]);
     assert.deepEqual(runsOf("feat/02"), [null]);
-    assert.deepEqual(p.runs.map((r) => [r.role, r.switchedFrom]).sort(), [["implementer", switchedFrom], ["reviewer", null]]);
+    assert.deepEqual(p.runs.map((r) => [r.role ?? r.agent, r.switchedFrom]).sort(), [["implementer", switchedFrom], ["planner", null], ["reviewer", null]]);
   } finally { srv.kill(); await rm(dir, { recursive: true, force: true }); }
 });

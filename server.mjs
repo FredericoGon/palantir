@@ -73,7 +73,7 @@ function parseRun(text) {
     startedAt,
     agent: null, sandbox: null, branch: null, maxIter: null,
     iteration: 0, phase: "starting", ended: null, error: null,
-    toolCalls: 0, contextWindow: null, provider: null, conversation: null, actions: [],
+    toolCalls: 0, contextWindow: null, provider: null, conversation: null, switchedFrom: null, actions: [],
   };
   let agentTalking = false;
   for (const { kind, tool, text } of entries) {
