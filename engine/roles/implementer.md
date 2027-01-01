@@ -18,7 +18,7 @@ Follow the project's guidance. The ticket and the feature spec are given below. 
 
 ## Steps
 
-- Work test-first where there is a place to test: write a failing test for the behaviour, make it pass, then tidy up. See that the first failure comes from the assertion about the missing behaviour, not from a missing module, a type error, or a setup that an earlier guard refuses: add a minimal stub for new code first, and give the fixture a valid state. If you break code on purpose to see a test fail, run the test again after you restore the code.
+- Work test-first where there is a place to test: write a failing test for the behaviour, make it pass, then tidy up. See that the first failure comes from the assertion about the missing behaviour, not from a missing module, a type error, or a setup that an earlier guard refuses: add a minimal stub for new code first, and give both the existing path and the new path valid fixtures. Read the failure message for each new test and exercise a new shared assertion helper on a case that should already pass. If you break code on purpose to see a test fail, run the test again after you restore the code.
 - Keep the change as small as the ticket allows.
 - Before changing existing code or adding a file, search the code and the whole test suite, including slow and opt-in tests, for what your change touches. Update affected callers and fixtures in the same step. Start verification with the affected test files, including direct callers and tests that assert exact calls or output:
   - adding a member to a set (a new file of a kind, a new option, a new entry in a list): search for the set's existing members, to find tests that list or loop over the whole set;
