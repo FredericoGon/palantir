@@ -31,7 +31,13 @@ import {
   type StartedBy,
 } from "../records.ts";
 import type { AgentSettings, ProviderName } from "../roles.ts";
-import { checkProvider, ownInterrupts } from "../session.ts";
+import {
+  checkProvider,
+  matchingFirstRoleModel,
+  ownInterrupts,
+  toChosenModel,
+  type ChosenModel,
+} from "../session.ts";
 import { StatusWriter, type WatchSection } from "../status.ts";
 import { resumeFor, statusOnBranch, type Ticket } from "../tickets.ts";
 import {
@@ -76,8 +82,8 @@ export interface FixOptions {
   ignoreQuota?: boolean | undefined;
   /** What started the fix, as its ticket record says; `fix` when absent. `answer`, `run` and `watch` resume a fixer's Question. */
   startedBy?: StartedBy | undefined;
-  /** The caller has checked the quota already, as `answer`, `run` and a watch do before they resume. */
-  quotaChecked?: boolean | undefined;
+  /** The caller has already chosen the fixer's model before handing over, as `answer`, `run` and a watch do before they resume. */
+  firstRoleModel?: ChosenModel | undefined;
   /** Why a provider cannot run now, or undefined; replaces the real check of `agy` and the sign-in, for tests. */
   providerRefusal?: ((provider: ProviderName) => string | undefined) | undefined;
   /** Runs `docker` for the Docker check before an agent starts; for tests. */
@@ -146,6 +152,7 @@ interface Ready {
   pr: OpenPullRequest;
   provider: ProviderName;
   settings: AgentSettings;
+  chosenModel: ChosenModel;
   staleReason: string | undefined;
   /** The comments to send, labelled in order. */
   comments: LabelledComment[];
@@ -167,6 +174,7 @@ export interface Resuming {
   answer: string;
   agentSession: string | undefined;
   provider: string | undefined;
+  model: string | undefined;
 }
 
 /** The fixer's answered Question on the local branch, with what its fix saved; undefined when there is none to resume. */
@@ -180,6 +188,7 @@ export function resumingOf(cwd: string, ticket: Ticket): Resuming | undefined {
     answer: asker.answer,
     agentSession: asker.agentSession,
     provider: asker.provider,
+    model: asker.model,
   };
 }
 
@@ -316,20 +325,27 @@ function refuseProvider(
   return { provider, settings, staleReason };
 }
 
-/** Refusal 7, second part: the provider has quota for the fixer's model, unless the caller checked it already. */
-async function refuseQuota(options: FixOptions, config: Config, runsOn: RunsOn): Promise<void> {
-  if (options.quotaChecked) return;
-  const quota = await quotaRefusal({
+/** Refusal 7, second part: the provider has quota for the fixer's model, unless the caller chose it already. */
+async function refuseQuota(
+  options: FixOptions,
+  config: Config,
+  runsOn: RunsOn,
+): Promise<ChosenModel> {
+  const handedOver = matchingFirstRoleModel(options.firstRoleModel, "fixer", runsOn.provider);
+  if (handedOver !== undefined) return handedOver;
+  const decision = await quotaRefusal({
     cwd: options.cwd,
     config,
     provider: runsOn.provider,
     model: runsOn.settings.model,
+    secondModel: runsOn.settings.secondModel,
     ignoreQuota: options.ignoreQuota === true,
     now: options.now ? options.now() : new Date(),
     readQuota: options.readQuota,
     signal: options.signal,
   });
-  if (quota) throw new Error(quota);
+  if (!decision.ok) throw new Error(decision.low.reason);
+  return toChosenModel("fixer", runsOn.provider, decision);
 }
 
 /**
@@ -365,13 +381,14 @@ async function refuseOrPrepare(
     now: options.now,
   });
   return releaseIfThrows(codexHold, async () => {
-    await refuseQuota(options, config, runsOn);
+    const chosenModel = await refuseQuota(options, config, runsOn);
     const glossary = checkGlossary(cwd, config.glossary);
     await checkDocker(options, config, [runsOn.provider]);
     await checkDockerGlossary(options, config, glossary);
     return {
       pr,
       ...runsOn,
+      chosenModel,
       ...chosen,
       ...(glossary !== undefined ? { glossary } : {}),
       ...(resume ? { resume } : {}),
@@ -788,6 +805,7 @@ function resumeOf(ready: Ready, config: Config): FixResume | undefined {
         question: resume.saved.question,
         answer: resume.answer,
         agentSession: resume.agentSession,
+        ...(resume.model !== undefined ? { model: resume.model } : {}),
         ...(config.analysis && { analysisProgress: resume.saved.analysisProgress }),
       }
     : undefined;
@@ -811,6 +829,7 @@ function readyRunFields(ready: Ready, resume: FixResume | undefined) {
   return {
     provider: ready.provider,
     settings: ready.settings,
+    chosenModel: ready.chosenModel,
     staleReason: ready.staleReason,
     comments: ready.comments,
     handledThreads: ready.handledThreads,

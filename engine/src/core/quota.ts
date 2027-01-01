@@ -93,6 +93,7 @@ export interface FixerAdvisory {
 export interface FixerAdvisoryInput {
   readonly provider: string;
   readonly model: string | undefined;
+  readonly secondModel?: string | undefined;
   readonly minQuotaPercent: number;
   readonly now: Date;
   readonly quota: ProviderQuotaReading | undefined;
@@ -310,9 +311,10 @@ export function checkQuota(input: QuotaCheckInput): QuotaCheckResult {
  */
 export function evaluateFixerAdvisory(input: FixerAdvisoryInput): FixerAdvisory | undefined {
   if (input.model === undefined || input.model === "") return undefined;
-  const checked = checkQuota({
+  const checked = chooseModel({
     provider: input.provider,
     model: input.model,
+    secondModel: input.secondModel,
     minQuotaPercent: input.minQuotaPercent,
     now: input.now,
     quota: input.quota,

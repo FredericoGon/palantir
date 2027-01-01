@@ -7,7 +7,7 @@ import { dockerProblem, type DockerRunner } from "./adapters/docker-ready.ts";
 import { dockerGlossaryProblem, resolveGlossary } from "./adapters/glossary.ts";
 import { claimHolder, tryClaimProject } from "./adapters/project-claim.ts";
 import { holdCodexForWork, releaseIfThrows, type CodexHoldHandle } from "./adapters/codex-hold.ts";
-import { checkQuotaBeforeRun, chooseModelBeforeRun } from "./adapters/quota-check.ts";
+import { chooseModelBeforeRun } from "./adapters/quota-check.ts";
 import type { QuotaReader } from "./adapters/run-failure.ts";
 import { resumeProvider } from "./choice.ts";
 import { loadFeatureConfig } from "./adapters/feature-config.ts";
@@ -24,7 +24,7 @@ import { plan, PLAN_PIPELINE } from "./plan.ts";
 import { asPublisher, type PullRequestOpener } from "./publisher.ts";
 import { appendRecord, lastAskedRun, openQuestionRecords, RECORD_SCHEMA_VERSION, RECORDS_DIR } from "./records.ts";
 import type { AgentSettings, ProviderName } from "./roles.ts";
-import { modelForRole, preflight, roleModels, run, toChosenModel, type ChosenModel } from "./session.ts";
+import { preflight, roleModels, run, toChosenModel, type ChosenModel } from "./session.ts";
 import { ANSWERED_PLAN_STATUS, ANSWERED_STATUS, listTickets, normalizeId, parseOpenQuestion, planTicket, withAnswer, type Ticket } from "./tickets.ts";
 
 export interface AnswerOptions {
@@ -173,27 +173,18 @@ async function checkResumeQuota(
   asked: AskedRole,
   provider: ProviderName,
 ): Promise<ResumeQuotaDecision> {
-  const shared = {
+  const small = PULL_REQUEST_ROLES.has(asked.role) ? undefined : asked.small;
+  const models = roleModels(config, provider, asked.role, options.rolesDir, small);
+  if (!models) return { ok: true };
+  const decision = await chooseModelBeforeRun({
     cwd: options.cwd,
     provider,
+    model: models.model,
+    secondModel: models.secondModel,
     minQuotaPercent: config.minQuotaPercent,
     ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
     now: options.now ? options.now() : new Date(),
     ...(options.readQuota ? { readQuota: options.readQuota } : {}),
-  };
-  if (PULL_REQUEST_ROLES.has(asked.role)) {
-    const checked = await checkQuotaBeforeRun({
-      ...shared,
-      model: modelForRole(config, provider, asked.role, options.rolesDir, asked.small),
-    });
-    return checked.ok ? { ok: true } : { ok: false, reason: checked.low.reason };
-  }
-  const models = roleModels(config, provider, asked.role, options.rolesDir, asked.small);
-  if (!models) return { ok: true };
-  const decision = await chooseModelBeforeRun({
-    ...shared,
-    model: models.model,
-    secondModel: models.secondModel,
   });
   return decision.ok
     ? { ok: true, firstRoleModel: toChosenModel(asked.role, provider, decision) }
@@ -358,7 +349,7 @@ export async function answer(options: AnswerOptions): Promise<AnswerResult> {
       await resumePullRequest(asked.role, {
         ticket: questionId,
         ...(publisher ? { publisher } : {}),
-        quotaChecked: true,
+        ...(firstRoleModel !== undefined ? { firstRoleModel } : {}),
         ...forwarded,
       });
     } else if (resume && onSpec) {

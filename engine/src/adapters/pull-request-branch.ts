@@ -2,11 +2,14 @@ import type { AgentProvider, createSandbox } from "@ai-hero/sandcastle";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { classifyFailure } from "../core/failure.ts";
 import type { MergeQuestionStart } from "../core/merge-check.ts";
 import { git, gitOk } from "../git.ts";
 import type { OpenPullRequest } from "../publisher.ts";
 import { lastAnswerRecord, type RunStart } from "../records.ts";
 import type { Ticket } from "../tickets.ts";
+import { UnreadableCommitsError } from "./commits.ts";
+import type { FailureSignals } from "./run-failure.ts";
 
 type Sandbox = Awaited<ReturnType<typeof createSandbox>>;
 
@@ -233,11 +236,81 @@ export function restoreBranch(cwd: string, branch: string, commit: string): void
 
 type SandboxRun = Awaited<ReturnType<Sandbox["run"]>>;
 
-/**
- * Continues a role in the previous run's agent session when that can be resumed,
- * otherwise in a fresh session with `freshPrompt` and the reason as `startReason`.
- */
-export async function runAfterAnswer(params: {
+function isSandcastleResumePrecheckError(message: string): boolean {
+  return (
+    /^resumeSession ".*" not found\b/.test(message) ||
+    message.endsWith(" does not support resumeSession")
+  );
+}
+
+function headChangedSince(
+  branchHead: (() => string) | undefined,
+  before: string | undefined,
+): boolean {
+  if (branchHead === undefined || before === undefined) return false;
+  try {
+    return branchHead() !== before;
+  } catch {
+    return true;
+  }
+}
+
+interface ResumeFallbackInput {
+  readonly error: unknown;
+  readonly provider: string;
+  readonly model: string | undefined;
+  readonly previousModel: string | undefined;
+  readonly modelChanged: boolean;
+  readonly aborted: boolean;
+  readonly endedAt: Date;
+  readonly signals: FailureSignals | undefined;
+  readonly committed: boolean;
+}
+
+function classifyResumeFailure(input: ResumeFallbackInput, errorMessage: string) {
+  const isErr = input.error instanceof Error;
+  const { signals } = input;
+  return classifyFailure({
+    provider: input.provider,
+    model: input.model ?? null,
+    errorMessage,
+    ...(isErr && input.error.name ? { errorName: input.error.name } : {}),
+    aborted: input.aborted,
+    started: true,
+    endedAt: input.endedAt,
+    ...(signals?.streamError !== undefined ? { streamError: signals.streamError } : {}),
+    ...(signals !== undefined && signals.agentOutputs.length > 0
+      ? { agentOutputs: signals.agentOutputs }
+      : {}),
+    ...(signals?.lastRateLimitEvent !== undefined
+      ? { lastRateLimitEvent: signals.lastRateLimitEvent }
+      : {}),
+  });
+}
+
+function modelChangeFallbackReason(
+  input: ResumeFallbackInput,
+  classifiedMessage: string,
+): string | undefined {
+  if (!input.modelChanged || input.provider !== "antigravity") return undefined;
+  const detail = input.signals?.streamError ?? classifiedMessage;
+  return input.previousModel !== undefined && input.model !== undefined
+    ? `could not resume ${input.previousModel} session with ${input.model}: ${detail}`
+    : `could not resume session after model change: ${detail}`;
+}
+
+function resumeFallbackReason(input: ResumeFallbackInput): string | undefined {
+  if (input.aborted || input.committed || input.error instanceof UnreadableCommitsError) {
+    return undefined;
+  }
+  const errorMessage = input.error instanceof Error ? input.error.message : String(input.error);
+  const classified = classifyResumeFailure(input, errorMessage);
+  if (classified.kind !== "other") return undefined;
+  if (isSandcastleResumePrecheckError(errorMessage)) return errorMessage;
+  return modelChangeFallbackReason(input, classified.message);
+}
+
+export interface RunAfterAnswerParams {
   sandbox: Sandbox;
   agent: AgentProvider;
   name: string;
@@ -254,20 +327,48 @@ export async function runAfterAnswer(params: {
   idle: { idleTimeoutSeconds?: number };
   /** Called just before an agent is started; with the reason when the session is a fresh one, so that a run that fails can record it. */
   onStart: (freshReason?: string) => void;
-}): Promise<{ result: SandboxRun; start: RunStart }> {
-  const { sandbox, agent, name, idle } = params;
+  /** True when Antigravity is continuing a session with a different model than the one that created it. */
+  modelChanged?: boolean | undefined;
+  /** The previous session's model, for recording why the resume fell back. */
+  previousModel?: string | undefined;
+  /** The chosen model for this run, for failure classification and fallback reason text. */
+  model?: string | undefined;
+  /** Reads failure signals captured from the resume attempt's stream wrappers. */
+  signals?: (() => FailureSignals) | undefined;
+  /** Resets stream wrappers and returns a fresh wrapped agent before retrying in a fresh session. */
+  resetAgent?: (() => AgentProvider) | undefined;
+  /** Reads the current branch head so a resume failure after committing does not start fresh. */
+  branchHead?: (() => string) | undefined;
+  /** Clock used when classifying a resume failure. */
+  now?: (() => Date) | undefined;
+}
+
+function preResumeUnresumable(params: RunAfterAnswerParams): string | undefined {
+  if (params.staleReason) return params.staleReason;
+  if (!params.agent.sessionStorage) return `${params.agent.name} cannot resume a session`;
+  if (!params.agentSession) {
+    return params.missingSessionReason ?? "no agent session was captured for the run that asked";
+  }
+  return undefined;
+}
+
+/**
+ * Continues a role in the previous run's agent session when that can be resumed,
+ * otherwise in a fresh session with `freshPrompt` and the reason as `startReason`.
+ */
+export async function runAfterAnswer(
+  params: RunAfterAnswerParams,
+): Promise<{ result: SandboxRun; start: RunStart }> {
+  const { sandbox, name, idle } = params;
   const extra = { ...(params.signal ? { signal: params.signal } : {}), ...idle };
-  let unresumable: string | undefined;
-  if (params.staleReason) unresumable = params.staleReason;
-  else if (!agent.sessionStorage) unresumable = `${agent.name} cannot resume a session`;
-  else if (!params.agentSession)
-    unresumable =
-      params.missingSessionReason ?? "no agent session was captured for the run that asked";
+  let activeAgent = params.agent;
+  let unresumable = preResumeUnresumable(params);
   if (!unresumable) {
+    const headBefore = params.branchHead?.();
     try {
       params.onStart();
       const result = await sandbox.run({
-        agent,
+        agent: activeAgent,
         prompt: params.resumePrompt,
         name,
         ...(params.agentSession ? { resumeSession: params.agentSession } : {}),
@@ -275,11 +376,27 @@ export async function runAfterAnswer(params: {
       });
       return { result, start: "resumed" };
     } catch (error) {
-      if (!(error as Error).message.includes("resumeSession")) throw error;
-      unresumable = (error as Error).message;
+      unresumable = resumeFallbackReason({
+        error,
+        provider: activeAgent.name,
+        model: params.model,
+        previousModel: params.previousModel,
+        modelChanged: params.modelChanged === true,
+        aborted: params.signal?.aborted === true,
+        endedAt: params.now?.() ?? new Date(),
+        signals: params.signals?.(),
+        committed: headChangedSince(params.branchHead, headBefore),
+      });
+      if (unresumable === undefined) throw error;
+      activeAgent = params.resetAgent ? params.resetAgent() : activeAgent;
     }
   }
   params.onStart(unresumable);
-  const result = await sandbox.run({ agent, prompt: params.freshPrompt, name, ...extra });
+  const result = await sandbox.run({
+    agent: activeAgent,
+    prompt: params.freshPrompt,
+    name,
+    ...extra,
+  });
   return { result, start: "fresh" };
 }

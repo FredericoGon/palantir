@@ -28,7 +28,7 @@ import { analysisEnvPreflight, resolveAnalysisEnv } from "./adapters/analysis-en
 import { fetchBaseBranch, logIfReadyToFinish } from "./adapters/feature-state.ts";
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
 import { countChangedLinesForCommits } from "./adapters/changed-lines.ts";
-import { checkQuotaBeforeRun, chooseModelBeforeRun, readLimitHits } from "./adapters/quota-check.ts";
+import { chooseModelBeforeRun, readLimitHits } from "./adapters/quota-check.ts";
 import { checkFixUpPrompt, runProjectCheck } from "./adapters/check-fixup.ts";
 import { prepareSessionPackageCache, type PackageCacheResult } from "./adapters/package-cache-fill.ts";
 import { createReadySandbox, packageCacheWarningScope, type PackageCacheCopy } from "./adapters/ready-sandbox.ts";
@@ -474,7 +474,7 @@ async function runClaimed(
         ...(options.providerRefusal ? { providerRefusal: options.providerRefusal } : {}),
         ...(options.dockerRunner ? { dockerRunner: options.dockerRunner } : {}),
         ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
-        quotaChecked: true,
+        ...(acquired.firstRoleModel !== undefined ? { firstRoleModel: acquired.firstRoleModel } : {}),
         ...(options.now ? { now: options.now } : {}),
         ...(options.readQuota ? { readQuota: options.readQuota } : {}),
         ...(options.idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds: options.idleTimeoutSeconds } : {}),
@@ -653,7 +653,7 @@ type AcquireTicketOutcome =
   | { readonly ok: true; readonly hold: CodexHoldHandle | undefined; readonly firstRoleModel?: ChosenModel }
   | { readonly ok: false; readonly reason: string };
 
-/** Holds Codex for a merge or a fix resumed after its Question, then checks the quota: neither counts as a start. */
+/** Holds Codex for a merge or a fix resumed after its Question, then chooses its model: neither counts as a start. */
 async function takeResumeHold(
   options: RunOptions,
   config: Config,
@@ -665,10 +665,25 @@ async function takeResumeHold(
   let ready = false;
   try {
     const role = ticket.resume?.role ?? "merger";
-    const lowReason = await quotaSkipReasonForRole(options, config, provider, role, undefined, ticket.small);
-    if (lowReason !== undefined) return { ok: false, reason: lowReason };
+    const models = roleModels(config, provider, role, options.rolesDir);
+    if (!models) {
+      ready = true;
+      return { ok: true, hold: held.handle };
+    }
+    const decision = await chooseModelBeforeRun({
+      cwd: options.cwd,
+      provider,
+      model: models.model,
+      secondModel: models.secondModel,
+      minQuotaPercent: config.minQuotaPercent,
+      ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
+      now: options.now ? options.now() : new Date(),
+      signal: options.signal,
+      ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+    });
+    if (!decision.ok) return { ok: false, reason: decision.low.reason };
     ready = true;
-    return { ok: true, hold: held.handle };
+    return acquiredTicket(held.handle, toChosenModel(role, provider, decision));
   } finally {
     if (!ready) held.handle?.release();
   }
@@ -920,28 +935,6 @@ export function modelForRole(
   small?: boolean,
 ): string | null {
   return roleModels(config, provider, role, rolesDir, small)?.model ?? null;
-}
-
-async function quotaSkipReasonForRole(
-  options: RunOptions,
-  config: Config,
-  provider: ProviderName,
-  role: string,
-  currentSession?: string,
-  small?: boolean,
-): Promise<string | undefined> {
-  const result = await checkQuotaBeforeRun({
-    cwd: options.cwd,
-    provider,
-    model: modelForRole(config, provider, role, options.rolesDir, small),
-    minQuotaPercent: config.minQuotaPercent,
-    ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
-    now: options.now ? options.now() : new Date(),
-    ...(currentSession !== undefined ? { currentSession } : {}),
-    signal: options.signal,
-    ...(options.readQuota ? { readQuota: options.readQuota } : {}),
-  });
-  return result.ok ? undefined : result.low.reason;
 }
 
 type FirstRoleDecision =

@@ -1,7 +1,7 @@
 import { refusalCheck } from "../agents.ts";
 import { describeProviderUnavailable, suggestProviders } from "../choice.ts";
 import type { Config } from "../config.ts";
-import { checkQuota, formatLocalDateTime, type HitLimit } from "../core/quota.ts";
+import { chooseModel, formatLocalDateTime, type HitLimit } from "../core/quota.ts";
 import { readProviderQuota } from "../quota.ts";
 import { latestTicketProvider } from "../records.ts";
 import type { AgentSettings, ProviderName } from "../roles.ts";
@@ -110,9 +110,10 @@ class Availability {
       params.signal,
     );
     this.hitLimits ??= readLimitHits(params.cwd);
-    const checked = checkQuota({
+    const checked = chooseModel({
       provider,
       model: settings.model,
+      secondModel: settings.secondModel,
       minQuotaPercent: params.config.minQuotaPercent,
       now: params.now,
       quota,

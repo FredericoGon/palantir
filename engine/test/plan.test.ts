@@ -934,7 +934,7 @@ describe("isengard plan: primary provider in reserve", () => {
         {
           name: "antigravity",
           agents: {
-            planner: { model: "claude-opus-4-6" },
+            planner: { model: "claude-opus-4-6", secondModel: false },
             implementer: { model: "gemini-3-pro" },
             reviewer: { model: "gemini-3-pro" },
           },

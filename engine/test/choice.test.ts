@@ -506,7 +506,7 @@ function configureFixerChoice(minQuotaPercent = 10): void {
   const gemini = { model: "gemini-4-neon-high" };
   writeProviders([
     { name: "claude-code" },
-    { name: "antigravity", agents: { implementer: gemini, reviewer: gemini } },
+    { name: "antigravity", agents: { implementer: gemini, reviewer: gemini, fixer: { secondModel: false } } },
   ], minQuotaPercent);
 }
 
@@ -740,7 +740,7 @@ describe("isengard run: reusing alternate quota readings for fixer advisories", 
     const gemini = { model: "gemini-4-neon-high" };
     writeProviders([
       { name: "claude-code", reserve: true },
-      { name: "antigravity", agents: { implementer: gemini, reviewer: gemini } },
+      { name: "antigravity", agents: { implementer: gemini, reviewer: gemini, fixer: { secondModel: false } } },
     ]);
     const events: string[] = [];
     const logs: string[] = [];
@@ -990,7 +990,11 @@ describe("run(): reserve suggestion with available non-reserve providers", () =>
   });
 
   it("suggests the single eligible non-reserve provider for every ticket when another non-reserve has low quota", async () => {
-    writeProviders([{ name: "claude-code", reserve: true }, { name: "antigravity" }, { name: "codex" }]);
+    writeProviders([
+      { name: "claude-code", reserve: true },
+      { name: "antigravity", agents: { implementer: { secondModel: false } } },
+      { name: "codex" },
+    ]);
     const built: string[] = [];
     const printed: string[] = [];
     const terminal: Terminal = { print: (l) => printed.push(l), ask: () => Promise.resolve("") };
@@ -1023,7 +1027,11 @@ describe("run(): reserve suggestion with available non-reserve providers", () =>
 
 describe("run(): reserve fallback, none available and per-provider checks", () => {
   it("suggests the reserve in terminal and --provider alternate when non-reserves are low or held by another project", async () => {
-    writeProviders([{ name: "claude-code", reserve: true }, { name: "antigravity" }, { name: "codex" }]);
+    writeProviders([
+      { name: "claude-code", reserve: true },
+      { name: "antigravity", agents: { implementer: { secondModel: false } } },
+      { name: "codex" },
+    ]);
     signInCodexForTest();
     const other = holdForOtherProject();
     try {

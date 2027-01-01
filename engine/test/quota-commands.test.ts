@@ -791,7 +791,12 @@ describe("isengard merge: merger limit hits and --ignore-quota", () => {
     writeConfig({
       sandbox: "bwrap",
       retro: false,
-      providers: [{ name: "antigravity", agents: { merger: { model: "claude-opus-5-5-medium" } } }],
+      providers: [
+        {
+          name: "antigravity",
+          agents: { merger: { model: "claude-opus-5-5-medium", secondModel: false } },
+        },
+      ],
     });
     const { head, publisher } = setupBranchForMerge({ behind: true });
 
@@ -1538,7 +1543,10 @@ describe("isengard quota --json: fixer advisory", () => {
     writeConfig({
       sandbox: "bwrap",
       providers: [
-        { name: "antigravity", agents: { implementer: { model: "gemini-4-neon-high" } } },
+        {
+          name: "antigravity",
+          agents: { implementer: { model: "gemini-4-neon-high" }, fixer: { secondModel: false } },
+        },
       ],
     });
     const earlyReset = futureIso(2);
@@ -1571,7 +1579,10 @@ describe("isengard quota --json: fixer advisory", () => {
     writeConfig({
       sandbox: "bwrap",
       providers: [
-        { name: "antigravity", agents: { implementer: { model: "gemini-4-neon-high" } } },
+        {
+          name: "antigravity",
+          agents: { implementer: { model: "gemini-4-neon-high" }, fixer: { secondModel: false } },
+        },
       ],
     });
     const earlyReset = futureIso(2);
@@ -1673,7 +1684,12 @@ describe("isengard quota --json: fixer advisory config and independence", () => 
     writeConfig({
       sandbox: "bwrap",
       minQuotaPercent: 25,
-      providers: [{ name: "antigravity", agents: { fixer: { model: "gemini-4-neon-high" } } }],
+      providers: [
+        {
+          name: "antigravity",
+          agents: { fixer: { model: "gemini-4-neon-high", secondModel: false } },
+        },
+      ],
     });
     expect(findProviderQuota(runQuotaJson(env), "antigravity").fixerAdvisory).toEqual({
       model: "gemini-4-neon-high",
@@ -1703,7 +1719,10 @@ describe("isengard quota --json: fixer advisory independence and shared evaluati
       sandbox: "bwrap",
       providers: [
         { name: "claude-code", reserve: true },
-        { name: "antigravity", agents: { implementer: { model: "gemini-4-neon-high" } } },
+        {
+          name: "antigravity",
+          agents: { implementer: { model: "gemini-4-neon-high" }, fixer: { secondModel: false } },
+        },
       ],
     });
     const { env } = setupFakeAgy(

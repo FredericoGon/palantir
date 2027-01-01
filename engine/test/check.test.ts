@@ -464,6 +464,7 @@ describe("when the check never runs", () => {
     configureSentinelCheck();
     const { result } = await runTicketOnce(setStatus("done"), {
       firstRoleModel: { role: "implementer", provider: "claude-code", model: "opus" },
+      now: () => new Date("2026-12-18T12:00:00.000Z"),
       readQuota: () => ({
         provider: "claude-code",
         limits: [

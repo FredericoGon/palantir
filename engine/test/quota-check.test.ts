@@ -944,6 +944,7 @@ function configureSingleProviderLowFixer(): void {
         agents: {
           implementer: { model: "gemini-4-neon-high" },
           reviewer: { model: "gemini-4-neon-high" },
+          fixer: { secondModel: false },
         },
       },
     ],
