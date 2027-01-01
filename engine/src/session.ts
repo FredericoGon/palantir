@@ -28,10 +28,10 @@ import { analysisEnvPreflight, resolveAnalysisEnv } from "./adapters/analysis-en
 import { fetchBaseBranch, logIfReadyToFinish } from "./adapters/feature-state.ts";
 import { UnreadableCommitsError, withOwnCommitList } from "./adapters/commits.ts";
 import { countChangedLinesForCommits } from "./adapters/changed-lines.ts";
-import { chooseModelBeforeRun, readLimitHits } from "./adapters/quota-check.ts";
+import { chooseModelBeforeRun, chooseRestartModel, readLimitHits, restartSwitchLine } from "./adapters/quota-check.ts";
 import { checkFixUpPrompt, runProjectCheck } from "./adapters/check-fixup.ts";
 import { prepareSessionPackageCache, type PackageCacheResult } from "./adapters/package-cache-fill.ts";
-import { createReadySandbox, packageCacheWarningScope, type PackageCacheCopy } from "./adapters/ready-sandbox.ts";
+import { createReadySandbox, packageCacheWarningScope, RoleSandbox, type PackageCacheCopy } from "./adapters/ready-sandbox.ts";
 import { checkDocker, type DockerRunner } from "./adapters/docker-ready.ts";
 import { checkDockerGlossary, checkGlossary } from "./adapters/glossary.ts";
 import { glossarySandboxPath } from "./core/glossary.ts";
@@ -839,6 +839,10 @@ async function chooseStepModel(params: {
     : { ok: false, lowLimit: toRecordedLowLimit(decision.low) };
 }
 
+function isFirstRoleRun(ticket: Ticket, runCount: number): boolean {
+  return runCount === 1 && ticket.resume === undefined && ticket.pause === undefined;
+}
+
 function pauseForLimitFailure(
   ticket: Ticket,
   step: PipelineStep,
@@ -848,7 +852,7 @@ function pauseForLimitFailure(
   analysisFixUpsUsed: number | undefined,
 ): TicketPause | undefined {
   if (runFailure.kind !== "limit-reached") return undefined;
-  if (runCount === 1 && ticket.resume === undefined && ticket.pause === undefined) return undefined;
+  if (isFirstRoleRun(ticket, runCount)) return undefined;
   const question = runCount === 1 && step.fixUp === undefined
     ? (ticket.resume?.question ?? ticket.pause?.question)
     : undefined;
@@ -884,6 +888,91 @@ function sessionsForContinuedFixUp(cwd: string, ticket: Ticket, provider: Provid
 
 function rethrowUnless(keep: boolean, error: unknown): void {
   if (!keep) throw error;
+}
+
+interface TicketRoleRestart {
+  readonly model: ChosenModel;
+  readonly cutoffModel: string;
+  readonly failure: RunFailure;
+  readonly keptCommits: number;
+}
+
+function firstLimitReset(first: string | undefined, second: string | undefined): string | undefined {
+  if (!first) return second;
+  if (!second) return first;
+  return Date.parse(first) <= Date.parse(second) ? first : second;
+}
+
+function failureAfterBothLimits(
+  previous: TicketRoleRestart,
+  model: string,
+  failure: RunFailure,
+): RunFailure {
+  const resetsAt = firstLimitReset(previous.failure.resetsAt, failure.resetsAt);
+  const message = [
+    `${previous.cutoffModel}: ${formatPausedDetail(undefined, previous.failure)}`,
+    `${model}: ${formatPausedDetail(undefined, failure)}`,
+  ].join("; ");
+  const firstToReset = resetsAt === previous.failure.resetsAt ? previous.failure : failure;
+  return { ...firstToReset, message };
+}
+
+async function ticketRoleRestart(params: {
+  readonly options: RunOptions;
+  readonly config: Config;
+  readonly chosen: ChosenModel;
+  readonly settings: AgentSettings;
+  readonly failure: RunFailure | undefined;
+  readonly previous: TicketRoleRestart | undefined;
+  readonly session: string;
+  readonly clock: () => Date;
+  readonly keptCommits: number;
+}): Promise<{
+  readonly retry?: TicketRoleRestart;
+  readonly failure?: RunFailure;
+  readonly lowLimit?: RecordedLowLimit;
+}> {
+  const { options, config, chosen, settings, failure, previous } = params;
+  if (failure?.kind !== "limit-reached") return {};
+  if (previous) {
+    const both = failureAfterBothLimits(previous, chosen.model, failure);
+    (options.log ?? console.log)(`Both models reached a limit. ${both.message}.`);
+    return { failure: both };
+  }
+  const decided = await chooseRestartModel({
+    cwd: options.cwd,
+    provider: chosen.provider,
+    model: settings.model,
+    secondModel: settings.secondModel,
+    currentModel: chosen.model,
+    failure,
+    minQuotaPercent: config.minQuotaPercent,
+    ignoreQuota: options.ignoreQuota,
+    now: params.clock(),
+    currentSession: params.session,
+    readQuota: options.readQuota,
+    signal: options.signal,
+  });
+  if (decided.ok) {
+    if (!decided.switchedFrom) {
+      (options.log ?? console.log)(restartSwitchLine(chosen.role, decided.model, chosen.model, failure));
+    }
+    return { retry: {
+      model: toChosenModel(chosen.role, chosen.provider, decided),
+      cutoffModel: chosen.model,
+      failure,
+      keptCommits: params.keptCommits,
+    } };
+  }
+  if (!decided.low) return {};
+  const resetsAt = firstLimitReset(failure.resetsAt, decided.low.resetsAt ?? undefined);
+  const reason = [`${chosen.model}: ${formatPausedDetail(undefined, failure)}`, decided.low.reason].join("; ");
+  const lowLimit = toRecordedLowLimit({
+    ...decided.low,
+    resetsAt: resetsAt ?? null,
+    reason,
+  });
+  return { lowLimit, failure: { ...failure, message: reason, ...(resetsAt ? { resetsAt } : {}) } };
 }
 
 export async function openPullRequestOn(
@@ -1539,6 +1628,7 @@ interface RunRoleStepParams {
   readonly model: string;
   readonly name: string;
   readonly followUp: FollowUp | undefined;
+  readonly restarted: boolean;
   readonly runControls: { readonly idleTimeoutSeconds?: number; readonly signal?: AbortSignal };
   readonly branchHead: () => string;
   readonly aborted: () => boolean;
@@ -1551,7 +1641,9 @@ async function runFollowUpStep(
   params: RunRoleStepParams & { readonly followUp: FollowUp },
   state: RoleAttemptState,
 ): Promise<Awaited<ReturnType<Sandbox["run"]>>> {
-  let unresumable = preResumeUnresumable(params.followUp, state.wrapped.agent);
+  let unresumable = params.restarted
+    ? "the previous attempt hit a limit"
+    : preResumeUnresumable(params.followUp, state.wrapped.agent);
   if (unresumable === undefined && params.followUp.session) {
     const headBefore = params.branchHead();
     try {
@@ -1770,18 +1862,38 @@ export async function runTicket(
   };
   try {
     const builtByIsengard = options.sandbox === undefined;
-    const created = await createReadySandbox({
-      branch: ticket.branch,
-      baseBranch,
-      sandbox: options.sandbox ?? (await buildTicketSandbox(config, provider, glossary, options.packageCache?.copy)),
-      cwd,
-      keepInterrupts: options.signal !== undefined,
-      ...(config.copyToWorktree.length ? { copyToWorktree: config.copyToWorktree } : {}),
-    }, readyCommands(provider, config.setup, builtByIsengard), options.packageCache?.warn);
-    const sandbox = withSignInReady(
-      withOwnCommitList(created, warn, (shas) => pipelineCommits.push(...shas)),
-      provider,
-      builtByIsengard,
+    const openSandbox = async (from: string, startupSignal?: AbortSignal): Promise<Sandbox> => {
+      const created = await createReadySandbox({
+        branch: ticket.branch,
+        baseBranch: from,
+        sandbox: options.sandbox ?? (await buildTicketSandbox(config, provider, glossary, options.packageCache?.copy)),
+        cwd,
+        keepInterrupts: options.signal !== undefined,
+        ...(startupSignal ? { startupSignal } : {}),
+        ...(config.copyToWorktree.length ? { copyToWorktree: config.copyToWorktree } : {}),
+      }, readyCommands(provider, config.setup, builtByIsengard), options.packageCache?.warn);
+      return withSignInReady(
+        withOwnCommitList(created, warn, (shas) => pipelineCommits.push(...shas)),
+        provider,
+        builtByIsengard,
+      );
+    };
+    const active = new RoleSandbox(await openSandbox(baseBranch));
+    const reopenForRestart = (first: boolean) => active.replace(
+      () => openSandbox(first ? baseBranch : ticket.branch, options.signal),
+      () => {
+        options.signal?.throwIfAborted();
+        if (first) {
+          const backup = dropBranch(cwd, ticket.branch, baseBranch, clock());
+          if (backup) log(`The cut-off run's commits are kept in ${backup}.`);
+          anyCommits = false;
+          lastCommits = 0;
+          pipelineCommits.length = 0;
+        } else {
+          removeBranchWorktrees(cwd, ticket.branch);
+        }
+      },
+      warn,
     );
     try {
       const checkStep = async (): Promise<PipelineStep[]> => {
@@ -1791,7 +1903,7 @@ export async function runTicket(
         if (unchangedSinceAnalysis()) return nextAnalysisFixUp();
         if (!config.check) return analysisSteps();
         const attempt = await runProjectCheck({
-          sandbox,
+          sandbox: active.current,
           commands: config.check,
           ticketPath: ticket.path,
           live,
@@ -1807,14 +1919,17 @@ export async function runTicket(
         return analysisSteps();
       };
       const steps = initialSteps(roles, ticket);
-      for (const step of steps) {
+      let retry: TicketRoleRestart | undefined;
+      for (const [index, step] of steps.entries()) {
         if (step.check) {
           steps.push(...(await checkStep()));
           continue;
         }
         const role = step.role;
-        if (runCount > 0 && lastCommits === 0 && step.fixUp === undefined) continue;
-        const stepModel = await chooseStepModel({
+        const restarting = retry;
+        retry = undefined;
+        if (!restarting && runCount > 0 && lastCommits === 0 && step.fixUp === undefined) continue;
+        const stepModel = restarting ? { ok: true as const, chosen: restarting.model } : await chooseStepModel({
           options,
           config,
           provider,
@@ -1832,9 +1947,11 @@ export async function runTicket(
         const chosen = stepModel.chosen;
         const roleSettings: AgentSettings = { ...settingsFor(role), model: chosen.model };
         if (chosen.switchedFrom) log(formatModelSwitchLine(role, chosen.model, chosen.switchedFrom));
-        runCount++;
-        if (step.analysisFixUp && step.fixUp !== undefined) analysisFixUpsUsed = (analysisFixUpsUsed ?? 0) + 1;
+        runCount += restarting ? 0 : 1;
+        if (!restarting && step.analysisFixUp && step.fixUp !== undefined) analysisFixUpsUsed = (analysisFixUpsUsed ?? 0) + 1;
         const baseAgent = agentFor(role, roleSettings);
+        const sandbox = active.current;
+        const commitsBefore = pipelineCommits.length;
         const attempt: RoleAttemptState = { runStarted: false, start: "new", wrapped: wrapRoleAgent(baseAgent, clock) };
         const startedAt = clock().toISOString();
         live.setRole(role, "working");
@@ -1844,6 +1961,7 @@ export async function runTicket(
         let sessionId: string | undefined;
         let asked: OpenQuestion | undefined;
         let runFailure: RunFailure | undefined;
+        let cutoffError: unknown;
         let runEndedAt: Date | undefined;
         let report: RecordedReviewReport | null = null;
         try {
@@ -1858,6 +1976,7 @@ export async function runTicket(
               model: chosen.model,
               name,
               followUp,
+              restarted: restarting !== undefined,
               runControls,
               branchHead,
               aborted: () => options.signal?.aborted === true,
@@ -1897,12 +2016,14 @@ export async function runTicket(
             endedAt: runEndedAt,
             signals: attempt.wrapped.signals.signals(),
             ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+            skipQuota: provider === "antigravity" && (options.ignoreQuota === true || config.minQuotaPercent <= 0),
           });
           pausedAt = pauseForLimitFailure(ticket, step, provider, runCount, runFailure, analysisFixUpsUsed);
           pausedFailure = pausedAt ? runFailure : undefined;
-          ticketFailure = pausedAt ? undefined : runFailure;
+          ticketFailure = runFailure.kind === "limit-reached" ? undefined : runFailure;
           failedAnalysisQuestion = runCount === 1 ? resume?.analysisQuestion : undefined;
-          rethrowUnless(pausedAt !== undefined, error);
+          cutoffError = error;
+          rethrowUnless(runFailure.kind === "limit-reached", error);
         } finally {
           const { record: retro, output } = await runRetro({
             enabled: config.retro,
@@ -1961,8 +2082,27 @@ export async function runTicket(
             ...reviews.recordFields(role, report),
           });
         }
+        const firstRole = isFirstRoleRun(ticket, runCount);
+        const restart = await ticketRoleRestart({
+          options, config, chosen, settings: settingsFor(role), failure: runFailure,
+          previous: restarting, session, clock,
+          keptCommits: firstRole ? 0 : pipelineCommits.length - commitsBefore,
+        });
+        retry = restart.retry;
+        if (retry) {
+          ticketFailure = undefined;
+          pausedAt = undefined;
+          pausedFailure = undefined;
+          await reopenForRestart(firstRole);
+          steps.splice(index + 1, 0, step);
+          continue;
+        }
+        pausedFailure = pausedAt ? (restart.failure ?? pausedFailure) : undefined;
+        pausedLowLimit = restart.lowLimit ?? pausedLowLimit;
+        if (!pausedAt && runFailure?.kind === "limit-reached") ticketFailure = runFailure;
+        rethrowUnless(pausedAt !== undefined || runFailure?.kind !== "limit-reached", cutoffError);
         if (pausedAt) break;
-        lastCommits = commits.length;
+        lastCommits = commits.length + (restarting?.keptCommits ?? 0);
         if (commits.length > 0) anyCommits = true;
         if (asked) {
           anyCommits = true;
@@ -1971,7 +2111,7 @@ export async function runTicket(
         }
       }
     } finally {
-      await sandbox.close();
+      await active.close();
     }
 
     if (pausedAt) {

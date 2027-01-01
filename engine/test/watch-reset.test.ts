@@ -293,7 +293,9 @@ describe("watch: continuing a ticket paused before a later role", () => {
 
 describe("watch: continuing a ticket paused by a limit-hitting later role", () => {
   it("continues a ticket paused when the reviewer hit a limit after its recorded reset time", async () => {
-    writeConfig({ providers: [{ name: "antigravity" }] });
+    writeConfig({
+      providers: [{ name: "antigravity", agents: { reviewer: { secondModel: false } } }],
+    });
     const { requests, publisher } = fakePublisher();
     let clock = DAY_START;
     const rolesRun: string[] = [];
@@ -518,7 +520,9 @@ describe("watch: paused plans", () => {
 
 describe("watch: retrying a first role that hit a limit once", () => {
   it("retries once after reset and waits for a human if that retry hits a limit too", async () => {
-    writeConfig({ providers: [{ name: "antigravity" }] });
+    writeConfig({
+      providers: [{ name: "antigravity", agents: { implementer: { secondModel: false } } }],
+    });
     const { publisher } = fakePublisher();
     let clock = DAY_START;
     let attempts = 0;
@@ -628,7 +632,9 @@ describe("watch: restarting the limit-retry count", () => {
 
 describe("watch: limit failure with unknown reset time", () => {
   it("leaves a first-role limit failure with no known reset time alone until `isengard retry`", async () => {
-    writeConfig({ providers: [{ name: "antigravity" }] });
+    writeConfig({
+      providers: [{ name: "antigravity", agents: { implementer: { secondModel: false } } }],
+    });
     const { requests, publisher } = fakePublisher();
     let clock = DAY_START;
     let attempts = 0;

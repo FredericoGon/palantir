@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect } from "vitest";
 import { fix, type FixOptions } from "../src/adapters/fix.ts";
 import { listFix } from "../src/adapters/fix-list.ts";
 import { answer } from "../src/answer.ts";
+import { antigravity } from "../src/antigravity.ts";
 import { ISENGARD_MARKER } from "../src/core/pull-request-marker.ts";
 import type { OpenPullRequest, Publisher } from "../src/publisher.ts";
 import type { ReviewComments } from "../src/core/fix-comments.ts";
@@ -268,6 +269,46 @@ export function fakeFixer(
 export const noAgent = (): AgentProvider => {
   throw new Error("no agent expected");
 };
+
+export interface AgyFixTurn {
+  readonly shell: string;
+  readonly text?: string;
+  readonly limit?: boolean;
+}
+
+export function fakeAgyFixer(
+  turns: readonly AgyFixTurn[],
+  calls: { model: string; resumeSession: string | undefined; prompt: string }[],
+): NonNullable<FixOptions["agent"]> {
+  return (_role, { model }) => ({
+    ...antigravity(model),
+    env: {},
+    captureSessions: false,
+    sessionStorage,
+    buildPrintCommand: ({ prompt, resumeSession }) => {
+      const index = calls.length;
+      calls.push({ model, resumeSession, prompt });
+      const turn = turns.at(index);
+      if (!turn) throw new Error("Unexpected fixer run");
+      const text = turn.text ?? NOTE_DONE;
+      const lines = turn.limit
+        ? [
+            {
+              event: "result",
+              result: { status: "ERROR", error: "5-hour usage limit reached. Resets in 1h." },
+            },
+          ]
+        : [
+            { event: "init", conversation_id: `fix-${String(index)}` },
+            { event: "result", result: { status: "SUCCESS", response: text } },
+          ];
+      const file = join(home, `agy-fix-${String(index)}.jsonl`);
+      writeFileSync(file, lines.map((line) => JSON.stringify(line)).join("\n") + "\n");
+      const shell = `(${turn.shell}) && cat '${file}'${turn.limit ? " && exit 1" : ""}`;
+      return { command: `sh -c '${shell.replaceAll("'", "'\\''")}'` };
+    },
+  });
+}
 
 export const go = (publisher: Publisher, extra: Partial<FixOptions> = {}) =>
   fix({

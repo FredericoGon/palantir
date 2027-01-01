@@ -7,7 +7,7 @@ import { refusalCheck, buildAgent, buildSandbox, hasAttributionPreference, ready
 import { commitStatus, hasOnlyMergerQuestionCommits, isSandcastleWorktree, noPullRequestRefusal, notOnOriginRefusal, originNotAtHeadRefusal, restoreBranch, runAfterAnswer, unpushedCommitsRefusal, updateLocalBranch, worktreeRefusal, worktrees } from "./adapters/pull-request-branch.ts";
 import { hasReviewReport } from "./core/review-report.ts";
 import { withOwnCommitList } from "./adapters/commits.ts";
-import { chooseModelBeforeRun } from "./adapters/quota-check.ts";
+import { chooseModelBeforeRun, chooseRestartModel, restartSwitchLine } from "./adapters/quota-check.ts";
 import { chooseMergerProvider, mergerSettings } from "./adapters/merger-provider.ts";
 import { createReadySandbox, packageCacheWarningScope, type SessionPackageCache } from "./adapters/ready-sandbox.ts";
 import { prepareSessionPackageCache } from "./adapters/package-cache-fill.ts";
@@ -291,6 +291,7 @@ function mergerAnswerPrompt(ticket: Ticket, resume: MergerResume, baseInstructio
 
 interface MergerRun {
   failure?: string;
+  runFailure?: RunFailure | undefined;
   /** The Question the merger asked: it is committed on the local branch, and nothing is pushed. */
   asked?: OpenQuestion;
   /** The branch after the merger and its retro. */
@@ -327,6 +328,7 @@ async function runMerger(params: {
   failedCommands?: readonly string[] | undefined;
   /** The first merger run's session and model, when this is a check fix-up after a resolved conflict. */
   fixUp?: { agentSession: string | undefined; model?: string | undefined } | undefined;
+  restart?: true | undefined;
   signal?: AbortSignal | undefined;
   packageCache?: SessionPackageCache | undefined;
   log: (line: string) => void;
@@ -390,6 +392,7 @@ async function runMerger(params: {
           )),
         cwd,
         keepInterrupts: true,
+        ...(params.restart && signal ? { startupSignal: signal } : {}),
         ...(config.copyToWorktree.length ? { copyToWorktree: config.copyToWorktree } : {}),
       },
       readyCommands(provider, config.setup, builtByIsengard),
@@ -417,9 +420,9 @@ async function runMerger(params: {
           name,
           resumePrompt: withGlossaryContext(answerPrompt ?? startSection ?? "", glossaryInSandbox),
           freshPrompt: answerPrompt === undefined ? prompt : `${prompt}\n\n${answerPrompt}`,
-          agentSession: resume?.agentSession ?? fixUp?.agentSession,
+          agentSession: params.restart ? undefined : (resume?.agentSession ?? fixUp?.agentSession),
           ...(fixUp ? { missingSessionReason: "no agent session was captured for the conflict resolution" } : {}),
-          staleReason: resumed?.staleReason,
+          staleReason: params.restart ? "the previous attempt hit a limit" : resumed?.staleReason,
           signal,
           idle,
           modelChanged: provider === "antigravity" && previousModel !== undefined && previousModel !== chosenModel.model,
@@ -460,6 +463,7 @@ async function runMerger(params: {
         endedAt,
         signals: wrapped.signals.signals(),
         ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+        skipQuota: provider === "antigravity" && (options.ignoreQuota === true || config.minQuotaPercent <= 0),
       });
       failure = signal?.aborted ? "The merge was stopped; nothing was pushed." : `The merger failed: ${(error as Error).message}`;
     }
@@ -560,10 +564,38 @@ async function runMerger(params: {
       findings: [],
     },
   });
-  if (failure) return { failure };
+  if (failure) return { failure, runFailure };
   if (asked) return { asked };
   if (after === before && failedCommands === undefined) return { failure: "The merger committed nothing, so the branch is still behind the base." };
   return { after, agentSession, model: chosenModel.model };
+}
+
+async function runMergerWithRestart(params: Parameters<typeof runMerger>[0]): Promise<MergerRun> {
+  const first = await runMerger(params);
+  const { options, config, provider, chosenModel, signal, session, ticket, before } = params;
+  const failure = first.runFailure;
+  if (failure?.kind !== "limit-reached") return first;
+  const settings = mergerSettingsOn(config, provider);
+  const decision = await chooseRestartModel({
+    cwd: options.cwd,
+    provider,
+    model: settings.model,
+    secondModel: settings.secondModel,
+    currentModel: chosenModel.model,
+    failure,
+    minQuotaPercent: config.minQuotaPercent,
+    ignoreQuota: options.ignoreQuota,
+    now: options.now?.() ?? new Date(),
+    currentSession: session,
+    readQuota: options.readQuota,
+    signal,
+  });
+  if (!decision.ok) {
+    return decision.low ? { ...first, failure: `${first.failure ?? failure.message} ${decision.low.reason}` } : first;
+  }
+  restoreBranch(options.cwd, ticket.branch, before);
+  if (!decision.switchedFrom) params.log(restartSwitchLine("merger", decision.model, chosenModel.model, failure));
+  return runMerger({ ...params, chosenModel: toChosenModel("merger", provider, decision), restart: true });
 }
 
 /** Whether the pull request description currently holds a reviewer's report; a lookup failure is only a warning. */
@@ -849,7 +881,7 @@ async function fixCheckWithMerger(late: LateMerger, section: string, failed: Che
     if (stopped()) return { failure: MERGE_CHECK_STOPPED, ran: false };
     restoreBranch(options.cwd, ticket.branch, commit);
     late.onMergerStart();
-    const ran = await runMerger({
+    const ran = await runMergerWithRestart({
       options,
       config,
       ticket,
@@ -1286,7 +1318,7 @@ async function runMergerRoute(flow: MergeFlow, round: MergeRound): Promise<Merge
     before = git(cwd, "rev-parse", `refs/heads/${ticket.branch}`);
     originStatus = statusOnBranch(cwd, flow.originHead, ticket) ?? "";
     enterMerger(flow);
-    ran = await runMerger({
+    ran = await runMergerWithRestart({
       options,
       config,
       ticket,

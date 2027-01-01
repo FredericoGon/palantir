@@ -773,6 +773,72 @@ describe("isengard merge: successful continuation without a session event", () =
   });
 });
 
+it.each([
+  { check: false, stops: false },
+  { check: true, stops: false },
+  { check: false, stops: true },
+  { check: true, stops: true },
+])(
+  "restarts the merger once from its starting commit (check=$check, second limit=$stops)",
+  async ({ check, stops }) => {
+    writeConfig({
+      sandbox: "bwrap",
+      retro: false,
+      providers: [{ name: "antigravity" }],
+      ...(check ? { check: ["test ! -f branch-only.txt || test -f fixed.txt"] } : {}),
+    });
+    pushTicketBranch(check ? { name: "branch-only.txt", content: "b\n" } : undefined);
+    advanceMain(check ? "other.txt" : "shared.txt", "from-main\n");
+    const originHead = git(dir, "rev-parse", `origin/${BRANCH}`);
+    const calls: BuiltCall[] = [];
+    const limit = agyErrorLines("5-hour usage limit reached. Resets in 1h.");
+    const repair = check
+      ? "test -f branch-only.txt && test -f other.txt && touch fixed.txt && git add fixed.txt && git commit -qm fixed"
+      : RESOLVE_CONFLICT;
+    const result = await merge({
+      ...baseMergeOptions(),
+      readQuota: () => agyQuota(0.9, 0.9),
+      agent: (_role, { model }) =>
+        scriptedAgyAgent(
+          model,
+          [
+            calls.length === 0
+              ? {
+                  shell:
+                    "(touch partial && git add partial && git commit -qm partial && touch dirty) || exit 2",
+                  lines: limit,
+                  exitCode: 1,
+                }
+              : {
+                  shell: `(test ! -e partial && test ! -e dirty && ${repair}) || exit 2`,
+                  lines: stops ? limit : agyOkLines("second", "fixed"),
+                  exitCode: stops ? 1 : 0,
+                },
+          ],
+          calls,
+        ),
+    });
+    expect(calls.map((call) => [call.model, call.resumeSession])).toEqual([
+      ["claude-opus-5-5-medium", undefined],
+      ["gemini-4-neon-high", undefined],
+    ]);
+    expect(result.outcome).toBe(stops ? "not-merged" : "look-again");
+    expect(git(dir, "log", "--format=%s", `${originHead}..${BRANCH}`)).not.toContain("partial");
+    if (stops) expect(git(dir, "rev-parse", BRANCH)).toBe(originHead);
+    const records = readRecords().filter((record) => record.kind === "run");
+    expect(records.at(0)).toMatchObject({
+      outcome: "failed",
+      failure: { kind: "limit-reached" },
+      retro: { reason: "limit reached" },
+    });
+    expect(records.at(1)).toMatchObject({
+      model: "gemini-4-neon-high",
+      switchedFrom: { model: "claude-opus-5-5-medium" },
+      ...(stops ? { outcome: "failed", failure: { kind: "limit-reached" } } : {}),
+    });
+  },
+);
+
 describe("isengard merge: holding both-low answer and run() resume limit handling", () => {
   it("does not fall back when a model-changed merger resume hits a limit, and holds answer when both models are low", async () => {
     await seedAskedMerger();
@@ -808,7 +874,7 @@ describe("isengard merge: holding both-low answer and run() resume limit handlin
         ),
     });
 
-    expect(readQuota).toHaveBeenCalledTimes(1);
+    expect(readQuota).toHaveBeenCalledTimes(2);
     expect(calls.map((c) => [c.model, c.resumeSession])).toEqual([
       ["gemini-4-neon-high", "conv-merger-ask"],
     ]);

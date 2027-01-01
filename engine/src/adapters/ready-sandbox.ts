@@ -24,6 +24,40 @@ export interface SessionPackageCache {
   readonly warn: (line: string) => void;
 }
 
+/** Owns the current sandbox even when a role has to replace it mid-pipeline. */
+export class RoleSandbox {
+  private sandbox: Sandbox | undefined;
+
+  constructor(sandbox: Sandbox) {
+    this.sandbox = sandbox;
+  }
+
+  get current(): Sandbox {
+    if (this.sandbox === undefined) throw new Error("The role's sandbox is closed");
+    return this.sandbox;
+  }
+
+  async close(): Promise<void> {
+    const previous = this.sandbox;
+    this.sandbox = undefined;
+    await previous?.close();
+  }
+
+  async replace(
+    open: () => Promise<Sandbox>,
+    reset: () => void,
+    warn: (line: string) => void,
+  ): Promise<void> {
+    try {
+      await this.close();
+    } catch (error) {
+      warn(`Could not close the sandbox: ${String(error)}`);
+    }
+    reset();
+    this.sandbox = await open();
+  }
+}
+
 interface MountedPackageCache extends PackageCacheCopy {
   readonly sandboxPath: string;
   readonly cold: () => SandboxProvider;

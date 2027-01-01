@@ -458,7 +458,7 @@ describe("isengard plan: pausing when reviewer hits a limit", () => {
           name: "antigravity",
           agents: {
             planner: { model: "gemini-4-neon" },
-            reviewer: { model: "claude-sonnet-5-5-medium" },
+            reviewer: { model: "claude-sonnet-5-5-medium", secondModel: false },
           },
         },
       ],
@@ -525,6 +525,78 @@ describe("isengard plan: pausing when reviewer hits a limit", () => {
     expect(requests).toHaveLength(1);
   });
 });
+
+it.each([false, true])(
+  "restarts the planner from the base even with --ignore-quota (second limit=%s)",
+  async (stops) => {
+    writeConfig({ sandbox: "bwrap", retro: false, providers: [{ name: "antigravity" }] });
+    const { publisher } = fakePublisher();
+    const models: string[] = [];
+    const secondLimit = AGY_LIMIT_LINE.replace("third-party ", "");
+    const options = {
+      cwd: dir,
+      feature: "f",
+      now: () => NOW,
+      ignoreQuota: true,
+      providerRefusal: () => undefined,
+      readQuota: () => {
+        throw new Error("Quota reads are disabled");
+      },
+      log: noop,
+      warn: noop,
+      sandbox: noSandbox(),
+      publisher,
+    };
+    const result = await plan({
+      ...options,
+      agent: (role, { model }) => {
+        if (role !== "planner") return fakeAgent("true", "antigravity");
+        models.push(model);
+        if (models.length === 1) {
+          return scriptedAgyAgent(
+            model,
+            "touch partial && git add partial && git commit -qm partial",
+            [stops ? AGY_LIMIT_LINE : AGY_LIMIT_LINE.replace(" Resets in 30m.", "")],
+          );
+        }
+        if (stops) {
+          return scriptedAgyAgent(
+            model,
+            "test ! -e partial && touch second && git add second && git commit -qm second",
+            [secondLimit],
+          );
+        }
+        return fakeAgent(`test ! -e partial && ${PLANNER_SCRIPT}`, "antigravity");
+      },
+    });
+    expect(result.outcome).toBe(stops ? "failed" : "done");
+    expect(models).toEqual(["claude-opus-5-5-medium", "gemini-4-neon-high"]);
+    const runs = readRecords().filter((r) => r.kind === "run" && r.role === "planner");
+    expect(runs).toMatchObject([
+      { start: "new", outcome: "failed", failure: { kind: "limit-reached" } },
+      {
+        start: "new",
+        model: "gemini-4-neon-high",
+        switchedFrom: { model: "claude-opus-5-5-medium" },
+      },
+    ]);
+    expect(
+      git(dir, "log", "--format=%s", "--glob=refs/isengard/failed/*", "^main").split("\n").sort(),
+    ).toEqual(stops ? ["partial", "second"] : ["partial"]);
+    if (!stops) return;
+    expect(git(dir, "branch", "--list", PLAN_BRANCH)).toBe("");
+    const nextModels: string[] = [];
+    const next = await plan({
+      ...options,
+      agent: (_role, { model }) => {
+        nextModels.push(model);
+        return scriptedAgyAgent(model, "", [AGY_LIMIT_LINE]);
+      },
+    });
+    expect(next.outcome).toBe("failed");
+    expect(nextModels).toEqual(["claude-opus-5-5-medium"]);
+  },
+);
 
 describe("isengard plan: planner hits a limit", () => {
   it("fails and removes the branch when planner hits a limit, and starts over after reset", async () => {

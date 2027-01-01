@@ -43,8 +43,13 @@ export function backUpCommits(
     return undefined;
   }
   if (ahead === "0") return undefined;
-  const ref = failedBranchRef(branch, at);
-  return gitOk(cwd, "update-ref", ref, `refs/heads/${branch}`) ? ref : undefined;
+  let time = at.getTime();
+  let ref = failedBranchRef(branch, at);
+  while (gitOk(cwd, "show-ref", "--verify", "--quiet", ref)) {
+    time += 1000;
+    ref = failedBranchRef(branch, new Date(time));
+  }
+  return gitOk(cwd, "update-ref", ref, `refs/heads/${branch}`, "") ? ref : undefined;
 }
 
 /**
