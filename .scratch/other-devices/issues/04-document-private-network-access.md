@@ -1,0 +1,17 @@
+# 04: Explain private-network access in the README
+
+**What to build:** In the `Config` section of `README.md`, document the optional `allowedAddresses` in the gitignored `palantir.config.json`. Show a fictional browser host name such as `my-server.example.ts.net` and explain the optional port, the browser-default port behavior for names with no port, exact case-insensitive matching, reload without restart and local-only access with no list. Explain that Palantír listens on its own computer at `127.0.0.1` and that the private network tool passes requests to it and controls access. Name `tailscale serve` as the private-network example. Ticket 05 adds the exact version of the command used in the tablet trial.
+
+Warn that anyone who can reach a listed address can read project data and press every action button available there. Palantír has no password and must never be exposed to the public internet, including through Tailscale Funnel. Update `Opening a command in your terminal` to describe the remote activity and follow-up chat behavior, including running the copied command on Palantír's computer. Keep `palantir.config.example.json` valid with the setting omitted.
+
+**Blocked by:** 02
+
+**Status:** ready-for-agent
+**Size:** small (~30 lines)
+
+- [ ] The README identifies the setting, syntax, live reload, local-only default, private-network access model and public-internet warning. Examples contain fictional data, and the example config is still valid with no listed addresses.
+- [ ] Read the instructions against 01 and 02 and check that the README describes the access refusals and terminal and chat behavior a developer will see. Run the project's check (`npm test` at the root and `npm run check` in `engine/`).
+
+## Comments
+
+The repo has no recorded Serve invocation for this feature. The tablet trial supplies the exercised example so the README can describe what was actually tried.
