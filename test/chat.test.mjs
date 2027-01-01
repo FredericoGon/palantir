@@ -585,6 +585,90 @@ async function loadChatPanelEnv({ current, fetchImpl, execCommandResult = true, 
   return { env, html, chatEl, dialogs, clickChatBtn, getLastTa: () => lastCopiedTa };
 }
 
+test("another device offers a follow-up chat command for every terminal setting", async (t) => {
+  const project = "app 'one'";
+  const run = { file: "run.log", record: true, ticket: "feat/01", role: "implementer", status: "done", conversation: "conv-impl-1" };
+  const command = `cd '/home/dev/my projects/app '\\''one'\\''' && ./node_modules/.bin/isengard chat 'feat/01' --conversation 'conv-impl-1' --model 'sonnet'`;
+  for (const [label, terminal] of Object.entries({
+    configured: { configured: true, error: null },
+    unconfigured: { configured: false, error: null },
+    invalid: { configured: false, error: "Invalid terminal setting" },
+  })) {
+    await t.test(label, async () => {
+      const requests = [];
+      const refuseCopy = label === "invalid";
+      const c = await loadChatPanelEnv({
+        current: {
+          otherDevice: true, root: "/home/dev/my projects", config: { terminal },
+          projects: [{ name: project, isengardInstalled: true, isengardVersion: "0.23.0", runs: [run] }],
+        },
+        fetchImpl: async (url, opts) => {
+          requests.push([opts?.method ?? "GET", url]);
+          return { ok: true, json: async () => url.startsWith("/chat-list") ? saved : { status: "done", entries: [] } };
+        },
+        execCommandResult: !refuseCopy,
+        clipboardWrite: () => Promise.reject(new Error("denied")),
+      });
+      try {
+        await c.env.openActivity(project, run);
+        assert.match(c.chatEl.innerHTML, /Chat about this run/);
+        assert.doesNotMatch(c.chatEl.innerHTML, /id="act-chat-btn"[^>]*disabled/);
+        await c.clickChatBtn();
+        assert.equal(c.dialogs.length, 1);
+        const [dlg] = c.dialogs;
+        assert.equal(dlg._goBtn.textContent, "Copy command");
+        assert.equal(dlg._goBtn.disabled, false);
+        assert.match(dlg.innerHTML, /Run this command on the computer running Palantír, including when connected over SSH\./);
+        assert.doesNotMatch(dlg.innerHTML, /Invalid terminal setting/);
+        dlg._setModel("sonnet");
+        await dlg._clickGo();
+        assert.deepEqual(requests, [
+          ["GET", "/activity?project=app%20'one'&file=run.log"],
+          ["GET", "/chat-list?project=app%20'one'&ticket=feat%2F01"],
+        ]);
+        assert.equal(c.getLastTa()?.value, command);
+        if (refuseCopy) {
+          assert.equal(dlg._fallbackBox.hidden, false);
+          assert.ok(dlg._fallbackBox.innerHTML.includes(`readonly value="${command.replace("&&", "&amp;&amp;")}"`));
+          assert.equal(dlg._fallbackInp.selected, true);
+        } else {
+          assert.equal(dlg._goBtn.textContent, "Copied");
+        }
+      } finally {
+        c.env.closeActivityPanel();
+      }
+    });
+  }
+});
+
+test("another device still requires a finished run from a provider with follow-up chat", async () => {
+  const run = { file: "run.log", record: true, ticket: "feat/01", role: "implementer", status: "done", conversation: "conv-impl-1" };
+  const project = { name: "v23", isengardInstalled: true, isengardVersion: "0.23.0" };
+  for (const [blockedRun, reason] of [
+    [{ ...run, status: "running" }, /The run is still going\./],
+    [{ ...run, provider: "codex" }, /Follow-up chat isn't available for Codex runs yet/],
+  ]) {
+    const requests = [];
+    const c = await loadChatPanelEnv({
+      current: { otherDevice: true, projects: [{ ...project, runs: [blockedRun] }] },
+      fetchImpl: async (url) => {
+        requests.push(url);
+        return { ok: true, json: async () => ({ status: blockedRun.status, entries: [] }) };
+      },
+    });
+    try {
+      await c.env.openActivity(project.name, blockedRun);
+      assert.match(c.chatEl.innerHTML, /id="act-chat-btn"[^>]*disabled/);
+      assert.match(c.chatEl.innerHTML, reason);
+      await c.clickChatBtn();
+      assert.equal(c.dialogs.length, 0);
+      assert.deepEqual(requests, ["/activity?project=v23&file=run.log"]);
+    } finally {
+      c.env.closeActivityPanel();
+    }
+  }
+});
+
 test("chatButtonState returns the right state and reason for every case", async () => {
   const { env } = await loadChatPanelEnv({ current: null, fetchImpl: async () => ({ ok: true, json: async () => ({}) }) });
   const baseRun = { file: "run.log", record: true, ticket: "feat/01", role: "implementer", status: "done", outcome: "committed", conversation: "conv-impl-1" };
