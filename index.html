@@ -636,7 +636,16 @@ const retroHtml = (r) => {
 };
 // Questions open in the page stay open across the 1.5s redraws.
 const openQs = new Set();
-addEventListener("toggle", (e) => { const k = e.target.dataset?.q; if (k) e.target.open ? openQs.add(k) : openQs.delete(k); }, true);
+// Sections that start open are remembered the other way round: by the ones closed in the page.
+const shutQs = new Set();
+addEventListener("toggle", (e) => { const { q, shutQ } = e.target.dataset ?? {}; if (q) e.target.open ? openQs.add(q) : openQs.delete(q); if (shutQ) e.target.open ? shutQs.delete(shutQ) : shutQs.add(shutQ); }, true);
+// The list of older runs starts closed while something runs and open when nothing does; each keeps the developer's own choice.
+const talesTag = (p, live) => {
+  const k = `tales|${p.name}`;
+  return live
+    ? `<details class="older" data-q="${esc(k)}"${openQs.has(k) ? " open" : ""}>`
+    : `<details class="older" data-shut-q="${esc(k)}"${shutQs.has(k) ? "" : " open"}>`;
+};
 addEventListener("input", (e) => { const b = e.target.closest?.(".answerbox"); if (b && e.target.tagName === "TEXTAREA") drafts.set(b.dataset.k, e.target.value); });
 addEventListener("click", async (e) => {
   const btn = e.target.closest?.(".answerbox button");
@@ -1493,7 +1502,7 @@ const VARIANTS = {
         ${watchLine(p.watch)}
         ${(p.questions ?? []).length ? `<div class="queue win"><b>QUESTIONS</b> ${p.questions.length} open</div>` : ""}
         ${live.map(card).join("") || (p.runs.length ? `<div>${esc(places[p.name].quiet)}</div>` : noRunsHtml(p))}
-        ${rest.length ? `<details class="older"${live.length ? "" : " open"}><summary>${rest.length} TALES TOLD</summary>
+        ${rest.length ? `${talesTag(p, live.length > 0)}<summary>${rest.length} TALES TOLD</summary>
           ${rest.map((r) => `<div class="mini">${spr(r, "sm", p.name)}<span class="ellipsis" style="flex:1">${esc(character(r.role).name)} ${planTag(r)}<span class="muted">${esc(shortBranch(r.branch))}</span></span>${chip(r.status)}<span class="muted">${ago(r.updatedAt)}</span></div>`).join("")}
         </details>` : ""}${ticketsHtml(p)}${ideasHtml(p)}</section>`; }).join("")}</div>` },
 
