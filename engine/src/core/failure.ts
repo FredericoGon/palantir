@@ -340,7 +340,7 @@ function classifyLimit(input: FailureInput, message: string): RunFailure | undef
 /** Classifies why a run failed, using provider signals first and never guessing on unknown errors. */
 export function classifyFailure(input: FailureInput): RunFailure {
   const message = truncateFailureMessage(input.errorMessage);
-  if (input.aborted) return { kind: "stopped", message };
+  if (input.aborted || input.errorName === "AbortError") return { kind: "stopped", message };
   if (!input.started) return { kind: "did-not-start", message };
   if (isIdleTimeout(input.errorName, input.errorMessage)) {
     return { kind: "went-silent", message };

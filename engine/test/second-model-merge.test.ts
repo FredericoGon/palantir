@@ -385,7 +385,7 @@ describe("fixer quota advisories: Antigravity second model", () => {
       now: NOW,
     });
     expect(advisory).toEqual({
-      model: "claude-opus-5-5-medium",
+      model: "gemini-4-neon-high",
       limit: "Gemini Models: Weekly Limit",
       remainingPercent: 5,
     });
@@ -409,7 +409,7 @@ describe("fixer quota advisories: Antigravity second model", () => {
       log: (line) => bothLogs.push(line),
     });
     expect(bothLogs).toHaveLength(1);
-    expect(bothLogs.at(0)).toContain("Low fixer quota for antigravity (claude-opus-5-5-medium)");
+    expect(bothLogs.at(0)).toContain("Low fixer quota for antigravity (gemini-4-neon-high)");
   });
 });
 
@@ -694,6 +694,45 @@ describe("isengard merge: answering a merger Question with model switch", () => 
     expect(resumedRec?.startReason).toContain(
       "could not resume claude-opus-5-5-medium session with gemini-4-neon-high",
     );
+  });
+});
+
+describe("isengard merge: aborted continuation after changing models", () => {
+  it("stops when the agent throws AbortError before the caller's signal is aborted", async () => {
+    await seedAskedMerger();
+    await answer({ ...baseMergeOptions(), text: "Keep both changes.", noResume: true });
+    const abort = new AbortController();
+    const calls: BuiltCall[] = [];
+    await merge({
+      ...baseMergeOptions(),
+      signal: abort.signal,
+      readQuota: () => agyQuota(0.85, 0.03),
+      agent: (_role, { model }) => {
+        const agent = scriptedAgyAgent(model, [], calls);
+        return {
+          ...agent,
+          buildPrintCommand: (options) => {
+            const command = agent.buildPrintCommand(options);
+            if (options.resumeSession) throw new DOMException("Agent stopped", "AbortError");
+            return command;
+          },
+        };
+      },
+    });
+
+    expect(abort.signal.aborted).toBe(false);
+    expect(calls.map((c) => [c.model, c.resumeSession])).toEqual([
+      ["gemini-4-neon-high", "conv-merger-ask"],
+    ]);
+    const resumedRec = readRecords()
+      .filter((r): r is RunRecord => r.kind === "run")
+      .at(-1);
+    expect(resumedRec).toMatchObject({
+      model: "gemini-4-neon-high",
+      start: "resumed",
+      outcome: "failed",
+      failure: { kind: "stopped" },
+    });
   });
 });
 

@@ -806,12 +806,12 @@ describe("evaluateFixerAdvisory: Antigravity second model", () => {
     ).toBeUndefined();
   });
 
-  it("returns the advisory when both Antigravity fixer models are low, picking the earlier reset", () => {
+  it("reports the second model and its limit when both are low and the second resets first", () => {
     const bothLow = reading("antigravity", [
       limit({
         label: "Gemini Models: Five Hour Limit Remaining",
         group: "Gemini Models",
-        remaining: 0.04,
+        remaining: 0.05,
         resetsAt: FUTURE_EARLY,
       }),
       limit({
@@ -831,9 +831,9 @@ describe("evaluateFixerAdvisory: Antigravity second model", () => {
         quota: bothLow,
       }),
     ).toEqual({
-      model: "claude-opus-5-5-medium",
+      model: "gemini-4-neon-high",
       limit: "Gemini Models: Five Hour Limit Remaining",
-      remainingPercent: 4,
+      remainingPercent: 5,
     });
   });
 });
