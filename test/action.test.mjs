@@ -1818,3 +1818,127 @@ test("fix passes the own-page check", async () => {
   const r = await post({ project: "fixing", action: "fix", ticket: "feat/02" }, { origin: "http://evil.example" });
   assert.equal(r.status, 403);
 });
+
+// ---- Antigravity's model switches, in the form `isengard quota --json` gives them ----
+const switchReason = "antigravity's Claude and GPT models: Weekly Limit Remaining is at 3% (minimum 10%), resets 2027-01-01 19:21";
+const switchOf = (role, from) => ({ role, from, to: "gemini-4-neon-high", reason: switchReason });
+const allSwitches = [
+  switchOf("implementer", "claude-sonnet-5-5-medium"),
+  switchOf("reviewer", "claude-sonnet-5-5-medium"),
+  switchOf("planner", "claude-opus-5-5-medium"),
+  switchOf("merger", "claude-opus-5-5-medium"),
+  switchOf("fixer", "claude-opus-5-5-medium"),
+];
+const agyQuotaBody = (switches, antigravity = {}) => ({
+  project: "demo",
+  reason: null,
+  quota: {
+    schemaVersion: 1,
+    quotas: [
+      { provider: "claude-code", limits: [] },
+      { provider: "antigravity", limits: [], ...antigravity, ...(switches ? { switches } : {}) },
+    ],
+    suggestion: { providers: ["antigravity"] },
+  },
+});
+const switchedRoles = (text) => [...text.matchAll(/The (\S+) would run on gemini-4-neon-high instead of (\S+): antigravity's Claude/g)].map(([, role, from]) => `${role} ${from}`);
+const PLAN_ROLES = ["reviewer claude-sonnet-5-5-medium", "planner claude-opus-5-5-medium"];
+const RUN_ROLES = ["implementer claude-sonnet-5-5-medium", "reviewer claude-sonnet-5-5-medium"];
+const agyTickets = [
+  { id: "feat/01", ready: true, state: "ready", provider: "antigravity" },
+  { id: "feat/02", ready: true, state: "paused", provider: "antigravity" },
+  { id: "feat/03", ready: true, state: "answered", provider: "claude-code" },
+];
+
+test("/quota passes switches on, and an Isengard that omits them gives no error", async () => {
+  for (const [name, switches] of [["switches-new", allSwitches], ["switches-old", undefined]]) {
+    const { quota } = agyQuotaBody(switches);
+    await makeChoiceProject(name, listWith({ providers: planProviders }), JSON.stringify(quota));
+    const response = await fetch(`http://127.0.0.1:${port}/quota?project=${name}`);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.reason, null);
+    assert.deepEqual(body.quota, quota);
+  }
+});
+
+test("The Run and Plan dialogs show the switches of the roles they start, also when the quota is unknown", async () => {
+  for (const antigravity of [{}, { unknown: "agy usage timed out" }]) {
+    const quotaBody = agyQuotaBody(allSwitches, antigravity);
+    for (const [options, expected] of [
+      [{ action: "plan" }, PLAN_ROLES],
+      [{ action: "run", tickets: agyTickets }, RUN_ROLES],
+      [{ action: "run-ticket", ticket: "feat/01", tickets: agyTickets }, RUN_ROLES],
+    ]) {
+      const dialog = await clickAction({ ...options, quotaBody });
+      assert.deepEqual(switchedRoles(dialog.dlg.innerHTML), expected);
+      assert.match(dialog.dlg.innerHTML, /resets 2027-01-01 19:21/);
+      assert.deepEqual(dialog.requests.map(([url]) => url), ["/quota?project=demo"]);
+      await dialog.submit("Cancel");
+    }
+  }
+});
+
+test("The dialogs escape switches, skip malformed ones and look the same without any", async () => {
+  const shown = async (switches) => {
+    const dialog = await clickAction({ quotaBody: agyQuotaBody(switches) });
+    await dialog.submit("Cancel");
+    return dialog.dlg.innerHTML;
+  };
+  const plain = await shown(undefined);
+  assert.doesNotMatch(plain, /would run on/);
+  for (const none of [[], "planner", [null, { role: "planner" }], [switchOf("fixer", "x")]]) assert.equal(await shown(none), plain);
+  const hostile = await shown([{ ...switchOf("planner", "<i>m</i>"), reason: "<b>low</b>" }]);
+  assert.match(hostile, /instead of &lt;i&gt;m&lt;\/i&gt;: &lt;b&gt;low&lt;\/b&gt;/);
+});
+
+test("Confirmations on Antigravity name the switches before anything starts", async () => {
+  const planRun = (fields) => [{ slug: "feat", tickets: [], planPaused: { role: "reviewer" }, ...fields }];
+  const ranOn = (provider) => ({ pause: null, runs: [{ provider: "claude-code" }, { provider }] });
+  for (const [options, expected] of [
+    [{ action: "plan", providers: ["antigravity"] }, PLAN_ROLES],
+    [{ action: "run", providers: ["antigravity"], tickets: agyTickets }, RUN_ROLES],
+    [{ action: "run-ticket", ticket: "feat/02", providers: ["antigravity"], tickets: agyTickets }, RUN_ROLES],
+    [{ action: "run-ticket", ticket: "feat/02", tickets: agyTickets }, RUN_ROLES],
+    [{ action: "run", tickets: agyTickets.slice(1) }, RUN_ROLES],
+    [{ action: "plan", features: planRun({ plan: "paused", planRun: { pause: { provider: "antigravity" }, runs: [] } }) }, PLAN_ROLES],
+    [{ action: "plan", features: planRun({ plan: "answered", planRun: ranOn("antigravity") }) }, PLAN_ROLES],
+    // A provider no longer listed: Isengard goes on with the primary, Antigravity here.
+    [{ action: "plan", features: planRun({ plan: "answered", planRun: ranOn("codex") }) }, PLAN_ROLES],
+  ]) {
+    const label = JSON.stringify(options);
+    const res = await clickAction({ ...options, quotaBody: agyQuotaBody(allSwitches), confirmResult: false });
+    assert.equal(res.confirmations.length, 1, label);
+    assert.deepEqual(switchedRoles(res.confirmations[0]), expected, label);
+    assert.deepEqual(res.requests.map(([url]) => url), ["/quota?project=demo"], label);
+    assert.equal(res.pendingActions.has("demo"), false);
+
+    const older = await clickAction({ ...options, quotaBody: agyQuotaBody(undefined) });
+    assert.deepEqual(older.confirmations, [res.confirmations[0].split("\n\nThe ")[0]], label);
+    assert.equal(older.requests.at(-1)[0], "/action", label);
+  }
+});
+
+test("Confirmations that start nothing on Antigravity ask for no quota", async () => {
+  const claudePlan = [{ slug: "feat", plan: "answered", tickets: [], planRun: { pause: null, runs: [{ provider: "claude-code" }] } }];
+  for (const options of [
+    { action: "run-ticket", ticket: "feat/03", tickets: agyTickets },
+    { action: "run", tickets: agyTickets.slice(1).reverse(), limits: { maxTickets: 1 } },
+    { action: "plan", features: claudePlan },
+    { action: "plan", providers: ["claude-code"] },
+    { action: "watch", providers: ["antigravity"], tickets: agyTickets },
+    { action: "merge", ticket: "feat/01", providers: ["antigravity"], tickets: agyTickets },
+  ]) {
+    const res = await clickAction({ ...options, quotaBody: agyQuotaBody(allSwitches) });
+    assert.doesNotMatch(res.confirmations[0], /would run on/, JSON.stringify(options));
+    assert.deepEqual(res.requests.map(([url]) => url), ["/action"], JSON.stringify(options));
+  }
+});
+
+test("An Antigravity confirmation still asks when the quota can't be read", async () => {
+  for (const quotaBody of [new Error("offline"), { project: "demo", quota: null, reason: "too old" }]) {
+    const res = await clickAction({ action: "plan", providers: ["antigravity"], quotaBody });
+    assert.deepEqual(res.confirmations.map((c) => c.split("?")[0]), ["Plan feat in demo"]);
+    assert.equal(res.requests.at(-1)[0], "/action");
+  }
+});

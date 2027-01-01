@@ -52,6 +52,14 @@ export interface SwitchedFrom {
   readonly reason: string;
 }
 
+/** A role that would run on its second Antigravity model if it started now, and why. */
+export interface RoleModelSwitch {
+  readonly role: string;
+  readonly from: string;
+  readonly to: string;
+  readonly reason: string;
+}
+
 export interface ModelChoiceInput {
   readonly provider: string;
   readonly model: string;

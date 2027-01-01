@@ -25,16 +25,21 @@ Covers user story 5 (`isengard quota --json` and Palantír).
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** medium (~350 lines)
 
-- [ ] `isengard quota --json` (`projectQuotas`) includes `switches` on the Antigravity entry listing each role that would switch now with `{ role, from, to, reason }` (taking active `hitLimits` into account), omits `switches` when no role would switch or for other providers, and keeps `schemaVersion: 1`.
-- [ ] `formatQuotas` displays any Antigravity role switches clearly in plain text output.
-- [ ] `server.mjs` exposes `switchedFrom` (`{ model, reason }` or `null`) on runs in `/state` / `/tickets` for switched runs and `null` for unswitched or older records.
-- [ ] `index.html` shows relevant Antigravity switches (both models and reason) in the Run and Plan dialogs (and single-provider Antigravity confirmations) before confirming, shows a switched run's model and reason in ticket details, and looks unchanged when `switches` or `switchedFrom` is absent.
-- [ ] Engine tests (`engine/test/quota.test.ts`) and Palantír tests (`test/action.test.mjs`, `test/state.test.mjs`, and `test/tickets.test.mjs`) cover with and without `switches` and `switchedFrom`, and `npm run check` in `engine/` and `npm test` at the root pass.
+- [x] `isengard quota --json` (`projectQuotas`) includes `switches` on the Antigravity entry listing each role that would switch now with `{ role, from, to, reason }` (taking active `hitLimits` into account), omits `switches` when no role would switch or for other providers, and keeps `schemaVersion: 1`.
+- [x] `formatQuotas` displays any Antigravity role switches clearly in plain text output.
+- [x] `server.mjs` exposes `switchedFrom` (`{ model, reason }` or `null`) on runs in `/state` / `/tickets` for switched runs and `null` for unswitched or older records.
+- [x] `index.html` shows relevant Antigravity switches (both models and reason) in the Run and Plan dialogs (and single-provider Antigravity confirmations) before confirming, shows a switched run's model and reason in ticket details, and looks unchanged when `switches` or `switchedFrom` is absent.
+- [x] Engine tests (`engine/test/quota.test.ts`) and Palantír tests (`test/action.test.mjs`, `test/state.test.mjs`, and `test/tickets.test.mjs`) cover with and without `switches` and `switchedFrom`, and `npm run check` in `engine/` and `npm test` at the root pass.
 
 ## Comments
 
 - Filtering `switches` in Palantír's Plan dialog to `planner` and `reviewer`, and in the Run dialog to pipeline roles (roles other than `planner`, `fixer`, and `merger`), keeps each dialog focused on the roles that will actually run without requiring another CLI round-trip.
+- `withAntigravitySwitches` lives in `engine/src/adapters/antigravity-switches.ts`. It skips a role whose settings name another provider, which can happen in a project without a `providers` list.
+- `switches` is also reported when Antigravity's quota is unknown but a recorded limit hit makes a role switch, because a run would switch then too. The text output and Palantír show it in that case as well.
+- `isengard tickets --json` doesn't say which provider a paused or answered plan continues on. Palantír takes it from the plan's records, with Isengard's rule that a provider no longer listed gives way to the primary. Without any record it asks for no quota and confirms as before.
+- The confirmation for a paused or answered ticket lists the pipeline's roles, as this ticket asks, also when only a later role is left to run or when the ticket continues with the merger or the fixer.
+- The tests use `agy usage --json` output from the existing fixture with one figure lowered. No signed-in Antigravity was available, so the live output and the look of the dialogs were not checked by eye.

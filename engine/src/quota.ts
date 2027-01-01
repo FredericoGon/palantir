@@ -2,15 +2,16 @@ import { execFile, type ExecException } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
+import { formatRoleModelSwitch, withAntigravitySwitches } from "./adapters/antigravity-switches.ts";
 import { codexQuota } from "./adapters/codex-quota.ts";
 import { formatFixerAdvisory, withFixerAdvisories } from "./adapters/fixer-advisory.ts";
 import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
 import type { ProviderSuggestion } from "./choice.ts";
 import { loadConfig } from "./config.ts";
-import { formatLocalDateTime, type FixerAdvisory } from "./core/quota.ts";
+import { formatLocalDateTime, type FixerAdvisory, type RoleModelSwitch } from "./core/quota.ts";
 import { antigravityEnv, antigravityHome, antigravityTokenFile, isengardHome } from "./home.ts";
 
-export type { FixerAdvisory } from "./core/quota.ts";
+export type { FixerAdvisory, RoleModelSwitch } from "./core/quota.ts";
 
 /** One limit of a provider. `remaining` is the part left, from 0 to 1, or null when unknown; times are ISO. */
 export interface Limit {
@@ -33,6 +34,8 @@ export interface ProviderQuota {
   lastSeenAt?: string;
   /** Present when a known limit on this provider's configured fixer model is below the project's quota minimum. */
   fixerAdvisory?: FixerAdvisory;
+  /** Antigravity only: the roles that would run on their second model now. Absent when none would. */
+  switches?: RoleModelSwitch[];
 }
 
 export interface QuotaReport {
@@ -190,7 +193,7 @@ export async function projectQuotas(cwd: string, now: Date = new Date()): Promis
   const report = await readQuotas(config.providers, now);
   return {
     ...report,
-    quotas: withFixerAdvisories(report.quotas, config, now),
+    quotas: withAntigravitySwitches(withFixerAdvisories(report.quotas, config, now), config, cwd, now),
     suggestion: resolveProviderSuggestion({ cwd, config, quotas: report.quotas, now }),
   };
 }
@@ -202,6 +205,8 @@ const localTime = (iso: string) => (Number.isNaN(Date.parse(iso)) ? iso : format
 const unknownText = (unknown: string, reason: string | undefined) =>
   reason?.includes(unknown.trim().replace(/\.+$/, "")) ? "see the reason below" : unknown;
 
+const switchLines = (q: ProviderQuota) => (q.switches ?? []).map((s) => `  ${formatRoleModelSwitch(s)}`);
+
 /** A short text form, small enough to print above a question. `reason` is the suggestion's reason, when it is shown below. */
 export function formatQuotas(
   report: QuotaReport,
@@ -212,7 +217,7 @@ export function formatQuotas(
   for (const q of report.quotas) {
     lines.push(q.provider);
     if (q.unknown !== undefined) {
-      lines.push(`  unknown: ${unknownText(q.unknown, reason)}${q.lastSeenAt ? ` (last figure seen ${localTime(q.lastSeenAt)})` : ""}`);
+      lines.push(`  unknown: ${unknownText(q.unknown, reason)}${q.lastSeenAt ? ` (last figure seen ${localTime(q.lastSeenAt)})` : ""}`, ...switchLines(q));
       continue;
     }
     for (const l of q.limits) {
@@ -223,6 +228,7 @@ export function formatQuotas(
     if (options?.showFixerAdvisories && q.fixerAdvisory !== undefined) {
       lines.push(`  ${formatFixerAdvisory(q.provider, q.fixerAdvisory)}`);
     }
+    lines.push(...switchLines(q));
   }
   return lines.join("\n");
 }

@@ -221,6 +221,11 @@ const checkOf = (r) => (CHECK_OUTCOMES.has(r?.check?.outcome) ? r.check.outcome 
 const REVIEW_VERDICTS = new Set(["ready", "look-first", "none"]);
 const reviewOf = (x) => (x && typeof x === "object" && REVIEW_VERDICTS.has(x.verdict)
   ? { verdict: x.verdict, reason: typeof x.reason === "string" && x.reason !== "" ? x.reason : null } : null);
+// The usual model and why Antigravity ran the role on another one: null on runs that did not switch and on older records.
+const switchedFromOf = (r) => {
+  const s = r?.switchedFrom;
+  return s && typeof s === "object" && typeof s.model === "string" && s.model !== "" && typeof s.reason === "string" ? { model: s.model, reason: s.reason } : null;
+};
 const providerOf = (r) => (typeof r?.provider === "string" && r.provider !== "" ? r.provider : null);
 const conversationOf = (r) => (typeof r?.agentSession === "string" && r.agentSession !== "" ? r.agentSession : null);
 
@@ -298,7 +303,7 @@ function buildTickets(records) {
     }
     const started = Date.parse(r.startedAt), ended = Date.parse(r.endedAt);
     t.runs.push({
-      role: r.role ?? "agent", provider: v1 ? null : providerOf(r), model: r.model ?? null, outcome: r.outcome ?? null, failure: v1 ? null : failureOf(r), session: r.session ?? null,
+      role: r.role ?? "agent", provider: v1 ? null : providerOf(r), model: r.model ?? null, switchedFrom: v1 ? null : switchedFromOf(r), outcome: r.outcome ?? null, failure: v1 ? null : failureOf(r), session: r.session ?? null,
       start: v1 ? null : r.start ?? null, startReason: r.startReason ?? null, question: r.question ?? null,
       roleHash: v1 ? null : r.roleHash ?? null,
       conversation: v1 ? null : conversationOf(r),
@@ -398,6 +403,7 @@ function applyRecord(run, records) {
   run.durationMs = Date.parse(rec.endedAt) - Date.parse(rec.startedAt);
   run.provider = rec.kind === "run" ? providerOf(rec) : null;
   run.model = rec.model ?? null;
+  run.switchedFrom = rec.kind === "run" ? switchedFromOf(rec) : null;
   run.roleHash = rec.kind === "run" ? rec.roleHash ?? null : null;
   run.conversation = rec.kind === "run" ? conversationOf(rec) : null;
   run.tokens = tokenFigures(rec.kind === "run" ? rec.tokens : null);

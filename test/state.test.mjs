@@ -478,3 +478,35 @@ test("/state passes current.mergeStep through and sessionHeadline puts each of t
   );
   assert.equal(sessionHeadline({ state: "ended", done: 1, total: 1, current: null }), "Session ended · 1/1 tickets done");
 });
+
+// ---------- a run Antigravity moved to its other model ----------
+test("a switched run carries switchedFrom, in its ticket and its log; any other run has null", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "palantir-switched-"));
+  const reason = "antigravity's Claude and GPT models: Weekly Limit Remaining is at 3% (minimum 10%), resets 2027-01-01 19:21";
+  const switchedFrom = { model: "claude-sonnet-5-5-medium", reason };
+  const at = (m) => `2026-12-31T10:${m}:00.000Z`;
+  const rec = (role, start, end, extra) => ({ schemaVersion: 12, kind: "run", session: "s1", project: "p", ticket: "feat/01", ticketPath: "p", role, provider: "antigravity", model: "gemini-4-neon-high", startedAt: at(start), endedAt: at(end), outcome: "committed", tokens: {}, branch: "b", commits: [], ...extra });
+  const old = { schemaVersion: 1, project: "p", ticket: "feat/02", ticketPath: "p", role: "implementer", provider: null, model: "opus", startedAt: at("00"), endedAt: at("05"), outcome: "done", tokens: {}, branch: "b", commits: [], pullRequest: null, switchedFrom };
+  const invalid = ["claude", {}, { model: 3, reason }, { model: "", reason }, { model: "m" }, null];
+  const records = [
+    rec("implementer", "10", "20", { switchedFrom }),
+    rec("reviewer", "20", "30", {}),
+    ...invalid.map((value, i) => rec("fixer", String(31 + i), String(32 + i), { switchedFrom: value })),
+    old,
+  ];
+  await mkdir(join(dir, "projects", "p", ".isengard"), { recursive: true });
+  await mkdir(join(dir, "projects", "p", ".sandcastle", "logs"), { recursive: true });
+  await writeFile(join(dir, "projects", "p", ".isengard", "runs.jsonl"), records.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  for (const [role, start] of [["implementer", "10"], ["reviewer", "20"]]) {
+    await writeFile(join(dir, "projects", "p", ".sandcastle", "logs", `${role}-feat-01.log`), log(`${role}-feat-01`, "Run complete\n").replace("2026-01-01T10:00:00Z", at(start)));
+  }
+  const srv = spawn(process.execPath, [SERVER], { env: { ...process.env, PORT: "0", PROJECTS_DIR: join(dir, "projects"), PALANTIR_CONFIG: join(dir, "none.json"), ISENGARD_HOME: join(dir, "no-home") }, stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    const s = await (await fetch(`http://127.0.0.1:${await serverPort(srv)}/state`)).json();
+    const [p] = s.projects;
+    const runsOf = (id) => p.tickets.find((t) => t.id === id).runs.map((r) => r.switchedFrom);
+    assert.deepEqual(runsOf("feat/01"), [switchedFrom, null, ...invalid.map(() => null)]);
+    assert.deepEqual(runsOf("feat/02"), [null]);
+    assert.deepEqual(p.runs.map((r) => [r.role, r.switchedFrom]).sort(), [["implementer", switchedFrom], ["reviewer", null]]);
+  } finally { srv.kill(); await rm(dir, { recursive: true, force: true }); }
+});
