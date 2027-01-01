@@ -277,6 +277,54 @@ test("default ports and exact authorities apply immediately as the setting chang
   assert.equal((await send("/state", { host: remote })).status, 403);
 });
 
+function pagePolling(html, fetch) {
+  const warning = { hidden: true, textContent: "" }, app = {}, timers = [];
+  const document = { getElementById: (id) => ({
+    "allowed-addresses-warning": warning, app, orb: { classList: { toggle() {} } },
+  })[id] ?? {} };
+  const poll = new Function("document", "fetch", "setTimeout", `
+    let state, variant = "A", demo = false, layoutKey, PROJECT_TO_PLACE, ROLE_TO_CHARACTER, places, current;
+    const VARIANTS = { A: { name: "Council" } }, BUILTIN_ROLES = {}, assignPlaces = () => ({}),
+      openQuestionCount = () => 0, esc = (x) => x, clearHover = () => {}, syncPaneQueue = () => {}, isLive = () => false,
+      refreshTicketLists = () => {}, refreshPullLists = () => {};
+    ${html.match(/function draw\(\) \{[\s\S]*?\n\}\n/)[0]}
+    ${html.match(/async function poll\(\) [\s\S]*?(?=\nsetUrl\(\); poll\(\);)/)[0]}
+    return poll;
+  `)(document, fetch, (next) => timers.push(next));
+  return { warning, app, document, poll, timers };
+}
+
+test("the page keeps refreshing after /state is refused", async () => {
+  const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+  const reason = "<b>Address refused</b>";
+  const responses = [
+    { ok: true, body: { projects: [], root: "first" } },
+    { ok: false, body: { error: reason } },
+    { ok: true, body: { projects: [], root: "second" } },
+    { ok: true, body: { projects: [], root: "third" } },
+  ];
+  const { warning, app, document, poll, timers } = pagePolling(html, async (path) => {
+    assert.equal(path, "/state");
+    const { ok, body } = responses.shift();
+    return { ok, json: async () => body };
+  });
+  await poll();
+  assert.match(app.innerHTML, /under first/);
+  await timers.shift()();
+  assert.match(app.innerHTML, /under first/);
+  assert.equal(warning.hidden, false);
+  assert.equal(warning.textContent, reason);
+  assert.equal(warning.innerHTML, undefined);
+  await timers.shift()();
+  assert.match(app.innerHTML, /under second/);
+  assert.equal(warning.hidden, true);
+  assert.equal(warning.textContent, "");
+  document.activeElement = { matches: (selector) => selector === ".answerbox textarea" };
+  await timers.shift()();
+  assert.match(app.innerHTML, /under second/);
+  assert.deepEqual(timers, [poll]);
+});
+
 test("an invalid setting disables the whole list and the local page shows and clears the error with no projects", async () => {
   const invalid = [null, 1, "", ".", "bad..example", "-bad.example", "bad-.example",
     "https://stone.example", "stone.example/", "*.example", "user@stone.example",
@@ -302,26 +350,26 @@ test("an invalid setting disables the whole list and the local page shows and cl
   await rename(project, join(dir, "saved-project"));
   const page = await send("/");
   assert.match(page.text, /id="allowed-addresses-warning"[^>]+hidden/);
-  const warning = {}, app = {};
-  const draw = new Function("document", `
-    let state, variant = "A", demo = false, layoutKey, PROJECT_TO_PLACE, ROLE_TO_CHARACTER, places, current;
-    const VARIANTS = { A: { name: "Council" } }, BUILTIN_ROLES = {}, assignPlaces = () => ({}),
-      openQuestionCount = () => 0, esc = (x) => x, clearHover = () => {}, syncPaneQueue = () => {}, isLive = () => false;
-    ${page.text.match(/function draw\(\) \{[\s\S]*?\n\}\n/)[0]}
-    return (next) => { state = next; draw(); };
-  `)({ getElementById: (id) => ({
-    "allowed-addresses-warning": warning, app, orb: { classList: { toggle() {} } },
-  })[id] ?? {} });
+  let headers = { host: remote };
+  const { warning, app, poll, timers } = pagePolling(page.text, async (path) => {
+    const response = await send(path, headers);
+    return { ok: response.status === 200, json: response.json };
+  });
+  await poll();
+  assert.equal(warning.hidden, false);
+  assert.match(warning.textContent, /allowedAddresses/);
+  assert.equal(app.innerHTML, undefined);
+  headers = {};
   const state = (await send("/state")).json();
   assert.deepEqual(state.projects, []);
-  draw(state);
+  await timers.shift()();
   assert.equal(warning.hidden, false);
   assert.equal(warning.textContent, state.config.allowedAddressesError);
   assert.match(app.innerHTML, /The stone shows nothing/);
   await save([remote]);
   const corrected = (await send("/state")).json();
   assert.equal(corrected.config.allowedAddressesError, null);
-  draw(corrected);
+  await timers.shift()();
   assert.equal(warning.hidden, true);
   assert.equal(warning.textContent, "");
   assert.equal((await send("/state", { host: remote })).status, 200);

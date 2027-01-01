@@ -2768,10 +2768,6 @@ function draw() {
   document.getElementById("vname").textContent = `${variant} · ${VARIANTS[variant].name}`;
   document.getElementById("demo").checked = demo;
   if (!state) return;
-  const warning = document.getElementById("allowed-addresses-warning");
-  const warningText = state.config?.allowedAddressesError ?? "";
-  if (warning.textContent !== warningText) warning.textContent = warningText;
-  warning.hidden = !warningText;
   const fakes = demo ? demoProjects() : [];
   const s = demo ? { ...state, lessonInbox: { count: 3 }, projects: [...fakes, ...state.projects] } : state;
   PROJECT_TO_PLACE = { ...(s.config?.places ?? {}), ...Object.fromEntries(fakes.map((p) => [p.name, p.demoPlace])) };
@@ -2805,7 +2801,25 @@ addEventListener("keydown", (e) => {
   if (e.target.closest?.("input, textarea, [contenteditable]")) return;
   if (e.key === "ArrowLeft") go(-1); if (e.key === "ArrowRight") go(1);
 });
-async function poll() { try { state = await (await fetch("/state")).json(); refreshTicketLists(state.projects); refreshPullLists(state.projects); } catch {} if (!document.activeElement?.matches?.(".answerbox textarea")) draw(); setTimeout(poll, 1500); }
+async function poll() {
+  try {
+    const response = await fetch("/state");
+    const body = await response.json();
+    const warning = document.getElementById("allowed-addresses-warning");
+    const text = (response.ok ? body.config?.allowedAddressesError : body.error) ?? "";
+    if (warning.textContent !== text) warning.textContent = text;
+    warning.hidden = !text;
+    if (!response.ok) return;
+    state = body;
+    refreshTicketLists(state.projects);
+    refreshPullLists(state.projects);
+  } catch {
+    // Keep the last view if the request or decoding fails.
+  } finally {
+    setTimeout(poll, 1500);
+  }
+  if (!document.activeElement?.matches?.(".answerbox textarea")) draw();
+}
 setUrl(); poll();
 </script>
 </body>
