@@ -6,12 +6,14 @@ Warn that anyone who can reach a listed address can read project data and press 
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 **Size:** small (~30 lines)
 
-- [ ] The README identifies the setting, syntax, live reload, local-only default, private-network access model and public-internet warning. Examples contain fictional data, and the example config is still valid with no listed addresses.
-- [ ] An unlisted address's refusal points to the documented setting. The README explains that an invalid list leaves access local and shows an error on the local page. The activity panel and follow-up chat instructions agree with 02, including the remote copy path with a configured terminal. Run the project's check (`npm test` at the root and `npm run check` in `engine/`).
+- [x] The README identifies the setting, syntax, live reload, local-only default, private-network access model and public-internet warning. Examples contain fictional data, and the example config is still valid with no listed addresses.
+- [x] An unlisted address's refusal points to the documented setting. The README explains that an invalid list leaves access local and shows an error on the local page. The activity panel and follow-up chat instructions agree with 02, including the remote copy path with a configured terminal. Run the project's check (`npm test` at the root and `npm run check` in `engine/`).
 
 ## Comments
 
 The repo has no recorded Serve invocation for this feature. The tablet trial supplies the exercised example so the README can describe what was actually tried.
+
+The README links to the `tailscale serve` reference. Running `tailscale serve` on a private network is part of ticket 05. A throwaway Palantír server loaded the README's fictional addresses and the example config through the normal config reader. The trial verified case-insensitive matching, default and explicit ports, reload, refusal text, and the local error for an invalid list. All 33 focused access, chat, and terminal tests passed, as did `npm run check` in `engine/` and all 345 root tests.

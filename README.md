@@ -19,7 +19,7 @@ Open http://localhost:4321. The server listens on your own machine only.
 - `?variant=A|B|C` or the ← → keys switch layout: Council (board), Chronicle (24-hour timeline), Realms (maps, the default).
 - Tick **demo** (or add `&demo=1`) to add one fake project per place, each with agents at work, so you can check every map.
 - **Hover label:** pointing at a live agent on a map, or at a run's sprite on a card or the timeline, shows a two-line label with the ticket's key and title (or agent and branch without Isengard) and the role with its latest step or outcome. A walking agent pauses while pointed at so you can click it.
-- **Activity panel:** clicking or tapping an agent on a map, or activating its sprite button on a card or the timeline (mouse or keyboard), opens the activity panel for that run's latest attempt: agent messages as plain text, commands that fold to their first line and expand on click, dimmed Sandcastle phase lines, highlighted errors, the count of earlier attempts in the log, and the run's retro under its own heading. From the panel, **Open in terminal** opens the run's log in your configured terminal (or **Copy command** copies a `tail` command when none is set). For a finished Isengard run, **Chat about this run** confirms the approximate conversation size (and when tokens are sent: with your first message for Claude Code, or when the chat opens for Antigravity), whether an earlier chat is continued, whether Isengard is working in the project, and a choice of model, then opens a read-only follow-up chat copy in your configured terminal (or copies the `isengard chat` command when no terminal is set). The button is greyed out with the reason while the run or its retro is still going, when the run has no record or its conversation can't be opened, or when the project's Isengard is older than `0.23.0`. (Reopening the copy later directly in the provider's program, without Isengard, is not read-only.) Press Escape or click **close** to close the panel and return focus.
+- **Activity panel:** clicking or tapping an agent on a map, or activating its sprite button on a card or the timeline (mouse or keyboard), opens the activity panel for that run's latest attempt: agent messages as plain text, commands that fold to their first line and expand on click, dimmed Sandcastle phase lines, highlighted errors, the count of earlier attempts in the log, and the run's retro under its own heading. For a finished Isengard run, **Chat about this run** confirms the approximate conversation size (and when tokens are sent: with your first message for Claude Code, or when the chat opens for Antigravity), whether an earlier chat is continued, whether Isengard is working in the project, and a choice of model. See [Opening a command in your terminal](#opening-a-command-in-your-terminal) for the run-log and read-only follow-up chat commands. The chat button is greyed out with the reason while the run or its retro is still going, when the run has no record or its conversation can't be opened, or when the project's Isengard is older than `0.23.0`. (Reopening the copy later directly in the provider's program, without Isengard, is not read-only.) Press Escape or click **close** to close the panel and return focus.
 - **Waiting for you:** in Realms and Council, a project's ticket list starts with the tickets only you can unblock and which others each one holds up. Click one to go to its card. It needs Isengard 0.27.0 or newer in that project.
 
 ## Where it looks
@@ -109,11 +109,33 @@ Run it from the base branch with no uncommitted changes to tracked files. It exi
 
 Copy `palantir.config.example.json` to `palantir.config.json` (gitignored) to choose the projects folder, give projects their places, choose which come first (`order`; unlisted projects follow by name), map extra roles to characters (`gandalf`, `sam`, `legolas`, `gimli`, `aragorn`, `boromir`, `frodo`, `merry`, `pippin`), and optionally set `terminal`. Changes to `places`, `order`, `roles`, and `terminal` apply without a restart; `projectsDir` needs one.
 
+### Using Palantír from another device
+
+Palantír listens only on `127.0.0.1` on the computer running it. A private-network tool on that computer, such as [`tailscale serve`](https://tailscale.com/docs/features/tailscale-serve), forwards requests to Palantír and controls who can reach it. The forwarded requests must keep the host name and any port from the browser's address.
+
+This example shows the optional `allowedAddresses` array in a gitignored `palantir.config.json`.
+
+```json
+{
+  "allowedAddresses": ["my-server.example.ts.net"]
+}
+```
+
+Use the host name from the browser's address. Include the port for a non-default port, as in `my-server.example.ts.net:8443`. Leave out the scheme, path and wildcards. Host names must match exactly, ignoring case. With no port in an entry, the name matches only on the browser's default ports (80 for HTTP and 443 for HTTPS).
+
+Palantír rereads the list on each request, so edits take effect without restarting. If you omit the list or leave it empty, access is local only. An invalid list also limits access to the local computer and shows a configuration error on the local page. If you open Palantír at an unlisted address, the refusal points you to `allowedAddresses` in `palantir.config.json`.
+
+**Palantír has no password. Anyone who can reach a listed address can read project data and press every action button available there. Never expose Palantír to the public internet, including through Tailscale Funnel.**
+
 ### Opening a command in your terminal
+
+On the computer running Palantír, **Open in terminal** opens the run's log in your configured terminal. In **Chat about this run**, it starts a read-only follow-up chat in that terminal.
+
+On another device, the activity panel still shows the run's activity and available chats. The run-log controls are hidden. **Chat about this run** offers **Copy command** even when a terminal is configured. Run the copied command on the computer running Palantír, for example over SSH. If your browser refuses clipboard access, the dialog shows the command so you can copy it by hand.
 
 Set `terminal` in `palantir.config.json` to a list of strings: the program to run followed by its arguments, with `"{command}"` as its own entry once in the arguments. Palantír replaces `"{command}"` with the program and its arguments as separate entries (for a log, `tail`, `-n`, `+1`, `-F`, and the log's full path; for a follow-up chat, the project's own `isengard chat …`) and starts the terminal directly (never through a shell) in the project's folder, detached so the terminal stays open if Palantír stops.
 
-Because `palantir.config.json` is local to each computer, each machine sets the terminal it has. If your terminal needs one text, a launch file, or extra setup, point `terminal` at a small script of your own (for example `["/path/to/my-terminal", "{command}"]`); it receives the command and its arguments as its own arguments (`"$@"`). With `terminal` omitted, the activity panel shows **Copy command** instead, copying `tail -n +1 -F '<path>'` for logs and `cd '<project>' && ./node_modules/.bin/isengard chat …` for follow-up chats, quoted for a shell.
+Because `palantir.config.json` is local to each computer, each machine sets the terminal it has. If your terminal needs one text, a launch file, or extra setup, point `terminal` at a small script of your own (for example `["/path/to/my-terminal", "{command}"]`). It receives the command and its arguments as its own arguments (`"$@"`). On Palantír's computer with `terminal` omitted, the activity panel offers **Copy command** for both logs and follow-up chats. It copies `tail -n +1 -F '<path>'` for logs and `cd '<project>' && ./node_modules/.bin/isengard chat …` for follow-up chats, quoted for a shell.
 
 This one has been tried, with Xfce's terminal on Linux and Palantír running as a systemd user service:
 
