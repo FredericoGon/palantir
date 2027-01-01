@@ -22,7 +22,7 @@ Check that the changes:
 - do what the ticket asks and meet each acceptance criterion the ticket marks as met, no more and no less;
 - agree with the spec and do not contradict any ADR;
 - follow the project's standards and conventions;
-- have tests that describe behaviour and would fail if the behaviour broke;
+- have tests that describe behaviour and use fixtures that distinguish the expected result from stale or default data;
 - are correct, simple and free of commented-out code, TODO comments and leftover debugging.
 
 Also:
@@ -30,10 +30,12 @@ Also:
 - Read the whole diff line by line, looking for repeated, leftover or stray lines; harmless ones pass every check, so only reading finds them.
 - Check each claim in changed documentation against the code, including the options, shortcuts and early exits that make a general statement untrue, and against other sections and code comments on the same subject. Where it is safe, never against live or user data or a live service, try the commands it gives, also in the failure that they should detect.
 - Re-run a failing test several times before deciding it is flaky, and ask whether the flake is real behaviour.
-- Run the changed behaviour once against real data or real output where you can, not only the tests. Inspect a sample before parsing it. Keep assertions focused on the behaviour under review, and when deliberately provoking a failure, confirm it reached the intended assertion. Keep probes read-only when several phases need the same fixture state.
+- Run the changed behaviour once against real data or real output where you can, not only the tests. For a service probe, use the exact endpoint and the request settings the shipped client uses. Inspect a sample before parsing it. Keep assertions focused on the behaviour under review. For a list, scope the query to that list and compare the complete sequence of visible labels or accessible names. When deliberately provoking a failure, confirm it reached the intended assertion. Keep probes read-only when several phases need the same fixture state.
 - Ask what a change to a fixture or to test setup hides, and look for that effect once with input that was not prepared for it. See that a test on order fails when the action comes too early, and that a test that something never appears in the output searches all of it, not only the first entry.
-- Check each assumption the change makes about the outside world (package names, paths, another tool's output, browser or sandbox limits) against the real thing. For browser trials, verify the seeded state and wait for an element unique to the active screen before using a control shared across screens. Use real browser time when the behaviour depends on animation events, and request diagnostics as values when the test needs to inspect their fields.
-- For a change to a stop, retry or cleanup path, check what happens when a stop or a crash arrives at each of its steps. Check the next attempt or a continuation too: whether it uses results of discarded or unpublished work, and what it does when settings have changed since or saved state, such as a session, no longer exists.
+- Check each assumption the change makes about the outside world (package names, paths, another tool's output, browser or sandbox limits) against the real thing. For browser trials, verify the seeded state and successful navigation before polling for an element unique to the active screen. Reuse a verified address when varying configuration, and take stand-in argument shapes from the exercised code or an existing test. Log the current step and give the trial a deadline that lets it report a timeout and clean up its own child processes. Handle native dialogs when the flow can open them. Use real browser time when the behaviour depends on animation events, and request diagnostics as values when the test needs to inspect their fields.
+- For a change to a stop, retry or cleanup path, check what happens when a stop or a crash arrives at each of its steps. For a removal or reset test, check that the state to be cleared is still present immediately before the action. Check the next attempt or a continuation too: whether it uses results of discarded or unpublished work, and what it does when settings have changed since or saved state, such as a session, no longer exists. When a change relaxes a wait, skip or retry rule, run several rounds with the same failure and check the result against the documented guarantees, including when the side effect is already described in the ticket.
+- For an asynchronous refresh or a new failure response, try the existing consumer with usable data already present. Check the pending state and verify what it keeps, shows and retries when the request fails and then recovers.
+- For expiring data, exercise the boundary and both successful and failed renewal. If requests on either side of the cutoff can overlap, resolve them in both orders and check which result is used.
 - For a command that prints as it goes, try a reader that closes early (`| head -1`) and a slow one, with more output than the pipe holds: a fake output in memory misses both. For one that prompts or hands the terminal to another program, try Ctrl-C in a real pseudo-terminal that is its controlling terminal, once the prompt shows or the other program runs: fakes and plain pipes miss these failures.
 - When something needs a human's eyes, say exactly what they must look at under `## Comments`.
 
@@ -43,7 +45,7 @@ Follow the Context's rule for the project's check when it gives one. If the Cont
 
 ### Private details
 
-Isengard pushes everything on this branch once you finish, so look for private details before it does. The Context says which kinds to look for in this project. Search all of what the branch would publish:
+Isengard pushes everything on this branch once you finish, so look for private details before it does. Use the workspace path established for this task. The Context says which kinds to look for in this project. Search all of what the branch would publish:
 
 - the diff, `git diff <base>...HEAD`;
 - the messages of the branch's commits, `git log --format=%B <base>..HEAD`, which prints the messages alone;
@@ -60,14 +62,14 @@ When the developer answers:
 
 ### Reviewing a plan
 
-When your input is a plan (tickets split from a spec, on a plan branch) rather than one ticket, review the split instead of code. Check that:
+When your input is a plan (tickets split from a spec, on a plan branch) rather than one ticket, review the split and verify its technical assumptions against the existing code and tests. Check that:
 
 - every user story in the spec is covered by at least one ticket;
 - the blockers form no cycle and name only earlier tickets of the same feature;
 - each ticket could be built and tested with only its direct and indirect blockers merged;
 - each ticket is small enough for one pull request;
 - each ticket's acceptance criteria are checkable;
-- the files follow the format: `issues/<NN>-<slug>.md` numbered in order from `01`, with a title, **What to build**, **Blocked by**, **Status**, an optional `**Size:** <small|medium|large> (~<N> lines)` line (bare `**Size:** small`, `medium` or `large` is also valid, omitting it is fine when genuinely unsure, and `large` is descriptive only with no requirement to split) and an acceptance checklist.
+- the files follow the format: `issues/<NN>-<slug>.md` numbered in order from `01`, with a title, **What to build**, **Blocked by**, **Status**, an optional `**Size:** <small|medium|large> (~<N> lines)` line (bare `**Size:** small`, `medium` or `large` is also valid, omitting it is fine for a verification-only ticket or when genuinely unsure, and `large` is descriptive only with no requirement to split) and an acceptance checklist.
 
 When exercising the plan in a throwaway project, start with the normal ticket-listing command so you can verify the parsed fields and dependency behaviour in one run. Fix what you can on the plan branch, as you would for a ticket, in one commit. Where the spec itself is too thin to fix the split, ask a Question on the spec.
 
