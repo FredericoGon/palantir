@@ -11,4 +11,8 @@
 - [ ] Copy the follow-up chat command and see the instruction to run it on the computer running Palantír.
 - [ ] Start one small ticket and observe it running. Tap **Stop now**, cancel the confirmation and observe the run continue.
 - [ ] Review and merge the agreed pull request from the tablet and verify the resulting merge.
-- [ ] Record the trial result under this ticket's `## Comments` and verify the README example matches the command that actually worked, with private details replaced. Follow `docs/releasing.md` under `When to release`, which calls for no Isengard release for a Palantír-only change.
+- [ ] Record the trial result under this ticket's `## Comments` and verify the README example matches the command that actually worked, with private details replaced. Follow the Palantír-only row in the `When to release` table in `docs/releasing.md`.
+
+## Comments
+
+For the tablet trial, first check locally that the finished run has an enabled **Chat about this run** button. Choose a small ticket that leaves enough time to cancel the prompt while an agent is working, and use an Isengard ticket pull request the human has reviewed and is ready to merge.

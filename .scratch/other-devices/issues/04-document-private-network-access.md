@@ -10,7 +10,7 @@ Warn that anyone who can reach a listed address can read project data and press 
 **Size:** small (~30 lines)
 
 - [ ] The README identifies the setting, syntax, live reload, local-only default, private-network access model and public-internet warning. Examples contain fictional data, and the example config is still valid with no listed addresses.
-- [ ] Read the instructions against 01 and 02 and check that the README describes the access refusals and terminal and chat behavior a developer will see. Run the project's check (`npm test` at the root and `npm run check` in `engine/`).
+- [ ] An unlisted address's refusal points to the documented setting. The README explains that an invalid list leaves access local and shows an error on the local page. The activity panel and follow-up chat instructions agree with 02, including the remote copy path with a configured terminal. Run the project's check (`npm test` at the root and `npm run check` in `engine/`).
 
 ## Comments
 
