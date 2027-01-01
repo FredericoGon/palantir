@@ -113,7 +113,7 @@ Copy `palantir.config.example.json` to `palantir.config.json` (gitignored) to ch
 
 Palantír listens only on `127.0.0.1` on the computer running it. A private-network tool on that computer, such as [`tailscale serve`](https://tailscale.com/docs/features/tailscale-serve), forwards requests to Palantír and controls who can reach it. The forwarded requests must keep the host name and any port from the browser's address.
 
-This example shows the optional `allowedAddresses` array in a gitignored `palantir.config.json`.
+Add the optional `allowedAddresses` array alongside your other settings in the gitignored `palantir.config.json`.
 
 ```json
 {
@@ -129,13 +129,13 @@ Palantír rereads the list on each request, so edits take effect without restart
 
 ### Opening a command in your terminal
 
-On the computer running Palantír, **Open in terminal** opens the run's log in your configured terminal. In **Chat about this run**, it starts a read-only follow-up chat in that terminal.
+When you open Palantír through `localhost` on its own computer, **Open in terminal** opens the run's log in your configured terminal. To start a read-only follow-up chat there, choose **Open in terminal** in the **Chat about this run** dialog.
 
-On another device, the activity panel still shows the run's activity and available chats. The run-log controls are hidden. **Chat about this run** offers **Copy command** even when a terminal is configured. Run the copied command on the computer running Palantír, for example over SSH. If your browser refuses clipboard access, the dialog shows the command so you can copy it by hand.
+When you open Palantír at a listed address, the activity panel still shows the run's activity and available chats. The run-log controls are hidden. **Chat about this run** offers **Copy command** regardless of the `terminal` setting. Run the copied command on the computer running Palantír, for example over SSH. If your browser refuses clipboard access, the dialog shows the command so you can copy it by hand.
 
 Set `terminal` in `palantir.config.json` to a list of strings: the program to run followed by its arguments, with `"{command}"` as its own entry once in the arguments. Palantír replaces `"{command}"` with the program and its arguments as separate entries (for a log, `tail`, `-n`, `+1`, `-F`, and the log's full path; for a follow-up chat, the project's own `isengard chat …`) and starts the terminal directly (never through a shell) in the project's folder, detached so the terminal stays open if Palantír stops.
 
-Because `palantir.config.json` is local to each computer, each machine sets the terminal it has. If your terminal needs one text, a launch file, or extra setup, point `terminal` at a small script of your own (for example `["/path/to/my-terminal", "{command}"]`). It receives the command and its arguments as its own arguments (`"$@"`). On Palantír's computer with `terminal` omitted, the activity panel offers **Copy command** for both logs and follow-up chats. It copies `tail -n +1 -F '<path>'` for logs and `cd '<project>' && ./node_modules/.bin/isengard chat …` for follow-up chats, quoted for a shell.
+Because `palantir.config.json` is local to each computer, each machine sets the terminal it has. If your terminal needs one text, a launch file, or extra setup, point `terminal` at a small script of your own (for example `["/path/to/my-terminal", "{command}"]`). It receives the command and its arguments as its own arguments (`"$@"`). When you connect through `localhost` with `terminal` omitted, the activity panel offers **Copy command** for both logs and follow-up chats. It copies `tail -n +1 -F '<path>'` for logs and `cd '<project>' && ./node_modules/.bin/isengard chat …` for follow-up chats, quoted for a shell.
 
 This one has been tried, with Xfce's terminal on Linux and Palantír running as a systemd user service:
 
