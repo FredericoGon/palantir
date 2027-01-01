@@ -679,6 +679,9 @@ const questionHtml = (p, q) => {
     <div class="muted">${isPlanId(q.ticket) ? "spec" : "ticket file"} ${esc(q.ticketPath ?? "?")} · branch ${esc(q.branch ?? "?")} · question ${esc(q.number)}</div>${answerBoxHtml(p, q, k)}</details>`;
 };
 const openQuestionCount = (s) => s.projects.reduce((n, p) => n + (p.questions?.length ?? 0), 0);
+// A run Antigravity moved to another model: the usual model beside the one that ran, and the reason inside.
+const switchedModelHtml = (r) => (r.switchedFrom?.model ? ` <span class="t-paused">instead of ${esc(r.switchedFrom.model)}</span>` : "");
+const switchedReasonHtml = (r) => (r.switchedFrom?.model ? `<div class="muted">Ran on ${esc(r.model ?? "?")} instead of ${esc(r.switchedFrom.model)}${r.switchedFrom.reason ? `: ${esc(r.switchedFrom.reason)}` : ""}</div>` : "");
 const CHECK_WORDS = { passed: "check: passed", fixed: "check: fixed", failed: "check: failed" };
 const CHECK_TITLES = { passed: "project check passed", fixed: "project check passed after one fix-up", failed: "project check failed" };
 const checkMarkerHtml = (t) => (!t?.outcome || !Object.hasOwn(CHECK_WORDS, t.check) ? "" : `<span class="check-mark ck-${t.check}" title="${esc(CHECK_TITLES[t.check])}">${CHECK_WORDS[t.check]}</span>`);
@@ -771,8 +774,8 @@ const ticketCard = (p, t, listed = false) => {
   const borderCls = t.question ? " asking" : t.outcome === "paused" ? " paused" : checkFailed ? " check-failed" : "";
   return `<div class="ticket${borderCls}"><div class="row"><b>${esc(t.id)}</b>${t.outcome === "paused" && !listed ? `<span class="chip c-paused">paused</span>` : ""}${checkFailed && !listed ? `<span class="chip c-check-failed">check failed</span>` : ""}${t.question ? `<span class="chip c-stalled">open question</span>` : ""}${t.answered ? answeredHtml(t.answered, answerReplies.get(`${p.name}|${t.id}`)) : ""}${checkMarkerHtml(t)}${reviewLabelHtml(t)}<span class="muted">${t.outcome ? esc(outcomeWord(t)) : "in progress"}${t.attempts ? ` · ran ${t.attempts === 1 ? "once" : `${t.attempts} times`}` : ""}</span></div>
     ${failureHtml(p, t)}<div class="row"><span>${esc(fmtTokens(t.tokens))}${t.retroTokens?.total != null ? ` <span class="muted">+ ${esc(fmtTokens(t.retroTokens))} in retros</span>` : ""}</span>${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener noreferrer">${checkFailed ? "draft pull request" : "pull request"}</a>` : `<span class="muted">no pull request</span>`}</div>
-    ${t.question ? questionHtml(p, t.question) : ""}${t.runs.map((r) => `<details class="run"><summary>${esc(r.role)} · ${esc(r.model ?? "?")} · ${esc(runWord(r.outcome))}${startWord(r) ? ` · ${esc(startWord(r))}` : ""} · ${fmtDur(r.durationMs)} · ${esc(fmtTokens(r.tokens))}${r.roleHash ? ` <span class="muted" title="role hash">· ${esc(r.roleHash)}</span>` : ""}</summary>
-      <div class="muted">input ${fmtNum(r.tokens.input)} · output ${fmtNum(r.tokens.output)} · cache read ${fmtNum(r.tokens.cacheRead)} · cache write ${fmtNum(r.tokens.cacheWrite)}</div></details>${retroHtml(r.retro)}`).join("")}</div>`;
+    ${t.question ? questionHtml(p, t.question) : ""}${t.runs.map((r) => `<details class="run"><summary>${esc(r.role)} · ${esc(r.model ?? "?")}${switchedModelHtml(r)} · ${esc(runWord(r.outcome))}${startWord(r) ? ` · ${esc(startWord(r))}` : ""} · ${fmtDur(r.durationMs)} · ${esc(fmtTokens(r.tokens))}${r.roleHash ? ` <span class="muted" title="role hash">· ${esc(r.roleHash)}</span>` : ""}</summary>
+      ${switchedReasonHtml(r)}<div class="muted">input ${fmtNum(r.tokens.input)} · output ${fmtNum(r.tokens.output)} · cache read ${fmtNum(r.tokens.cacheRead)} · cache write ${fmtNum(r.tokens.cacheWrite)}</div></details>${retroHtml(r.retro)}`).join("")}</div>`;
 };
 
 // ---- every ticket, from GET /tickets (Isengard's list merged with records), kept per project ----
@@ -981,18 +984,17 @@ async function fetchQuota(p) {
   if (p.demoPlace) return { quota: DEMO_QUOTA, reason: null };
   try { const r = await fetch(`/quota?project=${encodeURIComponent(p.name)}`); const b = await r.json(); return { quota: b.quota ?? null, reason: b.reason ?? b.error ?? null }; } catch (err) { return { quota: null, reason: String(err) }; }
 }
-const includesNewRunTickets = (p, action, listed) => {
-  if (action !== "run" && action !== "run-ticket") return false;
+const ticketsToRun = (p, action, listed) => {
   const max = action === "run" ? limitsOf(p).maxTickets : null;
   // The ticket list orders feature folders lexically. Run compares feature names with localeCompare.
-  const taken =
-    max == null
-      ? listed
-      : [...listed]
-          .sort((a, b) => a.id.split("/")[0].localeCompare(b.id.split("/")[0]))
-          .slice(0, max);
-  return taken.some((t) => !keepsProvider(t));
+  return max == null
+    ? listed
+    : [...listed]
+        .sort((a, b) => a.id.split("/")[0].localeCompare(b.id.split("/")[0]))
+        .slice(0, max);
 };
+const isRunAction = (action) => action === "run" || action === "run-ticket";
+const includesNewRunTickets = (p, action, listed) => isRunAction(action) && ticketsToRun(p, action, listed).some((t) => !keepsProvider(t));
 const fixerAdvisoryText = (provider, { model, limit, remainingPercent }) => {
   const remaining = Number.isFinite(remainingPercent) ? `${remainingPercent}% remaining` : "";
   const details = [limit, remaining].filter(Boolean).join(", ");
@@ -1010,8 +1012,31 @@ const singleProviderFixerAdvisory = (quotaResult, provider) => {
     ? fixerAdvisoryText(provider, advisory)
     : null;
 };
+// The roles a Plan or a Run starts, among those Isengard says would run on their second Antigravity model now. An older Isengard says nothing.
+const switchTexts = (q, action) => {
+  if (q?.provider !== "antigravity" || !Array.isArray(q.switches)) return [];
+  const starts = (role) => (action === "plan" ? ["planner", "reviewer"].includes(role) : !["planner", "fixer", "merger"].includes(role));
+  return q.switches
+    .filter((s) => [s?.role, s?.from, s?.to, s?.reason].every((x) => typeof x === "string") && starts(s.role))
+    .map((s) => `The ${s.role} would run on ${s.to} instead of ${s.from}: ${s.reason}`);
+};
+// The provider a paused or answered plan goes on with: the one its records name while it is listed, otherwise the primary.
+const planContinuesOn = (f, providers) => {
+  if (f?.plan !== "paused" && f?.plan !== "answered") return null;
+  const recorded = f.planRun?.pause?.provider ?? f.planRun?.runs?.findLast((r) => r.provider)?.provider;
+  return !recorded || providers.includes(recorded) ? recorded ?? null : providers[0];
+};
+// Whether a start that is only confirmed, with no provider to choose, runs on Antigravity.
+const confirmsAntigravity = (p, action, taken, d, feature) => {
+  if (!isRunAction(action) && action !== "plan") return false;
+  if (singleProviderOfList(d) === "antigravity") return true;
+  const providers = providersOfList(d);
+  if (!providers) return false;
+  if (action === "plan") return planContinuesOn(d.features?.find((f) => f.slug === feature), providers) === "antigravity";
+  return ticketsToRun(p, action, taken).some((t) => keepsProvider(t) && t.provider === "antigravity");
+};
 // `shownReason` is the suggestion's reason, shown further down: a quota line it already explains only points to it.
-const quotaHtml = ({ quota, reason }, shownReason, showFixerAdvisories) => {
+const quotaHtml = ({ quota, reason }, shownReason, showFixerAdvisories, action) => {
   if (!quota) return `<p class="muted">Quotas unknown: ${esc(reason ?? "not available")}</p>`;
   const unknownText = (text) => (shownReason?.includes(String(text).trim().replace(/\.+$/, "")) ? "see the reason below" : text);
   const now = new Date();
@@ -1020,9 +1045,10 @@ const quotaHtml = ({ quota, reason }, shownReason, showFixerAdvisories) => {
     const advisory = showFixerAdvisories && q.fixerAdvisory
       ? `<br><span class="t-paused">${esc(fixerAdvisoryText(q.provider, q.fixerAdvisory))}</span>`
       : "";
+    const switches = switchTexts(q, action).map((text) => `<br><span class="t-paused">${esc(text)}</span>`).join("");
     if (q.unknown !== undefined) {
       const lastSeen = fmtResetTime(q.lastSeenAt, now);
-      return `${name} · unknown: ${esc(unknownText(q.unknown))}${lastSeen ? ` (last seen ${esc(lastSeen)})` : ""}${advisory}</li>`;
+      return `${name} · unknown: ${esc(unknownText(q.unknown))}${lastSeen ? ` (last seen ${esc(lastSeen)})` : ""}${advisory}${switches}</li>`;
     }
     const limits = (q.limits ?? []).map((l) => {
       const left = l.remaining === null ? `unknown${l.note ? ` (${esc(l.note)})` : ""}` : `${Math.round(l.remaining * 100)}% left`;
@@ -1030,7 +1056,7 @@ const quotaHtml = ({ quota, reason }, shownReason, showFixerAdvisories) => {
       const read = fmtResetTime(l.readAt, now);
       return `<br>${esc(l.label)}: ${left}, ${resets ? `resets ${esc(resets)}` : "reset unknown"}${read ? `, read ${esc(read)}` : ""}`;
     });
-    return `${name}${limits.join("")}${advisory}</li>`;
+    return `${name}${limits.join("")}${advisory}${switches}</li>`;
   });
   return `<ul>${rows.join("")}</ul>`;
 };
@@ -1079,7 +1105,7 @@ async function askProvider(p, action, ticket, d, providers, feature) {
     ${continuing.length ? `<b>Continuing paused tickets</b> <span class="muted">(stay on their provider)</span><ul>${continuing.map(fixedRow).join("")}</ul>` : ""}`;
   const title = planning ? `Plan ${esc(feature)}` : action === "run-ticket" ? `Run ${esc(ticket)}` : "Run the ready tickets";
   dlg.innerHTML = `<form method="dialog"><h3>${title} in ${esc(p.name)}</h3>
-    ${quotaHtml(quota, sug?.reason, showFixerAdvisories)}
+    ${quotaHtml(quota, sug?.reason, showFixerAdvisories, action)}
     ${tickets}
     <b>Provider</b>${sug?.reason ? `<p data-suggestion-reason>${esc(sug.reason)}</p>` : ""}${options}
     <p class="muted">${planning ? "The planner will split its spec into tickets and spend tokens." : "Agents will start and spend tokens."}</p>
@@ -1207,15 +1233,19 @@ addEventListener("click", async (e) => {
   } else {
     const sure = confirmText(p, action, ticket, list, feature);
     const singleProvider = sure && includesNewRunTickets(p, action, taken) ? singleProviderOfList(list) : null;
-    if (singleProvider) {
+    const onAntigravity = sure && confirmsAntigravity(p, action, taken, list, feature);
+    if (singleProvider || onAntigravity) {
       pendingActions.add(name);
       actionReplies.set(name, { ok: true, text: "Checking quotas…" });
       draw();
       let confirmed = false;
       try {
         const quota = await fetchQuota(p);
-        const advisory = singleProviderFixerAdvisory(quota, singleProvider);
-        confirmed = confirm(advisory ? `${sure}\n\n${advisory}` : sure);
+        const advisory = singleProvider ? singleProviderFixerAdvisory(quota, singleProvider) : null;
+        const quotas = quota?.quota?.quotas;
+        const switches = onAntigravity && Array.isArray(quotas) ? quotas.flatMap((q) => switchTexts(q, action)) : [];
+        const notes = [advisory, ...switches].filter(Boolean);
+        confirmed = confirm(notes.length ? `${sure}\n\n${notes.join("\n")}` : sure);
       } finally { pendingActions.delete(name); }
       if (!confirmed) { actionReplies.delete(name); draw(); return; }
     } else if (sure && !confirm(sure)) return;

@@ -279,3 +279,16 @@ test("demo data includes a ticket that hit a limit", async () => {
   const card = ticketCard({ name: "demo-shire (fake)" }, limited);
   assert.match(card, /Limit reached, resets (?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}/);
 });
+
+test("ticketCard shows a switched run's models and reason as plain text, and nothing for other runs", async () => {
+  const { ticketCard } = await loadPageHelpers();
+  const tokens = { total: 1, input: 1, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const card = (fields) => ticketCard({ name: "demo" }, { id: "f/01", tokens, runs: [{ role: "planner", model: "gemini-4-neon-high", outcome: "committed", tokens, ...fields }] });
+  const switched = card({ switchedFrom: { model: "claude-opus-5-5-medium", reason: "at 3% <b>(minimum 10%)</b>" } });
+  assert.match(switched, /<summary>planner · gemini-4-neon-high <span class="t-paused">instead of claude-opus-5-5-medium<\/span> · /);
+  assert.ok(switched.includes("Ran on gemini-4-neon-high instead of claude-opus-5-5-medium: at 3% &lt;b&gt;(minimum 10%)&lt;/b&gt;</div>"));
+  const plain = card({});
+  assert.match(plain, /<summary>planner · gemini-4-neon-high · /);
+  assert.doesNotMatch(plain, /instead of/);
+  assert.equal(card({ switchedFrom: null }), plain);
+});

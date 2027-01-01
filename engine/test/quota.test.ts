@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { withAntigravitySwitches } from "../src/adapters/antigravity-switches.ts";
+import { loadConfig } from "../src/config.ts";
 import { checkQuota, formatLocalDateTime } from "../src/core/quota.ts";
-import { formatQuotas, readProviderQuota, readQuotas, withQuotaRecording, type ProviderQuota, type QuotaReport } from "../src/quota.ts";
+import { formatQuotas, projectQuotas, readProviderQuota, readQuotas, withQuotaRecording, type ProviderQuota, type QuotaReport } from "../src/quota.ts";
 
 const cli = join(import.meta.dirname, "../src/cli.ts");
 const FIXTURES = join(import.meta.dirname, "fixtures/antigravity");
@@ -266,5 +268,124 @@ describe("formatQuotas", () => {
   it("keeps the full sentence without a reason, or when the reason says something else", () => {
     expect(formatQuotas(signedOut)).toBe(`codex\n  unknown: ${refusal}`);
     expect(formatQuotas(signedOut, "Suggesting reserve: both low.")).toBe(`codex\n  unknown: ${refusal}`);
+  });
+});
+
+const NOW = new Date("2026-12-12T10:00:00.000Z");
+const RESET = "2026-12-18T14:35:51.000Z";
+const OPUS = "claude-opus-5-5-medium";
+const SONNET = "claude-sonnet-5-5-medium";
+const GEMINI = "gemini-4-neon-high";
+
+/** An Antigravity reading taken at NOW with one weekly limit for each model group. */
+const agyReading = (gemini: number, claude: number): ProviderQuota => ({
+  provider: "antigravity",
+  limits: [
+    { label: "Gemini Models: Weekly Limit Remaining", group: "Gemini Models", remaining: gemini, resetsAt: RESET, readAt: NOW.toISOString() },
+    { label: "Claude and GPT models: Weekly Limit Remaining", group: "Claude and GPT models", remaining: claude, resetsAt: RESET, readAt: NOW.toISOString() },
+  ],
+});
+const agyProject = (extra: object = {}, agents: object = {}) => {
+  mkdirSync(join(project, ".isengard"), { recursive: true });
+  const providers = [{ name: "claude-code" }, { name: "antigravity", agents }];
+  writeFileSync(join(project, ".isengard", "config.json"), JSON.stringify({ sandbox: "bwrap", providers, ...extra }));
+};
+const switchesFor = (reading: ProviderQuota, ignoreQuota?: boolean) =>
+  withAntigravitySwitches([reading], loadConfig(project), project, NOW, ignoreQuota).at(0)?.switches;
+/** A run cut off by a limit on the Claude and GPT group, recorded an hour before NOW. */
+const recordClaudeHit = () => {
+  const failure = { kind: "limit-reached", message: "limit hit", limit: "Claude and GPT models: Weekly Limit Remaining", resetsAt: RESET };
+  const hit = { kind: "run", session: "s", provider: "antigravity", model: SONNET, endedAt: "2026-12-12T09:00:00.000Z", outcome: "failed", failure };
+  writeFileSync(join(project, ".isengard", "runs.jsonl"), `${JSON.stringify(hit)}\n`);
+};
+const lowReason = (group: string, percent: number) =>
+  `antigravity's ${group}: Weekly Limit Remaining is at ${String(percent)}% (minimum 10%), resets ${formatLocalDateTime(RESET)}`;
+
+describe("withAntigravitySwitches: roles that would switch", () => {
+  it("lists every configured role, the pipeline first and in its order", () => {
+    agyProject({ pipeline: ["reviewer", "implementer"] });
+    const reason = lowReason("Claude and GPT models", 3);
+    const switches = switchesFor(agyReading(0.42, 0.03));
+    expect(switches?.slice(0, 2)).toEqual([
+      { role: "reviewer", from: SONNET, to: GEMINI, reason },
+      { role: "implementer", from: SONNET, to: GEMINI, reason },
+    ]);
+    expect(switches?.slice(2).map((s) => [s.role, s.from, s.to]).sort()).toEqual([
+      ["fixer", OPUS, GEMINI],
+      ["merger", OPUS, GEMINI],
+      ["planner", OPUS, GEMINI],
+    ]);
+  });
+
+  it("lists only the roles on the low group, and leaves out one with secondModel false", () => {
+    agyProject({}, { planner: { model: GEMINI }, implementer: { model: GEMINI, secondModel: false } });
+    expect(switchesFor(agyReading(0.05, 0.9))).toEqual([
+      { role: "planner", from: GEMINI, to: OPUS, reason: lowReason("Gemini Models", 5) },
+    ]);
+  });
+
+  it("counts a recorded limit hit as used up, also when the quota can't be read", () => {
+    agyProject();
+    recordClaudeHit();
+    const unread: ProviderQuota = { provider: "antigravity", limits: [], unknown: "agy usage timed out" };
+    const switches = switchesFor(unread);
+    expect(switches?.map((s) => s.role).sort()).toEqual(["fixer", "implementer", "merger", "planner", "reviewer"]);
+    expect(switches?.at(0)?.reason).toBe(lowReason("Claude and GPT models", 0));
+  });
+});
+
+describe("withAntigravitySwitches: no switches", () => {
+  it("omits switches when both groups are enough, both are low, or the check is off", () => {
+    agyProject();
+    for (const reading of [agyReading(0.5, 0.1), agyReading(0.02, 0.03)]) {
+      expect(withAntigravitySwitches([reading], loadConfig(project), project, NOW)).toEqual([reading]);
+    }
+    expect(switchesFor(agyReading(0.5, 0.03), true)).toBeUndefined();
+    agyProject({ minQuotaPercent: 0 });
+    expect(switchesFor(agyReading(0.5, 0.03))).toBeUndefined();
+  });
+
+  it("leaves other providers alone", () => {
+    agyProject();
+    const low: ProviderQuota = { provider: "claude-code", limits: [{ label: "7-day", remaining: 0.01, resetsAt: RESET, readAt: NOW.toISOString() }] };
+    expect(withAntigravitySwitches([low], loadConfig(project), project, NOW)).toEqual([low]);
+  });
+});
+
+describe("projectQuotas and formatQuotas: Antigravity switches", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("reports switches from agy's own output next to the limits, with schema version 1", async () => {
+    agyProject();
+    signIn();
+    const usage = readFileSync(join(FIXTURES, "usage.json"), "utf8");
+    const low = usage.replace('"remaining_fraction": 0.9756604433059692', '"remaining_fraction": 0.03');
+    expect(low).not.toBe(usage);
+    writeFileSync(join(dir, "usage.json"), low);
+    fakeAgy(`cat "${join(dir, "usage.json")}"`);
+    vi.stubEnv("ISENGARD_HOME", home);
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH ?? ""}`);
+    const report = await projectQuotas(project, NOW);
+    expect(report.schemaVersion).toBe(1);
+    expect(report.quotas.map((q) => "switches" in q)).toEqual([false, true]);
+    expect(report.quotas.at(1)?.switches?.at(0)).toMatchObject({ role: "implementer", from: SONNET, to: GEMINI });
+    expect(formatQuotas(report)).toContain(`\n  implementer would run on ${GEMINI} instead of ${SONNET}: antigravity's Claude`);
+  });
+
+  it("prints one indented line per switch, also under an unknown quota, and nothing without switches", () => {
+    const switches = [
+      { role: "planner", from: OPUS, to: GEMINI, reason: "first reason" },
+      { role: "reviewer", from: SONNET, to: GEMINI, reason: "second reason" },
+    ];
+    const lines = `  planner would run on ${GEMINI} instead of ${OPUS}: first reason\n  reviewer would run on ${GEMINI} instead of ${SONNET}: second reason`;
+    const unread: ProviderQuota = { provider: "antigravity", limits: [], unknown: "timed out" };
+    for (const quota of [agyReading(0.5, 0.03), unread]) {
+      const plain = formatQuotas({ schemaVersion: 1, quotas: [quota] });
+      expect(formatQuotas({ schemaVersion: 1, quotas: [{ ...quota, switches }] })).toBe(`${plain}\n${lines}`);
+      expect(formatQuotas({ schemaVersion: 1, quotas: [{ ...quota, switches: [] }] })).toBe(plain);
+      expect(plain).not.toContain("would run on");
+    }
   });
 });

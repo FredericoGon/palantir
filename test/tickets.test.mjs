@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
 const FIXTURES = fileURLToPath(new URL("./fixtures/tickets/projects/", import.meta.url));
 const PLANNER = fileURLToPath(new URL("./fixtures/planner/projects/", import.meta.url));
+const V8_SWITCH = { model: "claude-sonnet-5-5-medium", reason: "antigravity's Weekly Limit is at 3% (minimum 10%)" };
 let tmp, projects, port, child;
 
 // A project folder with a stub isengard that prints a copy of real `isengard tickets --json` output.
@@ -124,6 +125,11 @@ before(async () => {
       tickets: [{ id: "csv/01", path: ".scratch/csv/issues/01-first.md", title: "01: First", branch: "sandcastle/csv/01-first", status: "done", blockedBy: [], ready: false, state: "done", reason: "done", provider: null, paused: null, pullRequest: null, commitsAhead: null, lastFix: null }],
     }],
   };
+  const v8Run = (role, startedAt, endedAt, extra) => JSON.stringify({ schemaVersion: 12, kind: "run", session: "s", ticket: "csv/01", role, provider: "antigravity", model: "gemini-4-neon-high", startedAt, endedAt, outcome: "committed", ...extra });
+  await writeFile(join(v8, ".isengard", "runs.jsonl"), [
+    v8Run("implementer", "2026-12-31T10:00:00.000Z", "2026-12-31T10:10:00.000Z", { switchedFrom: V8_SWITCH }),
+    v8Run("reviewer", "2026-12-31T10:10:00.000Z", "2026-12-31T10:20:00.000Z", {}),
+  ].join("\n") + "\n");
   const v8Cli = join(v8Pkg, "dist", "cli.js");
   await writeFile(v8Cli, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify(v8Json))});\n`);
   await chmod(v8Cli, 0o755);
@@ -300,4 +306,12 @@ test("/tickets handles schema version 8 with a featureBranch object", async () =
   assert.equal(r.body.base, "feature/csv");
   assert.deepEqual(r.body.features.map((f) => f.slug), ["csv"]);
   assert.equal(tickets(r.body)[0].state, "done");
+});
+
+test("/tickets carries switchedFrom on a switched run, and null on the others", async () => {
+  const switchesOf = async (project) => tickets((await get(`/tickets?project=${project}`)).body).flatMap((t) => t.record?.runs ?? []).map((r) => r.switchedFrom);
+  assert.deepEqual(await switchesOf("v8"), [V8_SWITCH, null]);
+  const older = await switchesOf("notes");
+  assert.ok(older.length > 0);
+  assert.ok(older.every((s) => s === null));
 });

@@ -13,6 +13,7 @@ import {
   type ExistingQuotaReadings,
   type WarnAssignedFixerQuotasParams,
 } from "./adapters/assigned-fixer-advisory.ts";
+import { withAntigravitySwitches } from "./adapters/antigravity-switches.ts";
 import { withFixerAdvisories } from "./adapters/fixer-advisory.ts";
 import { readChoiceQuotas, runStoppableChoice } from "./adapters/provider-choice.ts";
 import { resolveProviderSuggestion } from "./adapters/provider-suggestion.ts";
@@ -1242,7 +1243,8 @@ async function chooseInteractively(
   if (options.signal?.aborted) return undefined;
   const suggested = await suggestForSession(options, config, report);
   const assigned = assignFromCycle(suggested.providers, needing.length);
-  const quotas = withFixerAdvisories(report.quotas, config, now, options.ignoreQuota);
+  const advised = withFixerAdvisories(report.quotas, config, now, options.ignoreQuota);
+  const quotas = withAntigravitySwitches(advised, config, options.cwd, now, options.ignoreQuota);
   const display = formatQuotas({ ...report, quotas }, suggested.reason, { showFixerAdvisories: true });
   return askProviders(terminal, config.providers, needing, assigned, display, suggested.reason);
 }

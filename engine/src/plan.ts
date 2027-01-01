@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { refusalCheck } from "./agents.ts";
 import { refuseExposedAnalysisEnv } from "./adapters/analysis-env.ts";
+import { withAntigravitySwitches } from "./adapters/antigravity-switches.ts";
 import { chooseModelBeforeRun } from "./adapters/quota-check.ts";
 import { holdCodexForWork } from "./adapters/codex-hold.ts";
 import { checkDocker } from "./adapters/docker-ready.ts";
@@ -213,6 +214,7 @@ async function askPlanProvider(
     const report = await readChoiceQuotas(config.providers, now, options.readQuota, signal);
     if (signal?.aborted) return undefined;
     const suggested = await suggestForPlan(options, config, report, now, signal);
+    const quotas = withAntigravitySwitches(report.quotas, config, options.cwd, now, options.ignoreQuota);
     const primary = config.providers.at(0) ?? "claude-code";
     const initial = suggested.providers.at(0) ?? primary;
     const chosen = await askProviders(
@@ -220,7 +222,7 @@ async function askPlanProvider(
       config.providers,
       [ticket],
       [initial],
-      formatQuotas(report, suggested.reason),
+      formatQuotas({ ...report, quotas }, suggested.reason),
       { reason: suggested.reason, subject: "plan" },
     );
     return { provider: chosen.at(0) ?? initial };

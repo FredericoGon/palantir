@@ -1534,3 +1534,24 @@ describe("isengard plan: Ctrl-C at the provider question", () => {
     expect(git(dir, "branch", "--list", "sandcastle/*")).toBe("");
   });
 });
+
+describe("isengard plan: Antigravity switches in the terminal question", () => {
+  it("shows that the planner would switch, and nothing with --ignore-quota", async () => {
+    writeProjectConfig({ sandbox: "bwrap", providers: [{ name: "claude-code" }, { name: "antigravity" }] });
+    const shownWith = async (ignoreQuota: boolean) => {
+      const t = scriptedTerminal([]);
+      const { promise } = runPlanWith({
+        terminal: t.terminal,
+        ignoreQuota,
+        providerRefusal: () => undefined,
+        readQuota: (p) => (p === "antigravity" ? quotaOf(p, 0.05, PLAN_RESET, "5-hour", "Claude") : quotaOf(p, 0.9)),
+      });
+      await expect(promise).rejects.toThrow("unexpected prompt");
+      return t.printed.join("\n");
+    };
+    expect(await shownWith(false)).toContain(
+      "  planner would run on gemini-4-neon-high instead of claude-opus-5-5-medium: antigravity's 5-hour is at 5%",
+    );
+    expect(await shownWith(true)).not.toContain("would run on");
+  });
+});

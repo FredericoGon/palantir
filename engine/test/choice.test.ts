@@ -1339,3 +1339,21 @@ describe("a merger run on another provider and the turn", () => {
     expect(mergerOrder(loadConfig(dir), latestTicketProvider(dir))).toEqual(before);
   });
 });
+
+describe("run(): Antigravity switches in the provider question", () => {
+  it("shows the roles that would switch, and nothing with --ignore-quota", async () => {
+    const readQuota = (p: string): ProviderQuota | undefined =>
+      p === "antigravity" ? quotaOf("antigravity", 0.05, "Claude") : quotaOf("claude-code", 0.9);
+    const shownWith = async (args: string[]) => {
+      writeProviders([{ name: "claude-code" }, { name: "antigravity" }]);
+      const printed: string[] = [];
+      const terminal: Terminal = { print: (l) => printed.push(l), ask: () => Promise.reject(new Error("asked")) };
+      await expect(runCommand(args, dir, terminal, reserveRunOverrides([], { readQuota }))).rejects.toThrow("asked");
+      return printed.join("\n");
+    };
+    expect(await shownWith([])).toContain(
+      "  implementer would run on gemini-4-neon-high instead of claude-sonnet-5-5-medium: antigravity's Claude: 5-hour is at 5%",
+    );
+    expect(await shownWith(["--ignore-quota"])).not.toContain("would run on");
+  });
+});
