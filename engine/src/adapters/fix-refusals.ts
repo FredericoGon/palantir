@@ -11,7 +11,8 @@ import {
   openQuestionOnBranch,
   type Ticket,
 } from "../tickets.ts";
-import { checkQuotaBeforeRun } from "./quota-check.ts";
+import type { ModelChoiceResult } from "../core/quota.ts";
+import { chooseModelBeforeRun } from "./quota-check.ts";
 import { resolveFixerSettings } from "./fixer-advisory.ts";
 import {
   noPullRequestRefusal,
@@ -136,26 +137,27 @@ export function fixerSettings(config: Config, provider: ProviderName): AgentSett
   );
 }
 
-/** Refusal 7, the quota part: why the provider's quota is too low for the fixer's model, unless `ignoreQuota`. */
-export async function quotaRefusal(params: {
+/** Refusal 7, the quota part: chooses the fixer's model, or returns the low-quota failure unless `ignoreQuota`. */
+export function quotaRefusal(params: {
   cwd: string;
   config: Config;
   provider: ProviderName;
   model: string;
+  secondModel?: string | undefined;
   ignoreQuota: boolean;
   now: Date;
   readQuota?: QuotaReader | undefined;
   signal?: AbortSignal | undefined;
-}): Promise<string | undefined> {
-  const result = await checkQuotaBeforeRun({
+}): Promise<ModelChoiceResult> {
+  return chooseModelBeforeRun({
     cwd: params.cwd,
     provider: params.provider,
     model: params.model,
+    secondModel: params.secondModel,
     signal: params.signal,
     minQuotaPercent: params.config.minQuotaPercent,
     ...(params.ignoreQuota ? { ignoreQuota: true } : {}),
     now: params.now,
     ...(params.readQuota ? { readQuota: params.readQuota } : {}),
   });
-  return result.ok ? undefined : result.low.reason;
 }

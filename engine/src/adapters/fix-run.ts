@@ -51,6 +51,7 @@ import {
 } from "../records.ts";
 import { runRetro } from "../retro.ts";
 import { keepsBackLesson, retroExtra, warnOnRetroCommit } from "../core/project-lessons.ts";
+import { formatModelSwitchLine, type ModelChoiceResult, type SwitchedFrom } from "../core/quota.ts";
 import { glossarySandboxPath, withGlossaryContext } from "../core/glossary.ts";
 import { ticketKey } from "../core/ticket-key.ts";
 import {
@@ -76,12 +77,19 @@ import type { AskedFix } from "./fix-handled.ts";
 import { notFromBase, warnOnUnkeyedCommits } from "./commit-subjects.ts";
 import { withOwnCommitList } from "./commits.ts";
 import { commitStatusInWorktree, runAfterAnswer } from "./pull-request-branch.ts";
+import { chooseModelBeforeRun } from "./quota-check.ts";
 import { createReadySandbox, type PackageCacheCopy } from "./ready-sandbox.ts";
 import { resolveRunFailure, withFailureSignals, type QuotaReader } from "./run-failure.ts";
+
+export interface DecidedModel {
+  readonly model: string;
+  readonly switchedFrom?: SwitchedFrom | undefined;
+}
 
 /** What the run needs from the command that starts it: the options a test may replace, and where to say things. */
 export interface FixRunOptions {
   cwd: string;
+  ignoreQuota?: boolean | undefined;
   watch?: WatchSection | undefined;
   rolesDir?: string | undefined;
   agent?: ((role: string, settings: AgentSettings) => AgentProvider) | undefined;
@@ -99,6 +107,8 @@ export interface FixResume {
   answer: string;
   /** The agent session of the run that asked, when one was captured. */
   agentSession: string | undefined;
+  /** The model of the run that asked, when recorded. */
+  model?: string | undefined;
   analysisProgress?: AskedFix["analysisProgress"];
 }
 
@@ -108,6 +118,7 @@ export interface FixRunParams {
   ticket: Ticket;
   provider: ProviderName;
   settings: AgentSettings;
+  chosenModel: DecidedModel;
   /** Why the ticket's provider was replaced by the primary, when it was. */
   staleReason: string | undefined;
   baseBranch: string;
@@ -163,6 +174,8 @@ interface AgentRun {
   endedAt: string;
   stdout: string;
   sessionId: string | undefined;
+  model: string;
+  switchedFrom?: SwitchedFrom | undefined;
   resolvedModel: string | undefined;
   commits: string[];
   tokens: Tokens;
@@ -348,32 +361,95 @@ async function openSandbox(params: FixRunParams): Promise<Sandbox> {
   return withSignInReady(withOwnCommitList(created, warn), provider, builtByIsengard);
 }
 
+function buildFixerAgent(params: FixRunParams, model: string): AgentProvider {
+  const settings: AgentSettings = { ...params.settings, model };
+  return params.options.agent
+    ? params.options.agent("fixer", settings)
+    : buildAgent("fixer", settings, attribution(params.options.cwd, params.baseBranch));
+}
+
+function logFixerSwitch(params: FixRunParams, decided: DecidedModel): void {
+  if (decided.switchedFrom !== undefined) {
+    params.log(formatModelSwitchLine("fixer", decided.model, decided.switchedFrom));
+  }
+}
+
+function wrapFixerAgent(baseAgent: AgentProvider, clock: () => Date) {
+  const stream = withSessionId(baseAgent);
+  const signals = withFailureSignals(stream.agent);
+  const totals = withRunTotals(withQuotaRecording(signals.agent, clock));
+  return { ...totals, stream, signals };
+}
+
+function chooseFixerStepModel(params: FixRunParams): Promise<ModelChoiceResult> {
+  const { options, config, provider, settings, signal } = params;
+  return chooseModelBeforeRun({
+    cwd: options.cwd,
+    provider,
+    model: settings.model,
+    secondModel: settings.secondModel,
+    minQuotaPercent: config.minQuotaPercent,
+    ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
+    now: options.now ? options.now() : new Date(),
+    currentSession: params.session,
+    signal,
+    ...(options.readQuota ? { readQuota: options.readQuota } : {}),
+  });
+}
+
+function decidedOf(decision: Extract<ModelChoiceResult, { readonly ok: true }>): DecidedModel {
+  return {
+    model: decision.model,
+    ...(decision.switchedFrom !== undefined ? { switchedFrom: decision.switchedFrom } : {}),
+  };
+}
+
+interface ExecuteRun {
+  prompt: string;
+  name: string;
+  stepModel: DecidedModel;
+  resumeSession?: string;
+  /** Continue an existing session (after an answer or for a fix-up): resume it, or start fresh with `freshPrompt`. */
+  continueSession?: {
+    freshPrompt: string;
+    agentSession: string | undefined;
+    previousModel?: string | undefined;
+    staleReason?: string | undefined;
+    missingSessionReason?: string;
+  };
+}
+
 /** One agent run: fresh, or resuming `resumeSession`. It never throws; a failure is in the result. */
 async function executeAgent(
   params: FixRunParams,
   baseAgent: AgentProvider,
   sandbox: Sandbox,
-  run: {
-    prompt: string;
-    name: string;
-    resumeSession?: string;
-    /** Run as the fixer carrying on after its Question: resume its session, or start fresh with `freshPrompt`. */
-    afterAnswer?: { freshPrompt: string; agentSession: string | undefined };
-  },
+  run: ExecuteRun,
 ): Promise<AgentRun> {
   const { options, ticket } = params;
   const clock = () => options.now?.() ?? new Date();
-  const stream = withSessionId(baseAgent);
-  const signals = withFailureSignals(stream.agent);
-  const { agent, tokens, model } = withRunTotals(withQuotaRecording(signals.agent, clock));
+  let wrapped = wrapFixerAgent(baseAgent, clock);
   const startedAt = clock().toISOString();
   const idle =
     options.idleTimeoutSeconds !== undefined
       ? { idleTimeoutSeconds: options.idleTimeoutSeconds }
       : {};
-  const begun: { start: RunStart; reason?: string } = { start: "new" };
+  const begun: { start: RunStart; reason?: string | undefined } = { start: "new" };
   try {
-    const sent = await send(params, sandbox, agent, run, idle, begun);
+    const sent = await send({
+      params,
+      sandbox,
+      agent: wrapped.agent,
+      run,
+      idle,
+      begun,
+      signals: () => wrapped.signals.signals(),
+      resetAgent: () => {
+        wrapped = wrapFixerAgent(baseAgent, clock);
+        return wrapped.agent;
+      },
+      clock,
+    });
     const { result } = sent;
     begun.start = sent.start;
     const commits = result.commits.map((c) => c.sha);
@@ -382,10 +458,18 @@ async function executeAgent(
       startedAt,
       endedAt: clock().toISOString(),
       stdout: result.stdout,
-      sessionId: [result.iterations.at(-1)?.sessionId, stream.sessionId()].find(Boolean),
+      sessionId: [
+        result.iterations.at(-1)?.sessionId,
+        wrapped.stream.sessionId(),
+        sent.resumedSession,
+      ].find(Boolean),
+      model: run.stepModel.model,
+      ...(run.stepModel.switchedFrom !== undefined
+        ? { switchedFrom: run.stepModel.switchedFrom }
+        : {}),
       commits,
-      tokens: tokens(result.iterations) ?? { ...UNKNOWN_TOKENS },
-      resolvedModel: model(),
+      tokens: wrapped.tokens(result.iterations) ?? { ...UNKNOWN_TOKENS },
+      resolvedModel: wrapped.model(),
       outcome: asked ? "asked" : commits.length > 0 ? "committed" : "no-commits",
       ...(asked ? { asked } : {}),
       start: begun.start,
@@ -394,28 +478,36 @@ async function executeAgent(
   } catch (error) {
     return failedRun(params, {
       error,
-      agent,
+      agent: wrapped.agent,
+      stepModel: run.stepModel,
       startedAt,
-      stream,
-      signals,
-      tokens: tokens(),
-      resolvedModel: model(),
+      stream: wrapped.stream,
+      signals: wrapped.signals,
+      tokens: wrapped.tokens(),
+      resolvedModel: wrapped.model(),
       begun,
     });
   }
 }
 
-/** Sends the prompt to the agent: after an answer through the shared resume, otherwise as one plain run. */
-async function send(
-  params: FixRunParams,
-  sandbox: Sandbox,
-  agent: AgentProvider,
-  run: Parameters<typeof executeAgent>[3],
-  idle: { idleTimeoutSeconds?: number },
-  begun: { start: RunStart; reason?: string },
-): Promise<{ result: Awaited<ReturnType<Sandbox["run"]>>; start: RunStart }> {
-  const { signal, resume, staleReason } = params;
-  if (!run.afterAnswer || !resume) {
+interface SendInput {
+  params: FixRunParams;
+  sandbox: Sandbox;
+  agent: AgentProvider;
+  run: ExecuteRun;
+  idle: { idleTimeoutSeconds?: number };
+  begun: { start: RunStart; reason?: string | undefined };
+  signals: () => ReturnType<ReturnType<typeof withFailureSignals>["signals"]>;
+  resetAgent: () => AgentProvider;
+  clock: () => Date;
+}
+
+/** Sends the prompt to the agent: continuing a session through the shared resume, otherwise as one plain run. */
+async function send(input: SendInput): ReturnType<typeof runAfterAnswer> {
+  const { params, sandbox, agent, run, idle, begun } = input;
+  const { signal } = params;
+  const cont = run.continueSession;
+  if (!cont) {
     const result = await sandbox.run({
       agent,
       prompt: run.prompt,
@@ -426,19 +518,33 @@ async function send(
     });
     return { result, start: "new" };
   }
+  const previousModel = cont.previousModel;
   return runAfterAnswer({
     sandbox,
     agent,
     name: run.name,
     resumePrompt: run.prompt,
-    freshPrompt: run.afterAnswer.freshPrompt,
-    agentSession: run.afterAnswer.agentSession,
-    staleReason,
+    freshPrompt: cont.freshPrompt,
+    agentSession: cont.agentSession,
+    ...(cont.missingSessionReason !== undefined
+      ? { missingSessionReason: cont.missingSessionReason }
+      : {}),
+    staleReason: cont.staleReason,
     signal,
     idle,
+    modelChanged:
+      params.provider === "antigravity" &&
+      previousModel !== undefined &&
+      previousModel !== run.stepModel.model,
+    previousModel,
+    model: run.stepModel.model,
+    signals: input.signals,
+    resetAgent: input.resetAgent,
+    branchHead: () => branchHead(params),
+    now: input.clock,
     onStart: (freshReason) => {
       begun.start = freshReason ? "fresh" : "resumed";
-      if (freshReason) begun.reason = freshReason;
+      begun.reason = freshReason;
     },
   });
 }
@@ -449,20 +555,21 @@ async function failedRun(
   failed: {
     error: unknown;
     agent: AgentProvider;
+    stepModel: DecidedModel;
     startedAt: string;
     stream: { sessionId: () => string | undefined };
     signals: { signals: () => ReturnType<ReturnType<typeof withFailureSignals>["signals"]> };
     tokens: Tokens | undefined;
     resolvedModel: string | undefined;
-    begun: { start: RunStart; reason?: string };
+    begun: { start: RunStart; reason?: string | undefined };
   },
 ): Promise<AgentRun> {
-  const { options, settings, signal } = params;
+  const { options, signal } = params;
   const endedAt = options.now?.() ?? new Date();
   const runFailure = await resolveRunFailure({
     error: failed.error,
     provider: failed.agent.name,
-    model: settings.model,
+    model: failed.stepModel.model,
     aborted: signal?.aborted === true,
     started: true,
     endedAt,
@@ -474,6 +581,10 @@ async function failedRun(
     endedAt: endedAt.toISOString(),
     stdout: "",
     sessionId: failed.stream.sessionId(),
+    model: failed.stepModel.model,
+    ...(failed.stepModel.switchedFrom !== undefined
+      ? { switchedFrom: failed.stepModel.switchedFrom }
+      : {}),
     commits: [],
     tokens: failed.tokens ?? { ...UNKNOWN_TOKENS },
     resolvedModel: failed.resolvedModel,
@@ -508,7 +619,8 @@ function writeRunRecord(
       new Map(Object.entries(loadRoles(options.rolesDir))).get("fixer")?.text ?? "",
     ),
     provider,
-    ...runModelFields(settings, run.resolvedModel),
+    ...runModelFields({ ...settings, model: run.model }, run.resolvedModel),
+    ...(run.switchedFrom !== undefined ? { switchedFrom: run.switchedFrom } : {}),
     startedAt: run.startedAt,
     endedAt: run.endedAt,
     outcome: run.failure ? "failed" : run.outcome,
@@ -549,6 +661,7 @@ async function reportFrom(
   const asked = await executeAgent(params, baseAgent, sandbox, {
     prompt: reportRequest(missing, first.problem),
     name,
+    stepModel: params.chosenModel,
     resumeSession: main.sessionId,
   });
   // What it commits while answering is the fixer's work too, so the check has to see it.
@@ -594,10 +707,54 @@ const skipReasonFor = (main: AgentRun, report: FixReport | null): string | undef
           ? "the report was incomplete"
           : undefined;
 
+async function runCheckFixUp(
+  params: FixRunParams,
+  sandbox: Sandbox,
+  main: AgentRun,
+  prompt: string,
+): Promise<{ fixUp: FixUpRun; failure?: string }> {
+  const decision = await chooseFixerStepModel(params);
+  if (!decision.ok) {
+    return { fixUp: { stopped: true, commits: [] }, failure: decision.low.reason };
+  }
+  const stepModel = decidedOf(decision);
+  logFixerSwitch(params, stepModel);
+  const fixUpAgent = buildFixerAgent(params, stepModel.model);
+  const name = `fixer-${params.ticket.feature}-${params.ticket.number}`;
+  const run = await executeAgent(params, fixUpAgent, sandbox, {
+    prompt,
+    name,
+    stepModel,
+    continueSession: {
+      freshPrompt: prompt,
+      agentSession: main.sessionId,
+      previousModel: main.model,
+      missingSessionReason: "no agent session was captured for the fixer",
+    },
+  });
+  warnOnFixerCommits(params, run.commits);
+  writeRunRecord(
+    params,
+    run,
+    { ...NO_RETRO, reason: "the check's fix-up has no retro of its own" },
+    "check",
+  );
+  main.sessionId = run.start === "fresh" ? run.sessionId : (run.sessionId ?? main.sessionId);
+  main.model = run.model;
+  const failure =
+    run.failure ??
+    (run.asked
+      ? "The fixer asked a Question while fixing the check, and a fix can't take Questions yet."
+      : undefined);
+  return {
+    fixUp: { stopped: failure !== undefined, commits: run.commits },
+    ...(failure !== undefined ? { failure } : {}),
+  };
+}
+
 /** The project's check for the fixer's commits, with its one fix-up by the fixer. */
 async function checkFixerCommits(
   params: FixRunParams,
-  baseAgent: AgentProvider,
   sandbox: Sandbox,
   main: AgentRun,
 ): Promise<FixChecks> {
@@ -612,26 +769,9 @@ async function checkFixerCommits(
     return { check: "not-run" };
   let fixUpFailure: string | undefined;
   const runFixUp = async (prompt: string): Promise<FixUpRun> => {
-    const name = `fixer-${ticket.feature}-${ticket.number}`;
-    const run = await executeAgent(params, baseAgent, sandbox, {
-      prompt,
-      name,
-      ...(main.sessionId ? { resumeSession: main.sessionId } : {}),
-    });
-    warnOnFixerCommits(params, run.commits);
-    writeRunRecord(
-      params,
-      run,
-      { ...NO_RETRO, reason: "the check's fix-up has no retro of its own" },
-      "check",
-    );
-    if (run.sessionId) main.sessionId = run.sessionId;
-    fixUpFailure =
-      run.failure ??
-      (run.asked
-        ? "The fixer asked a Question while fixing the check, and a fix can't take Questions yet."
-        : undefined);
-    return { stopped: fixUpFailure !== undefined, commits: run.commits };
+    const ran = await runCheckFixUp(params, sandbox, main, prompt);
+    fixUpFailure = ran.failure;
+    return ran.fixUp;
   };
   const result = await runCheckWithFixUp({
     sandbox,
@@ -712,6 +852,7 @@ interface AnalysisFixState {
   checks: CheckAttempt[];
   used: number;
   session: string | undefined;
+  sessionModel: string;
 }
 
 async function recheckFix(
@@ -754,10 +895,37 @@ function latestCheckFailure(state: AnalysisFixState): CheckAttempt | undefined {
   return latest && !attemptPassed(latest) ? latest : undefined;
 }
 
+async function runAnalysisFixUp(
+  params: FixRunParams,
+  sandbox: Sandbox,
+  state: AnalysisFixState,
+  prompt: string,
+): Promise<{ ok: true; run: AgentRun } | { ok: false; reason: string }> {
+  const decision = await chooseFixerStepModel(params);
+  if (!decision.ok) return { ok: false, reason: decision.low.reason };
+  const stepModel = decidedOf(decision);
+  logFixerSwitch(params, stepModel);
+  const fixUpAgent = buildFixerAgent(params, stepModel.model);
+  const run = await executeAgent(params, fixUpAgent, sandbox, {
+    prompt,
+    name: `fixer-${params.ticket.feature}-${params.ticket.number}`,
+    stepModel,
+    continueSession: {
+      freshPrompt: prompt,
+      agentSession: state.session,
+      previousModel: state.sessionModel,
+      missingSessionReason: "no agent session was captured for the fixer",
+    },
+  });
+  state.used++;
+  warnOnFixerCommits(params, run.commits);
+  writeRunRecord(params, run, { ...NO_RETRO, reason: ANALYSIS_FIX_UP_NO_RETRO }, "analysis");
+  return { ok: true, run };
+}
+
 /** Returns the result when publication can proceed or the fixer has to stop. */
 async function analysisFixStep(
   params: FixRunParams,
-  baseAgent: AgentProvider,
   sandbox: Sandbox,
   state: AnalysisFixState,
   canRepair: boolean,
@@ -771,17 +939,13 @@ async function analysisFixStep(
   if (!canRepair) return outcome;
   const prompt = analysisRepairPrompt(params, state, failedCheck);
   if (prompt === undefined) return outcome;
-  const run = await executeAgent(params, baseAgent, sandbox, {
-    prompt,
-    name: `fixer-${params.ticket.feature}-${params.ticket.number}`,
-    ...(state.session ? { resumeSession: state.session } : {}),
-  });
-  state.used++;
-  warnOnFixerCommits(params, run.commits);
-  writeRunRecord(params, run, { ...NO_RETRO, reason: ANALYSIS_FIX_UP_NO_RETRO }, "analysis");
+  const ran = await runAnalysisFixUp(params, sandbox, state, prompt);
+  if (!ran.ok) return { ...outcome, failure: ran.reason };
+  const { run } = ran;
   if (run.failure) return { ...outcome, failure: run.failure };
   if (run.asked) return { ...outcome, asked: run.asked, analysisFixUpsUsed: state.used };
-  state.session = run.sessionId ?? state.session;
+  state.session = run.start === "fresh" ? run.sessionId : (run.sessionId ?? state.session);
+  state.sessionModel = run.model;
   if (branchHead(params) === commit) return undefined;
   restoreAnalyzedStatus(params, sandbox);
   await recheckFix(params, sandbox, state.checks);
@@ -791,7 +955,6 @@ async function analysisFixStep(
 /** After Analysis has started, any further check failures use its remaining fix-up budget. */
 async function analyzeFixerCommits(
   params: FixRunParams,
-  baseAgent: AgentProvider,
   sandbox: Sandbox,
   main: AgentRun,
   checked: FixChecks,
@@ -807,11 +970,11 @@ async function analyzeFixerCommits(
     return checked;
   const progress = params.resume?.analysisProgress;
   if (!committed && !progress && !needsAnalysisAfterRefusal(params)) return checked;
-  const state = analysisFixState(config.analysis, checked, main.sessionId, progress);
+  const state = analysisFixState(config.analysis, checked, main.sessionId, main.model, progress);
   if (progress) await recheckFix(params, sandbox, state.checks);
   let outcome: FixChecks | undefined;
   do {
-    outcome = await analysisFixStep(params, baseAgent, sandbox, state, committed);
+    outcome = await analysisFixStep(params, sandbox, state, committed);
   } while (outcome === undefined);
   return outcome;
 }
@@ -820,6 +983,7 @@ function analysisFixState(
   analysis: NonNullable<Config["analysis"]>,
   checked: FixChecks,
   session: string | undefined,
+  sessionModel: string,
   progress: FixResume["analysisProgress"],
 ): AnalysisFixState {
   return {
@@ -829,6 +993,7 @@ function analysisFixState(
     checks: [...(checked.checkRecord?.attempts ?? [])],
     used: progress?.used ?? 0,
     session,
+    sessionModel,
   };
 }
 
@@ -865,9 +1030,9 @@ function freshFixContext(params: FixRunParams, resume: FixResume): string {
 }
 
 /** The fixer's first run, with the Question and its context when starting fresh after an answer. */
-function mainRun(params: FixRunParams, name: string): Parameters<typeof executeAgent>[3] {
+function mainRun(params: FixRunParams, name: string): ExecuteRun {
   const { resume } = params;
-  if (!resume) return { prompt: fixerPrompt(params), name };
+  if (!resume) return { prompt: fixerPrompt(params), name, stepModel: params.chosenModel };
   const answer = resume.analysisProgress
     ? buildAnalysisAnswerPrompt(params.ticket, resume.question.number)
     : answerPrompt(params, resume);
@@ -875,11 +1040,14 @@ function mainRun(params: FixRunParams, name: string): Parameters<typeof executeA
   return {
     prompt: withGlossaryContext(answer, glossaryInSandbox),
     name,
-    afterAnswer: {
+    stepModel: params.chosenModel,
+    continueSession: {
       freshPrompt: [freshFixContext(params, resume), questionAndAnswer(resume), answer].join(
         "\n\n",
       ),
       agentSession: resume.agentSession,
+      previousModel: resume.model,
+      staleReason: params.staleReason,
     },
   };
 }
@@ -936,7 +1104,6 @@ async function runMainAndRetro(
 
 async function checkAndAnalyze(
   params: FixRunParams,
-  baseAgent: AgentProvider,
   sandbox: Sandbox,
   main: AgentRun,
 ): Promise<FixChecks> {
@@ -945,11 +1112,10 @@ async function checkAndAnalyze(
   const restoredHead = params.config.analysis === undefined ? undefined : branchHead(params);
   const checked =
     params.resume?.analysisProgress === undefined
-      ? await checkFixerCommits(params, baseAgent, sandbox, main)
+      ? await checkFixerCommits(params, sandbox, main)
       : ({ check: params.config.check ? "not-run" : "none" } satisfies FixChecks);
   return analyzeFixerCommits(
     params,
-    baseAgent,
     sandbox,
     main,
     checked,
@@ -976,7 +1142,7 @@ async function workInSandbox(
         }
       : early;
   }
-  const analyzed = await checkAndAnalyze(params, baseAgent, sandbox, main);
+  const analyzed = await checkAndAnalyze(params, sandbox, main);
   const failure =
     analyzed.failure ??
     (params.signal?.aborted ? "The fix was stopped; nothing was pushed." : undefined);
@@ -989,10 +1155,9 @@ async function workInSandbox(
 
 /** Runs the fixer, its retro and the project's check in a Sandcastle sandbox on the ticket branch, and writes the run records. */
 export async function runFixer(params: FixRunParams): Promise<FixerRun> {
-  const { options, ticket, settings, baseBranch, before } = params;
-  const baseAgent = options.agent
-    ? options.agent("fixer", settings)
-    : buildAgent("fixer", settings, attribution(options.cwd, baseBranch));
+  const { options, ticket, before } = params;
+  logFixerSwitch(params, params.chosenModel);
+  const baseAgent = buildFixerAgent(params, params.chosenModel.model);
   let sandbox: Sandbox | undefined;
   let outcome: Omit<FixerRun, "after">;
   try {

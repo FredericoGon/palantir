@@ -7,7 +7,7 @@ import { refusalCheck, buildAgent, buildSandbox, hasAttributionPreference, ready
 import { commitStatus, hasOnlyMergerQuestionCommits, isSandcastleWorktree, noPullRequestRefusal, notOnOriginRefusal, originNotAtHeadRefusal, restoreBranch, runAfterAnswer, unpushedCommitsRefusal, updateLocalBranch, worktreeRefusal, worktrees } from "./adapters/pull-request-branch.ts";
 import { hasReviewReport } from "./core/review-report.ts";
 import { withOwnCommitList } from "./adapters/commits.ts";
-import { checkQuotaBeforeRun } from "./adapters/quota-check.ts";
+import { chooseModelBeforeRun } from "./adapters/quota-check.ts";
 import { chooseMergerProvider, mergerSettings } from "./adapters/merger-provider.ts";
 import { createReadySandbox, packageCacheWarningScope, type SessionPackageCache } from "./adapters/ready-sandbox.ts";
 import { prepareSessionPackageCache } from "./adapters/package-cache-fill.ts";
@@ -28,6 +28,7 @@ import { shortAnalyzedCommit } from "./adapters/analysis.ts";
 import { analysisSummaryFromRecord, type AnalysisRecord } from "./core/analysis.ts";
 import { logIfReadyToFinish } from "./adapters/feature-state.ts";
 import type { Config } from "./config.ts";
+import { formatModelSwitchLine } from "./core/quota.ts";
 import { featureOfTicketId, wrongPullRequestBaseRefusal } from "./core/feature-branch.ts";
 import { git, gitOk } from "./git.ts";
 import { writeFinding } from "./home.ts";
@@ -56,7 +57,7 @@ import { gitMergeMessage, mergeRoute, SUGGEST_CHECK_LINE, type MergeDecision } f
 import { hasBaseMoved, mergeTreeOf, updateWithGit, type GitUpdate } from "./adapters/git-update.ts";
 import { buildPrompt, hashRoleText, loadRoles, type AgentSettings, type ProviderName } from "./roles.ts";
 import { ChoiceError, resumeProvider } from "./choice.ts";
-import { checkProvider, modelForRole, ownInterrupts } from "./session.ts";
+import { checkProvider, matchingFirstRoleModel, ownInterrupts, toChosenModel, type ChosenModel } from "./session.ts";
 import { underClaim } from "./adapters/project-claim.ts";
 import { holdCodexForWork, releaseIfThrows, type CodexHoldHandle } from "./adapters/codex-hold.ts";
 import type { ClaimHandle } from "./core/claim.ts";
@@ -82,8 +83,8 @@ export interface MergeOptions {
   ignoreQuota?: boolean;
   /** `--provider`: the listed provider a needed merger runs on, never replaced; a resumed merger keeps its own. */
   provider?: string;
-  /** Internal: caller already checked the merger's quota just before handing over. */
-  quotaChecked?: boolean;
+  /** Internal: caller already chose the merger's model before handing over. */
+  firstRoleModel?: ChosenModel;
   /** What started the merge, as its ticket record says; `merge` when absent. `answer`, `run` and `watch` resume a merger's Question. */
   startedBy?: StartedBy;
   /** Set by a watch handing a ticket over: its section stays in the live status, and the merge works under the watch's claim. */
@@ -264,6 +265,8 @@ interface MergerResume {
   agentSession?: string | undefined;
   /** The provider that asked, when its record says. */
   provider?: string;
+  /** The model that asked, when its record says. */
+  model?: string | undefined;
   /** The status the ticket has on `origin`'s copy of the branch, to put back. */
   originStatus: string;
   failedCommands: readonly string[] | undefined;
@@ -293,6 +296,14 @@ interface MergerRun {
   /** The branch after the merger and its retro. */
   after?: string;
   agentSession?: string | undefined;
+  model?: string | undefined;
+}
+
+function wrapMergerAgent(baseAgent: AgentProvider, clock: () => Date) {
+  const stream = withSessionId(baseAgent);
+  const signals = withFailureSignals(stream.agent);
+  const totals = withRunTotals(withQuotaRecording(signals.agent, clock));
+  return { ...totals, stream, signals };
 }
 
 /** Runs the merger and its retro in a Sandcastle sandbox on the ticket branch, and writes its run record. */
@@ -307,26 +318,31 @@ async function runMerger(params: {
   session: string;
   /** The provider chosen for this merge's merger. */
   provider: ProviderName;
+  /** The model chosen for this merger run, with any switch details. */
+  chosenModel: ChosenModel;
   glossary?: string | undefined;
   resume?: MergerResume | undefined;
   /** The prompt section for fixing a check; the merge is already committed. */
   fixCheck?: string | undefined;
   failedCommands?: readonly string[] | undefined;
-  /** The first merger run's session, when this is a check fix-up after a resolved conflict. */
-  fixUp?: { agentSession: string | undefined } | undefined;
+  /** The first merger run's session and model, when this is a check fix-up after a resolved conflict. */
+  fixUp?: { agentSession: string | undefined; model?: string | undefined } | undefined;
   signal?: AbortSignal | undefined;
   packageCache?: SessionPackageCache | undefined;
   log: (line: string) => void;
   warn: (line: string) => void;
   record: (r: Omit<RunRecord, "schemaVersion" | "kind" | "session" | "project" | "ticket" | "ticketPath" | "branch">) => void;
 }): Promise<MergerRun> {
-  const { options, config, ticket, baseBranch, baseCommit, before, session, provider, glossary, resume, fixUp, signal, warn } = params;
+  const { options, config, ticket, baseBranch, baseCommit, before, session, provider, chosenModel, glossary, resume, fixUp, signal, warn } = params;
   const { cwd } = options;
   const key = ticketKey(config.ticketKey, ticket.feature);
   const merger = loadRoles(options.rolesDir)["merger"]!;
   const roleHash = hashRoleText(merger.text);
   const resumed = resume ? resumeProvider(config.providers, resume) : undefined;
-  const settings = mergerSettingsOn(config, provider);
+  const settings: AgentSettings = { ...mergerSettingsOn(config, provider), model: chosenModel.model };
+  if (chosenModel.switchedFrom !== undefined) {
+    params.log(formatModelSwitchLine("merger", chosenModel.model, chosenModel.switchedFrom));
+  }
   const attribution = (() => {
     try {
       return hasAttributionPreference(git(cwd, "show", `origin/${baseBranch}:.claude/settings.json`));
@@ -335,10 +351,8 @@ async function runMerger(params: {
     }
   })();
   const baseAgent = options.agent ? options.agent("merger", settings) : buildAgent("merger", settings, attribution);
-  const stream = withSessionId(baseAgent);
-  const signals = withFailureSignals(stream.agent);
-  const { agent, tokens, model } = withRunTotals(withQuotaRecording(signals.agent));
   const clock = () => options.now?.() ?? new Date();
+  let wrapped = wrapMergerAgent(baseAgent, clock);
   const startedAt = clock().toISOString();
   const name = `merger-${ticket.feature}-${ticket.number}`;
   const idle = options.idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds: options.idleTimeoutSeconds } : {};
@@ -391,13 +405,15 @@ async function runMerger(params: {
     const prompt = [buildPrompt("merger", { projectDir: promptDir, ticketsDir: config.ticketsDir, ticket, baseBranch, ticketText, analysis: config.analysis !== undefined, ticketKey: key, glossary: glossaryInSandbox }, options.rolesDir), startSection].join("\n\n");
     try {
       let result;
+      let resumedSession: string | undefined;
       if (resume || fixUp) {
         const answerPrompt = resume
           ? mergerAnswerPrompt(ticket, resume, baseInstruction, gitOk(cwd, "merge-base", "--is-ancestor", baseCommit, before))
           : undefined;
+        const previousModel = resume?.model ?? fixUp?.model;
         const again = await runAfterAnswer({
           sandbox,
-          agent,
+          agent: wrapped.agent,
           name,
           resumePrompt: withGlossaryContext(answerPrompt ?? startSection ?? "", glossaryInSandbox),
           freshPrompt: answerPrompt === undefined ? prompt : `${prompt}\n\n${answerPrompt}`,
@@ -406,20 +422,30 @@ async function runMerger(params: {
           staleReason: resumed?.staleReason,
           signal,
           idle,
+          modelChanged: provider === "antigravity" && previousModel !== undefined && previousModel !== chosenModel.model,
+          previousModel,
+          model: chosenModel.model,
+          signals: () => wrapped.signals.signals(),
+          resetAgent: () => {
+            wrapped = wrapMergerAgent(baseAgent, clock);
+            return wrapped.agent;
+          },
+          branchHead: () => git(cwd, "rev-parse", `refs/heads/${ticket.branch}`),
+          now: clock,
           onStart: (freshReason) => {
             runStarted = true;
             start = freshReason ? "fresh" : "resumed";
             startReason = freshReason;
           },
         });
-        ({ result, start } = again);
+        ({ result, start, resumedSession } = again);
       } else {
         runStarted = true;
-        result = await sandbox.run({ agent, prompt, name, ...(signal ? { signal } : {}), ...idle });
+        result = await sandbox.run({ agent: wrapped.agent, prompt, name, ...(signal ? { signal } : {}), ...idle });
       }
-      sessionId = result.iterations.at(-1)?.sessionId;
+      sessionId = [result.iterations.at(-1)?.sessionId, wrapped.stream.sessionId(), resumedSession].find(Boolean);
       commits = result.commits.map((c) => c.sha);
-      runTokens = tokens(result.iterations);
+      runTokens = wrapped.tokens(result.iterations);
       runOutcome = commits.length > 0 ? "committed" : "no-commits";
       asked = openQuestionOnBranch(cwd, ticket.branch, ticket);
       if (asked) runOutcome = "asked";
@@ -427,12 +453,12 @@ async function runMerger(params: {
       endedAt = clock();
       runFailure = await resolveRunFailure({
         error,
-        provider: agent.name,
+        provider: wrapped.agent.name,
         model: settings.model,
         aborted: signal?.aborted === true,
         started: runStarted,
         endedAt,
-        signals: signals.signals(),
+        signals: wrapped.signals.signals(),
         ...(options.readQuota ? { readQuota: options.readQuota } : {}),
       });
       failure = signal?.aborted ? "The merge was stopped; nothing was pushed." : `The merger failed: ${(error as Error).message}`;
@@ -441,7 +467,7 @@ async function runMerger(params: {
       enabled: config.retro,
       sandbox,
       agent: baseAgent,
-      sessionId: sessionId || stream.sessionId(),
+      sessionId: sessionId || wrapped.stream.sessionId(),
       name,
       signal,
       skipReason:
@@ -459,7 +485,7 @@ async function runMerger(params: {
     endedAt ??= clock();
     runFailure ??= await resolveRunFailure({
       error,
-      provider: agent.name,
+      provider: wrapped.agent.name,
       model: settings.model,
       aborted: signal?.aborted === true,
       started: false,
@@ -475,7 +501,7 @@ async function runMerger(params: {
         endedAt ??= clock();
         runFailure ??= await resolveRunFailure({
           error,
-          provider: agent.name,
+          provider: wrapped.agent.name,
           model: settings.model,
           aborted: signal?.aborted === true,
           started: true,
@@ -500,7 +526,7 @@ async function runMerger(params: {
       warn(`Could not write the ${finding.kind} "${finding.summary}": ${(error as Error).message}`);
     }
   }
-  const agentSession = sessionId || stream.sessionId();
+  const agentSession = sessionId || wrapped.stream.sessionId();
   const failedCommands = params.failedCommands ?? resume?.failedCommands;
   const questionBase = resume?.failedCommands ? baseCommit : undefined;
   if (asked && !hasOnlyMergerQuestionCommits(cwd, ticket.path, before, after, questionBase)) {
@@ -509,8 +535,9 @@ async function runMerger(params: {
   params.record({
     role: "merger",
     roleHash,
-    provider: agent.name,
-    ...runModelFields(settings, model()),
+    provider: wrapped.agent.name,
+    ...runModelFields(settings, wrapped.model()),
+    ...(chosenModel.switchedFrom !== undefined ? { switchedFrom: chosenModel.switchedFrom } : {}),
     startedAt,
     endedAt: (endedAt ?? clock()).toISOString(),
     outcome: failure ? "failed" : runOutcome,
@@ -523,7 +550,7 @@ async function runMerger(params: {
     ...(startReason ? { startReason } : {}),
     ...(agentSession ? { agentSession } : {}),
     ...(fixUp ? { checkFixUp: true } : {}),
-    tokens: runTokens ?? tokens() ?? { ...UNKNOWN_TOKENS },
+    tokens: runTokens ?? wrapped.tokens() ?? { ...UNKNOWN_TOKENS },
     commits,
     retro: retro?.record ?? {
       outcome: "skipped",
@@ -536,7 +563,7 @@ async function runMerger(params: {
   if (failure) return { failure };
   if (asked) return { asked };
   if (after === before && failedCommands === undefined) return { failure: "The merger committed nothing, so the branch is still behind the base." };
-  return { after, agentSession };
+  return { after, agentSession, model: chosenModel.model };
 }
 
 /** Whether the pull request description currently holds a reviewer's report; a lookup failure is only a warning. */
@@ -688,19 +715,22 @@ async function chooseProvider(options: MergeOptions, config: Config, log: (line:
   return choice.provider;
 }
 
-/** Throws the low-quota reason when the merger's provider is below the project's minimum. */
-async function checkMergerQuota(options: MergeOptions, config: Config, provider: ProviderName): Promise<void> {
-  const quotaCheck = await checkQuotaBeforeRun({
+/** Chooses the merger's model, throwing the low-quota reason when no model can run. */
+async function checkMergerQuota(options: MergeOptions, config: Config, provider: ProviderName): Promise<ChosenModel> {
+  const settings = mergerSettingsOn(config, provider);
+  const decision = await chooseModelBeforeRun({
     cwd: options.cwd,
     provider,
-    model: modelForRole(config, provider, "merger", options.rolesDir),
+    model: settings.model,
+    secondModel: settings.secondModel,
     minQuotaPercent: config.minQuotaPercent,
     signal: options.signal,
     ...(options.ignoreQuota ? { ignoreQuota: true } : {}),
     now: options.now ? options.now() : new Date(),
     ...(options.readQuota ? { readQuota: options.readQuota } : {}),
   });
-  if (!quotaCheck.ok) throw new Error(quotaCheck.low.reason);
+  if (!decision.ok) throw new Error(decision.low.reason);
+  return toChosenModel("merger", provider, decision);
 }
 
 /** The merge's route, decided from the fetched branches alone, with the Git update to make when Git updates the branch. */
@@ -740,11 +770,12 @@ async function commentOnPullRequest(publisher: Publisher, request: { cwd: string
   }
 }
 
-/** What a merger about to start has checked: the glossary, the Codex hold to release and its provider. */
+/** What a merger about to start has checked: the glossary, the Codex hold to release, its provider and its model. */
 interface ReadyMerger {
   glossary: string | undefined;
   codexHold: CodexHoldHandle | undefined;
   provider: ProviderName;
+  model: ChosenModel;
 }
 
 /** The provider chosen for this merge's merger: chosen once, when a merger first starts, and kept for the merge. */
@@ -763,7 +794,7 @@ interface LateMerger {
   baseCommit: string;
   /** Where this merge keeps the merger's provider once it is chosen. */
   chosen: ChosenMerger;
-  fixUp?: { agentSession: string | undefined };
+  fixUp?: { agentSession: string | undefined; model?: string | undefined };
   packageCache: SessionPackageCache | undefined;
   signal: AbortSignal | undefined;
   log: (line: string) => void;
@@ -786,8 +817,8 @@ async function readyLateMerger(options: MergeOptions, config: Config, ticket: Ti
   await checkDockerGlossary(options, config, glossary);
   const codexHold = await holdCodexForWork({ cwd: options.cwd, ticket: ticket.id, provider, held: options.codexHold, now: options.now });
   return releaseIfThrows(codexHold, async () => {
-    await checkMergerQuota(options, config, provider);
-    return { glossary, codexHold, provider };
+    const model = await checkMergerQuota(options, config, provider);
+    return { glossary, codexHold, provider, model };
   });
 }
 
@@ -828,6 +859,7 @@ async function fixCheckWithMerger(late: LateMerger, section: string, failed: Che
       originHead: late.originHead,
       session: late.session,
       provider: ready.provider,
+      chosenModel: ready.model,
       glossary: ready.glossary,
       fixCheck: section,
       failedCommands: failingCommands(failed).map(({ command }) => command),
@@ -865,6 +897,8 @@ interface MergeFlow {
   readonly warn: (line: string) => void;
   /** The provider chosen for the merger, when the merge started it or when a merger first started later. */
   mergerProvider: ProviderName | undefined;
+  /** The model decided for the first round's merger run, when the merge started the merger up front. */
+  mergerModel: ChosenModel | undefined;
   role: "merge" | "merger";
   originHead: string;
   restoreTo: string;
@@ -1186,7 +1220,15 @@ async function prepareMergerRound(
   flow: MergeFlow,
   round: MergeRound,
 ): Promise<ReadyMerger | undefined> {
-  if (!round.isRestart) return { glossary: round.glossary, codexHold: round.codexHold, provider: flow.mergerProvider ?? primaryOf(flow.config) };
+  if (!round.isRestart) {
+    const provider = flow.mergerProvider ?? primaryOf(flow.config);
+    const model = flow.mergerModel ?? {
+      role: "merger",
+      provider,
+      model: mergerSettingsOn(flow.config, provider).model,
+    };
+    return { glossary: round.glossary, codexHold: round.codexHold, provider, model };
+  }
   if (round.decision.suggestCheck && !flow.suggestedCheck) {
     flow.log(SUGGEST_CHECK_LINE);
     flow.suggestedCheck = true;
@@ -1254,6 +1296,7 @@ async function runMergerRoute(flow: MergeFlow, round: MergeRound): Promise<Merge
       originHead: flow.originHead,
       session,
       provider: ready.provider,
+      chosenModel: ready.model,
       glossary: ready.glossary,
       resume: resuming ? { ...resuming, originStatus, failedCommands: resuming.mergeQuestion?.failedCommands } : undefined,
       signal,
@@ -1288,7 +1331,7 @@ async function runMergerRoute(flow: MergeFlow, round: MergeRound): Promise<Merge
           update,
           originHead: flow.originHead,
           ticketPath: ticket.path,
-          fix: checkFixFor(flow, baseCommit, { agentSession: ran.agentSession }),
+          fix: checkFixFor(flow, baseCommit, { agentSession: ran.agentSession, model: ran.model }),
         },
         after,
         resuming !== undefined,
@@ -1388,9 +1431,13 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
   const codexHold = provider
     ? await holdCodexForWork({ cwd, ticket: ticket.id, provider, held: options.codexHold, now: options.now })
     : undefined;
-  const { interrupts, status } = await releaseIfThrows(codexHold, async () => {
-    if (provider && !options.quotaChecked) await checkMergerQuota(options, config, provider);
+  const { interrupts, status, mergerModel } = await releaseIfThrows(codexHold, async () => {
+    const decided = provider
+      ? (matchingFirstRoleModel(options.firstRoleModel, "merger", provider) ??
+        (await checkMergerQuota(options, config, provider)))
+      : undefined;
     return {
+      mergerModel: decided,
       interrupts: ownInterrupts({ cwd, dryRun: false, ...(options.signal ? { signal: options.signal } : {}) }, log, true),
       status: new StatusWriter(cwd, session, [ticket], [], options.statusRefreshMs, options.watch),
     };
@@ -1416,6 +1463,7 @@ async function mergeClaimed(options: MergeOptions, config: Config, ticket: Ticke
     log,
     warn,
     mergerProvider: provider,
+    mergerModel,
     role,
     originHead: pr.head,
     restoreTo: resuming ? git(cwd, "rev-parse", `refs/heads/${ticket.branch}`) : pr.head,

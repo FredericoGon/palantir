@@ -29,12 +29,12 @@ Covers user stories 2, 3 (fix-ups in merge/fix), 5 (CLI & records for merge/fix)
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** medium (~450 lines)
 
-- [ ] `resolveProviderSuggestion` counts Antigravity as available while either model of the starting role has enough quota (so a reserve provider is not suggested early), and marks Antigravity unavailable with both reasons only when both models are low.
-- [ ] `chooseMergerProvider` counts Antigravity as available while either merger model can run (trying both before another provider), and `isengard merge` (up front, after a failed check, and when resumed after a Question) builds the merger agent with the model returned by the shared decision, logs the switch line, records `model` and `switchedFrom`, and handles Antigravity session-resume refusal on model change.
-- [ ] `isengard fix` (initial run, resumed Question, check fix-up, and analysis fix-up) builds the fixer agent with the model returned by the shared decision, logs the switch line, records `model` and `switchedFrom`, keeps `reportFrom` and `runRetro` on the model the fixer ran on, and handles Antigravity session-resume refusal on model change.
-- [ ] The low fixer quota advisory (`evaluateFixerAdvisory`, `fixerAdvisoryForProvider`, `warnAssignedFixerQuotas`) appears for Antigravity only when both of the fixer's models are low.
-- [ ] Engine tests (covering `provider-suggestion`, `merger-provider`, `merge`, `fix`, `answer` resuming merger/fixer, and fixer advisories) use fake agents and fixed readings, assert the exact `settings.model` the agent was built with, and `npm run check` in `engine/` and `npm test` at the root pass.
+- [x] `resolveProviderSuggestion` counts Antigravity as available while either model of the starting role has enough quota (so a reserve provider is not suggested early), and marks Antigravity unavailable with both reasons only when both models are low.
+- [x] `chooseMergerProvider` counts Antigravity as available while either merger model can run (trying both before another provider), and `isengard merge` (up front, after a failed check, and when resumed after a Question) builds the merger agent with the model returned by the shared decision, logs the switch line, records `model` and `switchedFrom`, and handles Antigravity session-resume refusal on model change.
+- [x] `isengard fix` (initial run, resumed Question, check fix-up, and analysis fix-up) builds the fixer agent with the model returned by the shared decision, logs the switch line, records `model` and `switchedFrom`, keeps `reportFrom` and `runRetro` on the model the fixer ran on, and handles Antigravity session-resume refusal on model change.
+- [x] The low fixer quota advisory (`evaluateFixerAdvisory`, `fixerAdvisoryForProvider`, `warnAssignedFixerQuotas`) appears for Antigravity only when both of the fixer's models are low.
+- [x] Engine tests (covering `provider-suggestion`, `merger-provider`, `merge`, `fix`, `answer` resuming merger/fixer, and fixer advisories) use fake agents and fixed readings, assert the exact `settings.model` the agent was built with, and `npm run check` in `engine/` and `npm test` at the root pass.

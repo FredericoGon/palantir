@@ -777,10 +777,15 @@ describe("Antigravity session continuation fallback: abort", () => {
       sandbox: noSandbox(),
       publisher,
       agent: (_role, settings: AgentSettings) => {
-        setTimeout(() => {
-          abort.abort(new Error("user stopped"));
-        }, 150);
-        return scriptedAgyAgent(settings.model, [{ shell: "sleep 2", lines: [] }], calls);
+        const agent = scriptedAgyAgent(settings.model, [{ lines: [] }], calls);
+        return {
+          ...agent,
+          buildPrintCommand: (options) => {
+            const command = agent.buildPrintCommand(options);
+            abort.abort(new Error("user stopped"));
+            return command;
+          },
+        };
       },
     });
 

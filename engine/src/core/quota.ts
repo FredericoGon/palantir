@@ -65,7 +65,7 @@ export interface ModelChoiceInput {
 
 export type ModelChoiceResult =
   | { readonly ok: true; readonly model: string; readonly switchedFrom?: SwitchedFrom }
-  | { readonly ok: false; readonly low: LowLimit };
+  | { readonly ok: false; readonly model: string; readonly low: LowLimit };
 
 export interface RestartQuotaInput {
   readonly provider: string;
@@ -93,6 +93,7 @@ export interface FixerAdvisory {
 export interface FixerAdvisoryInput {
   readonly provider: string;
   readonly model: string | undefined;
+  readonly secondModel?: string | undefined;
   readonly minQuotaPercent: number;
   readonly now: Date;
   readonly quota: ProviderQuotaReading | undefined;
@@ -310,16 +311,17 @@ export function checkQuota(input: QuotaCheckInput): QuotaCheckResult {
  */
 export function evaluateFixerAdvisory(input: FixerAdvisoryInput): FixerAdvisory | undefined {
   if (input.model === undefined || input.model === "") return undefined;
-  const checked = checkQuota({
+  const checked = chooseModel({
     provider: input.provider,
     model: input.model,
+    secondModel: input.secondModel,
     minQuotaPercent: input.minQuotaPercent,
     now: input.now,
     quota: input.quota,
   });
   if (checked.ok) return undefined;
   return {
-    model: input.model,
+    model: checked.model,
     limit: checked.low.limit,
     remainingPercent: checked.low.remainingPercent,
   };
@@ -371,17 +373,12 @@ function pickEarlierResetLow(usual: LowLimit, second: LowLimit): LowLimit {
   return secondMs < usualMs ? second : usual;
 }
 
-function combineLowLimits(usual: LowLimit, second: LowLimit): LowLimit {
-  const first = pickEarlierResetLow(usual, second);
-  const resetsAt = parseIsoMs(first.resetsAt) === null ? null : first.resetsAt;
+function combineLowLimits(usual: LowLimit, second: LowLimit, reported: LowLimit): LowLimit {
+  const resetsAt = parseIsoMs(reported.resetsAt) === null ? null : reported.resetsAt;
   const base = `${usual.reason}; ${second.reason}`;
   const reason = resetsAt !== null ? `${base}; first reset ${formatLocalDateTime(resetsAt)}` : base;
   return {
-    provider: first.provider,
-    limit: first.limit,
-    remaining: first.remaining,
-    remainingPercent: first.remainingPercent,
-    minQuotaPercent: first.minQuotaPercent,
+    ...reported,
     resetsAt,
     reason,
   };
@@ -392,7 +389,7 @@ export function chooseModel(input: ModelChoiceInput): ModelChoiceResult {
   const usual = checkQuota(quotaInputFor(input, input.model));
   if (usual.ok) return { ok: true, model: input.model };
   if (input.provider !== ANTIGRAVITY || !input.secondModel) {
-    return { ok: false, low: usual.low };
+    return { ok: false, model: input.model, low: usual.low };
   }
   const second = checkQuota(quotaInputFor(input, input.secondModel));
   if (second.ok) {
@@ -402,7 +399,12 @@ export function chooseModel(input: ModelChoiceInput): ModelChoiceResult {
       switchedFrom: { model: input.model, reason: usual.low.reason },
     };
   }
-  return { ok: false, low: combineLowLimits(usual.low, second.low) };
+  const reported = pickEarlierResetLow(usual.low, second.low);
+  return {
+    ok: false,
+    model: reported === usual.low ? input.model : input.secondModel,
+    low: combineLowLimits(usual.low, second.low, reported),
+  };
 }
 
 /** Formats the one-line terminal announcement when a role runs on another model instead of its usual one. */

@@ -42,6 +42,7 @@ export function fixerAdvisoryForProvider(
   return evaluateFixerAdvisory({
     provider: params.provider,
     model: settings?.model,
+    secondModel: settings?.secondModel,
     minQuotaPercent: params.config.minQuotaPercent,
     now: params.now,
     quota: params.quota,

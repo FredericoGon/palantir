@@ -1,7 +1,7 @@
 import { refusalCheck } from "../agents.ts";
 import { suggestProviders, type ProviderSuggestion } from "../choice.ts";
 import type { Config } from "../config.ts";
-import { checkQuota, type HitLimit } from "../core/quota.ts";
+import { chooseModel, type HitLimit } from "../core/quota.ts";
 import type { ProviderQuota } from "../quota.ts";
 import { latestTicketProvider } from "../records.ts";
 import { loadRoles, type ProviderName } from "../roles.ts";
@@ -35,15 +35,18 @@ function modelForFirstRole(
   config: Config,
   provider: ProviderName,
   rolesDir?: string,
-): string | null {
+): { readonly model: string; readonly secondModel?: string } {
   const role = config.pipeline.at(0);
-  if (role === undefined) return null;
+  if (role === undefined) return { model: "" };
   const providerRoles = new Map(Object.entries(config.providerAgents)).get(provider);
   const settings =
     (providerRoles ? new Map(Object.entries(providerRoles)).get(role) : undefined) ??
     new Map(Object.entries(config.agents)).get(role) ??
     new Map(Object.entries(loadRoles(rolesDir))).get(role)?.defaults;
-  return settings?.model ?? null;
+  return {
+    model: settings?.model ?? "",
+    ...(settings?.secondModel !== undefined ? { secondModel: settings.secondModel } : {}),
+  };
 }
 
 /**
@@ -69,9 +72,11 @@ function unavailableReason(
   const blocked = signInOrHoldReason(provider, context.providerRefusal, context.codexHold);
   if (blocked !== undefined) return blocked;
   if (context.ignoreQuota || context.config.minQuotaPercent <= 0) return undefined;
-  const checked = checkQuota({
+  const models = modelForFirstRole(context.config, provider, context.rolesDir);
+  const checked = chooseModel({
     provider,
-    model: modelForFirstRole(context.config, provider, context.rolesDir),
+    model: models.model,
+    secondModel: models.secondModel,
     minQuotaPercent: context.config.minQuotaPercent,
     now: context.now,
     quota: context.quotas.get(provider),

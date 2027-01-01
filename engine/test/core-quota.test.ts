@@ -769,6 +769,75 @@ describe("evaluateFixerAdvisory: no advisory cases", () => {
   });
 });
 
+describe("evaluateFixerAdvisory: Antigravity second model", () => {
+  it("omits the advisory when only the usual model is low and secondModel has enough quota", () => {
+    expect(
+      evaluateFixerAdvisory({
+        provider: "antigravity",
+        model: "claude-opus-5-5-medium",
+        secondModel: "gemini-4-neon-high",
+        minQuotaPercent: 10,
+        now: NOW,
+        quota: AGY_LOW_THIRD_PARTY,
+      }),
+    ).toBeUndefined();
+    expect(
+      evaluateFixerAdvisory({
+        provider: "antigravity",
+        model: "gemini-4-neon-high",
+        secondModel: "claude-opus-5-5-medium",
+        minQuotaPercent: 10,
+        now: NOW,
+        quota: reading("antigravity", [
+          limit({
+            label: "Gemini Models: Weekly Limit Remaining",
+            group: "Gemini Models",
+            remaining: 0.04,
+            resetsAt: FUTURE_LATE,
+          }),
+          limit({
+            label: "Claude and GPT models: Weekly Limit Remaining",
+            group: "Claude and GPT models",
+            remaining: 0.6,
+            resetsAt: FUTURE_LATE,
+          }),
+        ]),
+      }),
+    ).toBeUndefined();
+  });
+
+  it("reports the second model and its limit when both are low and the second resets first", () => {
+    const bothLow = reading("antigravity", [
+      limit({
+        label: "Gemini Models: Five Hour Limit Remaining",
+        group: "Gemini Models",
+        remaining: 0.05,
+        resetsAt: FUTURE_EARLY,
+      }),
+      limit({
+        label: "Claude and GPT models: Weekly Limit Remaining",
+        group: "Claude and GPT models",
+        remaining: 0.02,
+        resetsAt: FUTURE_LATE,
+      }),
+    ]);
+    expect(
+      evaluateFixerAdvisory({
+        provider: "antigravity",
+        model: "claude-opus-5-5-medium",
+        secondModel: "gemini-4-neon-high",
+        minQuotaPercent: 10,
+        now: NOW,
+        quota: bothLow,
+      }),
+    ).toEqual({
+      model: "gemini-4-neon-high",
+      limit: "Gemini Models: Five Hour Limit Remaining",
+      remainingPercent: 5,
+    });
+  });
+});
+
 const AGY_CLAUDE_LOW = reading("antigravity", [
   limit({
     label: "Gemini Models: Five Hour Limit Remaining",
