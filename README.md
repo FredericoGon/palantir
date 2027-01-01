@@ -113,6 +113,18 @@ Copy `palantir.config.example.json` to `palantir.config.json` (gitignored) to ch
 
 Palantír listens only on `127.0.0.1` on the computer running it. A private-network tool on that computer, such as [`tailscale serve`](https://tailscale.com/docs/features/tailscale-serve), forwards requests to Palantír and controls who can reach it. The forwarded requests must keep the host name and any port from the browser's address.
 
+With Tailscale Serve, this command makes Palantír available to your tailnet at `http://my-server.example.ts.net`. It stays on in the background until you turn it off:
+
+```bash
+tailscale serve --bg --http=80 4321
+```
+
+To turn it off:
+
+```bash
+tailscale serve --http=80 off
+```
+
 Add the optional `allowedAddresses` array alongside your other settings in the gitignored `palantir.config.json`.
 
 ```json
