@@ -4,7 +4,7 @@
 
 [Palantír issue #315](https://github.com/FredericoGon/palantir/issues/315)
 
-Track the live trial in [second-review-effort/01](issues/01-review-the-live-trial.md).
+The trial is finished and its rules were kept. See [second-review-effort/01](issues/01-review-the-live-trial.md) for the results and the decision.
 
 ## Problem
 
