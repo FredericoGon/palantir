@@ -1603,7 +1603,7 @@ const activityChatHtml = (st, project) => {
       : "";
   return `<div class="act-chat-row"><button type="button" id="act-chat-btn"${b.disabled ? ` disabled title="${esc(b.reason ?? "")}"` : ""}>Chat about this run</button>${msg}</div>`;
 };
-const chatConfirmHtml = ({ project, ticket, conversation, working, termCfg }) => {
+const chatConfirmHtml = ({ project, ticket, conversation, working, termCfg, otherDevice }) => {
   const when = conversation.provider === "antigravity" ? "when the chat opens" : "with your first message";
   const sizeKnown = typeof conversation.size === "number" && Number.isFinite(conversation.size);
   const sizeLine = sizeKnown
@@ -1614,7 +1614,7 @@ const chatConfirmHtml = ({ project, ticket, conversation, working, termCfg }) =>
   const modelPicker = models.length
     ? `<p><label for="chat-model"><b>Model</b> <select id="chat-model">${models.map((m) => `<option value="${esc(m)}"${m === selected ? " selected" : ""}>${esc(m)}</option>`).join("")}</select></label></p>`
     : "";
-  const goLabel = termCfg?.error ? "Open in terminal" : termCfg?.configured ? "Open in terminal" : "Copy command";
+  const goLabel = termCfg?.error || termCfg?.configured ? "Open in terminal" : "Copy command";
   return `<form method="dialog"><h3>Chat about ${esc(ticket)} in ${esc(project)}</h3>
     <p class="muted">${esc(conversation.role ?? "agent")}${conversation.provider ? ` · ${esc(conversation.provider)}` : ""}</p>
     <p>${esc(sizeLine)}</p>
@@ -1622,13 +1622,14 @@ const chatConfirmHtml = ({ project, ticket, conversation, working, termCfg }) =>
     ${working ? `<p>Isengard is working in this project; this chat shares the same quota.</p>` : ""}
     ${modelPicker}
     <p class="muted">Opens a read-only copy of the conversation; nothing said here reaches the ticket.</p>
+    ${otherDevice ? `<p>Run this command on the computer running Palantír, including when connected over SSH.</p>` : ""}
     ${termCfg?.error ? `<div class="reply bad">${esc(termCfg.error)}</div>` : ""}
     <div class="reply bad" data-chat-err hidden></div>
     <div data-chat-fallback hidden></div>
     <div class="buttons"><button value="cancel">Cancel</button><button type="button" data-chat-go${termCfg?.error ? " disabled" : ""}>${esc(goLabel)}</button></div></form>`;
 };
-const activityTerminalHtml = (st, termCfg) => {
-  if (!st) return "";
+const activityTerminalHtml = (st, termCfg, otherDevice) => {
+  if (!st || otherDevice) return "";
   if (st.demo) {
     return `<div class="act-term-row"><button type="button" id="act-term-btn">Open in terminal</button>${st.termMsg ? `<span class="act-term-msg" role="status">${esc(st.termMsg.text)}</span>` : ""}</div>`;
   }
@@ -1754,7 +1755,7 @@ function renderActivityTerminal(selectFallback = false) {
     el.innerHTML = "";
     return;
   }
-  const html = activityTerminalHtml(actState, current?.config?.terminal ?? null);
+  const html = activityTerminalHtml(actState, current?.config?.terminal ?? null, current?.otherDevice);
   if (html !== actState.lastTermHtml) {
     // The busy button is aria-disabled, not disabled: a disabled one can't hold keyboard focus.
     const keepBtnFocus = !selectFallback && document.activeElement?.id === "act-term-btn";
@@ -1773,7 +1774,7 @@ function renderActivityTerminal(selectFallback = false) {
   }
 }
 async function handleTerminalAction() {
-  if (!actState) return;
+  if (!actState || current?.otherDevice) return;
   const reqId = actReq;
   if (actState.demo) {
     actState.termMsg = { kind: "info", text: "Demo runs have no log file to open." };
@@ -1918,14 +1919,15 @@ function handleChatAction() {
   const p = current?.projects?.find((x) => x.name === actState.project) ?? null;
   const b = chatButtonState(actState, p);
   if (b.disabled || !b.conversation) return;
-  const termCfg = current?.config?.terminal ?? null;
+  const otherDevice = current?.otherDevice;
+  const termCfg = otherDevice ? null : current?.config?.terminal ?? null;
   const project = actState.project;
   const ticket = actState.run.ticket;
   const conversation = b.conversation;
   const working = Boolean(b.list?.working);
   const dlg = document.createElement("dialog");
   dlg.className = "choice";
-  dlg.innerHTML = chatConfirmHtml({ project, ticket, conversation, working, termCfg });
+  dlg.innerHTML = chatConfirmHtml({ project, ticket, conversation, working, termCfg, otherDevice });
   document.body.append(dlg);
   let busy = false;
   const showErr = (text) => {

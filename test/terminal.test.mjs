@@ -507,6 +507,37 @@ async function loadPanelEnv({ current, fetchImpl, execCommandResult = true, clip
   return { env, html, doc, termEl, fallbackInput, clickTermBtn, getLastTa: () => lastCopiedTa };
 }
 
+test("another device shows activity without the run-log terminal controls", async (t) => {
+  const run = { file: "run.log", role: "implementer", status: "done", ticket: "feat/01" };
+  for (const [label, terminal] of Object.entries({
+    configured: { configured: true, error: null },
+    unconfigured: { configured: false, error: null },
+    invalid: { configured: false, error: "Invalid terminal setting" },
+  })) {
+    await t.test(label, async () => {
+      const requests = [];
+      const c = await loadPanelEnv({
+        current: { otherDevice: true, root: "/home/dev/projects", config: { terminal }, projects: [{ name: "alpha", runs: [run] }] },
+        fetchImpl: async (url) => {
+          requests.push(url);
+          return { ok: true, json: async () => ({ status: "done", entries: [{ kind: "message", text: "Run activity" }] }) };
+        },
+      });
+      try {
+        await c.env.openActivity("alpha", run);
+        assert.match(c.doc.getElementById("act-body").innerHTML, /Run activity/);
+        assert.equal(c.termEl.hidden, true);
+        assert.equal(c.termEl.innerHTML, "");
+        await c.clickTermBtn();
+        assert.deepEqual(requests, ["/activity?project=alpha&file=run.log"]);
+        assert.equal(c.getLastTa(), null);
+      } finally {
+        c.env.closeActivityPanel();
+      }
+    });
+  }
+});
+
 test("copied command is quoted correctly for a path with a space and a single quote", async () => {
   const { env } = await loadPanelEnv({ current: null, fetchImpl: async () => ({ ok: true, json: async () => ({}) }) });
   const path = env.runLogPath("/home/dev/my projects", "app 'one'", "it's a run.log");
