@@ -1023,6 +1023,44 @@ describe("watch: continuing a paused Antigravity ticket on the other model", () 
   });
 });
 
+describe("watch: an Antigravity ticket that keeps pausing on a limit without a reset time", () => {
+  it("continues it early once, then leaves it for a human, also after the watch restarts", async () => {
+    writeConfig({ providers: [{ name: "antigravity" }] });
+    const enough = [0.9, 0.9] as const;
+    const agent = (role: string, model: string) =>
+      role === "implementer"
+        ? fakeAgent(markDone(T1), "antigravity")
+        : scriptedAgyAgent(model, [AGY_LIMIT_NO_RESET]);
+    const human = [
+      {
+        ticket: "f/01",
+        reason:
+          "needs a human after paused on a limit again (reset time unknown); run `isengard retry f/01`",
+      },
+    ];
+
+    const first = await watchAgy([enough, enough, enough, enough], agent);
+
+    expect(first.started).toEqual([
+      `0 implementer ${CLAUDE}`,
+      `0 reviewer ${CLAUDE}`,
+      `0 reviewer ${GEMINI}`,
+      `1 reviewer ${CLAUDE}`,
+      `1 reviewer ${GEMINI}`,
+    ]);
+    expect(first.skips.slice(2)).toEqual([human, human]);
+    expect(first.startedToday.at(-1)).toBe(2);
+    expect(ticketRecords().map((r) => r.outcome)).toEqual(["paused", "paused"]);
+
+    const restarted = await watchAgy([enough], agent);
+    expect(restarted.started).toEqual([]);
+    expect(restarted.skips).toEqual([human]);
+
+    retry({ cwd: dir, ticket: "f/01", log: noop });
+    expect((await watchAgy([enough], agent)).started).toContain(`0 reviewer ${CLAUDE}`);
+  });
+});
+
 describe("watch: retrying a limit-failed Antigravity first role on the other model", () => {
   const limitOnClaude = () => scriptedAgyAgent(CLAUDE, [AGY_LIMIT_WITH_RESET]);
 

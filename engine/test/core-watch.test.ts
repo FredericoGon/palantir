@@ -161,6 +161,63 @@ describe("decideWatchSkip: a model can run before the reset", () => {
   });
 });
 
+describe("decideWatchSkip: repeated pauses on a limit without a reset time", () => {
+  const hit = (pauseRole = "reviewer", resetsAt?: string): WatchHistoryEvent => ({
+    kind: "ticket",
+    ticket: "f/01",
+    outcome: "paused",
+    ticketBlob: "blobA",
+    failureKind: "limit-reached",
+    pauseRole,
+    pauseProvider: "antigravity",
+    ...(resetsAt !== undefined ? { resetsAt } : {}),
+  });
+  const lowQuota = pausedEvent();
+  const retried: WatchHistoryEvent = { kind: "retry", ticket: "f/01" };
+  const asked: WatchHistoryEvent = {
+    kind: "ticket",
+    ticket: "f/01",
+    outcome: "asked",
+    ticketBlob: "blobA",
+  };
+  const human =
+    "needs a human after paused on a limit again (reset time unknown); run `isengard retry f/01`";
+
+  it("goes on early after the first such pause and waits for a human after the second", () => {
+    expect(check([hit()], BEFORE_1, { canRunNow: true })).toBeUndefined();
+    expect(check([hit(), hit()], BEFORE_1, { canRunNow: true })).toBe(human);
+    expect(check([hit(), hit()], BEFORE_1)).toBe(human);
+    expect(check([hit(), hit("reviewer", "not-a-timestamp")], AFTER_2, { canRunNow: true })).toBe(
+      human,
+    );
+  });
+
+  it.each([
+    ["a retry", [hit(), retried, hit()]],
+    ["a retry after the second", [hit(), hit(), retried, hit()]],
+    ["a pause at another role", [hit("implementer"), hit()]],
+    ["a low-quota pause at another role", [hit(), { ...lowQuota, pauseRole: "other" }, hit()]],
+    ["another outcome", [hit(), asked, hit()]],
+  ])("starts the count again after %s", (_, events) => {
+    expect(check(events, BEFORE_1, { canRunNow: true })).toBeUndefined();
+    expect(check([...events, hit()], BEFORE_1, { canRunNow: true })).toBe(human);
+  });
+
+  it("neither counts low-quota pauses nor lets them clear the count", () => {
+    expect(check([lowQuota, lowQuota, lowQuota], BEFORE_1, { canRunNow: true })).toBeUndefined();
+    expect(check([hit(), lowQuota, lowQuota], BEFORE_1, { canRunNow: true })).toBeUndefined();
+    expect(check([hit(), hit(), lowQuota], BEFORE_1, { canRunNow: true })).toBeUndefined();
+    expect(check([hit(), lowQuota, hit()], BEFORE_1, { canRunNow: true })).toBe(human);
+  });
+
+  it("lets a pause with a known reset time go on early or after the reset, however often", () => {
+    const known = hit("reviewer", RESET_1);
+    expect(check([known, known, known], BEFORE_1, { canRunNow: true })).toBeUndefined();
+    expect(check([known, known, known], BEFORE_1)).toMatch(/^paused at reviewer; waiting for/);
+    expect(check([known, known, known], AFTER_1)).toBeUndefined();
+  });
+});
+
 describe("decideWatchSkip: other outcomes", () => {
   it.each(["went-silent", "did-not-start", "stopped", "other", undefined] as const)(
     "waits for a human after a non-limit failure (%s)",

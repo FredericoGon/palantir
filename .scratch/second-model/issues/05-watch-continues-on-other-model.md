@@ -33,7 +33,9 @@ Covers user stories 3 and 4 (watch).
 ## Comments
 
 - The watch goes on early only for a role that has a second model. With `secondModel: false` there is no other model to use, so the ticket waits for the reset or a human as before, which the existing watch tests also require.
-- "Enough quota" follows the shared model choice, so the usual model counts too when a newer reading shows that it has recovered, and an unknown figure counts as enough. If Antigravity's limit messages give no reset time, and its quota can't be read or still shows enough, a paused ticket can therefore start again at each check, up to the daily cap (tried with a fake agent: one continuation per check). Before, it waited for a human.
+- "Enough quota" follows the shared model choice, so the usual model counts too when a newer reading shows that it has recovered, and an unknown figure counts as enough.
+- A ticket that paused because a run hit a limit with no known reset time goes on early only once. If it pauses that way again at the same role, it waits for `isengard retry <ticket>`, even when the quota reading shows enough or can't be read. A retry, a pause at a different role or any other outcome starts the count again. Low-quota pauses neither count nor clear it.
+- A pause with a known reset time has no such limit. The pause has one as soon as either model's limit gives one. If newer readings still show enough quota, the ticket can be continued at each check, up to the daily cap (tried with a fake agent and fixed readings).
 - A limit-failed ticket records no provider for the watch, so it is judged on the first listed one, as the ticket asks. With Antigravity listed second, such a ticket still waits for its reset.
 - The provider of a waiting ticket is the one the run would really use: a paused ticket whose provider is no longer listed is judged on the primary provider.
 - Paused plans don't cause a quota reading, because the watch never continues them.
