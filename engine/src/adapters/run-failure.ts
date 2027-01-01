@@ -99,9 +99,15 @@ export async function resolveRunFailure(params: {
   readonly endedAt: Date;
   readonly signals?: FailureSignals;
   readonly readQuota?: QuotaReader;
+  readonly skipQuota?: boolean;
 }): Promise<RunFailure> {
   const initial = classifyFailure(buildFailureInput(params));
-  if (initial.kind !== "limit-reached" || initial.resetsAt !== undefined || !params.provider) {
+  if (
+    initial.kind !== "limit-reached" ||
+    initial.resetsAt !== undefined ||
+    !params.provider ||
+    params.skipQuota === true
+  ) {
     return initial;
   }
   const quota = await (params.readQuota ?? readProviderQuota)(params.provider, params.endedAt);

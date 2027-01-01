@@ -2,13 +2,16 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   checkQuota,
+  checkRestartQuota,
   chooseModel,
+  formatModelSwitchLine,
   type HitLimit,
+  type LowLimit,
   type ModelChoiceResult,
   type QuotaCheckResult,
 } from "../core/quota.ts";
 import { readProviderQuota } from "../quota.ts";
-import { RECORDS_DIR, RECORDS_FILE } from "../records.ts";
+import { RECORDS_DIR, RECORDS_FILE, type RunFailure } from "../records.ts";
 import type { QuotaReader } from "./run-failure.ts";
 
 export interface QuotaCheckParams {
@@ -134,5 +137,51 @@ export async function chooseModelBeforeRun(params: ModelChoiceParams): Promise<M
     quota,
     hitLimits,
     currentSession: params.currentSession,
+  });
+}
+
+type RestartModelDecision =
+  | Extract<ModelChoiceResult, { readonly ok: true }>
+  | { readonly ok: false; readonly low?: LowLimit };
+
+/** Call after recording the failed attempt so the decision includes its limit hit. */
+export async function chooseRestartModel(
+  params: ModelChoiceParams & {
+    readonly currentModel: string;
+    readonly failure: RunFailure | undefined;
+  },
+): Promise<RestartModelDecision> {
+  const { failure, provider, secondModel, signal } = params;
+  if (failure?.kind !== "limit-reached" || provider !== "antigravity" || !secondModel) {
+    return { ok: false };
+  }
+  signal?.throwIfAborted();
+  const quota =
+    params.ignoreQuota === true || params.minQuotaPercent <= 0
+      ? undefined
+      : await (params.readQuota ?? readProviderQuota)(provider, params.now, signal);
+  signal?.throwIfAborted();
+  const choice = checkRestartQuota({
+    ...params,
+    usualModel: params.model,
+    quota,
+    hitLimits: readLimitHits(params.cwd),
+  });
+  if (!choice.ok || choice.model === params.model) return choice;
+  return { ...choice, switchedFrom: { model: params.model, reason: limitSwitchReason(failure) } };
+}
+
+const limitSwitchReason = (failure: RunFailure): string =>
+  failure.message.replace(/\s+/g, " ").trim();
+
+export function restartSwitchLine(
+  role: string,
+  model: string,
+  previousModel: string,
+  failure: RunFailure,
+): string {
+  return formatModelSwitchLine(role, model, {
+    model: previousModel,
+    reason: limitSwitchReason(failure),
   });
 }

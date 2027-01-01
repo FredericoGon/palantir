@@ -50,7 +50,7 @@ const PLANNER_FINISH = [
 
 const VALID_REPORT = `<review-report>${JSON.stringify({
   verdict: "ready",
-  requirements: [{ criterion: "Works", checked: true, how: "Ran tests" }],
+  requirements: [{ criterion: 1, text: "Works", checked: true, how: "Ran tests" }],
   triedOn: "fixture",
   fixed: [],
   privateDetails: "none",
@@ -626,6 +626,111 @@ describe("Antigravity session continuation fallback: check fix-up", () => {
     expect(fixUp?.startReason).toContain("cannot continue with switched model");
   });
 });
+
+it("restarts an answered ticket on its usual model if the second model hits a limit", async () => {
+  const { publisher } = setupTicketWithQuestion();
+  await askOnTicket(publisher);
+  const calls: CallRecord[] = [];
+  const logs: string[] = [];
+  let reads = 0;
+  await answer({
+    cwd: dir,
+    ticket: "f/01",
+    text: "Pick A.",
+    providerRefusal: () => undefined,
+    now: () => NOW,
+    readQuota: () => agyQuota(0.8, ++reads === 1 ? 0.03 : 0.8),
+    log: (line) => {
+      logs.push(line);
+    },
+    warn: quiet,
+    sandbox: noSandbox(),
+    publisher,
+    agent: (role, { model }) => {
+      if (calls.length === 0) {
+        return scriptedAgyAgent(
+          model,
+          [
+            {
+              shell: "touch kept && git add kept && git commit -qm kept && touch dirty",
+              lines: agyErrorLines("5-hour usage limit reached. Resets in 1h."),
+              exitCode: 1,
+            },
+          ],
+          calls,
+        );
+      }
+      const shell =
+        role === "implementer"
+          ? `test -f kept && test ! -f dirty && grep -Fq 'Pick A.' ${T1} && ${markDone(T1)} || exit 2`
+          : "true";
+      return scriptedAgyAgent(model, [{ shell, lines: agyOkLines("fresh", VALID_REPORT) }], calls);
+    },
+  });
+  expect(calls.slice(0, 2).map((call) => [call.model, call.resumeSession])).toEqual([
+    ["gemini-4-neon-high", "conv-ask"],
+    ["claude-sonnet-5-5-medium", undefined],
+  ]);
+  expect(calls.at(1)?.prompt).toContain("A human answered Question 1");
+  expect(calls.at(1)?.prompt).toContain("Pick A.");
+  expect(ticketRecords().at(-1)?.outcome).toBe("done");
+  expect(runRecords().at(2)?.switchedFrom).toBeUndefined();
+  expect(
+    logs.some((line) =>
+      line.startsWith(
+        "The implementer runs on claude-sonnet-5-5-medium instead of gemini-4-neon-high:",
+      ),
+    ),
+  ).toBe(true);
+});
+
+it.each(["retro", "report"])(
+  "does not restart a reviewer after a limit in its %s",
+  async (followUp) => {
+    const { publisher } = setupTicketWithQuestion();
+    if (followUp === "retro") writeConfig({ retro: true, providers: [{ name: "antigravity" }] });
+    const models: string[] = [];
+    const calls: CallRecord[] = [];
+    const result = await run({
+      cwd: dir,
+      dryRun: false,
+      providerRefusal: () => undefined,
+      now: () => NOW,
+      ignoreQuota: true,
+      readQuota: () => {
+        throw new Error("Quota reads are disabled");
+      },
+      log: quiet,
+      warn: quiet,
+      sandbox: noSandbox(),
+      publisher,
+      agent: (role, { model }) => {
+        if (role === "implementer") {
+          return scriptedAgyAgent(model, [
+            { shell: markDone(T1), lines: agyOkLines("work", "done") },
+            { lines: agyOkLines("work", '<retro>{"findings":[],"failedCommands":[]}</retro>') },
+          ]);
+        }
+        models.push(model);
+        return scriptedAgyAgent(
+          model,
+          [
+            { lines: agyOkLines("review", followUp === "retro" ? VALID_REPORT : "incomplete") },
+            { lines: agyErrorLines("5-hour usage limit reached. Resets in 1h."), exitCode: 1 },
+          ],
+          calls,
+        );
+      },
+    });
+    expect(result.results.at(0)?.outcome).toBe("done");
+    expect(models).toEqual(["claude-sonnet-5-5-medium"]);
+    expect(calls.map((call) => call.resumeSession)).toEqual([undefined, "review"]);
+    const reviewer = runRecords().at(-1);
+    expect(reviewer?.failure).toBeUndefined();
+    if (followUp === "retro") expect(reviewer?.retro.outcome).toBe("failed");
+    else expect(reviewer?.report).toBeNull();
+  },
+);
 
 describe("Antigravity session continuation fallback: non-fallback failures", () => {
   it("does not fall back when the resume attempt hits a limit", async () => {

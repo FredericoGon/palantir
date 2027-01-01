@@ -385,9 +385,195 @@ describe("an Antigravity run in a sandbox Isengard did not build", () => {
   });
 });
 
+it("restarts the first role from the base with the cut-off commits backed up", async () => {
+  writeConfig({ providers: [{ name: "antigravity" }], pipeline: ["implementer"], retro: false });
+  const { publisher } = fakePublisher();
+  const models: string[] = [];
+  const result = await run({
+    cwd: dir,
+    dryRun: false,
+    providerRefusal: () => undefined,
+    now: () => NOW,
+    readQuota: () => agyQuota(0.9, 0.9),
+    log: noop,
+    warn: noop,
+    agent: (_role, { model }) => {
+      models.push(model);
+      return models.length === 1
+        ? scriptedAgyAgent(model, "touch partial && git add partial && git commit -qm partial", [
+            AGY_LIMIT_EVENT,
+          ])
+        : fakeAgent(`test ! -e partial && ${markDone(T1)}`, "antigravity");
+    },
+    sandbox: noSandbox(),
+    publisher,
+  });
+  expect(result.results.map((entry) => entry.outcome)).toEqual(["done"]);
+  expect(models).toEqual(["claude-sonnet-5-5-medium", "gemini-4-neon-high"]);
+  expect(runRecords()).toMatchObject([
+    { model: models[0], outcome: "failed", failure: { kind: "limit-reached" } },
+    { model: models[1], start: "new", switchedFrom: { model: models[0] } },
+  ]);
+  expect(git(dir, "log", "--format=%s", "--glob=refs/isengard/failed/*", "^main")).toBe("partial");
+  expect(git(dir, "log", "--format=%s", `main..${B1}`)).toBe("work");
+});
+
+const KEPT_REVIEW_WORK = "touch kept && git add kept && git commit -qm kept && touch dirty";
+const EARLIER_RESET = "2026-12-15T15:10:00.000Z";
+const SECOND_LIMIT_EVENT = AGY_LIMIT_EVENT.replace("third-party ", "").replace("43m33s", "1h");
+
+it.each(["stop during quota read", "failed setup"])(
+  "keeps the first attempt's commits after %s",
+  async (failure) => {
+    const marker = join(scratch, "cut-off");
+    writeConfig({
+      providers: [{ name: "antigravity" }],
+      retro: false,
+      ...(failure === "failed setup" ? { setup: [`test ! -f '${marker}'`] } : {}),
+    });
+    const stop = new AbortController();
+    const models: string[] = [];
+    const result = await run({
+      ...checkedTicket(fakePublisher().publisher),
+      signal: stop.signal,
+      now: () => NOW,
+      providerRefusal: () => undefined,
+      readQuota: () => {
+        if (failure === "stop during quota read" && models.length === 1) stop.abort();
+        return agyQuota(0.9, 0.9);
+      },
+      agent: (_role, { model }) => {
+        models.push(model);
+        return scriptedAgyAgent(
+          model,
+          `touch partial && git add partial && git commit -qm partial && touch '${marker}'`,
+          [AGY_LIMIT_EVENT],
+        );
+      },
+    });
+    expect(result.results.at(0)?.outcome).toBe("failed");
+    expect(models).toEqual(["claude-sonnet-5-5-medium"]);
+    expect(runRecords()).toMatchObject([{ failure: { kind: "limit-reached" } }]);
+    expect(ticketRecords().at(-1)?.failure?.kind).toBe(
+      failure === "failed setup" ? "other" : "stopped",
+    );
+    expect(git(dir, "log", "--format=%s", "--glob=refs/isengard/failed/*", "^main")).toBe(
+      "partial",
+    );
+    expect(branchList()).toEqual(["main"]);
+    expect(worktreeList()).toHaveLength(1);
+  },
+);
+
+it.each(["review", "check", "analysis"] as const)(
+  "restarts the %s on its branch with committed work and a clean worktree",
+  async (step) => {
+    writeConfig({
+      providers: [{ name: "antigravity" }],
+      retro: false,
+      ...(step === "check" ? { check: ["test -f passed"] } : {}),
+      ...(step === "analysis" ? { analysis: { commands: ["test -f passed"] } } : {}),
+    });
+    const models: string[] = [];
+    const result = await run({
+      ...checkedTicket(fakePublisher().publisher),
+      now: () => NOW,
+      providerRefusal: () => undefined,
+      readQuota: () => agyQuota(0.9, 0.9),
+      agent: (role, { model }) => {
+        if (role === "implementer") return fakeAgent(markDone(T1), "antigravity");
+        models.push(model);
+        if (model === "gemini-4-neon-high") {
+          if (step === "analysis" && models.length === 3) {
+            return fakeAgent("test -f kept && test ! -f dirty", "antigravity");
+          }
+          return fakeAgent(
+            "test -f kept && test ! -f dirty && touch passed && git add passed && git commit -qm passed",
+            "antigravity",
+          );
+        }
+        return models.length === 1 && step !== "review"
+          ? fakeAgent("true", "antigravity")
+          : scriptedAgyAgent(model, KEPT_REVIEW_WORK, [AGY_LIMIT_EVENT]);
+      },
+    });
+    expect(result.results.at(0)?.outcome).toBe("done");
+    const usual = "claude-sonnet-5-5-medium";
+    const second = "gemini-4-neon-high";
+    const expected = {
+      review: [usual, second],
+      check: [usual, usual, second],
+      analysis: [usual, usual, second, second],
+    };
+    expect(models).toEqual(expected[step]);
+    expect(runRecords().at(step === "analysis" ? -2 : -1)).toMatchObject({
+      start: step === "review" ? "new" : "fresh",
+      switchedFrom: { model: usual },
+    });
+    expect(git(dir, "log", "--format=%s", `main..${B1}`)).toBe("passed\nkept\nwork");
+    expect(worktreeList()).toHaveLength(1);
+  },
+);
+
+it.each(["low quota", "a second limit hit"])(
+  "pauses at the first reset after %s",
+  async (reason) => {
+    writeConfig({ providers: [{ name: "antigravity" }], retro: false });
+    const models: string[] = [];
+    let observedCutoff = false;
+    const result = await run({
+      ...checkedTicket(fakePublisher().publisher),
+      now: () => NOW,
+      providerRefusal: () => undefined,
+      readQuota: () => {
+        if (models.length === 1) {
+          observedCutoff = runRecords().at(-1)?.failure?.kind === "limit-reached";
+          if (reason === "low quota") return agyQuota(0.02, 0.9, EARLIER_RESET);
+        }
+        return agyQuota(0.9, 0.9);
+      },
+      agent: (role, { model }) => {
+        if (role === "implementer") return fakeAgent(markDone(T1), "antigravity");
+        models.push(model);
+        return model === "gemini-4-neon-high"
+          ? scriptedAgyAgent(model, "test -f kept && test ! -f dirty || exit 2", [
+              SECOND_LIMIT_EVENT,
+            ])
+          : scriptedAgyAgent(model, KEPT_REVIEW_WORK, [AGY_LIMIT_EVENT]);
+      },
+    });
+    expect(result.results.at(0)?.outcome).toBe("paused");
+    expect(observedCutoff).toBe(true);
+    expect(models).toEqual(
+      reason === "low quota"
+        ? ["claude-sonnet-5-5-medium"]
+        : ["claude-sonnet-5-5-medium", "gemini-4-neon-high"],
+    );
+    const failed = runRecords().filter((entry) => entry.outcome === "failed");
+    const firstReset = "2026-12-15T15:43:33.000Z";
+    expect(failed.at(0)).toMatchObject({ failure: { resetsAt: firstReset } });
+    const paused = ticketRecords().at(-1);
+    expect(paused).toMatchObject({
+      failure: { resetsAt: reason === "low quota" ? EARLIER_RESET : firstReset },
+    });
+    if (reason === "a second limit hit")
+      expect(failed.at(1)).toMatchObject({ failure: { resetsAt: "2026-12-15T16:00:00.000Z" } });
+    if (reason === "low quota") {
+      expect(paused).toMatchObject({ lowLimit: { resetsAt: EARLIER_RESET } });
+      expect(paused?.lowLimit?.reason).toContain(
+        "Gemini Models: Five Hour Limit Remaining is at 2%",
+      );
+    }
+    expect(git(dir, "log", "--format=%s", `main..${B1}`)).toBe("kept\nwork");
+    expect(worktreeList()).toHaveLength(1);
+  },
+);
+
 describe("non-pausing failures on a limit or later role", () => {
   it("fails and removes the branch when the first role hits a limit, even after committing, so the next attempt starts over", async () => {
-    writeConfig({ providers: [{ name: "antigravity" }] });
+    writeConfig({
+      providers: [{ name: "antigravity", agents: { implementer: { secondModel: false } } }],
+    });
     const { requests, publisher } = fakePublisher();
 
     const first = await run({
@@ -673,7 +859,7 @@ describe("the reviewer's report when the check fix-up hits a limit", () => {
     writeConfig({
       check: ["test -f checked.txt"],
       retro: false,
-      providers: [{ name: "antigravity" }],
+      providers: [{ name: "antigravity", agents: { reviewer: { secondModel: false } } }],
     });
     const { requests, publisher } = fakePublisher();
     const options = {
@@ -821,7 +1007,12 @@ describe("continuing a paused ticket with `isengard run <ticket>`", () => {
 
 describe("continuing a paused ticket: provider choice and human commits", () => {
   it("stays on the paused provider without asking, or falls back to the primary when unlisted", async () => {
-    writeConfig({ providers: [{ name: "claude-code" }, { name: "antigravity" }] });
+    writeConfig({
+      providers: [
+        { name: "claude-code" },
+        { name: "antigravity", agents: { reviewer: { secondModel: false } } },
+      ],
+    });
     const { requests, publisher } = fakePublisher();
     let reads = 0;
 

@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
+import { answer } from "../src/answer.ts";
 import { latestFailingCheck } from "../src/adapters/fix-check.ts";
 import { merge } from "../src/merge.ts";
 import { tickets } from "../src/overview.ts";
@@ -25,6 +27,7 @@ import {
   answerFix,
   dir,
   failedRefs,
+  fakeAgyFixer,
   fakeFixer,
   fakePublisher,
   git,
@@ -44,6 +47,7 @@ import {
   threadComment,
   threadOf,
   type Calls,
+  type AgyFixTurn,
   writeConfig,
   writeAnalysis,
 } from "./fix-fixture.ts";
@@ -364,6 +368,169 @@ describe("isengard fix and the project's check", () => {
 });
 
 const LIMIT = "echo 'usage limit reached' >&2; exit 1";
+
+const CUT_OFF_FIX: AgyFixTurn = {
+  shell: "touch partial && git add partial && git commit -qm partial && touch dirty",
+  limit: true,
+};
+
+const REPAIR_FIX: AgyFixTurn = { shell: `test ! -e partial && test ! -e dirty && (${MAKE_PASS})` };
+
+it("keeps the fixer's Question and answer when restarting its resumed run", async () => {
+  pushBranch();
+  const before = remoteHead();
+  writeConfig({ providers: [{ name: "antigravity" }], retro: false, minQuotaPercent: 0 });
+  const { publisher } = fakePublisher();
+  const calls: Parameters<typeof fakeAgyFixer>[1] = [];
+  const agent = fakeAgyFixer(
+    [
+      { shell: ASK_FIX_QUESTION },
+      CUT_OFF_FIX,
+      { shell: `grep -Fq 'Use the existing name.' ${TICKET} && (${REPAIR_FIX.shell})` },
+    ],
+    calls,
+  );
+  expect((await go(publisher, { agent, providerRefusal: () => undefined })).outcome).toBe("asked");
+  const questionHead = git(dir, "rev-parse", BRANCH);
+  let answerHead: string | undefined;
+  await answer({
+    cwd: dir,
+    ticket: "f/01",
+    text: "Use the existing name.",
+    sandbox: noSandbox(),
+    providerRefusal: () => undefined,
+    publisher,
+    agent: (role, settings) => {
+      if (calls.length === 1) answerHead = git(dir, "rev-parse", BRANCH);
+      return agent(role, settings);
+    },
+    log: quiet,
+    warn: quiet,
+  });
+  expect(lastTicket()?.outcome).toBe("fixed");
+  expect(calls.map(({ model, resumeSession }) => [model, resumeSession])).toEqual([
+    ["claude-opus-5-5-medium", undefined],
+    ["claude-opus-5-5-medium", "fix-0"],
+    ["gemini-4-neon-high", undefined],
+  ]);
+  expect(calls.at(-1)?.prompt).toContain("Use the existing name.");
+  git(dir, "merge-base", "--is-ancestor", questionHead, remoteHead());
+  expect(git(dir, "log", "--format=%s", `${before}..${remoteHead()}`)).not.toContain("partial");
+  expect(git(dir, "log", "-1", "--format=%s", failedRefs())).toBe("partial");
+  const savedAnswer = git(dir, "rev-parse", `${failedRefs()}^`);
+  expect(savedAnswer).toBe(answerHead);
+  git(dir, "merge-base", "--is-ancestor", savedAnswer, remoteHead());
+});
+
+it("ends the fix without changing models when the report follow-up hits a limit", async () => {
+  pushBranch();
+  const before = remoteHead();
+  writeConfig({ providers: [{ name: "antigravity" }], retro: false, minQuotaPercent: 0 });
+  const calls: Parameters<typeof fakeAgyFixer>[1] = [];
+  const result = await go(fakePublisher().publisher, {
+    providerRefusal: () => undefined,
+    agent: fakeAgyFixer(
+      [
+        { shell: COMMIT, text: "incomplete" },
+        { shell: "true", limit: true },
+      ],
+      calls,
+    ),
+  });
+  expect(result.outcome).toBe("not-fixed");
+  expect(calls.map(({ model, resumeSession }) => [model, resumeSession])).toEqual([
+    ["claude-opus-5-5-medium", undefined],
+    ["claude-opus-5-5-medium", "fix-0"],
+  ]);
+  expect(calls.at(1)?.prompt).toContain("Your report is incomplete");
+  expect(records().filter((entry) => entry.kind === "run")).toHaveLength(1);
+  putBack(before);
+});
+
+it("keeps the next analysis fix-up available after a restarted attempt commits nothing", async () => {
+  pushBranch();
+  writeConfig({
+    providers: [{ name: "antigravity" }],
+    retro: false,
+    minQuotaPercent: 0,
+    analysis: { commands: ["test -f ok.txt"] },
+  });
+  const calls: Parameters<typeof fakeAgyFixer>[1] = [];
+  const result = await go(fakePublisher().publisher, {
+    providerRefusal: () => undefined,
+    agent: fakeAgyFixer(
+      [{ shell: COMMIT }, CUT_OFF_FIX, { shell: "test ! -e partial" }, REPAIR_FIX],
+      calls,
+    ),
+  });
+  expect(result.outcome).toBe("fixed");
+  expect(calls.map(({ model, resumeSession }) => [model, resumeSession])).toEqual([
+    ["claude-opus-5-5-medium", undefined],
+    ["claude-opus-5-5-medium", "fix-0"],
+    ["gemini-4-neon-high", undefined],
+    ["claude-opus-5-5-medium", "fix-2"],
+  ]);
+  expect(records().filter((entry) => entry.analysisFixUp)).toHaveLength(3);
+});
+
+it.each([
+  { step: "main", stops: false },
+  { step: "main", stops: true },
+  { step: "check", stops: false },
+  { step: "check", stops: true },
+  { step: "analysis", stops: false },
+  { step: "analysis", stops: true },
+])(
+  "restarts the fixer's $step once from its starting commit (second limit=$stops)",
+  async ({ step, stops }) => {
+    pushBranch();
+    const before = remoteHead();
+    writeConfig({
+      providers: [{ name: "antigravity" }],
+      retro: false,
+      minQuotaPercent: 0,
+      ...(step === "check" ? { check: ["test -f ok.txt"] } : {}),
+      ...(step === "analysis" ? { analysis: { commands: ["test -f ok.txt"] } } : {}),
+    });
+    const calls: Parameters<typeof fakeAgyFixer>[1] = [];
+    const turns = [
+      ...(step === "main" ? [] : [{ shell: COMMIT }]),
+      CUT_OFF_FIX,
+      { ...REPAIR_FIX, limit: stops },
+    ];
+    const result = await go(fakePublisher().publisher, {
+      providerRefusal: () => undefined,
+      readQuota: () => {
+        throw new Error("Quota reads are disabled");
+      },
+      agent: fakeAgyFixer(turns, calls),
+    });
+    expect(calls.slice(-2).map(({ model, resumeSession }) => [model, resumeSession])).toEqual([
+      ["claude-opus-5-5-medium", step === "main" ? undefined : "fix-0"],
+      ["gemini-4-neon-high", undefined],
+    ]);
+    expect(result.outcome).toBe(stops ? "not-fixed" : "fixed");
+    if (stops) putBack(before);
+    expect(git(dir, "log", "--format=%s", `${before}..${remoteHead()}`)).not.toContain("partial");
+    const runs = records().filter((entry) => entry.kind === "run");
+    expect(runs.at(-2)).toMatchObject({
+      outcome: "failed",
+      failure: { kind: "limit-reached" },
+      retro: { reason: "limit reached" },
+    });
+    expect(runs.at(-1)).toMatchObject({
+      model: "gemini-4-neon-high",
+      switchedFrom: { model: "claude-opus-5-5-medium" },
+    });
+    if (step === "main") {
+      expect(
+        git(dir, "log", "--format=%s", "--glob=refs/isengard/failed/*", `^${before}`),
+      ).toContain("partial");
+    } else if (!stops) {
+      expect(git(dir, "show", `${remoteHead()}:fixed.txt`)).toBe("changed");
+    }
+  },
+);
 
 describe("isengard fix putting the branch back", () => {
   it("keeps the fixer's commits in a failed-branch ref when the agent fails after committing", async () => {

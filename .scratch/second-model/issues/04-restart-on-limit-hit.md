@@ -32,12 +32,17 @@ Covers user stories 4, 5, and 6.
 
 **Blocked by:** 02, 03
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Size:** medium (~450 lines)
 
-- [ ] A limit hit during a first role (ticket or plan) records the cut-off run as `failed` (`limit-reached`), keeps its commits in a failed-branch ref, starts the role once more from the base on the other model in a new session, and finishes the ticket/plan when the second attempt succeeds; a second limit hit ends `failed`.
-- [ ] A limit hit during a later role (such as reviewer), a check fix-up, or an analysis fix-up keeps commits already on the branch, drops uncommitted changes, restarts that role once on the other model in a new session, and pauses with the first known reset if the other model is also low or hits a limit too.
-- [ ] A limit hit during `isengard merge` (conflict resolution or post-check fix-up) or `isengard fix` (main run or fix-up) restores to where that run started and restarts once on the other model in a new session; a second limit hit ends `not-merged` / `not-fixed`.
-- [ ] With `--ignore-quota` or `minQuotaPercent: 0`, a mid-run limit hit still restarts on the other model unless an active recorded limit hit shows the other model's group is also used up; a limit hit in a retro, review-report follow-up, or fixer-report follow-up is never restarted.
-- [ ] Engine tests cover every scenario above with fake agents (asserting both the built model on each attempt and the preserved commits/refs), and `npm run check` in `engine/` and `npm test` at the root pass.
+- [x] A limit hit during a first role (ticket or plan) records the cut-off run as `failed` (`limit-reached`), keeps its commits in a failed-branch ref, starts the role once more from the base on the other model in a new session, and finishes the ticket/plan when the second attempt succeeds; a second limit hit ends `failed`.
+- [x] A limit hit during a later role (such as reviewer), a check fix-up, or an analysis fix-up keeps commits already on the branch, drops uncommitted changes, restarts that role once on the other model in a new session, and pauses with the first known reset if the other model is also low or hits a limit too.
+- [x] A limit hit during `isengard merge` (conflict resolution or post-check fix-up) or `isengard fix` (main run or fix-up) restores to where that run started and restarts once on the other model in a new session; a second limit hit ends `not-merged` / `not-fixed`.
+- [x] With `--ignore-quota` or `minQuotaPercent: 0`, a mid-run limit hit still restarts on the other model unless an active recorded limit hit shows the other model's group is also used up; a limit hit in a retro, review-report follow-up, or fixer-report follow-up is never restarted.
+- [x] Engine tests cover every scenario above with fake agents (asserting both the built model on each attempt and the preserved commits/refs), and `npm run check` in `engine/` and `npm test` at the root pass.
+
+## Comments
+
+- Two cut-off attempts can leave commits in the same second. Failed-branch refs use the next available timestamp when that happens, keeping both histories.
+- The engine tests used fake agents and real Git repositories. The live Antigravity trial is tracked in ticket 07.
