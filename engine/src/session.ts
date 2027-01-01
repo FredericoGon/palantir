@@ -892,6 +892,7 @@ function rethrowUnless(keep: boolean, error: unknown): void {
 
 interface TicketRoleRestart {
   readonly model: ChosenModel;
+  readonly cutoffModel: string;
   readonly failure: RunFailure;
   readonly keptCommits: number;
 }
@@ -900,6 +901,20 @@ function firstLimitReset(first: string | undefined, second: string | undefined):
   if (!first) return second;
   if (!second) return first;
   return Date.parse(first) <= Date.parse(second) ? first : second;
+}
+
+function failureAfterBothLimits(
+  previous: TicketRoleRestart,
+  model: string,
+  failure: RunFailure,
+): RunFailure {
+  const resetsAt = firstLimitReset(previous.failure.resetsAt, failure.resetsAt);
+  const message = [
+    `${previous.cutoffModel}: ${formatPausedDetail(undefined, previous.failure)}`,
+    `${model}: ${formatPausedDetail(undefined, failure)}`,
+  ].join("; ");
+  const firstToReset = resetsAt === previous.failure.resetsAt ? previous.failure : failure;
+  return { ...firstToReset, message };
 }
 
 async function ticketRoleRestart(params: {
@@ -920,8 +935,9 @@ async function ticketRoleRestart(params: {
   const { options, config, chosen, settings, failure, previous } = params;
   if (failure?.kind !== "limit-reached") return {};
   if (previous) {
-    const resetsAt = firstLimitReset(previous.failure.resetsAt, failure.resetsAt);
-    return { failure: { ...failure, ...(resetsAt ? { resetsAt } : {}) } };
+    const both = failureAfterBothLimits(previous, chosen.model, failure);
+    (options.log ?? console.log)(`Both models reached a limit. ${both.message}.`);
+    return { failure: both };
   }
   const decided = await chooseRestartModel({
     cwd: options.cwd,
@@ -943,18 +959,20 @@ async function ticketRoleRestart(params: {
     }
     return { retry: {
       model: toChosenModel(chosen.role, chosen.provider, decided),
+      cutoffModel: chosen.model,
       failure,
       keptCommits: params.keptCommits,
     } };
   }
   if (!decided.low) return {};
   const resetsAt = firstLimitReset(failure.resetsAt, decided.low.resetsAt ?? undefined);
+  const reason = [`${chosen.model}: ${formatPausedDetail(undefined, failure)}`, decided.low.reason].join("; ");
   const lowLimit = toRecordedLowLimit({
     ...decided.low,
     resetsAt: resetsAt ?? null,
-    reason: [formatPausedDetail(undefined, failure), decided.low.reason].join("; "),
+    reason,
   });
-  return { lowLimit, failure: { ...failure, ...(resetsAt ? { resetsAt } : {}) } };
+  return { lowLimit, failure: { ...failure, message: reason, ...(resetsAt ? { resetsAt } : {}) } };
 }
 
 export async function openPullRequestOn(
@@ -1844,13 +1862,14 @@ export async function runTicket(
   };
   try {
     const builtByIsengard = options.sandbox === undefined;
-    const openSandbox = async (from: string): Promise<Sandbox> => {
+    const openSandbox = async (from: string, startupSignal?: AbortSignal): Promise<Sandbox> => {
       const created = await createReadySandbox({
         branch: ticket.branch,
         baseBranch: from,
         sandbox: options.sandbox ?? (await buildTicketSandbox(config, provider, glossary, options.packageCache?.copy)),
         cwd,
         keepInterrupts: options.signal !== undefined,
+        ...(startupSignal ? { startupSignal } : {}),
         ...(config.copyToWorktree.length ? { copyToWorktree: config.copyToWorktree } : {}),
       }, readyCommands(provider, config.setup, builtByIsengard), options.packageCache?.warn);
       return withSignInReady(
@@ -1861,7 +1880,7 @@ export async function runTicket(
     };
     const active = new RoleSandbox(await openSandbox(baseBranch));
     const reopenForRestart = (first: boolean) => active.replace(
-      () => openSandbox(first ? baseBranch : ticket.branch),
+      () => openSandbox(first ? baseBranch : ticket.branch, options.signal),
       () => {
         options.signal?.throwIfAborted();
         if (first) {

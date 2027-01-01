@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentProvider } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answer } from "../src/answer.ts";
 import { antigravity } from "../src/antigravity.ts";
 import type { Terminal } from "../src/choice.ts";
@@ -18,6 +18,7 @@ import { runCommand } from "../src/run-command.ts";
 import { run } from "../src/session.ts";
 import { readStatus } from "../src/status.ts";
 import { watch } from "../src/watch.ts";
+import { timeLimit } from "./time-limit.ts";
 
 let dir: string;
 let remote: string;
@@ -465,6 +466,54 @@ it.each(["stop during quota read", "failed setup"])(
   },
 );
 
+it("stops replacement setup and preserves the first attempt's commits", async () => {
+  const cutOff = join(scratch, "cut-off");
+  const setupStarted = join(scratch, "setup-started");
+  const setupFinished = join(scratch, "setup-finished");
+  writeConfig({
+    providers: [{ name: "antigravity" }],
+    retro: false,
+    setup: [
+      `if test -f '${cutOff}'; then touch '${setupStarted}'; sleep 2; touch '${setupFinished}'; fi`,
+    ],
+  });
+  const stop = new AbortController();
+  const models: string[] = [];
+  const running = run({
+    ...checkedTicket(fakePublisher().publisher),
+    signal: stop.signal,
+    now: () => NOW,
+    providerRefusal: () => undefined,
+    readQuota: () => agyQuota(0.9, 0.9),
+    agent: (_role, { model }) => {
+      models.push(model);
+      return scriptedAgyAgent(
+        model,
+        `touch partial && git add partial && git commit -qm partial && touch '${cutOff}'`,
+        [AGY_LIMIT_EVENT],
+      );
+    },
+  });
+  try {
+    await vi.waitFor(
+      () => {
+        expect(existsSync(setupStarted)).toBe(true);
+      },
+      {
+        timeout: timeLimit(4000),
+      },
+    );
+  } finally {
+    stop.abort();
+    await running;
+  }
+  expect(existsSync(setupFinished)).toBe(false);
+  expect(models).toEqual(["claude-sonnet-5-5-medium"]);
+  expect(ticketRecords().at(-1)?.failure?.kind).toBe("stopped");
+  expect(git(dir, "log", "--format=%s", "--glob=refs/isengard/failed/*", "^main")).toBe("partial");
+  expect(worktreeList()).toHaveLength(1);
+});
+
 it.each(["review", "check", "analysis"] as const)(
   "restarts the %s on its branch with committed work and a clean worktree",
   async (step) => {
@@ -556,8 +605,13 @@ it.each(["low quota", "a second limit hit"])(
     expect(paused).toMatchObject({
       failure: { resetsAt: reason === "low quota" ? EARLIER_RESET : firstReset },
     });
-    if (reason === "a second limit hit")
+    if (reason === "a second limit hit") {
       expect(failed.at(1)).toMatchObject({ failure: { resetsAt: "2026-12-15T16:00:00.000Z" } });
+      expect(paused).toMatchObject({ failure: { limit: "5-hour third-party" } });
+      expect(paused?.failure?.message).toMatch(
+        /claude-sonnet-5-5-medium: limit reached.*gemini-4-neon-high: limit reached/,
+      );
+    }
     if (reason === "low quota") {
       expect(paused).toMatchObject({ lowLimit: { resetsAt: EARLIER_RESET } });
       expect(paused?.lowLimit?.reason).toContain(

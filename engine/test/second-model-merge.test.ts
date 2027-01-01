@@ -793,7 +793,7 @@ it.each([
     const calls: BuiltCall[] = [];
     const limit = agyErrorLines("5-hour usage limit reached. Resets in 1h.");
     const repair = check
-      ? "touch fixed.txt && git add fixed.txt && git commit -qm fixed"
+      ? "test -f branch-only.txt && test -f other.txt && touch fixed.txt && git add fixed.txt && git commit -qm fixed"
       : RESOLVE_CONFLICT;
     const result = await merge({
       ...baseMergeOptions(),
@@ -805,12 +805,12 @@ it.each([
             calls.length === 0
               ? {
                   shell:
-                    "touch partial && git add partial && git commit -qm partial && touch dirty",
+                    "(touch partial && git add partial && git commit -qm partial && touch dirty) || exit 2",
                   lines: limit,
                   exitCode: 1,
                 }
               : {
-                  shell: `test ! -e partial && test ! -e dirty && ${repair}`,
+                  shell: `(test ! -e partial && test ! -e dirty && ${repair}) || exit 2`,
                   lines: stops ? limit : agyOkLines("second", "fixed"),
                   exitCode: stops ? 1 : 0,
                 },
@@ -834,6 +834,7 @@ it.each([
     expect(records.at(1)).toMatchObject({
       model: "gemini-4-neon-high",
       switchedFrom: { model: "claude-opus-5-5-medium" },
+      ...(stops ? { outcome: "failed", failure: { kind: "limit-reached" } } : {}),
     });
   },
 );

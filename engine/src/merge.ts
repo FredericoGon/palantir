@@ -392,6 +392,7 @@ async function runMerger(params: {
           )),
         cwd,
         keepInterrupts: true,
+        ...(params.restart && signal ? { startupSignal: signal } : {}),
         ...(config.copyToWorktree.length ? { copyToWorktree: config.copyToWorktree } : {}),
       },
       readyCommands(provider, config.setup, builtByIsengard),

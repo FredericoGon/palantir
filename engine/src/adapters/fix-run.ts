@@ -329,7 +329,7 @@ function attribution(cwd: string, baseBranch: string): boolean {
   }
 }
 
-async function openSandbox(params: FixRunParams): Promise<Sandbox> {
+async function openSandbox(params: FixRunParams, startupSignal?: AbortSignal): Promise<Sandbox> {
   const { options, config, ticket, provider, baseBranch, warn, packageCache } = params;
   const builtByIsengard = options.sandbox === undefined;
   const analysisNames =
@@ -354,6 +354,7 @@ async function openSandbox(params: FixRunParams): Promise<Sandbox> {
             )),
       cwd: options.cwd,
       keepInterrupts: true,
+      ...(startupSignal ? { startupSignal } : {}),
       ...(config.copyToWorktree.length ? { copyToWorktree: config.copyToWorktree } : {}),
     },
     readyCommands(provider, config.setup, builtByIsengard),
@@ -450,7 +451,7 @@ async function restartFixer(
   });
   if (!decision.ok) return undefined;
   await active.replace(
-    () => openSandbox(params),
+    () => openSandbox(params, signal),
     () => {
       signal?.throwIfAborted();
       if (keepCommits) {
