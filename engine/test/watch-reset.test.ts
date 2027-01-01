@@ -894,3 +894,257 @@ describe("watch: non-limit failures still wait for a human", () => {
     },
   );
 });
+
+const GEMINI = "gemini-4-neon-high";
+const CLAUDE = "claude-sonnet-5-5-medium";
+
+/** Watches for one check per Antigravity reading, recording what each check skips and which model each role gets. */
+async function watchAgy(
+  readings: readonly (readonly [gemini: number, claude: number])[],
+  agent: (role: string, model: string) => AgentProvider,
+  extra: Partial<WatchOptions> = {},
+) {
+  let checkIndex = 0;
+  const now = () => new Date(BEFORE_RESET_1.getTime() + checkIndex * 5 * 60_000);
+  const skips: { ticket: string; reason: string }[][] = [];
+  const started: string[] = [];
+  const startedToday: (number | undefined)[] = [];
+  let reads = 0;
+  await runWatch({
+    maxChecks: readings.length + 1,
+    providerRefusal: () => undefined,
+    now,
+    readQuota: () => {
+      reads++;
+      const [gemini, claude] = readings.at(Math.min(checkIndex, readings.length - 1)) ?? [0, 0];
+      return agyQuota(gemini, claude, RESET_1, now().toISOString());
+    },
+    sleep: () => {
+      const section = readStatus(dir)?.watch;
+      skips.push([...(section?.skipped ?? [])]);
+      startedToday.push(section?.startedToday);
+      checkIndex++;
+      return Promise.resolve();
+    },
+    agent: (role, settings) => {
+      started.push(`${String(checkIndex)} ${role} ${settings.model}`);
+      return agent(role, settings.model);
+    },
+    publisher: fakePublisher().publisher,
+    ...extra,
+  });
+  return { skips, started, startedToday, reads };
+}
+
+function seedPausedReviewer(resetsAt: string | undefined, ticket = "f/01"): void {
+  appendRecord(dir, {
+    schemaVersion: RECORD_SCHEMA_VERSION,
+    kind: "ticket",
+    session: "s-prev",
+    project: "proj",
+    ticket,
+    ticketPath: T1,
+    branch: B1,
+    startedAt: DAY_START.toISOString(),
+    ticketBlob: git(dir, "rev-parse", `origin/main:${T1}`),
+    startedBy: "watch",
+    endedAt: DAY_START.toISOString(),
+    outcome: "paused",
+    pause: { role: "reviewer", provider: "antigravity" },
+    lowLimit: {
+      limit: "Claude and GPT models: Five Hour Limit Remaining",
+      remaining: 0.03,
+      remainingPercent: 3,
+      minQuotaPercent: 10,
+      ...(resetsAt !== undefined ? { resetsAt } : {}),
+      reason: "both models are low",
+    },
+    pullRequest: null,
+  });
+}
+
+function commitWorkOnTicketBranch(): void {
+  git(dir, "checkout", "-q", "-b", B1);
+  writeFileSync(join(dir, T1), ticketText("First", "None", "done"));
+  git(dir, "commit", "-qam", "work");
+  git(dir, "checkout", "-q", "main");
+}
+
+describe("watch: continuing a paused Antigravity ticket on the other model", () => {
+  it.each([
+    [
+      "a future",
+      RESET_1,
+      `paused at reviewer; waiting for reset at ${formatLocalDateTime(RESET_1)}`,
+    ],
+    [
+      "an unknown",
+      undefined,
+      "needs a human after paused (reset time unknown); run `isengard retry f/01`",
+    ],
+  ])(
+    "waits while both models are low, then continues before %s reset",
+    async (_, resetsAt, reason) => {
+      // The ticket paused on the second listed provider: its own quota counts, not the primary's.
+      writeConfig({ providers: [{ name: "claude-code" }, { name: "antigravity" }] });
+      commitWorkOnTicketBranch();
+      seedPausedReviewer(resetsAt);
+
+      const { skips, started } = await watchAgy(
+        [
+          [0.03, 0.03],
+          [0.9, 0.03],
+        ],
+        () => fakeAgent("true", "antigravity"),
+      );
+
+      expect(skips[0]).toEqual([{ ticket: "f/01", reason }]);
+      expect(started).toEqual([`1 reviewer ${GEMINI}`]);
+      expect(ticketRecords().map((r) => r.outcome)).toEqual(["paused", "done"]);
+    },
+  );
+
+  it("does not read the quota for a paused plan, or with minQuotaPercent 0", async () => {
+    writeConfig({ providers: [{ name: "antigravity" }] });
+    mergeOnRemote((clone) => {
+      writeFileSync(join(clone, T1), ticketText("First", "None", "done"));
+    });
+    seedPausedReviewer(RESET_1, "f/plan");
+    const agent = () => fakeAgent("true", "antigravity");
+    expect((await watchAgy([[0.9, 0.9]], agent)).reads).toBe(0);
+
+    seedPausedReviewer(RESET_1);
+    expect((await watchAgy([[0.9, 0.9]], agent)).reads).toBeGreaterThan(0);
+    writeFileSync(
+      join(dir, ".isengard/config.json"),
+      JSON.stringify({ providers: [{ name: "antigravity" }], minQuotaPercent: 0 }),
+    );
+    expect((await watchAgy([[0.9, 0.9]], agent)).reads).toBe(0);
+  });
+});
+
+describe("watch: an Antigravity ticket that keeps pausing on a limit without a reset time", () => {
+  it("continues it early once, then leaves it for a human, also after the watch restarts", async () => {
+    writeConfig({ providers: [{ name: "antigravity" }] });
+    const enough = [0.9, 0.9] as const;
+    const agent = (role: string, model: string) =>
+      role === "implementer"
+        ? fakeAgent(markDone(T1), "antigravity")
+        : scriptedAgyAgent(model, [AGY_LIMIT_NO_RESET]);
+    const human = [
+      {
+        ticket: "f/01",
+        reason:
+          "needs a human after paused on a limit again (reset time unknown); run `isengard retry f/01`",
+      },
+    ];
+
+    const first = await watchAgy([enough, enough, enough, enough], agent);
+
+    expect(first.started).toEqual([
+      `0 implementer ${CLAUDE}`,
+      `0 reviewer ${CLAUDE}`,
+      `0 reviewer ${GEMINI}`,
+      `1 reviewer ${CLAUDE}`,
+      `1 reviewer ${GEMINI}`,
+    ]);
+    expect(first.skips.slice(2)).toEqual([human, human]);
+    expect(first.startedToday.at(-1)).toBe(2);
+    expect(ticketRecords().map((r) => r.outcome)).toEqual(["paused", "paused"]);
+
+    const restarted = await watchAgy([enough], agent);
+    expect(restarted.started).toEqual([]);
+    expect(restarted.skips).toEqual([human]);
+
+    retry({ cwd: dir, ticket: "f/01", log: noop });
+    expect((await watchAgy([enough], agent)).started).toContain(`0 reviewer ${CLAUDE}`);
+  });
+});
+
+describe("watch: retrying a limit-failed Antigravity first role on the other model", () => {
+  const limitOnClaude = () => scriptedAgyAgent(CLAUDE, [AGY_LIMIT_WITH_RESET]);
+
+  it("waits while both models are low, then retries before the reset on the other model", async () => {
+    writeConfig({ providers: [{ name: "antigravity" }] });
+    await watchAgy([[0.03, 0.9]], limitOnClaude, { maxChecks: 1 });
+    expect(ticketRecords().map((r) => r.outcome)).toEqual(["failed"]);
+
+    const { skips, started } = await watchAgy(
+      [
+        [0.03, 0.03],
+        [0.9, 0.03],
+      ],
+      (role) => fakeAgent(role === "implementer" ? markDone(T1) : "true", "antigravity"),
+    );
+
+    expect(skips[0]?.[0]?.reason).toMatch(/^limit reached; waiting for reset at /);
+    expect(started).toEqual([`1 implementer ${GEMINI}`, `1 reviewer ${GEMINI}`]);
+    expect(ticketRecords().map((r) => r.outcome)).toEqual(["failed", "done"]);
+  });
+
+  it("waits for a human after that retry hits a limit too, even with enough quota", async () => {
+    writeConfig({ providers: [{ name: "antigravity" }] });
+    await watchAgy([[0.03, 0.9]], limitOnClaude, { maxChecks: 1 });
+
+    const { skips, started } = await watchAgy(
+      [
+        [0.9, 0.03],
+        [0.9, 0.9],
+      ],
+      () => scriptedAgyAgent(GEMINI, [AGY_LIMIT_NO_RESET]),
+    );
+
+    expect(started).toEqual([`0 implementer ${GEMINI}`]);
+    expect(skips[1]).toEqual([
+      {
+        ticket: "f/01",
+        reason:
+          "needs a human after limit reached again; change the ticket or run `isengard retry f/01`",
+      },
+    ]);
+  });
+});
+
+describe("watch: daily cap and the automatic restart on the other model", () => {
+  it("counts a ticket that restarted mid-run once, leaving room for the next ticket", async () => {
+    writeConfig({ providers: [{ name: "antigravity" }], pipeline: ["implementer"] });
+    mergeOnRemote((clone) => {
+      writeFileSync(join(clone, T2), ticketText("Second"));
+    });
+    let attempts = 0;
+
+    const { started, startedToday } = await watchAgy(
+      [[0.9, 0.9]],
+      () => {
+        attempts++;
+        if (attempts === 1) return scriptedAgyAgent(CLAUDE, [AGY_LIMIT_WITH_RESET]);
+        return fakeAgent(markDone(attempts === 2 ? T1 : T2), "antigravity");
+      },
+      { maxTicketsPerDay: 2 },
+    );
+
+    expect(started.slice(0, 2)).toEqual([`0 implementer ${CLAUDE}`, `0 implementer ${GEMINI}`]);
+    expect(started).toHaveLength(3);
+    expect(ticketRecords().map((r) => [r.ticket, r.outcome])).toEqual([
+      ["f/01", "done"],
+      ["f/02", "done"],
+    ]);
+    expect(startedToday[0]).toBe(2);
+  });
+
+  it("continues a paused ticket that then restarts mid-run as one more ticket", async () => {
+    writeConfig({ providers: [{ name: "antigravity" }] });
+    commitWorkOnTicketBranch();
+    seedPausedReviewer(RESET_1);
+
+    const { started, startedToday } = await watchAgy([[0.9, 0.9]], (_, model) =>
+      model === CLAUDE
+        ? scriptedAgyAgent(CLAUDE, [AGY_LIMIT_WITH_RESET])
+        : fakeAgent("true", "antigravity"),
+    );
+
+    expect(started).toEqual([`0 reviewer ${CLAUDE}`, `0 reviewer ${GEMINI}`]);
+    expect(ticketRecords().map((r) => r.outcome)).toEqual(["paused", "done"]);
+    expect(startedToday[0]).toBe(2);
+  });
+});
