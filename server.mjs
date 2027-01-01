@@ -702,8 +702,11 @@ const versionAtLeast = (v, min) => {
 // The version of the Isengard that node_modules/.bin/isengard points to, whatever the package is called
 // (it's published as @fredericogon/isengard): the nearest package.json above the CLI's real path.
 async function installedVersion(project) {
+  const modules = join(ROOT, project, "node_modules");
   let dir;
-  try { dir = dirname(await realpath(join(ROOT, project, "node_modules", ".bin", "isengard"))); } catch { return null; }
+  try { dir = dirname(await realpath(join(modules, ".bin", "isengard"))); } catch { return null; }
+  // pnpm writes a shell script there instead of a link, and the package.json above it is the project's own.
+  if (basename(dir) === ".bin") dir = join(modules, "@fredericogon", "isengard");
   for (let i = 0; i < 3; i++, dir = dirname(dir)) {
     try { return JSON.parse(await readFile(join(dir, "package.json"), "utf8")).version ?? null; } catch {}
   }
