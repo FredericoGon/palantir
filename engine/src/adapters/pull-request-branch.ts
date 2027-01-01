@@ -358,7 +358,7 @@ function preResumeUnresumable(params: RunAfterAnswerParams): string | undefined 
  */
 export async function runAfterAnswer(
   params: RunAfterAnswerParams,
-): Promise<{ result: SandboxRun; start: RunStart }> {
+): Promise<{ result: SandboxRun; start: RunStart; resumedSession?: string | undefined }> {
   const { sandbox, name, idle } = params;
   const extra = { ...(params.signal ? { signal: params.signal } : {}), ...idle };
   let activeAgent = params.agent;
@@ -374,7 +374,7 @@ export async function runAfterAnswer(
         ...(params.agentSession ? { resumeSession: params.agentSession } : {}),
         ...extra,
       });
-      return { result, start: "resumed" };
+      return { result, start: "resumed", resumedSession: params.agentSession };
     } catch (error) {
       unresumable = resumeFallbackReason({
         error,

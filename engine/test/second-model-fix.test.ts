@@ -428,7 +428,7 @@ describe("isengard fix: holding both-low answer and resuming via run()", () => {
         builtModels.push(settings.model);
         return scriptedAgyAgent(
           settings.model,
-          [{ shell: COMMIT_FIX, lines: agyOkLines("conv-fix-ask", FIX_REPORT) }],
+          [{ shell: COMMIT_FIX, lines: agyOkLines("conv-fix-ask", FIX_REPORT).slice(1) }],
           calls,
         );
       },
@@ -445,6 +445,7 @@ describe("isengard fix: holding both-low answer and resuming via run()", () => {
     expect(resumedRec).toMatchObject({
       model: "gemini-4-neon-high",
       start: "resumed",
+      agentSession: "conv-fix-ask",
       switchedFrom: { model: "claude-opus-5-5-medium" },
     });
   });

@@ -697,6 +697,43 @@ describe("isengard merge: answering a merger Question with model switch", () => 
   });
 });
 
+describe("isengard merge: successful continuation without a session event", () => {
+  it("keeps the session it continued on the second model", async () => {
+    await seedAskedMerger();
+    const calls: BuiltCall[] = [];
+    const answered = await answer({
+      ...baseMergeOptions(),
+      text: "Keep both changes.",
+      readQuota: () => agyQuota(0.85, 0.03),
+      agent: (_role, settings: AgentSettings) =>
+        scriptedAgyAgent(
+          settings.model,
+          [
+            {
+              shell: RESTORE_AND_RESOLVE,
+              lines: agyOkLines("conv-merger-ask", "done").slice(1),
+            },
+          ],
+          calls,
+        ),
+    });
+
+    expect(answered.resumed).toBe(true);
+    expect(calls.map((c) => [c.model, c.resumeSession])).toEqual([
+      ["gemini-4-neon-high", "conv-merger-ask"],
+    ]);
+    const resumedRec = readRecords()
+      .filter((r): r is RunRecord => r.kind === "run")
+      .at(-1);
+    expect(resumedRec).toMatchObject({
+      model: "gemini-4-neon-high",
+      start: "resumed",
+      agentSession: "conv-merger-ask",
+      outcome: "committed",
+    });
+  });
+});
+
 describe("isengard merge: holding both-low answer and run() resume limit handling", () => {
   it("does not fall back when a model-changed merger resume hits a limit, and holds answer when both models are low", async () => {
     await seedAskedMerger();

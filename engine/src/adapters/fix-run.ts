@@ -458,7 +458,11 @@ async function executeAgent(
       startedAt,
       endedAt: clock().toISOString(),
       stdout: result.stdout,
-      sessionId: [result.iterations.at(-1)?.sessionId, wrapped.stream.sessionId()].find(Boolean),
+      sessionId: [
+        result.iterations.at(-1)?.sessionId,
+        wrapped.stream.sessionId(),
+        sent.resumedSession,
+      ].find(Boolean),
       model: run.stepModel.model,
       ...(run.stepModel.switchedFrom !== undefined
         ? { switchedFrom: run.stepModel.switchedFrom }
@@ -499,9 +503,7 @@ interface SendInput {
 }
 
 /** Sends the prompt to the agent: continuing a session through the shared resume, otherwise as one plain run. */
-async function send(
-  input: SendInput,
-): Promise<{ result: Awaited<ReturnType<Sandbox["run"]>>; start: RunStart }> {
+async function send(input: SendInput): ReturnType<typeof runAfterAnswer> {
   const { params, sandbox, agent, run, idle, begun } = input;
   const { signal } = params;
   const cont = run.continueSession;

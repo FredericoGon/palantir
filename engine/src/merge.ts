@@ -405,6 +405,7 @@ async function runMerger(params: {
     const prompt = [buildPrompt("merger", { projectDir: promptDir, ticketsDir: config.ticketsDir, ticket, baseBranch, ticketText, analysis: config.analysis !== undefined, ticketKey: key, glossary: glossaryInSandbox }, options.rolesDir), startSection].join("\n\n");
     try {
       let result;
+      let resumedSession: string | undefined;
       if (resume || fixUp) {
         const answerPrompt = resume
           ? mergerAnswerPrompt(ticket, resume, baseInstruction, gitOk(cwd, "merge-base", "--is-ancestor", baseCommit, before))
@@ -437,12 +438,12 @@ async function runMerger(params: {
             startReason = freshReason;
           },
         });
-        ({ result, start } = again);
+        ({ result, start, resumedSession } = again);
       } else {
         runStarted = true;
         result = await sandbox.run({ agent: wrapped.agent, prompt, name, ...(signal ? { signal } : {}), ...idle });
       }
-      sessionId = result.iterations.at(-1)?.sessionId;
+      sessionId = [result.iterations.at(-1)?.sessionId, wrapped.stream.sessionId(), resumedSession].find(Boolean);
       commits = result.commits.map((c) => c.sha);
       runTokens = wrapped.tokens(result.iterations);
       runOutcome = commits.length > 0 ? "committed" : "no-commits";
