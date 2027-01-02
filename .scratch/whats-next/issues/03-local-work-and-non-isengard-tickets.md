@@ -23,17 +23,26 @@ Preserve the group ordering in `project.waiting` and `project.unfinished`: oldes
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 **Size:** medium (~300 lines)
 
-- [ ] A clean, fully pushed project produces no uncommitted or unpushed items; modified tracked files and untracked files produce one `uncommitted` item with the exact count and first six file names.
-- [ ] Commits ahead of a remote branch and commits on a local branch with no remote branch both produce one `unpushed` item with the exact commit count, using only Git 2.38-compatible read-only commands and never running `git fetch`.
-- [ ] In a project without Isengard, unblocked `ready-for-human` and `needs-info` tickets appear in `project.waiting` with their unticked `- [ ]` steps; blocked tickets and other unfinished tickets appear in `project.unfinished` with their unfinished blockers; `done` and `wontfix` tickets are omitted; and a spec without tickets appears in `project.unfinished`.
-- [ ] In a project with Isengard installed, `.scratch/` tickets and specs are excluded from What's next items.
-- [ ] Items without a date sort after dated GitHub items in `project.waiting` and `project.unfinished`, and a Git failure on one project records a warning without stopping other projects.
-- [ ] Reading a project leaves its `.git/index` unchanged, tested with a tracked file whose modification time changed but whose content did not.
+- [x] A clean, fully pushed project produces no uncommitted or unpushed items; modified tracked files and untracked files produce one `uncommitted` item with the exact count and first six file names.
+- [x] Commits ahead of a remote branch and commits on a local branch with no remote branch both produce one `unpushed` item with the exact commit count, using only Git 2.38-compatible read-only commands and never running `git fetch`.
+- [x] In a project without Isengard, unblocked `ready-for-human` and `needs-info` tickets appear in `project.waiting` with their unticked `- [ ]` steps; blocked tickets and other unfinished tickets appear in `project.unfinished` with their unfinished blockers; `done` and `wontfix` tickets are omitted; and a spec without tickets appears in `project.unfinished`.
+- [x] In a project with Isengard installed, `.scratch/` tickets and specs are excluded from What's next items.
+- [x] Items without a date sort after dated GitHub items in `project.waiting` and `project.unfinished`, and a Git failure on one project records a warning without stopping other projects.
+- [x] Reading a project leaves its `.git/index` unchanged, tested with a tracked file whose modification time changed but whose content did not.
 - [ ] Add HTTP tests in `test/whats-next-local.test.mjs` using real temporary Git repositories (including a local bare remote for pushed/unpushed/no-remote-branch cases) and fake `gh`; verify `npm test` at root and `npm run check` in `engine/` pass.
 
 ## Comments
 
 Check Git 2.38 compatibility (`git -c core.quotePath=false status --porcelain=v1 -uall` and `git rev-list --count HEAD --not --remotes` are both standard in Git 2.38+). Do not call `.trim()` on `git status --porcelain=v1` output before splitting lines: an unstaged modification starts with a leading space (`" M file"`), which `.trim()` strips and breaks `.slice(3)` on the first entry (split on `/\r?\n/` and filter empty lines, or use `-z`). Keep fixtures free of private names or real paths.
+
+### Implementation notes
+
+- `server.mjs` forwards `ticketsDirOf` in `helpers` to `readWhatsNext` in `whats-next.mjs` (which defaults to `.scratch` when `ticketsDirOf` is omitted in direct unit calls).
+- Every Git command in `whats-next.mjs` runs with `--no-optional-locks` (`remote get-url origin`, `-c core.quotePath=false status --porcelain=v1 -z -uall`, `rev-list --count HEAD --not --remotes`, `branch --show-current`, and unborn-HEAD checks `symbolic-ref -q HEAD` + `rev-parse --verify --quiet HEAD`). Using `-z` avoids `.trim()` bugs on leading status spaces and handles spaces, UTF-8 names, and renames/copies (`orig -> dest`) cleanly while keeping `.git/index` unchanged.
+- Local Git work items carry `createdAt: null`, so `compareCreatedAtAsc` places them after dated GitHub items: `uncommitted` includes `count`, `files` (first 6), and `allFiles` (full list for the expand view); `unpushed` includes `count` and `branch` (`null` on detached `HEAD`).
+- For projects with `isengardInstalled === false`, `readLocalTicketsAndSpecs` resolves `ticketsDirOf(projectPath)`, verifies symlink/path containment inside the project root (excluding `.git` and `.isengard`), parses markdown fields (`Status:`, `Blocked by:`, `# ` title, unticked `- [ ]` steps ignoring fenced code blocks), resolves same-feature and cross-feature blockers across all features, routes unblocked `ready-for-human`/`needs-info` tickets to `project.waiting`, routes other unfinished tickets and specs without ticket files (excluding `planned`/`done`/`wontfix`) to `project.unfinished`, and omits `done`/`wontfix` tickets. Projects with `isengardInstalled === true` never read `.scratch/` tickets or specs (ADR 0032).
+- `test/whats-next.test.mjs` and `test/whats-next-github.test.mjs` fixtures were updated so fake Isengard `node_modules/` directories are listed in `.git/info/exclude` and git-call assertions account for the new read-only `--no-optional-locks` local Git checks.
+- `node --check` passed on all modified/added `.mjs` files, and `test/whats-next-local.test.mjs`, `test/whats-next.test.mjs`, `test/whats-next-github.test.mjs`, `test/tickets.test.mjs`, and `test/other-devices.test.mjs` all pass. The final criterion remains unticked because full `npm test` and `cd engine && npm run check` wait for Isengard's check.
