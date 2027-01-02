@@ -28,16 +28,23 @@ Run per-project readers in parallel with bounded concurrency (a few at a time, e
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 **Size:** medium (~350 lines)
 
-- [ ] `whatsNext` is re-read from `palantir.config.json` on each request: `true` enables it, omitted or `false` disables it with `whatsNextError: null`, and any other value disables it and sets `config.whatsNextError` in `/state`. Changing `whatsNext` takes effect on the next request without a server restart.
-- [ ] `GET /whats-next` passes through `requestAccess`: local requests and listed `allowedAddresses` requests succeed when enabled, and unlisted `Host` or disallowed `Origin` requests receive JSON 403. When `whatsNext` is off, `GET /whats-next` returns HTTP 404 JSON and invokes no `git` or `gh` commands.
-- [ ] Two concurrent `GET /whats-next` requests share a single reading (`gh` and per-project scans run once), while a subsequent request after completion runs a fresh reading with no caching.
-- [ ] Direct Git subdirectories of `PROJECTS_DIR` are included when Isengard is installed (regardless of owner or remote) or when `origin` is a `github.com` SSH or HTTPS URL owned by the signed-in `gh` user (case-insensitive). Other repos and non-Git folders are omitted silently. When `gh` cannot report the signed-in user, Isengard projects are still returned alongside a top-level warning.
-- [ ] Projects are read in parallel with bounded concurrency and per-command timeouts; a hanging or failing project records a warning on itself without stopping other projects, and no `git fetch` or repo mutation ever runs.
+- [x] `whatsNext` is re-read from `palantir.config.json` on each request: `true` enables it, omitted or `false` disables it with `whatsNextError: null`, and any other value disables it and sets `config.whatsNextError` in `/state`. Changing `whatsNext` takes effect on the next request without a server restart.
+- [x] `GET /whats-next` passes through `requestAccess`: local requests and listed `allowedAddresses` requests succeed when enabled, and unlisted `Host` or disallowed `Origin` requests receive JSON 403. When `whatsNext` is off, `GET /whats-next` returns HTTP 404 JSON and invokes no `git` or `gh` commands.
+- [x] Two concurrent `GET /whats-next` requests share a single reading (`gh` and per-project scans run once), while a subsequent request after completion runs a fresh reading with no caching.
+- [x] Direct Git subdirectories of `PROJECTS_DIR` are included when Isengard is installed (regardless of owner or remote) or when `origin` is a `github.com` SSH or HTTPS URL owned by the signed-in `gh` user (case-insensitive). Other repos and non-Git folders are omitted silently. When `gh` cannot report the signed-in user, Isengard projects are still returned alongside a top-level warning.
+- [x] Projects are read in parallel with bounded concurrency and per-command timeouts; a hanging or failing project records a warning on itself without stopping other projects, and no `git fetch` or repo mutation ever runs.
 - [ ] Add HTTP tests in `test/whats-next.test.mjs` using real `server.mjs`, temporary Git repos, fake `gh`, scratch `PROJECTS_DIR` / `PALANTIR_CONFIG` / `ISENGARD_HOME`, and made-up project and account names only; verify all tests pass with `npm test` at the repo root and `npm run check` in `engine/`.
 
 ## Comments
 
 Keep What's next server logic in `whats-next.mjs` imported by `server.mjs` so `server.mjs` stays readable and tickets 02–04 can extend clean, focused functions. Ensure `palantir.config.example.json` stays untouched and valid without `whatsNext`.
+
+### Implementation notes
+
+- `whats-next.mjs` exports `parseWhatsNext`, `parseGitHubOrigin`, `runCommand`, `mapWithConcurrency`, `readSignedInGitHubUser`, `whatsNextTimeoutMs`, and `readWhatsNext` (default concurrency `5`, default per-command timeout `15000` ms overridable via `PALANTIR_WHATS_NEXT_TIMEOUT_MS`, with an optional `readProject` hook so tickets 02–03 can plug in per-project readers inside the same bounded-concurrency pool and error boundary).
+- On malformed `palantir.config.json`, `loadConfig()` keeps its existing `"valid JSON object"` wording on `config.allowedAddressesError`, `config.whatsNext` is `false`, `config.whatsNextError` is `null` (reserved for invalid `whatsNext` values), and `GET /whats-next` returns HTTP 404 JSON without invoking external commands.
+- A missing `origin` remote on an Isengard repository sets `hasGitHubOrigin: false` with no warning; an unexpected `git` failure or timeout records a warning on that project without affecting others.
+- `test/whats-next.test.mjs` is added and passes alongside `test/other-devices.test.mjs`, `test/state.test.mjs`, `test/terminal.test.mjs`, and `test/ideas.test.mjs`. The final criterion remains unticked because full `npm test` and `cd engine && npm run check` verification waits for Isengard's check.

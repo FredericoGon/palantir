@@ -10,6 +10,7 @@ import { isIP } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseWhatsNext, readWhatsNext } from "./whats-next.mjs";
 
 // Optional local settings, gitignored: see palantir.config.example.json.
 const CONFIG_PATH = process.env.PALANTIR_CONFIG ?? fileURLToPath(new URL("./palantir.config.json", import.meta.url));
@@ -574,12 +575,13 @@ async function scan(config) {
     const limits = projectLimits(projectConfig);
     projects.push({ name, isengardInstalled, isengardVersion, limits, worktrees, runs: runs.slice(0, MAX_RUNS_PER_PROJECT), tickets, questions, session, watch, setupIssues });
   }
-  const { places = {}, roles = {}, order = [], terminal } = config;
+  const { places = {}, roles = {}, order = [], terminal, whatsNext } = config;
   const term = parseTerminalConfig(terminal);
+  const wn = parseWhatsNext(whatsNext);
   // Projects named in "order" come first, in that order; the rest follow by name.
   const rank = (p) => { const i = order.indexOf(p.name); return i < 0 ? order.length : i; };
   projects.sort((a, b) => rank(a) - rank(b));
-  return { root: ROOT, scannedAt: new Date().toISOString(), config: { places, roles, terminal: { configured: term.status === "ok", error: term.error } }, lessonInbox: home.lessonInbox, projects };
+  return { root: ROOT, scannedAt: new Date().toISOString(), config: { places, roles, terminal: { configured: term.status === "ok", error: term.error }, whatsNext: wn.enabled, whatsNextError: wn.error }, lessonInbox: home.lessonInbox, projects };
 }
 
 // ---------- POST /answer: runs the project's own installed Isengard, never a shell, global copy or npx ----------
@@ -1618,6 +1620,26 @@ async function serveActivity(url, res) {
   });
 }
 
+let whatsNextInFlight = null;
+async function serveWhatsNext(_url, res, config) {
+  const { enabled, error } = parseWhatsNext(config.whatsNext);
+  if (!enabled) {
+    return reply(res, 404, { error: error ?? 'What\'s next is off. Set "whatsNext": true in palantir.config.json to enable it.' });
+  }
+  if (!whatsNextInFlight) {
+    let pending;
+    pending = Promise.resolve()
+      .then(() => readWhatsNext({ root: ROOT, places: config.places }))
+      .finally(() => {
+        if (whatsNextInFlight === pending) whatsNextInFlight = null;
+      });
+    whatsNextInFlight = pending;
+  }
+  const data = await whatsNextInFlight;
+  if (res.writableEnded) return;
+  return reply(res, 200, data);
+}
+
 const html = new URL("./index.html", import.meta.url);
 const postRoutes = new Map([
   ["/answer", answerQuestion], ["/action", runAction], ["/terminal", openTerminal], ["/chat", openChat],
@@ -1625,6 +1647,7 @@ const postRoutes = new Map([
 const readRoutes = new Map([
   ["/activity", serveActivity], ["/chat-list", chatList], ["/tickets", ticketList], ["/quota", quotaReport],
   ["/pulls", pullList], ["/fix-list", fixList], ["/ideas", ideaList], ["/file", serveFile],
+  ["/whats-next", serveWhatsNext],
 ]);
 
 function refuseRequest(req, res, error) {
@@ -1654,7 +1677,7 @@ async function handle(req, res) {
     return post(req, res, config);
   }
   const [path, query] = req.url.split("?", 2);
-  if (req.method === "GET" && (query !== undefined || path === "/activity" || path === "/chat-list")) {
+  if (req.method === "GET" && (query !== undefined || path === "/activity" || path === "/chat-list" || path === "/whats-next")) {
     const read = readRoutes.get(path);
     if (read) return read(new URL(req.url, "http://localhost"), res, config);
   }
