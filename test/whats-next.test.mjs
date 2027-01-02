@@ -7,6 +7,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseGitHubOrigin, readWhatsNext } from "../whats-next.mjs";
 import { serverPort } from "./server-ready.mjs";
 
 const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
@@ -570,5 +571,41 @@ if (project === "hang-isengard") {
   } finally {
     await stopServer(isoServer);
     await rm(isoDir, { recursive: true, force: true });
+  }
+});
+
+test("parseGitHubOrigin rejects malformed or non-GitHub URLs and readWhatsNext treats git exit code 2 as missing origin regardless of locale", async () => {
+  assert.deepEqual(parseGitHubOrigin("git@github.com:Owner/my.repo.git"), { owner: "Owner", repo: "my.repo" });
+  assert.deepEqual(parseGitHubOrigin("ssh://git@github.com:22/Owner/repo"), { owner: "Owner", repo: "repo" });
+  assert.deepEqual(parseGitHubOrigin("https://github.com/Owner/repo/"), { owner: "Owner", repo: "repo" });
+  for (const bad of [
+    "",
+    "http://github.com/Owner/repo.git",
+    "https://github.com/Owner/.git",
+    "https://github.com.example.test/Owner/repo.git",
+    "git@github.com.example.test:Owner/repo.git",
+    "git@github.com:22:Owner/repo.git",
+    "https://github.com/Owner/repo?tab=readme",
+  ]) {
+    assert.equal(parseGitHubOrigin(bad), null, bad);
+  }
+
+  const localeDir = await realpath(await mkdtemp(join(tmpdir(), "palantir-whats-next-locale-")));
+  try {
+    const repo = join(localeDir, "local-isengard");
+    await initGitRepo(repo, null, { isengard: true });
+    const data = await readWhatsNext({
+      root: localeDir,
+      runCmd: async (bin) => {
+        if (bin === "gh") return { code: 0, signal: null, out: "dev-alder\n", err: "", timedOut: false, errorCode: null };
+        return { code: 2, signal: null, out: "", err: "erreur: Aucun dépôt distant nommé 'origin'\n", timedOut: false, errorCode: null };
+      },
+    });
+    assert.equal(data.projects.length, 1);
+    assert.equal(data.projects[0].name, "local-isengard");
+    assert.equal(data.projects[0].hasGitHubOrigin, false);
+    assert.deepEqual(data.projects[0].warnings, []);
+  } finally {
+    await rm(localeDir, { recursive: true, force: true });
   }
 });

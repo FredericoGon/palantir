@@ -37,7 +37,7 @@ export function runCommand(bin, args, { cwd, timeoutMs = whatsNextTimeoutMs() } 
     try {
       child = spawn(bin, args, options);
     } catch (e) {
-      return resolveRun({ code: null, out, err: e.message, timedOut: false, errorCode: e.code ?? null });
+      return resolveRun({ code: null, signal: null, out, err: e.message, timedOut: false, errorCode: e.code ?? null });
     }
     const timer = setTimeout(() => {
       try { child.kill("SIGTERM"); } catch {}
@@ -45,17 +45,19 @@ export function runCommand(bin, args, { cwd, timeoutMs = whatsNextTimeoutMs() } 
         try { child.kill("SIGKILL"); } catch {}
       }, 500);
       killTimer.unref?.();
-      finish({ code: null, out, err: "timed out", timedOut: true, errorCode: null });
+      finish({ code: null, signal: null, out, err: "timed out", timedOut: true, errorCode: null });
     }, timeoutMs);
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { err += d; });
     child.on("error", (e) => {
       clearTimeout(killTimer);
-      finish({ code: null, out, err: e.message, timedOut: false, errorCode: e.code ?? null });
+      finish({ code: null, signal: null, out, err: e.message, timedOut: false, errorCode: e.code ?? null });
     });
-    child.on("close", (code) => {
+    child.on("close", (code, signal) => {
       clearTimeout(killTimer);
-      finish({ code, out, err, timedOut: false, errorCode: null });
+      finish({ code, signal: signal ?? null, out, err, timedOut: false, errorCode: null });
     });
   });
 }
@@ -67,7 +69,7 @@ function parseOwnerRepo(path) {
   const [owner, rawRepo] = parts;
   const repo = rawRepo.replace(/\.git$/i, "");
   if (!owner || !repo) return null;
-  if (/[\s?#]/.test(owner) || /[\s?#]/.test(repo)) return null;
+  if (/[\s?#:]/.test(owner) || /[\s?#:]/.test(repo)) return null;
   if (owner === "." || owner === ".." || repo === "." || repo === "..") return null;
   return { owner, repo };
 }
@@ -113,7 +115,8 @@ function ghLoginFailure(r) {
     return "gh is not signed in (run `gh auth login`)";
   }
   const detail = firstLine(r.err || r.out);
-  return `gh failed (${detail || `exit ${r.code}`})`;
+  const status = r.signal ? `killed by ${r.signal}` : `exit ${r.code}`;
+  return `gh failed (${detail || status})`;
 }
 
 export async function readSignedInGitHubUser({ runCmd = runCommand, timeoutMs = whatsNextTimeoutMs() } = {}) {
@@ -185,7 +188,8 @@ function originFailureReason(r) {
   if (r.timedOut) return "git timed out";
   if (r.errorCode === "ENOENT" || /ENOENT/.test(r.err)) return "git is not installed";
   const detail = firstLine(r.err || r.out);
-  return detail || `git exited with ${r.code}`;
+  if (detail) return detail;
+  return r.signal ? `git killed by ${r.signal}` : `git exited with ${r.code}`;
 }
 
 async function inspectProject(candidate, { ghLogin, runCmd, timeoutMs, readProject }) {
@@ -202,7 +206,8 @@ async function inspectProject(candidate, { ghLogin, runCmd, timeoutMs, readProje
     const ownedByUser = Boolean(parsed && ghLogin && parsed.owner.toLowerCase() === ghLogin.toLowerCase());
     if (!isengardInstalled && !ownedByUser) return null;
   } else {
-    const noOrigin = !remote.timedOut && remote.errorCode === null && /No such remote 'origin'/i.test(`${remote.err}\n${remote.out}`);
+    const noOrigin = !remote.timedOut && remote.errorCode === null
+      && (remote.code === 2 || /No such remote 'origin'/i.test(`${remote.err}\n${remote.out}`));
     if (!isengardInstalled) return null;
     if (!noOrigin) warnings.push(`Could not read origin remote: ${originFailureReason(remote)}.`);
   }
