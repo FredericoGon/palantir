@@ -1620,35 +1620,34 @@ async function serveActivity(url, res) {
   });
 }
 
-let whatsNextInFlight = null;
+const whatsNextInFlight = new Map();
 async function serveWhatsNext(_url, res, config) {
   const { enabled, error } = parseWhatsNext(config.whatsNext);
   if (!enabled) {
     return reply(res, 404, { error: error ?? 'What\'s next is off. Set "whatsNext": true in palantir.config.json to enable it.' });
   }
-  if (!whatsNextInFlight) {
-    let pending;
-    pending = Promise.resolve()
-      .then(() => readWhatsNext({
-        root: ROOT,
-        places: config.places,
-        helpers: {
-          installedVersion,
-          versionAtLeast,
-          TICKETS_NEEDS,
-          readRecords,
-          buildTickets,
-          waitingOf,
-          ideasFailure,
-          ticketsDirOf,
-        },
-      }))
-      .finally(() => {
-        if (whatsNextInFlight === pending) whatsNextInFlight = null;
-      });
-    whatsNextInFlight = pending;
+  const sessionSetting = JSON.stringify(config.sessionLessons);
+  if (!whatsNextInFlight.has(sessionSetting)) {
+    const pending = readWhatsNext({
+      root: ROOT,
+      places: config.places,
+      sessionLessons: config.sessionLessons,
+      helpers: {
+        expandHome,
+        isengardHome,
+        installedVersion,
+        versionAtLeast,
+        TICKETS_NEEDS,
+        readRecords,
+        buildTickets,
+        waitingOf,
+        ideasFailure,
+        ticketsDirOf,
+      },
+    }).finally(() => whatsNextInFlight.delete(sessionSetting));
+    whatsNextInFlight.set(sessionSetting, pending);
   }
-  const data = await whatsNextInFlight;
+  const data = await whatsNextInFlight.get(sessionSetting);
   if (res.writableEnded) return;
   return reply(res, 200, data);
 }
