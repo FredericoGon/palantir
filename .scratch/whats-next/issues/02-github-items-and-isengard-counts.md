@@ -1,0 +1,48 @@
+# 02: Collect GitHub pull requests, issues, ideas and Isengard counts in GET /whats-next
+
+**What to build:** Extend `whats-next.mjs` (passing any shared helpers from `server.mjs` such as `installedVersion`, `versionAtLeast`, `TICKETS_NEEDS`, `readRecords`, `buildTickets`, `waitingOf`, and `ideasFailure`) so each discovered project in `GET /whats-next` collects its GitHub pull requests, open issues, open ideas, and Isengard waiting count.
+
+For each project where Isengard is installed:
+
+- Run `node_modules/.bin/isengard tickets --json` under the per-command timeout when the installed version is at least `TICKETS_NEEDS` (`0.6.0`).
+- Collect the set of branches belonging to unfinished tickets (`status !== "done"`, `status !== "wontfix"`, `state !== "done"`) and unfinished plans (`plan !== null && plan !== "planned"`, using `planBranch`).
+- Count what waits for the developer on the main page: `waitingForYou.length` plus features whose `plan` is `"ready"`, `"waiting-for-answer"`, or `"awaiting-review"`. Sum these counts across projects into the top-level `waitingOnMainPage`.
+- If `isengard tickets --json` cannot be run or fails (or returns unreadable output):
+  - Fall back to `.isengard/runs.jsonl` (via `buildTickets(records)`) for the branches of unfinished tickets and plans, excluding any ticket whose latest outcome is `"merged"` or whose local ticket file at `ticketPath` already has status `done` or `wontfix`.
+  - Tell the caller that the project's Isengard tickets were not counted. When Isengard gives a normal reason — such as `"No feature branch is checked out"` (see `notOnFeatureBranchRefusal` in `engine/src/core/feature-branch.ts`) — record it in `project.notes` (not `project.warnings`) so it is not treated as an error. Otherwise record it in `project.warnings`.
+
+For each project that has a GitHub `origin` (or attempts `gh` as an Isengard project):
+
+- Read open pull requests with `gh pr list --state open --limit 200 --json number,title,body,createdAt,updatedAt,url,headRefName,isDraft,statusCheckRollup,comments` (verify exact field names with `gh pr list --help`).
+- Exclude any pull request whose `headRefName` matches an unfinished ticket's or plan's branch in the same repo. A ticket marked `done` or `wontfix` no longer hides its pull request.
+- Assign every remaining pull request one status tag in this order:
+  1. `"Draft"` when `isDraft` is true;
+  2. `"No checks"` when `statusCheckRollup` is empty or absent;
+  3. `"Checks failed"` when any check run has a failing conclusion (`FAILURE`, `TIMED_OUT`, `CANCELLED`, `ACTION_REQUIRED`, `STARTUP_FAILURE`, `STALE`) or any status context has state `FAILURE` or `ERROR`;
+  4. `"Checks running"` when any check run is not `COMPLETED` or any status context is `PENDING` or `EXPECTED`;
+  5. `"Ready to review"` otherwise.
+- Add remaining pull requests to `project.waiting` with stable `id`, `kind: "pr"`, `ref: "PR <number>"`, `number`, `title`, `tag`, `createdAt`, `updatedAt`, `url`, `body`, and `comments` (`author`, `body`, `createdAt`).
+- Read open issues with `gh issue list --state open --limit 200 --json number,title,body,createdAt,updatedAt,url,labels,comments` (verify exact field names with `gh issue list --help`).
+- Split open issues by whether their `labels` contain `idea` (case-insensitive on label name):
+  - Issues without `idea` go into `project.unfinished` (`kind: "issue"`, `ref: "#<number>"`, `number`, `title`, `createdAt`, `updatedAt`, `url`, `body`, `comments`).
+  - Issues with `idea` go into `project.ideas` (`kind: "idea"`, `ref: "#<number>"`, `number`, `title`, `priority`: `"high"` if `high priority` label is present even when `low priority` is also present, `"low"` if only `low priority` is present, else `"normal"`, `createdAt`, `updatedAt`, `url`, `body`, `comments`).
+- Sort `project.ideas` by priority (`"high"`, then `"normal"`, then `"low"`), oldest `createdAt` first within each group (items without a date last).
+- Sort `project.waiting` and `project.unfinished` oldest `createdAt` first, items without a date last.
+- If `gh pr list` returns 200 pull requests or `gh issue list` returns 200 issues, set `project.truncated.prs` or `project.truncated.issues` to `true` so the view can say that more exist.
+- If a `gh` command fails or times out for one project, record a clear warning in `project.warnings` without affecting other projects. Never modify GitHub or any repo.
+
+**Blocked by:** 01
+
+**Status:** ready-for-agent
+**Size:** medium (~350 lines)
+
+- [ ] Open pull requests on an unfinished ticket's branch or an unfinished plan's branch (from `isengard tickets --json`) are excluded, while pull requests on a `done` ticket's branch, a `wontfix` ticket's branch, or a branch of no ticket appear in `project.waiting`.
+- [ ] When `isengard tickets --json` fails, pull request branch filtering falls back to `.isengard/runs.jsonl` records; a normal refusal such as `"No feature branch is checked out"` is recorded in `project.notes` (not `project.warnings`), while an unexpected failure is recorded in `project.warnings`.
+- [ ] Every waiting pull request carries the exact check status `"Draft"`, `"Checks failed"`, `"Checks running"`, `"No checks"`, or `"Ready to review"`, plus its full `body` and `comments`.
+- [ ] `waitingOnMainPage` sums Isengard's `waitingForYou` entries and plans in `ready`, `waiting-for-answer`, or `awaiting-review` across projects (excluding `answered`, `paused`, and `planned`).
+- [ ] Open issues without `idea` land in `project.unfinished` (oldest first), open `idea` issues land in `project.ideas` sorted high priority -> rest -> low priority (oldest first within each, both labels counted as high), and reaching 200 pull requests or 200 issues sets `project.truncated.prs` / `project.truncated.issues`.
+- [ ] Add HTTP tests in `test/whats-next-github.test.mjs` with fake `gh` and `isengard` stand-ins covering all PR filtering cases, all 5 PR check states, fallback to run records, normal vs error Isengard refusals, waiting count, idea priority order, 200 limit, comments/body forwarding, and per-project `gh` failure/timeout isolation; verify `npm test` at root and `npm run check` in `engine/` pass.
+
+## Comments
+
+Check real `gh pr list --json` and `gh issue list --json` output shapes (especially `statusCheckRollup` entries for CheckRun vs StatusContext and `comments` author shapes) before writing fixtures, using made-up projects and accounts only.
