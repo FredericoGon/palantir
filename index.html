@@ -3010,14 +3010,50 @@ function whatsNextMap(place, { quests, openId }) {
     <div class="wn-map-markers">${markers}</div></div>`;
 }
 
+function wnPlainQuestInline(line) {
+  const code = /(?<![\p{L}\p{N}\p{M}`])(?<ticks>`+)(?!`)(?<code>.+?)(?<!`)\k<ticks>(?![\p{L}\p{N}\p{M}`])/u;
+  const link = /!?\[(?<label>[^\]]*)\]\((?:[^()]|\([^()]*\))*\)/;
+  const emphasis = /(?<![\p{L}\p{N}\p{M}*_~])(?<marks>\*{1,3}|_{1,3}|~~)(?![\s*_~])(?<emphasis>.+?)(?<![\s*_~])\k<marks>(?![\p{L}\p{N}\p{M}*_~])/u;
+  return line.replace(new RegExp([code.source, link.source, emphasis.source].join("|"), "gu"),
+    (...match) => {
+      const { code, label, emphasis } = match.at(-1);
+      return code ?? wnPlainQuestInline(label ?? emphasis);
+    });
+}
+
+function wnPlainQuestText(body) {
+  let fence = null;
+  return body.replace(/<!--[\s\S]*?-->/g, "").split(/\r\n?|\n/).map((line) => {
+    const marker = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) {
+        fence = null;
+        return "";
+      }
+      return line;
+    }
+    if (marker) {
+      fence = marker[1];
+      return "";
+    }
+    return wnPlainQuestInline(line
+      .replace(/^[ \t]*(?:>[ \t]*)+/, "")
+      .replace(/^[ \t]*#{1,6}(?:[ \t]+|$)(.*?)(?:[ \t]+#+[ \t]*)?$/, "$1")
+      .replace(/^[ \t]*[-*+][ \t]+/, "")
+      .replace(/^([ \t]*(?:\d+[.)][ \t]+)?)\[[ xX]\](?:[ \t]+|$)/, "$1"));
+  }).join(" ").replace(/\s+/g, " ").trim();
+}
+
 function wnQuestExcerpt({ item, group }) {
   const entries = item.kind === "uncommitted" ? (item.files ?? item.allFiles)?.slice(0, 6)
     : item.kind === "ticket" && group.key === "waiting" ? item.steps : null;
   if (entries) return entries.length
     ? `<div class="wn-excerpt"><ul>${entries.map((text) => `<li>${esc(text)}</li>`).join("")}</ul></div>` : "";
-  const text = item.body?.replace(/\s+/g, " ").trim();
+  const text = wnPlainQuestText(item.body ?? "");
   if (!text) return "";
-  const preview = text.length > 260 ? `${text.slice(0, 260).trimEnd()}…` : text;
+  const limit = 260;
+  const wordEnd = text.lastIndexOf(" ", limit);
+  const preview = text.length > limit ? `${text.slice(0, wordEnd > 0 ? wordEnd : limit)}…` : text;
   return `<div class="wn-excerpt">${esc(preview)}</div>`;
 }
 

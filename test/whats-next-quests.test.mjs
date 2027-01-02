@@ -137,6 +137,51 @@ test("an open quest renders four ordered parts and escapes text even inside acti
   assert.match(html, /data-wn-expand="pr:1"[^>]+aria-label="[^"]+"/);
 });
 
+async function questWithBody(body) {
+  const ui = openPage();
+  await ui.read(reading(project({ waiting: [pull(1, { body })] })));
+  return ui.html();
+}
+
+const questExcerpt = (html) => /<div class="wn-excerpt">([^<]*)<\/div>/.exec(html)?.[1];
+
+test("quest excerpts remove Markdown block markers and retain fenced code and list numbers", async () => {
+  const html = await questWithBody([
+    "### Overview ###", "<!-- hidden", "metadata -->", "> > A quote", "- [ ] First",
+    "+ [X] Second", "* Third", "12. [x] Twelfth", "13) Thirteenth", "[ ] Next",
+    "```sh", "# A shell comment", "echo 2 * 3 * 4", "```",
+    "~~~text", "- literal code", "~~~",
+  ].join("\r\n"));
+  assert.equal(questExcerpt(html),
+    "Overview A quote First Second Third 12. Twelfth 13) Thirteenth Next # A shell comment echo 2 * 3 * 4 - literal code");
+});
+
+test("quest excerpts show inline Markdown as escaped text and preserve ordinary punctuation", async () => {
+  const html = await questWithBody([
+    "**Strong** __also strong__ *emphasis* _also emphasis_ ~~removed~~ `<code>`.",
+    "[Read **more**](https://example.test/guide_(draft)) ![A <diagram>](diagram.png).",
+    "snake_case_name, 2 * 3 * 4, #12 and a_b. Also a*b*c and a__b__c.",
+  ].join("\n"));
+  assert.equal(questExcerpt(html),
+    "Strong also strong emphasis also emphasis removed &lt;code&gt;. Read more A &lt;diagram&gt;. "
+    + "snake_case_name, 2 * 3 * 4, #12 and a_b. Also a*b*c and a__b__c.");
+});
+
+test("a comment-only quest body has an expand button and no excerpt", async () => {
+  const html = await questWithBody(" \n<!-- private\n metadata -->\n<!-- more --> ");
+  assert.doesNotMatch(html, /wn-excerpt|metadata/);
+  assert.match(html, /data-wn-expand="pr:1"/);
+});
+
+test("quest excerpts trim at the last complete word, or at the limit for an unbroken word", async () => {
+  const words = "word ".repeat(50) + "end";
+  assert.equal(questExcerpt(await questWithBody(`**${words}** unfinished`)), `${words}…`);
+  assert.equal(questExcerpt(await questWithBody(`${words} second remaining`)), `${words} second…`);
+  const word = "a".repeat(260);
+  assert.equal(questExcerpt(await questWithBody(`**${word}**`)), word);
+  assert.equal(questExcerpt(await questWithBody(`${word}extra`)), `${word}…`);
+});
+
 function questControls(ui, openIndex = 0) {
   const controls = new Map();
   const box = { dataset: { wnProject: "project-a" }, querySelector: (selector) => controls.get(selector) };
