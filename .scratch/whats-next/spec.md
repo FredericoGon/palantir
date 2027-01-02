@@ -1,6 +1,6 @@
 # What's next: choose what to pick up now
 
-**Status:** ready-for-planner
+**Status:** planned
 
 Decision record: `docs/adr/0032-whats-next-never-repeats-the-other-views.md`. It builds on ADR 0009 (Palantír only reads tickets and ideas) and ADR 0031 (who can use Palantír). It uses the terms What's next, Loose end, Idea, Session lesson, Lesson inbox and Place in `CONTEXT.md`.
 
