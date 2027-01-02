@@ -12,6 +12,7 @@ const slice = (from, to) => {
   return page.slice(start, end);
 };
 const script = [
+  "const demo = false;",
   slice("const esc =", "\n"),
   slice("const COLS =", "\n"),
   slice("const ago =", "\n"),

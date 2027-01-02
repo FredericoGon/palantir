@@ -13,6 +13,7 @@ const slice = (from, to) => {
 const escSource = slice("const esc =", "\n");
 const markdownSource = slice("const mdEmphasis =", "const DEMO_SPEC");
 const script = [
+  "const demo = false;",
   escSource,
   slice("const COLS =", "\n"),
   slice("const ago =", "\n"),

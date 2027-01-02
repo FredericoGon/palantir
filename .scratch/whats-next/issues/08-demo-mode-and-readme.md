@@ -28,14 +28,21 @@
 
 **Blocked by:** 07
 
-**Status:** ready-for-agent
+**Status:** done
 **Size:** medium (~250 lines)
 
-- [ ] With `demo=1`, variant `D` is available in the switcher and at `?variant=D&demo=1` even when `whatsNext` is off or missing in `palantir.config.json`, and neither opening nor refreshing `D` calls `GET /whats-next`.
-- [ ] The demo data uses made-up projects and names only and renders every kind of row (PR check states, non-Isengard waiting ticket with unticked steps, blocked ticket, spec without tickets, non-idea issue, uncommitted files with >6 names, unpushed commits, high/normal/low priority ideas), a warning, a quiet project, a crowded map (fewer markers than quest rows), both lesson parts, and `"N more waiting on the main page"`.
-- [ ] `README.md` documents `?variant=D`, `whatsNext`, and `sessionLessons` (`folder` and `command`), and `palantir.config.example.json` stays valid without them.
+- [x] With `demo=1`, variant `D` is available in the switcher and at `?variant=D&demo=1` even when `whatsNext` is off or missing in `palantir.config.json`, and neither opening nor refreshing `D` calls `GET /whats-next`.
+- [x] The demo data uses made-up projects and names only and renders every kind of row (PR check states, non-Isengard waiting ticket with unticked steps, blocked ticket, spec without tickets, non-idea issue, uncommitted files with >6 names, unpushed commits, high/normal/low priority ideas), a warning, a quiet project, a crowded map (fewer markers than quest rows), both lesson parts, and `"N more waiting on the main page"`.
+- [x] `README.md` documents `?variant=D`, `whatsNext`, and `sessionLessons` (`folder` and `command`), and `palantir.config.example.json` stays valid without them.
 - [ ] Add tests in `test/whats-next-demo.test.mjs` verifying demo availability when `whatsNext` is off, zero `/whats-next` network requests in demo mode, full coverage of every demo row kind/warning/quiet box/crowded map/lessons/escaping, and `palantir.config.example.json` loading with `whatsNext` off; verify `npm test` at root and `npm run check` in `engine/` pass.
 
 ## Comments
 
 Keep demo fixtures strictly fictional (public repo rule in `docs/agents/working-on-palantir.md`). Verify that `test/hover-label.test.mjs` and `test/activity.test.mjs` section-comment slices (`demo data`..`wiring`) remain intact in `index.html`.
+
+Decisions:
+- The demo data reuses the names of the existing demo projects (`demo-shire (fake)` and so on), so each keeps the place it has in Realms.
+- The crowded map is Erebor, which has room for 5 markers, with 8 ideas.
+- Ticking or unticking demo while What's next is open starts a new visit, so made-up and real quests never mix and a pending real reading is discarded.
+- The tests in `test/whats-next-demo.test.mjs` are written and pass. The last criterion stays unticked because it also needs `npm test` and `npm run check`, which wait for Isengard's check.
+- Demo mode was looked at in headless Firefox at 1400px and 500px wide. The 375px width, the keyboard and the open window are left to ticket 09.

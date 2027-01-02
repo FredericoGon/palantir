@@ -16,8 +16,8 @@ Needs Node 18 or newer. No dependencies to install.
 
 Open http://localhost:4321. The server listens on your own machine only.
 
-- `?variant=A|B|C` or the ← → keys switch layout: Council (board), Chronicle (24-hour timeline), Realms (maps, the default).
-- Tick **demo** (or add `&demo=1`) to add one fake project per place, each with agents at work, so you can check every map.
+- `?variant=A|B|C|D` or the ← → keys switch layout: Council (board), Chronicle (24-hour timeline), Realms (maps, the default) and What's next (what you could pick up now). What's next is there only when [`whatsNext`](#whats-next) is on in `palantir.config.json`, or in demo mode; otherwise `?variant=D` opens Realms.
+- Tick **demo** (or add `&demo=1`) to add one fake project per place, each with agents at work, so you can check every map. In demo mode, What's next shows only made-up projects and lessons, and never asks for your real What's next data.
 - **Hover label:** pointing at a live agent on a map, or at a run's sprite on a card or the timeline, shows a two-line label with the ticket's key and title (or agent and branch without Isengard) and the role with its latest step or outcome. A walking agent pauses while pointed at so you can click it.
 - **Activity panel:** clicking or tapping an agent on a map, or activating its sprite button on a card or the timeline (mouse or keyboard), opens the activity panel for that run's latest attempt: agent messages as plain text, commands that fold to their first line and expand on click, dimmed Sandcastle phase lines, highlighted errors, the count of earlier attempts in the log, and the run's retro under its own heading. For a finished Isengard run, **Chat about this run** confirms the approximate conversation size (and when tokens are sent: with your first message for Claude Code, or when the chat opens for Antigravity), whether an earlier chat is continued, whether Isengard is working in the project, and a choice of model. See [Opening a command in your terminal](#opening-a-command-in-your-terminal) for the run-log and read-only follow-up chat commands. The chat button is greyed out with the reason while the run or its retro is still going, when the run has no record or its conversation can't be opened, or when the project's Isengard is older than `0.23.0`. (Reopening the copy later directly in the provider's program, without Isengard, is not read-only.) Press Escape or click **close** to close the panel and return focus.
 - **Waiting for you:** in Realms and Council, a project's ticket list starts with the tickets only you can unblock and which others each one holds up. Click one to go to its card. It needs Isengard 0.27.0 or newer in that project.
@@ -108,6 +108,23 @@ Run it from the base branch with no uncommitted changes to tracked files. It exi
 ## Config
 
 Copy `palantir.config.example.json` to `palantir.config.json` (gitignored) to choose the projects folder, give projects their places, choose which come first (`order`; unlisted projects follow by name), map extra roles to characters (`gandalf`, `sam`, `legolas`, `gimli`, `aragorn`, `boromir`, `frodo`, `merry`, `pippin`), and optionally set `terminal`. Changes to `places`, `order`, `roles`, and `terminal` apply without a restart; `projectsDir` needs one.
+
+### What's next
+
+Two optional settings in the gitignored `palantir.config.json` control the What's next view. Palantír rereads them on each request, so edits take effect without restarting.
+
+```json
+{
+  "whatsNext": true,
+  "sessionLessons": {
+    "folder": "~/notes/session-lessons",
+    "command": "/review-session-lessons"
+  }
+}
+```
+
+- `whatsNext`: `true` turns the view on, and hides each project's list of ideas in the other views, since What's next lists them. Leave it out or set it to `false` to keep the view off. Any other value also leaves it off, and shows a configuration error on the page.
+- `sessionLessons`: where the lessons from your own chat sessions wait for a review. `folder` is the folder with their Markdown files (`~` is allowed) and `command` is the text that the copy button copies, for reviewing them. Both are required. Leave `sessionLessons` out to hide the session lessons part; an invalid value shows an error in that part.
 
 ### Using Palantír from another device
 

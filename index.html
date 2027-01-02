@@ -2975,6 +2975,104 @@ function demoActivity(run, now = Date.now()) {
   };
 }
 
+// What's next in demo mode: the same shape as GET /whats-next, using the demo projects' names so they keep their places.
+function demoWhatsNextPulls(at) {
+  const pull = (number, days, tag, title, body, comments = []) => ({
+    id: `pr:${number}`, kind: "pr", ref: `PR ${number}`, number, title, tag, createdAt: at(days), updatedAt: at(days / 2),
+    url: `https://github.com/example/demo/pull/${number}`, body, comments });
+  return [
+    pull(34, 9, "Ready to review", "Count the party guests twice", [
+      "## What changes", "", "The guest list is now counted **twice**, because *someone* always brings a cousin. See `countGuests()`.", "",
+      "- Counts hobbits and wizards apart", "- Keeps the cake large enough", "",
+      "1. Count the guests", "2. Count the cousins", "",
+      "### Before merging", "", "- [x] Bake a trial cake", "- [ ] Check the fireworks", "",
+      "| Guest | Slices |", "| --- | --- |", "| Hobbit | 4 |", "| Wizard | 1 |", "",
+      "> A wizard is never late for cake.", "",
+      "```js", "const slices = guests.length * 4;", "```", "",
+      "Read the [party guide](https://example.com/party-guide), or look at the plan: ![Plan of the field](https://example.com/field.png)", "",
+      "<b>Raw HTML stays text</b> and <img src=\"x\" onerror=\"alert(1)\"> is never loaded.",
+    ].join("\n"), [
+      { author: "rosie", body: "Looks good. **One question**: who counts the ponies?", createdAt: at(6) },
+      { author: "gaffer", body: "Not me.\n\n- I have potatoes\n- I have `taters`", createdAt: at(4.5) },
+    ]),
+    pull(36, 7, "Checks failed", "Repair the mill wheel", "The wheel turns again, but the **flour test** still fails."),
+    pull(37, 5, "Checks running", "Paint every round door green", "All doors get the same green.\n\n- [x] Front doors\n- [ ] Garden doors"),
+    pull(39, 3, "Draft", "Draw a map of the vegetable gardens", "A first sketch. The *pumpkins* are still missing."),
+    pull(40, 1, "No checks", "Correct the road sign to Bywater", ""),
+  ];
+}
+function demoWhatsNextLocal() {
+  const ticket = (id, title, status, steps, rest) => ({
+    id: `ticket:${id}`, kind: "ticket", ref: id, title, status, createdAt: null, ...rest,
+    body: [`# ${title}`, "", `**Status:** ${status}`, "", ...steps.map((text) => `- [ ] ${text}`), "- [x] Ask the innkeeper"].join("\n") });
+  const signSteps = ["Look at the new sign by daylight", "Check that the pony is still prancing", "Hang the sign above the door"];
+  const roomSteps = ["Choose how many rooms have round windows"];
+  return {
+    waiting: [
+      ticket("inn/01", "Approve the new inn sign", "ready-for-human", signSteps, { steps: signSteps }),
+      ticket("inn/02", "Decide on the hobbit-sized rooms", "needs-info", roomSteps, { steps: roomSteps }),
+    ],
+    unfinished: [
+      ticket("inn/03", "Number the hobbit-sized rooms", "ready-for-agent", ["Give each room a number"], { blockedBy: ["inn/02"] }),
+      { id: "spec:stables", kind: "spec", ref: "stables/spec", title: "Larger stables", status: "needs-triage", createdAt: null,
+        body: "# Larger stables\n\nRoom for **twelve** ponies, and a dry place for their saddles." },
+    ],
+  };
+}
+function demoWhatsNextProjects(at) {
+  const project = (place, fields) => ({ name: `demo-${place} (fake)`, isengardInstalled: true, hasGitHubOrigin: true,
+    waiting: [], unfinished: [], ideas: [], warnings: [], notes: [], truncated: { prs: false, issues: false }, ...fields });
+  const issue = (kind, number, days, title, body, rest = {}) => ({ id: `${kind}:${number}`, kind, ref: `#${number}`, number, title,
+    createdAt: at(days), updatedAt: at(days), url: `https://github.com/example/demo/issues/${number}`, body, comments: [], ...rest });
+  const idea = (number, days, priority, title, body = "") => issue("idea", number, days, title, body, { priority });
+  const files = ["beacons/first.txt", "beacons/second.txt", "herds/grey.csv", "herds/white.csv", "maps/fords.md", "maps/hills.md", "songs/muster.md", "stables/hay.json"];
+  const treasure = ["Count the gold cups", "Polish the great lamps", "Sort the emeralds by size", "Mend the side door", "List the old songs",
+    "Sweep the lower halls", "Weigh the silver harps", "Label the secret passages"];
+  return [
+    project("shire", { waiting: demoWhatsNextPulls(at) }),
+    project("bree", { isengardInstalled: false, ...demoWhatsNextLocal() }),
+    project("rohan", { unfinished: [
+      issue("issue", 21, 12, "Horses are counted as riders", "The muster shows **twice** as many riders.\n\n1. Open the muster\n2. Count the horses",
+        { comments: [{ author: "rider", body: "It also happens with ponies.", createdAt: at(2) }] }),
+      { id: "uncommitted", kind: "uncommitted", title: `${files.length} uncommitted files`, count: files.length, files: files.slice(0, 6), allFiles: files, createdAt: null },
+      { id: "unpushed", kind: "unpushed", title: "3 unpushed commits on beacon-lights", count: 3, branch: "beacon-lights", createdAt: null },
+    ] }),
+    project("rivendell", { ideas: [
+      idea(51, 20, "high", "A calendar for councils", "Show who is invited and **who is late**."),
+      idea(44, 40, "normal", "Translate the old songs", "Start with the short ones."),
+      idea(47, 15, "normal", "A quiet corner for reading"),
+      idea(42, 60, "low", "Name every waterfall", "There are *many* waterfalls."),
+    ] }),
+    project("erebor", { ideas: treasure.map((title, i) => idea(70 + i, 30 - i, "normal", title, "Something for a long winter.")) }),
+    project("moria", { warnings: ["Could not read issues: gh timed out."] }),
+    project("isengard", { ideas: [idea(63, 8, "normal", "Plant new trees around the tower", "Ask the Ents first.")],
+      notes: ["Isengard tickets were not counted: No feature branch is checked out."], truncated: { prs: false, issues: true } }),
+    project("lothlorien", {}),
+  ];
+}
+function demoWhatsNextLessons(at) {
+  const part = (rows, rest) => {
+    const items = rows.map(([kind, days, title], i) => ({ file: `scroll-${i + 1}.md`, title, kind, date: at(days) }));
+    const counts = new Map();
+    for (const { kind } of items) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    const kinds = [...counts].map(([kind, count]) => ({ kind, count })).sort((a, b) => b.count - a.count);
+    return { count: items.length, items, kinds, mostCommonKind: kinds[0].kind, oldestAt: at(Math.max(...rows.map(([, days]) => days))),
+      warning: null, error: null, ...rest };
+  };
+  return {
+    session: part([["planning", 16, "Ask about the road before packing"], ["planning", 11, "Agree on who carries the map"], ["tools", 9, "Test the lantern before the mine"],
+      ["planning", 6, "Leave time for second breakfast"], ["writing", 2, "Write the riddle down with its answer"]], { command: "/review-session-lessons" }),
+    agent: part([["role", 13, "Run the short check before the long one"], ["role", 8, "Read the whole scroll before answering"],
+      ["glossary-suggestion", 5, "Say what a muster is"]],
+    { command: "/lesson-review", note: "Run this command in a chat in Palantír's own repo." }),
+  };
+}
+function demoWhatsNext(now = Date.now()) {
+  const at = (daysAgo) => new Date(t0 - daysAgo * 86400e3).toISOString();
+  return { scannedAt: new Date(now).toISOString(), warnings: [], waitingOnMainPage: 7, places: {},
+    lessons: demoWhatsNextLessons(at), projects: demoWhatsNextProjects(at) };
+}
+
 // ======================= wiring =======================
 // ---- What's next ----
 const WN_GROUPS = [
@@ -2984,6 +3082,7 @@ const WN_GROUPS = [
 ];
 let whatsNextVisit = null;
 const whatsNextEnabled = () => state?.config?.whatsNext === true;
+const whatsNextAvailable = () => whatsNextEnabled() || demo;
 
 function syncWhatsNextState() {
   const warning = document.getElementById("whats-next-warning");
@@ -2991,7 +3090,7 @@ function syncWhatsNextState() {
   if (warning.textContent !== text) warning.textContent = text;
   warning.hidden = !text;
   if (variant !== "D") return;
-  if (!whatsNextEnabled()) showVariant("C");
+  if (!whatsNextAvailable()) showVariant("C");
   else if (!whatsNextVisit) showVariant("D");
 }
 
@@ -3230,6 +3329,13 @@ function openWhatsNext() {
   readWhatsNext();
 }
 
+async function fetchWhatsNext() {
+  const response = await fetch("/whats-next");
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
+  return data;
+}
+
 async function readWhatsNext() {
   const visit = whatsNextVisit;
   const request = ++visit.request;
@@ -3238,10 +3344,8 @@ async function readWhatsNext() {
   status.className = "muted";
   status.textContent = visit.hasReading ? "Refreshing…" : "Loading…";
   try {
-    const response = await fetch("/whats-next");
-    const data = await response.json();
+    const data = demo ? demoWhatsNext() : await fetchWhatsNext();
     if (!stillReading()) return;
-    if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
     const projects = new Map(data.projects.map((p) => [p.name, wnProjectQuests(p, visit.projects.get(p.name))]));
     const content = whatsNextLessons(data.lessons) + whatsNextProjects(data, projects);
     document.getElementById("wn-summary").innerHTML = whatsNextSummary(data);
@@ -3409,7 +3513,7 @@ addEventListener("pointerdown", (e) => { wnBackdropPressed = e.target.id === "wn
 
 // ---- shared view switcher and polling ----
 const params = new URLSearchParams(location.search);
-const availableVariants = () => Object.keys(VARIANTS).filter((key) => key !== "D" || whatsNextEnabled());
+const availableVariants = () => Object.keys(VARIANTS).filter((key) => key !== "D" || whatsNextAvailable());
 let variant = Object.hasOwn(VARIANTS, params.get("variant")) ? params.get("variant") : "C";
 let demo = params.get("demo") === "1";
 let state = null, layoutKey = "";
@@ -3478,7 +3582,14 @@ function go(d) {
 }
 document.getElementById("prev").onclick = () => go(-1);
 document.getElementById("next").onclick = () => go(1);
-document.getElementById("demo").onchange = (e) => { demo = e.target.checked; if (demo) t0 = Date.now(); setUrl(); draw(); };
+document.getElementById("demo").onchange = (e) => {
+  demo = e.target.checked;
+  if (demo) t0 = Date.now();
+  if (variant !== "D" || !state) { setUrl(); draw(); return; }
+  // Made-up and real quests never mix: start a new visit, which also discards a reading still on its way.
+  whatsNextVisit = null;
+  showVariant(whatsNextAvailable() ? "D" : "C");
+};
 addEventListener("keydown", (e) => {
   if (e.target.closest?.("input, textarea, [contenteditable]")) return;
   if (document.getElementById("wn-modal")?.hidden === false) return;
