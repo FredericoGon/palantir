@@ -65,6 +65,12 @@ test("a fence indented under a list item is a code block", () => {
   assert.equal(md("```\n        ```\nx\n```"), "<pre><code>        ```\nx</code></pre>");
 });
 
+test("a longer fence holds a shorter one and closes only on its own length", () => {
+  assert.equal(md("````md\n```js\nx\n```\n````\n\n## Next"), "<pre><code>```js\nx\n```</code></pre><h2>Next</h2>");
+  assert.equal(md("```\nx\n````\nafter"), "<pre><code>x</code></pre><p>after</p>");
+  assert.match(md("```one line```\n\n## Next"), /<h2>Next<\/h2>$/);
+});
+
 test("escaped pipes stay inside their table cell, and a huge separator line is quick", () => {
   assert.match(md("| a | b |\n|---|---|\n| `x \\| y` | z |"), /<td><code>x \| y<\/code><\/td><td>z<\/td><\/tr>/);
   const started = performance.now();

@@ -1556,19 +1556,19 @@ function mdListItem(item) {
 const MD_QUOTE_DEPTH = 20;
 function renderMarkdown(src, depth = 0) {
   const out = [], lines = String(src).replace(/\r\n?/g, "\n").split("\n");
-  let para = [], list = null, code = null, indent = 0;
+  let para = [], list = null, code = null, indent = 0, ticks = 0;
   const flush = () => { if (para.length) out.push(`<p>${mdInline(para.join(" "))}</p>`); para = []; };
   const endList = () => { if (list) out.push(`<${list.tag}${list.start > 1 ? ` start="${list.start}"` : ""}>${list.items.map(mdListItem).join("")}</${list.tag}>`); list = null; };
   const endBlock = () => { flush(); endList(); };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const fence = line.match(/^(\s*)```(.*)$/);
+    const fence = line.match(/^(\s*)(`{3,})([^`]*)$/);
     if (code) {
-      if (fence && !fence[2].trim() && fence[1].length <= indent + 3) { out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`); code = null; }
+      if (fence && !fence[3].trim() && fence[2].length >= ticks && fence[1].length <= indent + 3) { out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`); code = null; }
       else code.push(/\S/.test(line.slice(0, indent)) ? line.trimStart() : line.slice(indent));
       continue;
     }
-    if (fence) { endBlock(); code = []; indent = fence[1].length; continue; }
+    if (fence) { endBlock(); code = []; indent = fence[1].length; ticks = fence[2].length; continue; }
     const h = line.match(/^(#{1,6})\s+(.*)$/);
     if (h) { endBlock(); out.push(`<h${h[1].length}>${mdInline(h[2])}</h${h[1].length}>`); continue; }
     if (/^\s*>/.test(line)) {
