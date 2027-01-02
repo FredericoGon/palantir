@@ -1516,8 +1516,8 @@ async function copyText(text) {
 }
 
 // ---- the reading pane: minimal Markdown, every piece of text escaped first ----
-const mdEmphasis = (html) => html
-  .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
+const mdEmphasis = (html) => mdItalic(mdItalic(html).replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>"));
+const mdItalic = (html) => html
   .replace(/(?<![*\w])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?![*\w])/g, "<i>$1</i>")
   .replace(/(?<![_\w])_([^_\s](?:[^_\n]*[^_\s])?)_(?![_\w])/g, "<i>$1</i>");
 const mdSafeUrl = (url) => /^https?:\/\//i.test(url);
@@ -1541,8 +1541,9 @@ function mdInline(text) {
   });
   return restore(mdEmphasis(esc(line)));
 }
-const mdCells = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
-const mdIsSeparator = (line) => line !== undefined && line.includes("|") && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(line);
+const mdCells = (line) => line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "")
+  .split(/(?<!\\)\|/).map((cell) => cell.trim().replaceAll("\\|", "|"));
+const mdIsSeparator = (line) => line !== undefined && line.includes("|") && mdCells(line).every((cell) => /^:?-+:?$/.test(cell));
 function mdTable(rows) {
   const row = (cells, tag) => `<tr>${cells.map((cell) => `<${tag}>${mdInline(cell)}</${tag}>`).join("")}</tr>`;
   const [head, ...body] = rows.map(mdCells);
@@ -1555,14 +1556,19 @@ function mdListItem(item) {
 const MD_QUOTE_DEPTH = 20;
 function renderMarkdown(src, depth = 0) {
   const out = [], lines = String(src).replace(/\r\n?/g, "\n").split("\n");
-  let para = [], list = null, code = null;
+  let para = [], list = null, code = null, indent = 0;
   const flush = () => { if (para.length) out.push(`<p>${mdInline(para.join(" "))}</p>`); para = []; };
-  const endList = () => { if (list) out.push(`<${list.tag}>${list.items.map(mdListItem).join("")}</${list.tag}>`); list = null; };
+  const endList = () => { if (list) out.push(`<${list.tag}${list.start > 1 ? ` start="${list.start}"` : ""}>${list.items.map(mdListItem).join("")}</${list.tag}>`); list = null; };
   const endBlock = () => { flush(); endList(); };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (code) { if (/^```/.test(line)) { out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`); code = null; } else code.push(line); continue; }
-    if (/^```/.test(line)) { endBlock(); code = []; continue; }
+    const fence = line.match(/^(\s*)```(.*)$/);
+    if (code) {
+      if (fence && !fence[2].trim() && fence[1].length <= indent + 3) { out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`); code = null; }
+      else code.push(/\S/.test(line.slice(0, indent)) ? line.trimStart() : line.slice(indent));
+      continue;
+    }
+    if (fence) { endBlock(); code = []; indent = fence[1].length; continue; }
     const h = line.match(/^(#{1,6})\s+(.*)$/);
     if (h) { endBlock(); out.push(`<h${h[1].length}>${mdInline(h[2])}</h${h[1].length}>`); continue; }
     if (/^\s*>/.test(line)) {
@@ -1583,11 +1589,11 @@ function renderMarkdown(src, depth = 0) {
       out.push(mdTable(rows));
       continue;
     }
-    const li = line.match(/^\s*(?:([-*+])|(\d+)[.)])\s+(?:\[([ xX])\]\s+)?(.*)$/);
+    const li = line.match(/^\s*(?:([-*+])|(\d{1,9})[.)])\s+(?:\[([ xX])\]\s+)?(.*)$/);
     if (li) {
       flush();
       const tag = li[1] ? "ul" : "ol";
-      if (list?.tag !== tag) { endList(); list = { tag, items: [] }; }
+      if (list?.tag !== tag) { endList(); list = { tag, start: Number(li[2] ?? 1), items: [] }; }
       list.items.push({ text: li[4], task: li[3] === undefined ? null : li[3].toLowerCase().trim() || " " });
       continue;
     }
@@ -3286,12 +3292,12 @@ function wnToggleQuest(button, fromMarker) {
 }
 
 const WN_FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled])";
-let wnModalTrigger = null;
+let wnModalTrigger = null, wnBackdropPressed = false;
 
 function wnModalBody({ item, group }) {
   const list = (entries) => `<ul>${entries.map((text) => `<li>${esc(text)}</li>`).join("")}</ul>`;
   if (item.kind === "uncommitted") return list(item.allFiles ?? item.files ?? []);
-  if (item.kind === "ticket" && group.key === "waiting" && item.steps?.length) return list(item.steps);
+  if (item.kind === "ticket" && !item.body?.trim()) return list(item.steps ?? []);
   return renderMarkdown(item.body ?? "");
 }
 
@@ -3354,7 +3360,8 @@ function wnModalKey(e) {
   const items = [...modal.querySelectorAll(WN_FOCUSABLE)];
   if (!items.length) return;
   const edge = items[e.shiftKey ? 0 : items.length - 1];
-  if (document.activeElement === edge || !modal.contains(document.activeElement)) {
+  const active = document.activeElement;
+  if (active === edge || !modal.contains(active) || (e.shiftKey && active.matches?.("[role=dialog]"))) {
     e.preventDefault?.();
     items[e.shiftKey ? items.length - 1 : 0].focus();
   }
@@ -3383,7 +3390,8 @@ async function copyWhatsNextCommand(button) {
 
 addEventListener("click", async (e) => {
   if (!whatsNextVisit) return;
-  if (e.target.id === "wn-modal" || e.target.closest?.("[data-wn-modal-close]")) { wnCloseModal(); return; }
+  if (e.target.closest?.("[data-wn-modal-close]")) { wnCloseModal(); return; }
+  if (e.target.id === "wn-modal") { if (wnBackdropPressed) wnCloseModal(); return; }
   const expand = e.target.closest?.("[data-wn-expand]");
   if (expand) { wnOpenModal(expand); return; }
   if (e.target.closest?.("[data-wn-refresh]")) { readWhatsNext(); return; }
@@ -3396,6 +3404,8 @@ addEventListener("click", async (e) => {
   if (button) await copyWhatsNextCommand(button);
 });
 addEventListener("keydown", wnModalKey);
+// Selecting text and letting go outside the window also counts as a click on the backdrop.
+addEventListener("pointerdown", (e) => { wnBackdropPressed = e.target.id === "wn-modal"; });
 
 // ---- shared view switcher and polling ----
 const params = new URLSearchParams(location.search);

@@ -49,6 +49,29 @@ test("bold and italics span code and links, and never touch code or a link's URL
   assert.equal(md("\u000000\u0000 `x`"), "<p>\uFFFD00\uFFFD <code>x</code></p>");
 });
 
+test("bold can contain italics and italics can contain bold", () => {
+  assert.equal(md("**Fix *foo* now** and *a **b** c*"), "<p><b>Fix <i>foo</i> now</b> and <i>a <b>b</b> c</i></p>");
+  assert.equal(md("***both***"), "<p><i><b>both</b></i></p>");
+});
+
+test("ordered lists keep their numbers across blank lines and nested lists", () => {
+  assert.equal(md("1. a\n\n2. b"), '<ol><li>a</li></ol><ol start="2"><li>b</li></ol>');
+  assert.equal(md("1. a\n   - sub\n2. b"), '<ol><li>a</li></ol><ul><li>sub</li></ul><ol start="2"><li>b</li></ol>');
+});
+
+test("a fence indented under a list item is a code block", () => {
+  assert.equal(md("1. Run:\n   ```sh\n   npm test\n     more\n   ```\n2. Done"),
+    '<ol><li>Run:</li></ol><pre><code>npm test\n  more</code></pre><ol start="2"><li>Done</li></ol>');
+  assert.equal(md("```\n        ```\nx\n```"), "<pre><code>        ```\nx</code></pre>");
+});
+
+test("escaped pipes stay inside their table cell, and a huge separator line is quick", () => {
+  assert.match(md("| a | b |\n|---|---|\n| `x \\| y` | z |"), /<td><code>x \| y<\/code><\/td><td>z<\/td><\/tr>/);
+  const started = performance.now();
+  md(`a|b\n${" ".repeat(60000)}x|`);
+  assert.ok(performance.now() - started < 1000);
+});
+
 test("a marker after a space does not close italics", () => {
   assert.equal(md("Match *.js and *.ts"), "<p>Match *.js and *.ts</p>");
   assert.equal(md("Match _a and _b"), "<p>Match _a and _b</p>");
@@ -152,6 +175,7 @@ function openPage() {
     modal, order, expandButton, document,
     async read(data) { respond({ ok: true, json: async () => data }); await setImmediate(); },
     click: (target) => dispatch("click", { target }),
+    press: (target) => dispatch("pointerdown", { target }),
     key: (key, extra = {}) => {
       const event = { key, ...extra, stopped: false, stopImmediatePropagation() { event.stopped = true; } };
       return dispatch("keydown", event).then(() => event);
@@ -211,6 +235,11 @@ test("a waiting ticket without steps shows its body in the modal", async () => {
   assert.match((await opened(ticket)).ui.modal.innerHTML, /<p>Which <b>one<\/b>\?<\/p>/);
 });
 
+test("a waiting ticket with steps and a body shows the whole body", async () => {
+  const ticket = { id: "ticket:f/1", kind: "ticket", ref: "f/1", title: "Ticket", status: "needs-info", steps: ["do"], body: "Why?\n\n- [ ] do" };
+  assert.match((await opened(ticket)).ui.modal.innerHTML, /<p>Why\?<\/p><ul><li><input type="checkbox" disabled> do<\/li>/);
+});
+
 test("after a refresh, closing focuses the same quest's new button, or its row", async () => {
   const { ui, button } = await opened(pull());
   const focused = [];
@@ -254,6 +283,10 @@ test("Escape, Close and the backdrop close the modal and return focus to the exp
   assert.equal(ui.order.at(-1), "expand pr:1 focused");
 
   await ui.expand(button);
+  await ui.press({ id: "" });
+  await ui.click(ui.modal);
+  assert.equal(ui.modal.hidden, false, "a text selection that ends on the backdrop keeps it open");
+  await ui.press(ui.modal);
   await ui.click(ui.modal);
   assert.equal(ui.modal.hidden, true);
   assert.deepEqual(ui.order.slice(-2), ["close focused", "expand pr:1 focused"]);
@@ -276,6 +309,9 @@ test("Tab wraps focus inside the open modal", async () => {
   assert.deepEqual(ui.order.slice(-2), ["prevented", "first"]);
   await tab(true, first);
   assert.deepEqual(ui.order.slice(-2), ["prevented", "last"]);
+  ui.order.length = 0;
+  await tab(true, { matches: (selector) => selector === "[role=dialog]" });
+  assert.deepEqual(ui.order, ["prevented", "last"]);
 });
 
 test("Escape and arrow keys in the page handlers yield to an open modal", () => {
