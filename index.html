@@ -297,8 +297,59 @@
   .wn-place { color: var(--muted); font-size: 14px; text-align: right; }
   .wn-map, .wn-quiet-strip { display: block; width: 100%; border: 2px solid var(--ink); }
   .wn-quiet-strip { height: 56px; opacity: .8; margin-bottom: 8px; background-size: cover; background-position: center; image-rendering: pixelated; }
+  .wn-map-wrap { position: relative; margin-bottom: 24px; }
+  .wn-map-markers { position: absolute; inset: 2px; pointer-events: none; }
+  .wn button.wn-marker {
+    position: absolute; z-index: 1; width: 34px; height: 34px; padding: 0; background: #fff; border: 3px solid var(--ink);
+    transform: translate(-50%, -50%); pointer-events: auto;
+  }
+  .wn-marker::after {
+    content: ""; position: absolute; top: calc(100% + 3px); left: calc(50% - 6px);
+    border: 6px solid transparent; border-top-color: var(--ink); border-bottom: 0;
+  }
+  .wn button.wn-marker.wn-waiting { background: #f8d040; animation: wn-bob 1.8s ease-in-out infinite; }
+  .wn button.wn-marker.wn-unfinished { background: #f0a0a0; }
+  .wn button.wn-marker[aria-expanded="true"] {
+    z-index: 2; background: var(--ink); color: #f8d040; border-color: #f8d040;
+    transform: translate(-50%, -50%) scale(1.15); animation: none;
+  }
+  .wn-marker[aria-expanded="true"]::after { border-top-color: #f8d040; }
+  @keyframes wn-bob {
+    50% { transform: translate(-50%, calc(-50% - 4px)); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .wn button.wn-marker.wn-waiting { animation: none; }
+  }
   .wn-group { margin: 10px 0 0; }
-  .wn-group ul, .wn-lesson ul { margin: 4px 0; padding-inline-start: 24px; }
+  .wn-quest-list { list-style: none; margin: 4px 0; padding: 0; }
+  .wn-quest-list > li + li { margin-top: 6px; }
+  .wn-excerpt ul, .wn-lesson ul { margin: 4px 0; padding-inline-start: 24px; }
+  .wn button.wn-title {
+    position: relative; display: flex; width: 100%; gap: 8px; align-items: baseline;
+    text-align: left; font: inherit; background: #fff;
+  }
+  .wn-title-text { flex: 1; min-width: 0; }
+  .wn-title b { display: block; }
+  .wn-age { flex: none; font-size: 14px; }
+  .wn-title[aria-expanded="false"] .wn-age, .wn-title[aria-expanded="true"] .wn-ref { display: none; }
+  .wn button.wn-title.wn-waiting { background: #fff6cf; border-width: 3px; }
+  .wn button.wn-title.wn-unfinished { background: #fdeeee; }
+  .wn .wn-low[aria-expanded="false"] { opacity: .72; }
+  .wn button.wn-title[aria-expanded="true"] { background: var(--ink); color: #fff; }
+  .wn-title[aria-expanded="true"] .wn-item-title { font: 10px/1.6 var(--pixel); }
+  .wn-title[aria-expanded="true"] .wn-sign { color: #f8d040; }
+  .wn-quest-detail { background: #fff; border: solid var(--ink); border-width: 0 2px 2px; }
+  .wn-quest-detail:empty { display: none; }
+  .wn-number, .wn-excerpt, .wn-actions { padding: 8px; }
+  .wn-number { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; background: #ece6d2; }
+  .wn-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-top: 2px dashed var(--ink); }
+  .wn-actions [data-wn-expand] { margin-left: auto; }
+  .wn-actions [role="status"] { flex-basis: 100%; }
+  .wn .wn-actions a {
+    font: 10px/1.5 var(--pixel); color: var(--ink); background: #fff; border: 2px solid var(--ink);
+    padding: 6px 8px; text-decoration: none;
+  }
+  .wn .wn-actions a:hover { background: #f8d040; }
 </style>
 </head>
 <body>
@@ -2858,6 +2909,8 @@ function syncWhatsNextState() {
 
 const wnMessages = (messages, cls) => messages.map((text) => `<p class="${cls}">${esc(text)}</p>`).join("");
 const wnTotal = (p) => WN_GROUPS.reduce((total, { key }) => total + p[key].length, 0);
+// HTML parsing normalizes literal carriage returns even inside an attribute.
+const wnAttribute = (text) => esc(text).replace(/\r/g, "&#13;");
 
 function whatsNextSummary(data) {
   const totals = WN_GROUPS.map(({ key, sign, label }) => {
@@ -2878,8 +2931,7 @@ function whatsNextLesson(part, title, teller, sprite) {
   const scrolls = part.items.map(({ kind }) => `<span class="wn-scroll${kind === part.mostCommonKind ? " wn-common" : ""}"></span>`).join("");
   const kinds = part.kinds.map(({ kind, count }) => `<b>${esc(kind)}</b>: ${count}`).join(", ");
   const titles = part.items.map(({ title }) => `<li>${esc(title)}</li>`).join("");
-  // HTML parsing normalizes literal carriage returns even inside an attribute.
-  const command = esc(part.command).replace(/\r/g, "&#13;");
+  const command = wnAttribute(part.command);
   return `${head}
     ${part.warning ? wnMessages([part.warning], "wn-warning") : ""}
     <p>${part.count} ${part.count === 1 ? "lesson" : "lessons"}</p>
@@ -2897,14 +2949,156 @@ function whatsNextLessons({ session, agent }) {
     ${whatsNextLesson(agent, "Agent lessons", "Sam", "sam")}</div></section>`;
 }
 
-function whatsNextGroup(p, { key, sign, label }) {
-  const rows = p[key].map((item) => `<li>${item.ref ? `<span class="wn-ref">${esc(item.ref)}</span> ` : ""}${esc(item.title)}
-    ${item.tag ? ` <b>${esc(item.tag)}</b>` : ""}</li>`).join("");
-  return `<section class="wn-group" data-group="${key}"><b class="wn-sign">${sign}</b> <b>${label}</b>
-    ${rows ? `<ul>${rows}</ul>` : `<span class="muted"> · 0</span>`}</section>`;
+function wnQuestTag(item) {
+  if (item.tag) return item.tag;
+  if (item.blockedBy?.length) return `Blocked by ${item.blockedBy.join(", ")}`;
+  switch (item.kind) {
+    case "ticket":
+      if (item.status === "ready-for-human") return "Ready for human";
+      if (item.status === "needs-info") return "Needs info";
+      return "";
+    case "idea":
+      if (item.priority === "high") return "High priority";
+      if (item.priority === "low") return "Low priority";
+      return "";
+    case "spec": return "Spec";
+    case "uncommitted": return "Uncommitted";
+    case "unpushed": return "Unpushed";
+    default: return "";
+  }
 }
 
-function whatsNextProject(p, place, active) {
+function wnProjectQuests(project, previous) {
+  const quests = WN_GROUPS.flatMap((group) => project[group.key].map((item) => ({ item, group, tag: wnQuestTag(item) })));
+  const wanted = previous ? previous.openId : project.waiting[0]?.id;
+  return { quests, openId: quests.some(({ item }) => item.id === wanted) ? wanted : null };
+}
+
+function wnQuestLabel({ item, group, tag }) {
+  const status = tag || (item.kind === "idea" ? "Normal priority" : "");
+  const context = [status, item.ref].filter(Boolean).join(", ");
+  return wnAttribute(`${group.label}: ${item.title}${context ? ` (${context})` : ""}`);
+}
+const wnQuestClass = ({ item, group }) => `wn-${group.key}${item.priority === "low" ? " wn-low" : ""}`;
+
+function wnMarkerTiles(walk, count) {
+  // 36 map pixels leave room for the square, pointer and motion at a 375px viewport.
+  const minimum = 36 ** 2;
+  const candidates = walk.map(([x, y]) => ({ x: x * T + T / 2, y: y * T + T / 2, distance: Infinity }));
+  const tiles = [];
+  while (candidates.length && tiles.length < count) {
+    const best = candidates.reduce((a, b) => b.distance > a.distance ? b : a);
+    if (best.distance < minimum) break;
+    tiles.push(best);
+    candidates.splice(candidates.indexOf(best), 1);
+    for (const tile of candidates) {
+      tile.distance = Math.min(tile.distance, (tile.x - best.x) ** 2 + (tile.y - best.y) ** 2);
+    }
+  }
+  return tiles;
+}
+
+function whatsNextMap(place, { quests, openId }) {
+  const markers = wnMarkerTiles(place.walk, quests.length).map(({ x, y }, index) => {
+    const quest = quests[index];
+    return `<button type="button" class="wn-marker ${wnQuestClass(quest)}" data-wn-marker="${index}"
+      style="left:${100 * x / (COLS * T)}%;top:${100 * y / (ROWS * T)}%"
+      aria-label="${wnQuestLabel(quest)}" aria-expanded="${quest.item.id === openId}">${quest.group.sign}</button>`;
+  }).join("");
+  return `<div class="wn-map-wrap">
+    <canvas class="wn-map" data-place="${esc(place.id)}" width="${COLS * T}" height="${ROWS * T}" aria-hidden="true"></canvas>
+    <div class="wn-map-markers">${markers}</div></div>`;
+}
+
+function wnPlainQuestInline(line) {
+  const code = /(?<![\p{L}\p{N}\p{M}`])(?<ticks>`+)(?!`)(?<code>.+?)(?<!`)\k<ticks>(?![\p{L}\p{N}\p{M}`])/u;
+  const link = /!?\[(?<label>[^\]]*)\]\((?:[^()]|\([^()]*\))*\)/;
+  const emphasis = /(?<![\p{L}\p{N}\p{M}*_~])(?<marks>\*{1,3}|_{1,3}|~~)(?![\s*_~])(?<emphasis>.+?)(?<![\s*_~])\k<marks>(?![\p{L}\p{N}\p{M}*_~])/u;
+  return line.replace(new RegExp([code.source, link.source, emphasis.source].join("|"), "gu"),
+    (...match) => {
+      const { code, label, emphasis } = match.at(-1);
+      return code ?? wnPlainQuestInline(label ?? emphasis);
+    });
+}
+
+function wnPlainQuestText(body) {
+  let fence = null;
+  return body.replace(/<!--[\s\S]*?-->/g, "").split(/\r\n?|\n/).map((line) => {
+    const marker = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) {
+        fence = null;
+        return "";
+      }
+      return line;
+    }
+    if (marker) {
+      fence = marker[1];
+      return "";
+    }
+    return wnPlainQuestInline(line
+      .replace(/^[ \t]*(?:>[ \t]*)+/, "")
+      .replace(/^[ \t]*#{1,6}(?:[ \t]+|$)(.*?)(?:[ \t]+#+[ \t]*)?$/, "$1")
+      .replace(/^[ \t]*[-*+][ \t]+/, "")
+      .replace(/^([ \t]*(?:\d+[.)][ \t]+)?)\[[ xX]\](?:[ \t]+|$)/, "$1"));
+  }).join(" ").replace(/\s+/g, " ").trim();
+}
+
+function wnQuestExcerpt({ item, group }) {
+  const entries = item.kind === "uncommitted" ? (item.files ?? item.allFiles)?.slice(0, 6)
+    : item.kind === "ticket" && group.key === "waiting" ? item.steps : null;
+  if (entries) return entries.length
+    ? `<div class="wn-excerpt"><ul>${entries.map((text) => `<li>${esc(text)}</li>`).join("")}</ul></div>` : "";
+  const text = wnPlainQuestText(item.body ?? "");
+  if (!text) return "";
+  const limit = 260;
+  const wordEnd = text.lastIndexOf(" ", limit);
+  const preview = text.length > limit ? `${text.slice(0, wordEnd > 0 ? wordEnd : limit)}…` : text;
+  return `<div class="wn-excerpt">${esc(preview)}</div>`;
+}
+
+function wnQuestActions(project, item, expand = false) {
+  const github = ["pr", "issue", "idea"].includes(item.kind);
+  const open = github && /^https?:\/\//i.test(item.url ?? "")
+    ? `<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">Open</a>` : "";
+  const copy = item.kind === "idea"
+    ? `<button type="button" data-wn-copy="${wnAttribute(ideaPrompt(project, item))}">Copy grill command</button><div role="status" hidden></div>` : "";
+  const more = expand
+    ? `<button type="button" data-wn-expand="${wnAttribute(item.id)}" aria-label="Expand ${wnAttribute(item.title)}">↗</button>` : "";
+  return open || copy || more ? `<div class="wn-actions">${open}${copy}${more}</div>` : "";
+}
+
+function wnQuestDetail(project, quest) {
+  const { item } = quest;
+  const touched = item.updatedAt && item.updatedAt !== item.createdAt;
+  const date = item.updatedAt || item.createdAt;
+  const when = date ? `<time datetime="${esc(date)}">${touched ? "Last touched" : "Added"} ${esc(new Date(date).toLocaleString())}</time>` : "";
+  const ref = item.ref ? `<span class="wn-ref">${esc(item.ref)}</span>` : "";
+  const number = ref || when ? `<div class="wn-number">${ref}${when}</div>` : "";
+  const expand = Boolean(item.body?.trim() || item.steps?.length || item.files?.length || item.allFiles?.length || item.comments?.length);
+  return number + wnQuestExcerpt(quest) + wnQuestActions(project, item, expand);
+}
+
+function wnQuestRow(project, quest, index, open) {
+  const { item, group, tag } = quest;
+  const date = item.createdAt || item.updatedAt;
+  return `<li><button type="button" class="wn-title ${wnQuestClass(quest)}" data-wn-row="${index}"
+    aria-label="${wnQuestLabel(quest)}" aria-expanded="${open}">
+    <span class="wn-sign" aria-hidden="true">${group.sign}</span>
+    <span class="wn-title-text">${item.ref ? `<span class="wn-ref">${esc(item.ref)}</span> ` : ""}<span class="wn-item-title">${esc(item.title)}</span>
+      ${tag ? `<b>${esc(tag)}</b>` : ""}</span>
+    ${date ? `<span class="wn-age">${esc(ago(date))}</span>` : ""}</button>
+    <div class="wn-quest-detail"${open ? "" : " hidden"}>${open ? wnQuestDetail(project, quest) : ""}</div></li>`;
+}
+
+function whatsNextGroup(project, { quests, openId }, { key, sign, label }) {
+  const rows = quests.map((quest, index) => quest.group.key === key
+    ? wnQuestRow(project, quest, index, quest.item.id === openId) : "").join("");
+  return `<section class="wn-group" data-group="${key}"><b class="wn-sign">${sign}</b> <b>${label}</b>
+    ${rows ? `<ul class="wn-quest-list">${rows}</ul>` : `<span class="muted"> · 0</span>`}</section>`;
+}
+
+function whatsNextProject(p, place, active, projectQuests) {
   const title = `<h3>${esc(projectTitle(p.name))}</h3>
     <div class="wn-place">${esc(place.name)}</div>`;
   const notes = wnMessages([
@@ -2915,16 +3109,16 @@ function whatsNextProject(p, place, active) {
   if (!active) return `<section class="win">
     <div class="wn-quiet-strip" aria-hidden="true" style="background-image:url(${bannerURL(place.id)})"></div>
     ${title}<p>${esc(place.quiet)}</p>${notes}</section>`;
-  return `<section class="win">${title}
-    <canvas class="wn-map" data-place="${esc(place.id)}" width="${COLS * T}" height="${ROWS * T}" aria-hidden="true"></canvas>
-    ${wnMessages(p.warnings, "wn-warning")}${notes}${WN_GROUPS.map((group) => whatsNextGroup(p, group)).join("")}</section>`;
+  return `<section class="win" data-wn-project="${wnAttribute(p.name)}">${title}
+    ${whatsNextMap(place, projectQuests)}
+    ${wnMessages(p.warnings, "wn-warning")}${notes}${WN_GROUPS.map((group) => whatsNextGroup(p.name, projectQuests, group)).join("")}</section>`;
 }
 
-function whatsNextProjects(data) {
+function whatsNextProjects(data, projects) {
   // Realms assigns its complete set first. New projects can take free places or keep configured ones.
   const remaining = data.projects.map((p) => p.name).filter((name) => !Object.hasOwn(places, name));
   const assigned = assignPlaces(remaining, data.places, Object.values(places).map((place) => place.id));
-  const box = (p, active) => whatsNextProject(p, places[p.name] ?? assigned[p.name], active);
+  const box = (p, active) => whatsNextProject(p, places[p.name] ?? assigned[p.name], active, projects.get(p.name));
   const active = [], quiet = [];
   for (const p of data.projects) (wnTotal(p) || p.warnings.length ? active : quiet).push(p);
   const byName = (a, b) => a.name.localeCompare(b.name);
@@ -2935,7 +3129,7 @@ function whatsNextProjects(data) {
 }
 
 function openWhatsNext() {
-  whatsNextVisit = { request: 0 };
+  whatsNextVisit = { request: 0, projects: new Map() };
   document.getElementById("app").innerHTML = `<div class="wn">
     <section class="wn-head win"><div class="wn-head-row"><h1>What's next</h1>
     <button type="button" data-wn-refresh>Refresh</button></div>
@@ -2956,18 +3150,52 @@ async function readWhatsNext() {
     const data = await response.json();
     if (!stillReading()) return;
     if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
-    const content = whatsNextLessons(data.lessons) + whatsNextProjects(data);
+    const projects = new Map(data.projects.map((p) => [p.name, wnProjectQuests(p, visit.projects.get(p.name))]));
+    const content = whatsNextLessons(data.lessons) + whatsNextProjects(data, projects);
     document.getElementById("wn-summary").innerHTML = whatsNextSummary(data);
     document.getElementById("wn-content").innerHTML = content;
     for (const cv of document.querySelectorAll("canvas.wn-map")) {
       cv.getContext("2d").drawImage(placeBackground(cv.dataset.place, 0), 0, 0);
     }
+    visit.projects = projects;
     visit.hasReading = true;
     status.textContent = "";
   } catch (error) {
     if (!stillReading()) return;
     status.className = "wn-warning";
     status.textContent = `Could not read What's next. ${error.message ?? String(error)}`;
+  }
+}
+
+function wnSetQuestExpanded(box, index, quest, open) {
+  const marker = box.querySelector(`[data-wn-marker="${index}"]`);
+  const row = box.querySelector(`[data-wn-row="${index}"]`);
+  marker?.setAttribute("aria-expanded", String(open));
+  row.setAttribute("aria-expanded", String(open));
+  const detail = row.nextElementSibling;
+  detail.hidden = !open;
+  detail.innerHTML = open ? wnQuestDetail(box.dataset.wnProject, quest) : "";
+}
+
+function wnToggleQuest(button, fromMarker) {
+  const box = button.closest("[data-wn-project]");
+  const project = whatsNextVisit.projects.get(box.dataset.wnProject);
+  const index = Number(fromMarker ? button.dataset.wnMarker : button.dataset.wnRow);
+  const quest = project.quests[index];
+  const row = fromMarker ? box.querySelector(`[data-wn-row="${index}"]`) : button;
+  const before = row.getBoundingClientRect();
+  const previous = project.quests.findIndex(({ item }) => item.id === project.openId);
+  if (previous >= 0) wnSetQuestExpanded(box, previous, project.quests[previous], false);
+  const open = previous !== index;
+  if (open) wnSetQuestExpanded(box, index, quest, true);
+  project.openId = open ? quest.item.id : null;
+  const after = row.getBoundingClientRect();
+  if (fromMarker) {
+    if (after.bottom <= 0 || after.top >= window.innerHeight || after.right <= 0 || after.left >= window.innerWidth) {
+      row.scrollIntoView({ block: "nearest", behavior: "instant" });
+    }
+  } else if (after.top !== before.top) {
+    window.scrollBy({ top: after.top - before.top, behavior: "instant" });
   }
 }
 
@@ -2996,6 +3224,10 @@ addEventListener("click", async (e) => {
   if (!whatsNextVisit) return;
   if (e.target.closest?.("[data-wn-refresh]")) { readWhatsNext(); return; }
   if (e.target.closest?.("[data-wn-realms]")) { showVariant("C"); return; }
+  const marker = e.target.closest?.("[data-wn-marker]");
+  if (marker) { wnToggleQuest(marker, true); return; }
+  const row = e.target.closest?.("[data-wn-row]");
+  if (row) { wnToggleQuest(row, false); return; }
   const button = e.target.closest?.("[data-wn-copy]");
   if (button) await copyWhatsNextCommand(button);
 });
