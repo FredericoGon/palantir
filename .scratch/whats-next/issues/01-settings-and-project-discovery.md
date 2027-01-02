@@ -16,7 +16,7 @@ When `whatsNext` is on, coalesce concurrent in-flight requests to `GET /whats-ne
 
 In `whats-next.mjs`, discover eligible projects under `ROOT` (`PROJECTS_DIR` / `projectsDir`) without modifying any repo or running `git fetch`:
 
-- Inspect direct subdirectories of `ROOT` that are Git repositories.
+- Inspect direct subdirectories of `ROOT` that are Git repositories (where `.git` exists as a directory or file, covering worktrees and submodules).
 - Look up the GitHub account signed in to `gh` once per reading (for example `gh api user --jq .login`, under a per-command timeout).
 - Include a Git repository when either:
   1. Isengard is installed in it (`node_modules/.bin/isengard` exists), regardless of remote or owner; or
@@ -24,7 +24,7 @@ In `whats-next.mjs`, discover eligible projects under `ROOT` (`PROJECTS_DIR` / `
 - Exclude non-Git folders and all other repositories silently with no warning.
 - If `gh` cannot report the signed-in account (not signed in, not installed, failed, or timed out), still include every project with Isengard installed and add a top-level warning explaining that other repositories could not be checked.
 
-Run per-project readers in parallel with bounded concurrency (a few at a time, e.g. 4–6) and a per-command timeout (overridable via an environment variable such as `PALANTIR_WHATS_NEXT_TIMEOUT_MS` for tests) so one failing or hanging project never stops the others. Return the response envelope `{ scannedAt, warnings, waitingOnMainPage: 0, places, lessons: null, projects }`, where `places` forwards `config.places ?? {}` and each project entry holds `{ name, isengardInstalled, hasGitHubOrigin, waiting: [], unfinished: [], ideas: [], warnings: [], notes: [], truncated: { prs: false, issues: false } }` for later tickets to populate.
+Run per-project readers in parallel with bounded concurrency (a few at a time, e.g. 4–6) and a per-command timeout (overridable via an environment variable such as `PALANTIR_WHATS_NEXT_TIMEOUT_MS` for tests) so one failing or hanging project never stops the others. Set `hasGitHubOrigin` to `true` whenever `origin` points to any `github.com` repository (regardless of owner), and `false` otherwise. Return the response envelope `{ scannedAt, warnings, waitingOnMainPage: 0, places, lessons: null, projects }`, where `places` forwards `config.places ?? {}` and each project entry holds `{ name, isengardInstalled, hasGitHubOrigin, waiting: [], unfinished: [], ideas: [], warnings: [], notes: [], truncated: { prs: false, issues: false } }` for later tickets to populate.
 
 **Blocked by:** None (can start immediately)
 

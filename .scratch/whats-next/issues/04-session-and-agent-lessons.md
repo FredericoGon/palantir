@@ -12,8 +12,8 @@ Always read Agent lessons (`lessons.agent`) from `join(isengardHome(), "lessons"
 
 Parse each Markdown lesson file cleanly:
 
-- Optional YAML front matter (`--- ... ---`), handling both JSON-quoted values (as `engine/src/home.ts` writes) and plain unquoted YAML strings.
-- **Title:** front matter `summary` field, else the first Markdown `#` heading (`^#\s+(.+)$`), else the file name (without `.md`).
+- Normalize `\r\n` line endings; parse optional YAML front matter (`--- ... ---`), handling both JSON-quoted values (as `engine/src/home.ts` writes) and plain unquoted YAML strings.
+- **Title:** front matter `summary` field (when non-empty), else the first Markdown heading (`^#{1,6}\s+(.+)$`), else the file name (without `.md`).
 - **Date:** front matter `started` field (when valid), else the first dated line in the file's text (matching an ISO date or timestamp such as `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM...`), else `null`.
 - **Kind:** front matter `kind` field (non-empty string), else `"other"`.
 

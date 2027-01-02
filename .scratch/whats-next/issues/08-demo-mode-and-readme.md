@@ -4,7 +4,7 @@
 
 **Demo mode (`index.html`):**
 
-- When `demo=1` is set (via URL `?demo=1` or the `#demo` checkbox), make variant `D` (`What's next`) available in the switcher and reachable at `?variant=D&demo=1` regardless of whether `whatsNext` is on or off in `palantir.config.json`.
+- When `demo=1` is set (via URL `?demo=1` or the `#demo` checkbox), extend the dynamic view-key gate from ticket 05 (`state?.config?.whatsNext === true || demo`) so variant `D` (`What's next`) is available in the switcher and reachable at `?variant=D&demo=1` regardless of whether `whatsNext` is on or off in `palantir.config.json`. When `#demo` is unchecked while on `D`, fall back to `C` if `whatsNext` is off, or load fresh real data if `whatsNext` is on.
 - In demo mode, read nothing real: never call `GET /whats-next` on initial load, when switching to `D`, or when pressing Refresh (Refresh simply updates the demo read timestamp while keeping open quest state).
 - Provide a rich, completely made-up demo dataset (using only fictional Middle-earth or generic names — no real project or person names) that exercises every part of the view:
   - Header with non-zero totals and a non-zero `"N more waiting on the main page"` link to Realms.

@@ -8,10 +8,10 @@ For each project where Isengard is installed:
 - Collect the set of branches belonging to unfinished tickets (`status !== "done"`, `status !== "wontfix"`, `state !== "done"`) and unfinished plans (`plan !== null && plan !== "planned"`, using `planBranch`).
 - Count what waits for the developer on the main page: `waitingForYou.length` plus features whose `plan` is `"ready"`, `"waiting-for-answer"`, or `"awaiting-review"`. Sum these counts across projects into the top-level `waitingOnMainPage`.
 - If `isengard tickets --json` cannot be run or fails (or returns unreadable output):
-  - Fall back to `.isengard/runs.jsonl` (via `buildTickets(records)`) for the branches of unfinished tickets and plans, excluding any ticket whose latest outcome is `"merged"` or whose local ticket file at `ticketPath` already has status `done` or `wontfix`.
+  - Fall back to `.isengard/runs.jsonl` (via `buildTickets(records)`) for the branches of unfinished tickets and plans, excluding any ticket whose latest outcome is `"merged"`, any ticket whose local file at `ticketPath` already has status `done` or `wontfix`, and any plan whose local spec at `ticketPath` already has status `planned` or `wontfix`.
   - Tell the caller that the project's Isengard tickets were not counted. When Isengard gives a normal reason — such as `"No feature branch is checked out"` (see `notOnFeatureBranchRefusal` in `engine/src/core/feature-branch.ts`) — record it in `project.notes` (not `project.warnings`) so it is not treated as an error. Otherwise record it in `project.warnings`.
 
-For each project that has a GitHub `origin` (or attempts `gh` as an Isengard project):
+For each project where `hasGitHubOrigin` is `true` (skipping `gh` on local-only or non-GitHub Isengard repos so they do not emit spurious `gh` warnings):
 
 - Read open pull requests with `gh pr list --state open --limit 200 --json number,title,body,createdAt,updatedAt,url,headRefName,isDraft,statusCheckRollup,comments` (verify exact field names with `gh pr list --help`).
 - Exclude any pull request whose `headRefName` matches an unfinished ticket's or plan's branch in the same repo. A ticket marked `done` or `wontfix` no longer hides its pull request.
@@ -21,14 +21,14 @@ For each project that has a GitHub `origin` (or attempts `gh` as an Isengard pro
   3. `"Checks failed"` when any check run has a failing conclusion (`FAILURE`, `TIMED_OUT`, `CANCELLED`, `ACTION_REQUIRED`, `STARTUP_FAILURE`, `STALE`) or any status context has state `FAILURE` or `ERROR`;
   4. `"Checks running"` when any check run is not `COMPLETED` or any status context is `PENDING` or `EXPECTED`;
   5. `"Ready to review"` otherwise.
-- Add remaining pull requests to `project.waiting` with stable `id`, `kind: "pr"`, `ref: "PR <number>"`, `number`, `title`, `tag`, `createdAt`, `updatedAt`, `url`, `body`, and `comments` (`author`, `body`, `createdAt`).
+- Add remaining pull requests to `project.waiting` with stable `id: "pr:<number>"`, `kind: "pr"`, `ref: "PR <number>"`, `number`, `title`, `tag`, `createdAt`, `updatedAt`, `url`, `body`, and `comments` (`author`, `body`, `createdAt`).
 - Read open issues with `gh issue list --state open --limit 200 --json number,title,body,createdAt,updatedAt,url,labels,comments` (verify exact field names with `gh issue list --help`).
 - Split open issues by whether their `labels` contain `idea` (case-insensitive on label name):
-  - Issues without `idea` go into `project.unfinished` (`kind: "issue"`, `ref: "#<number>"`, `number`, `title`, `createdAt`, `updatedAt`, `url`, `body`, `comments`).
-  - Issues with `idea` go into `project.ideas` (`kind: "idea"`, `ref: "#<number>"`, `number`, `title`, `priority`: `"high"` if `high priority` label is present even when `low priority` is also present, `"low"` if only `low priority` is present, else `"normal"`, `createdAt`, `updatedAt`, `url`, `body`, `comments`).
+  - Issues without `idea` go into `project.unfinished` (`id: "issue:<number>"`, `kind: "issue"`, `ref: "#<number>"`, `number`, `title`, `createdAt`, `updatedAt`, `url`, `body`, `comments`).
+  - Issues with `idea` go into `project.ideas` (`id: "idea:<number>"`, `kind: "idea"`, `ref: "#<number>"`, `number`, `title`, `priority`: `"high"` if `high priority` label is present even when `low priority` is also present, `"low"` if only `low priority` is present, else `"normal"`, `createdAt`, `updatedAt`, `url`, `body`, `comments`).
 - Sort `project.ideas` by priority (`"high"`, then `"normal"`, then `"low"`), oldest `createdAt` first within each group (items without a date last).
 - Sort `project.waiting` and `project.unfinished` oldest `createdAt` first, items without a date last.
-- If `gh pr list` returns 200 pull requests or `gh issue list` returns 200 issues, set `project.truncated.prs` or `project.truncated.issues` to `true` so the view can say that more exist.
+- If the raw `gh pr list` result has 200 entries (before filtering out Isengard ticket/plan branches) or the raw `gh issue list` result has 200 entries, set `project.truncated.prs` or `project.truncated.issues` to `true` so the view can say that more exist.
 - If a `gh` command fails or times out for one project, record a clear warning in `project.warnings` without affecting other projects. Never modify GitHub or any repo.
 
 **Blocked by:** 01
@@ -45,4 +45,4 @@ For each project that has a GitHub `origin` (or attempts `gh` as an Isengard pro
 
 ## Comments
 
-Check real `gh pr list --json` and `gh issue list --json` output shapes (especially `statusCheckRollup` entries for CheckRun vs StatusContext and `comments` author shapes) before writing fixtures, using made-up projects and accounts only.
+Check real `gh pr list --json` and `gh issue list --json` output shapes (especially `statusCheckRollup` entries for CheckRun vs StatusContext — see `checkOf` in `engine/src/publisher.ts` for reference — and `comments` author shapes) before writing fixtures, using made-up projects and accounts only.

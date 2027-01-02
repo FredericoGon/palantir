@@ -30,7 +30,7 @@
 - Closing and focus management:
   - Pressing `Escape`, clicking the Close button, or clicking the backdrop outside the modal window closes the modal.
   - When the modal closes, return keyboard focus to the expand button that opened it.
-  - Ensure `Escape` closes the What's next modal without conflicting with `#pane` or `#activity-panel` key handlers.
+  - Ensure `Escape` closes the What's next modal without conflicting with `#pane` or `#activity-panel` key handlers, and ignore `ArrowLeft`/`ArrowRight` view switching while the modal is open.
 
 **Blocked by:** 06
 
