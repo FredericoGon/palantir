@@ -260,6 +260,13 @@ test("quest previews use unticked steps or six file names and omit empty parts",
   assert.equal(commits.detail.innerHTML, "");
 });
 
+test("a waiting ticket without steps previews its body", async () => {
+  const ui = openPage();
+  await ui.read(reading(project({ waiting: [{ id: "ticket:feature/01", kind: "ticket", title: "Ticket", status: "needs-info",
+    ref: "feature/01", body: "Which **one**?", steps: [] }] })));
+  assert.match(ui.html(), /<div class="wn-excerpt">Which one\?<\/div>/);
+});
+
 test("only HTTP(S) GitHub links open and the idea command matches the existing clipboard prompt", async () => {
   const title = 'Idea "<try>"';
   for (const url of ["http://example.test/7", "javascript:alert(7)", "data:text/html,hi", "//example.test/7", " https://example.test/7"]) {

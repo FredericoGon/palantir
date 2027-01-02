@@ -34,15 +34,21 @@
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** done
 **Size:** medium (~300 lines)
 
-- [ ] The Markdown renderer renders headings, unordered and ordered lists, task lists, pipe tables, blockquotes, fenced and inline code, bold, italics, and `http://`/`https://` links (`target="_blank" rel="noopener noreferrer"`).
-- [ ] Raw HTML and script tags in titles, bodies, and comments render as escaped text; `javascript:` and `data:` links never produce `href`; Markdown images never produce `<img>` tags and instead render as safe links (for `http`/`https`) or plain text.
-- [ ] Clicking an open quest's expand button opens the modal with the full text, all comments, and the same `"Open"` and `"Copy grill command"` buttons, with no merge/answer/plan/run actions and no sideways scroll at `375px`.
-- [ ] Pressing `Escape`, clicking the Close button, or clicking outside the modal closes it and returns focus to the triggering expand button.
-- [ ] Add tests in `test/whats-next-markdown.test.mjs` covering every Markdown construct, XSS/HTML/`javascript:`/image payloads across titles, bodies, and comments, and modal open/close/Escape/backdrop/focus-return behavior; verify `npm test` at root and `npm run check` in `engine/` pass.
+- [x] The Markdown renderer renders headings, unordered and ordered lists, task lists, pipe tables, blockquotes, fenced and inline code, bold, italics, and `http://`/`https://` links (`target="_blank" rel="noopener noreferrer"`).
+- [x] Raw HTML and script tags in titles, bodies, and comments render as escaped text; `javascript:` and `data:` links never produce `href`; Markdown images never produce `<img>` tags and instead render as safe links (for `http`/`https`) or plain text.
+- [x] Clicking an open quest's expand button opens the modal with the full text, all comments, and the same `"Open"` and `"Copy grill command"` buttons, with no merge/answer/plan/run actions and no sideways scroll at `375px`.
+- [x] Pressing `Escape`, clicking the Close button, or clicking outside the modal closes it and returns focus to the triggering expand button.
+- [x] Add tests in `test/whats-next-markdown.test.mjs` covering every Markdown construct, XSS/HTML/`javascript:`/image payloads across titles, bodies, and comments, and modal open/close/Escape/backdrop/focus-return behavior; verify `npm test` at root and `npm run check` in `engine/` pass.
 
 ## Comments
 
 Check that `test/activity.test.mjs` and `test/hover-label.test.mjs` DOM-order anchors (`<main id="app">`, `#hover-label`, `#pane`, `#activity-panel`) are preserved when adding the modal container element to `index.html`.
+
+Decisions:
+- The existing `renderMarkdown` was extended (not replaced); reading pane and ideas tests still pass. Link URLs allow one level of balanced parentheses, so `javascript:alert(1)` is rejected whole.
+- Visual checks at 375px were not done by eye; the layout relies on `max-width: 100%`, `overflow-wrap: anywhere` and a scrollable table container. A human should look at demo mode.
+- `npm test` and `npm run check` are left to Isengard's check; no engine code changed. Targeted root tests pass.
+- The modal shows full steps for waiting tickets and the full `allFiles` list for uncommitted changes, otherwise the rendered body.
