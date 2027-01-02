@@ -7,6 +7,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readWhatsNext } from "../whats-next.mjs";
 import { serverPort } from "./server-ready.mjs";
 
 const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
@@ -666,11 +667,13 @@ test("GET /whats-next filters PRs by Isengard branches, respects forks and done/
   assert.deepEqual(prCall.args, [
     "pr", "list", "--state", "open", "--limit", "200", "--json",
     "number,title,body,createdAt,updatedAt,url,headRefName,isCrossRepository,isDraft,statusCheckRollup,comments",
+    "--repo", "dev-alder/alder-full",
   ]);
   const issueCall = ghCalls.find((c) => c.project === "alder-full" && c.args[0] === "issue");
   assert.deepEqual(issueCall.args, [
     "issue", "list", "--state", "open", "--limit", "200", "--json",
     "number,title,body,createdAt,updatedAt,url,labels,comments",
+    "--repo", "dev-alder/alder-full",
   ]);
 });
 
@@ -992,5 +995,233 @@ process.stdout.write(JSON.stringify(entry));
   } finally {
     await stopServer(edgeServer);
     await rm(edgeDir, { recursive: true, force: true });
+  }
+});
+
+test("GET /whats-next isolates unexpected per-project errors such as EISDIR on runs.jsonl without failing the request or hiding GitHub results", async () => {
+  const errDir = await realpath(await mkdtemp(join(tmpdir(), "palantir-wn-gh-err-")));
+  const errProjects = join(errDir, "projects");
+  const errBin = join(errDir, "bin");
+  const errConfig = join(errDir, "palantir.config.json");
+  let errServer;
+
+  try {
+    await mkdir(errProjects);
+    await mkdir(errBin);
+    await writeFile(errConfig, JSON.stringify({ whatsNext: true }));
+
+    // Project where isengard fails and .isengard/runs.jsonl is a directory -> readRecords throws EISDIR
+    const pEisdir = join(errProjects, "spruce-eisdir");
+    await initGitRepo(pEisdir, "https://github.com/dev-alder/spruce-eisdir.git");
+    await mkdir(join(pEisdir, ".isengard", "runs.jsonl"), { recursive: true });
+    await installFakeIsengard(pEisdir, {
+      version: "0.27.0",
+      script: `#!/usr/bin/env node\nconsole.error("No feature branch is checked out.");\nprocess.exit(1);\n`,
+    });
+
+    // Healthy sibling project that must still be returned normally
+    const pHealthy = join(errProjects, "willow-healthy");
+    await initGitRepo(pHealthy, "https://github.com/dev-alder/willow-healthy.git");
+
+    const ghData = {
+      "spruce-eisdir": {
+        prs: [ghPr({ number: 51, title: "Spruce PR" })],
+        issues: [
+          ghIssue({ number: 52, title: "Spruce issue" }),
+          ghIssue({ number: 53, title: "Spruce idea", labels: ["idea"] }),
+        ],
+      },
+      "willow-healthy": {
+        prs: [ghPr({ number: 61, title: "Willow PR" })],
+        issues: [ghIssue({ number: 62, title: "Willow issue" })],
+      },
+    };
+    const ghStub = `#!/usr/bin/env node
+const path = require("node:path");
+const args = process.argv.slice(2);
+if (args[0] === "api") { process.stdout.write("dev-alder\\n"); process.exit(0); }
+const data = ${JSON.stringify(ghData)};
+const project = path.basename(process.cwd());
+const kind = args[0] === "pr" ? "prs" : "issues";
+process.stdout.write(JSON.stringify(data[project]?.[kind] ?? []));
+`;
+    await writeFile(join(errBin, "gh"), ghStub, { mode: 0o755 });
+    await symlink(REAL_GIT, join(errBin, "git"));
+    await symlink(process.execPath, join(errBin, "node"));
+
+    errServer = spawn(process.execPath, [SERVER], {
+      env: {
+        ...process.env,
+        PATH: `${errBin}${delimiter}${process.env.PATH}`,
+        PORT: "0",
+        PROJECTS_DIR: errProjects,
+        PALANTIR_CONFIG: errConfig,
+        ISENGARD_HOME: join(errDir, "isengard-home"),
+        PALANTIR_WHATS_NEXT_TIMEOUT_MS: "1000",
+      },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const errPort = await serverPort(errServer);
+
+    const res = await send(errPort, "/whats-next");
+    assert.equal(res.status, 200);
+    const byName = new Map(res.json().projects.map((p) => [p.name, p]));
+
+    const spruce = byName.get("spruce-eisdir");
+    assert.ok(spruce, "spruce-eisdir should be present");
+    assert.ok(spruce.warnings.some((w) => /EISDIR/i.test(w)), JSON.stringify(spruce.warnings));
+    assert.ok(spruce.notes.some((n) => /No feature branch is checked out/i.test(n)), JSON.stringify(spruce.notes));
+    assert.deepEqual(spruce.waiting.map((w) => w.number), [51]);
+    assert.deepEqual(spruce.unfinished.map((i) => i.number), [52]);
+    assert.deepEqual(spruce.ideas.map((i) => i.number), [53]);
+
+    const willow = byName.get("willow-healthy");
+    assert.ok(willow, "willow-healthy should be present");
+    assert.deepEqual(willow.warnings, []);
+    assert.deepEqual(willow.waiting.map((w) => w.number), [61]);
+    assert.deepEqual(willow.unfinished.map((i) => i.number), [62]);
+
+    // Also verify an unexpected throw from another per-project step (e.g., installedVersion or runCmd rejecting)
+    // is isolated to that project while GitHub results and sibling projects still return normally.
+    const direct = await readWhatsNext({
+      root: errProjects,
+      runCmd: async (cmd, args, opts) => {
+        if (cmd === "gh" && args[0] === "api") {
+          return { code: 0, signal: null, out: "dev-alder\n", err: "", timedOut: false, errorCode: null };
+        }
+        if (cmd === "git") {
+          const name = opts.cwd.endsWith("spruce-eisdir") ? "spruce-eisdir" : "willow-healthy";
+          return { code: 0, signal: null, out: `https://github.com/dev-alder/${name}.git\n`, err: "", timedOut: false, errorCode: null };
+        }
+        if (cmd === "gh") {
+          const name = opts.cwd.endsWith("spruce-eisdir") ? "spruce-eisdir" : "willow-healthy";
+          const kind = args[0] === "pr" ? "prs" : "issues";
+          return { code: 0, signal: null, out: JSON.stringify(ghData[name][kind]), err: "", timedOut: false, errorCode: null };
+        }
+        throw new Error("unexpected command");
+      },
+      helpers: {
+        installedVersion: async (name) => {
+          if (name === "spruce-eisdir") throw new Error("boom reading package metadata");
+          return "0.27.0";
+        },
+        versionAtLeast: () => true,
+        TICKETS_NEEDS: "0.6.0",
+        readRecords: async () => [],
+        buildTickets: () => [],
+        waitingOf: () => [],
+        ideasFailure: (r) => `gh failed: exit ${r.code}`,
+      },
+    });
+    const directByName = new Map(direct.projects.map((p) => [p.name, p]));
+    assert.ok(directByName.get("spruce-eisdir").warnings.some((w) => /boom reading package metadata/.test(w)));
+    assert.deepEqual(directByName.get("spruce-eisdir").waiting.map((w) => w.number), [51]);
+    assert.deepEqual(directByName.get("willow-healthy").waiting.map((w) => w.number), [61]);
+
+    // And a rejection before GitHub/Isengard reads (e.g. git remote inspection throwing) never stops other projects.
+    const directOuter = await readWhatsNext({
+      root: errProjects,
+      runCmd: async (cmd, args, opts) => {
+        if (cmd === "gh" && args[0] === "api") {
+          return { code: 0, signal: null, out: "dev-alder\n", err: "", timedOut: false, errorCode: null };
+        }
+        if (cmd === "git") {
+          if (opts.cwd.endsWith("spruce-eisdir")) throw new Error("unexpected git failure");
+          return { code: 0, signal: null, out: "https://github.com/dev-alder/willow-healthy.git\n", err: "", timedOut: false, errorCode: null };
+        }
+        const kind = args[0] === "pr" ? "prs" : "issues";
+        return { code: 0, signal: null, out: JSON.stringify(ghData["willow-healthy"][kind]), err: "", timedOut: false, errorCode: null };
+      },
+      helpers: {
+        installedVersion: async () => "0.27.0",
+        versionAtLeast: () => true,
+        TICKETS_NEEDS: "0.6.0",
+        readRecords: async () => [],
+        buildTickets: () => [],
+        waitingOf: () => [],
+        ideasFailure: (r) => `gh failed: exit ${r.code}`,
+      },
+    });
+    const outerByName = new Map(directOuter.projects.map((p) => [p.name, p]));
+    assert.ok(outerByName.get("spruce-eisdir").warnings.some((w) => /unexpected git failure/.test(w)));
+    assert.deepEqual(outerByName.get("willow-healthy").waiting.map((w) => w.number), [61]);
+  } finally {
+    await stopServer(errServer);
+    await rm(errDir, { recursive: true, force: true });
+  }
+});
+
+test("GET /whats-next passes --repo <owner>/<repo> from origin to gh pr list and gh issue list even when an upstream remote exists", async () => {
+  const forkDir = await realpath(await mkdtemp(join(tmpdir(), "palantir-wn-gh-repo-")));
+  const forkProjects = join(forkDir, "projects");
+  const forkBin = join(forkDir, "bin");
+  const forkConfig = join(forkDir, "palantir.config.json");
+  const callsPath = join(forkDir, "gh-calls.jsonl");
+  let forkServer;
+
+  try {
+    await mkdir(forkProjects);
+    await mkdir(forkBin);
+    await writeFile(forkConfig, JSON.stringify({ whatsNext: true }));
+    await writeFile(callsPath, "");
+
+    const pFork = join(forkProjects, "yew-fork");
+    await initGitRepo(pFork, "git@github.com:Dev-Alder/yew-fork.git");
+    execFileSync(REAL_GIT, ["remote", "add", "upstream", "https://github.com/upstream-org/yew-fork.git"], { cwd: pFork });
+
+    const byRepo = {
+      "Dev-Alder/yew-fork": {
+        prs: [ghPr({ number: 71, title: "Origin PR" })],
+        issues: [ghIssue({ number: 72, title: "Origin issue" })],
+      },
+      "upstream-org/yew-fork": {
+        prs: [ghPr({ number: 999, title: "Upstream PR" })],
+        issues: [ghIssue({ number: 998, title: "Upstream issue" })],
+      },
+    };
+    const ghStub = `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(callsPath)}, JSON.stringify(args) + "\\n");
+if (args[0] === "api") { process.stdout.write("dev-alder\\n"); process.exit(0); }
+const repoFlagIdx = args.findIndex((a) => a === "--repo" || a === "-R");
+const targetRepo = repoFlagIdx >= 0 ? args[repoFlagIdx + 1] : "upstream-org/yew-fork";
+const data = ${JSON.stringify(byRepo)};
+const kind = args[0] === "pr" ? "prs" : "issues";
+process.stdout.write(JSON.stringify(data[targetRepo]?.[kind] ?? []));
+`;
+    await writeFile(join(forkBin, "gh"), ghStub, { mode: 0o755 });
+    await symlink(REAL_GIT, join(forkBin, "git"));
+    await symlink(process.execPath, join(forkBin, "node"));
+
+    forkServer = spawn(process.execPath, [SERVER], {
+      env: {
+        ...process.env,
+        PATH: `${forkBin}${delimiter}${process.env.PATH}`,
+        PORT: "0",
+        PROJECTS_DIR: forkProjects,
+        PALANTIR_CONFIG: forkConfig,
+        ISENGARD_HOME: join(forkDir, "isengard-home"),
+        PALANTIR_WHATS_NEXT_TIMEOUT_MS: "1000",
+      },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const forkPort = await serverPort(forkServer);
+
+    const res = await send(forkPort, "/whats-next");
+    assert.equal(res.status, 200);
+    const yew = res.json().projects.find((p) => p.name === "yew-fork");
+    assert.ok(yew, "yew-fork should be present");
+    assert.deepEqual(yew.waiting.map((w) => w.number), [71]);
+    assert.deepEqual(yew.unfinished.map((i) => i.number), [72]);
+
+    const calls = await readJsonl(callsPath);
+    const prArgs = calls.find((a) => a[0] === "pr");
+    const issueArgs = calls.find((a) => a[0] === "issue");
+    assert.ok(prArgs && prArgs[prArgs.indexOf("--repo") + 1] === "Dev-Alder/yew-fork", JSON.stringify(prArgs));
+    assert.ok(issueArgs && issueArgs[issueArgs.indexOf("--repo") + 1] === "Dev-Alder/yew-fork", JSON.stringify(issueArgs));
+  } finally {
+    await stopServer(forkServer);
+    await rm(forkDir, { recursive: true, force: true });
   }
 });

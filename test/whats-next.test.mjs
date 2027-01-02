@@ -600,6 +600,16 @@ if (project === "hang-isengard") {
   }
 });
 
+const STUB_HELPERS = {
+  installedVersion: async () => "0.27.0",
+  versionAtLeast: () => true,
+  TICKETS_NEEDS: "0.6.0",
+  readRecords: async () => [],
+  buildTickets: () => [],
+  waitingOf: () => [],
+  ideasFailure: (r) => `gh failed: exit ${r.code}`,
+};
+
 test("parseGitHubOrigin rejects malformed or non-GitHub URLs and readWhatsNext treats git exit code 2 as missing origin regardless of locale", async () => {
   assert.deepEqual(parseGitHubOrigin("git@github.com:Owner/my.repo.git"), { owner: "Owner", repo: "my.repo" });
   assert.deepEqual(parseGitHubOrigin("ssh://git@github.com:22/Owner/repo"), { owner: "Owner", repo: "repo" });
@@ -622,6 +632,7 @@ test("parseGitHubOrigin rejects malformed or non-GitHub URLs and readWhatsNext t
     await initGitRepo(repo, null, { isengard: true });
     const data = await readWhatsNext({
       root: localeDir,
+      helpers: STUB_HELPERS,
       runCmd: async (bin) => {
         if (bin === "gh") return { code: 0, signal: null, out: "dev-alder\n", err: "", timedOut: false, errorCode: null };
         if (bin.endsWith("isengard")) {
@@ -665,6 +676,7 @@ test("parseGitHubOrigin and discovery accept userless github.com:owner/repo SSH 
 
     const data = await readWhatsNext({
       root: sshDir,
+      helpers: STUB_HELPERS,
       runCmd: (cmd, args, opts) => {
         if (cmd === "gh") {
           const out = args[0] === "api" ? "dev-alder\n" : "[]\n";

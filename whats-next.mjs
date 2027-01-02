@@ -3,11 +3,10 @@
 
 import { spawn } from "node:child_process";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 
 export const DEFAULT_CONCURRENCY = 5;
 export const DEFAULT_TIMEOUT_MS = 15_000;
-const DEFAULT_TICKETS_NEEDS = "0.6.0";
 const GH_LIST_LIMIT = 200;
 const GH_PR_LIST_ARGS = [
   "pr", "list", "--state", "open", "--limit", String(GH_LIST_LIMIT),
@@ -143,87 +142,8 @@ function ensureSentence(text) {
   return /[.!?]$/.test(s) ? s : `${s}.`;
 }
 
-function defaultVersionAtLeast(v, min) {
-  const a = String(v ?? "").match(/^(\d+)\.(\d+)\.(\d+)/);
-  const b = String(min ?? "").split(".").map(Number);
-  if (!a) return false;
-  for (let i = 0; i < 3; i++) {
-    if (Number(a[i + 1]) !== b[i]) return Number(a[i + 1]) > b[i];
-  }
-  return true;
-}
-
-async function defaultInstalledVersionAt(projectPath) {
-  const modules = join(projectPath, "node_modules");
-  let dir;
-  try { dir = dirname(await realpath(join(modules, ".bin", "isengard"))); } catch { return null; }
-  if (basename(dir) === ".bin") dir = join(modules, "@fredericogon", "isengard");
-  for (let i = 0; i < 3; i++, dir = dirname(dir)) {
-    try { return JSON.parse(await readFile(join(dir, "package.json"), "utf8")).version ?? null; } catch {}
-  }
-  return null;
-}
-
-async function defaultReadRecords(filePath) {
-  let text;
-  try { text = await readFile(filePath, "utf8"); } catch { return []; }
-  const records = [];
-  for (const line of text.split("\n")) {
-    try { const r = JSON.parse(line); if (r && typeof r === "object") records.push(r); } catch {}
-  }
-  return records;
-}
-
-function defaultBuildTickets(records) {
-  const byTicket = new Map();
-  for (const r of records) {
-    if (typeof r.ticket !== "string" || r.kind === "answer" || r.kind === "retry") continue;
-    let t = byTicket.get(r.ticket);
-    if (!t) {
-      t = { id: r.ticket, plan: /^[^/]+\/plan$/.test(r.ticket), ticketPath: r.ticketPath ?? null, branch: null, outcome: null, outcomeAt: "" };
-      byTicket.set(r.ticket, t);
-    }
-    t.branch ??= r.branch ?? null;
-    if (r.kind === "ticket") {
-      if (!t.outcomeAt || (r.endedAt ?? "") >= t.outcomeAt) {
-        t.outcome = r.outcome ?? null;
-        t.outcomeAt = r.endedAt ?? "";
-      }
-    } else if (r.kind !== "run" && !t.outcomeAt) {
-      t.outcome = r.outcome ?? t.outcome;
-    }
-  }
-  return [...byTicket.values()];
-}
-
-function defaultWaitingOf(list) {
-  return (Array.isArray(list?.waitingForYou) ? list.waitingForYou : [])
-    .filter((w) => typeof w?.id === "string")
-    .map((w) => ({ id: w.id, holdsUp: Array.isArray(w.holdsUp) ? w.holdsUp.filter((x) => typeof x === "string") : [] }));
-}
-
-function defaultGhFailure(r) {
-  if (r.timedOut || r.err === "timed out") return "gh timed out";
-  const text = `${r.err}\n${r.out}`.trim();
-  if (r.errorCode === "ENOENT" || /ENOENT/.test(text)) return "gh is not installed here";
-  if (/gh auth login|not logged in|authentication|GH_TOKEN|HTTP 401/i.test(text)) return "gh is not signed in (run `gh auth login`)";
-  if (/no git remotes|none of the git remotes|not a git repository|could not determine|Could not resolve to a Repository/i.test(text)) return "this project has no GitHub remote";
-  const status = r.signal ? `killed by ${r.signal}` : `exit ${r.code}`;
-  return `gh failed: ${(text.split("\n")[0] || status).slice(0, 200)}`;
-}
-
-function resolveHelpers(helpers = {}) {
-  return {
-    installedVersion: helpers.installedVersion
-      ? (name) => helpers.installedVersion(name)
-      : (_name, projectPath) => defaultInstalledVersionAt(projectPath),
-    versionAtLeast: helpers.versionAtLeast ?? defaultVersionAtLeast,
-    ticketsNeeds: helpers.TICKETS_NEEDS ?? DEFAULT_TICKETS_NEEDS,
-    readRecords: helpers.readRecords ?? defaultReadRecords,
-    buildTickets: helpers.buildTickets ?? defaultBuildTickets,
-    waitingOf: helpers.waitingOf ?? defaultWaitingOf,
-    ghFailure: helpers.ideasFailure ?? defaultGhFailure,
-  };
+function errorMessage(e) {
+  return firstLine(typeof e === "string" ? e : e?.message) || "unexpected error";
 }
 
 // Matches `**Status:** x`, `Status: x` and `**Status**: x`, matching engine/src/tickets.ts.
@@ -245,20 +165,27 @@ async function readLocalStatus(projectPath, relPath) {
 }
 
 async function fallbackBranchesFromRecords(projectPath, { readRecords, buildTickets }) {
-  const records = await readRecords(join(projectPath, ".isengard", "runs.jsonl"));
-  const tickets = buildTickets(records);
-  const branches = new Set();
-  for (const t of tickets) {
-    if (typeof t.branch !== "string" || !t.branch) continue;
-    if (t.outcome === "merged") continue;
-    if (typeof t.ticketPath === "string" && t.ticketPath) {
-      const status = await readLocalStatus(projectPath, t.ticketPath);
-      if (t.plan && (status === "planned" || status === "wontfix")) continue;
-      if (!t.plan && (status === "done" || status === "wontfix")) continue;
+  try {
+    const records = await readRecords(join(projectPath, ".isengard", "runs.jsonl"));
+    const tickets = buildTickets(records);
+    const branches = new Set();
+    for (const t of tickets) {
+      if (typeof t.branch !== "string" || !t.branch) continue;
+      if (t.outcome === "merged") continue;
+      if (typeof t.ticketPath === "string" && t.ticketPath) {
+        const status = await readLocalStatus(projectPath, t.ticketPath);
+        if (t.plan && (status === "planned" || status === "wontfix")) continue;
+        if (!t.plan && (status === "done" || status === "wontfix")) continue;
+      }
+      branches.add(t.branch);
     }
-    branches.add(t.branch);
+    return { branches, warning: null };
+  } catch (e) {
+    return {
+      branches: new Set(),
+      warning: `Could not read Isengard run records: ${ensureSentence(errorMessage(e))}`,
+    };
   }
-  return branches;
 }
 
 function isNormalIsengardRefusal(text) {
@@ -266,22 +193,26 @@ function isNormalIsengardRefusal(text) {
 }
 
 async function readIsengardProject({ name, path, runCmd, timeoutMs, helpers }) {
-  const { installedVersion, versionAtLeast, ticketsNeeds, readRecords, buildTickets, waitingOf } = helpers;
-  const version = await installedVersion(name, path);
-  if (!versionAtLeast(version, ticketsNeeds)) {
-    const hiddenBranches = await fallbackBranchesFromRecords(path, { readRecords, buildTickets });
+  const { installedVersion, versionAtLeast, TICKETS_NEEDS, readRecords, buildTickets, waitingOf } = helpers;
+  const version = await installedVersion(name);
+  if (!versionAtLeast(version, TICKETS_NEEDS)) {
+    const fallback = await fallbackBranchesFromRecords(path, { readRecords, buildTickets });
+    const fallbackWarnings = fallback.warning ? [fallback.warning] : [];
     if (version) {
       return {
-        hiddenBranches,
+        hiddenBranches: fallback.branches,
         waitingCount: 0,
-        warnings: [],
-        notes: [`Isengard tickets were not counted: Isengard ${version} is too old (needs ${ticketsNeeds}).`],
+        warnings: fallbackWarnings,
+        notes: [`Isengard tickets were not counted: Isengard ${version} is too old (needs ${TICKETS_NEEDS}).`],
       };
     }
     return {
-      hiddenBranches,
+      hiddenBranches: fallback.branches,
       waitingCount: 0,
-      warnings: [`Isengard tickets were not counted: could not determine installed Isengard version (needs ${ticketsNeeds}).`],
+      warnings: [
+        `Isengard tickets were not counted: could not determine installed Isengard version (needs ${TICKETS_NEEDS}).`,
+        ...fallbackWarnings,
+      ],
       notes: [],
     };
   }
@@ -289,11 +220,12 @@ async function readIsengardProject({ name, path, runCmd, timeoutMs, helpers }) {
   const bin = join(path, "node_modules", ".bin", "isengard");
   const r = await runCmd(bin, ["tickets", "--json"], { cwd: path, timeoutMs });
   if (r.timedOut) {
-    const hiddenBranches = await fallbackBranchesFromRecords(path, { readRecords, buildTickets });
+    const fallback = await fallbackBranchesFromRecords(path, { readRecords, buildTickets });
+    const fallbackWarnings = fallback.warning ? [fallback.warning] : [];
     return {
-      hiddenBranches,
+      hiddenBranches: fallback.branches,
       waitingCount: 0,
-      warnings: ["Isengard tickets were not counted: isengard tickets timed out."],
+      warnings: ["Isengard tickets were not counted: isengard tickets timed out.", ...fallbackWarnings],
       notes: [],
     };
   }
@@ -307,12 +239,13 @@ async function readIsengardProject({ name, path, runCmd, timeoutMs, helpers }) {
   }
 
   if (!list) {
-    const hiddenBranches = await fallbackBranchesFromRecords(path, { readRecords, buildTickets });
+    const fallback = await fallbackBranchesFromRecords(path, { readRecords, buildTickets });
+    const fallbackWarnings = fallback.warning ? [fallback.warning] : [];
     if (r.code === 0) {
       return {
-        hiddenBranches,
+        hiddenBranches: fallback.branches,
         waitingCount: 0,
-        warnings: ["Isengard tickets were not counted: isengard tickets returned unreadable output."],
+        warnings: ["Isengard tickets were not counted: isengard tickets returned unreadable output.", ...fallbackWarnings],
         notes: [],
       };
     }
@@ -322,16 +255,16 @@ async function readIsengardProject({ name, path, runCmd, timeoutMs, helpers }) {
     const reason = ensureSentence(detail || status);
     if (isNormalIsengardRefusal(rawText)) {
       return {
-        hiddenBranches,
+        hiddenBranches: fallback.branches,
         waitingCount: 0,
-        warnings: [],
+        warnings: fallbackWarnings,
         notes: [`Isengard tickets were not counted: ${reason}`],
       };
     }
     return {
-      hiddenBranches,
+      hiddenBranches: fallback.branches,
       waitingCount: 0,
-      warnings: [`Isengard tickets were not counted: ${reason}`],
+      warnings: [`Isengard tickets were not counted: ${reason}`, ...fallbackWarnings],
       notes: [],
     };
   }
@@ -451,14 +384,14 @@ function compareIdeas(a, b) {
   return compareCreatedAtAsc(a, b);
 }
 
-async function readGitHubList({ path, args, label, runCmd, timeoutMs, ghFailure }) {
-  const r = await runCmd("gh", args, { cwd: path, timeoutMs });
+async function readGitHubList({ path, repo, args, label, runCmd, timeoutMs, ideasFailure }) {
+  const r = await runCmd("gh", [...args, "--repo", repo], { cwd: path, timeoutMs });
   if (r.timedOut) {
     return { items: null, warning: `Could not read ${label}: gh timed out.` };
   }
   if (r.code !== 0) {
     const normalized = !r.err && !r.out && r.signal ? { ...r, err: `killed by ${r.signal}` } : r;
-    return { items: null, warning: `Could not read ${label}: ${ensureSentence(ghFailure(normalized))}` };
+    return { items: null, warning: `Could not read ${label}: ${ensureSentence(ideasFailure(normalized))}` };
   }
   try {
     const parsed = JSON.parse(r.out);
@@ -632,54 +565,100 @@ async function inspectProject(candidate, { ghLogin, runCmd, timeoutMs, readProje
   const { name, path, isengardInstalled } = candidate;
   if (!isengardInstalled && !ghLogin) return null;
 
-  const remote = await runCmd("git", ["remote", "get-url", "origin"], { cwd: path, timeoutMs });
-  let hasGitHubOrigin = false;
-  const warnings = [];
+  let project = null;
+  let waitingCount = 0;
+  try {
+    const remote = await runCmd("git", ["remote", "get-url", "origin"], { cwd: path, timeoutMs });
+    let hasGitHubOrigin = false;
+    let githubRepo = null;
+    const warnings = [];
 
-  if (remote.code === 0) {
-    const parsed = parseGitHubOrigin(remote.out);
-    hasGitHubOrigin = parsed !== null;
-    const ownedByUser = Boolean(parsed && ghLogin && parsed.owner.toLowerCase() === ghLogin.toLowerCase());
-    if (!isengardInstalled && !ownedByUser) return null;
-  } else {
-    const noOrigin = !remote.timedOut && remote.errorCode === null
-      && (remote.code === 2 || /No such remote 'origin'/i.test(`${remote.err}\n${remote.out}`));
-    if (!isengardInstalled) return null;
-    if (!noOrigin) warnings.push(`Could not read origin remote: ${originFailureReason(remote)}.`);
-  }
-
-  const project = emptyProject({ name, isengardInstalled, hasGitHubOrigin, warnings });
-
-  const [isengardRes, prsRes, issuesRes] = await Promise.all([
-    isengardInstalled
-      ? readIsengardProject({ name, path, runCmd, timeoutMs, helpers })
-      : Promise.resolve({ hiddenBranches: new Set(), waitingCount: 0, warnings: [], notes: [] }),
-    hasGitHubOrigin
-      ? readGitHubList({ path, args: GH_PR_LIST_ARGS, label: "pull requests", runCmd, timeoutMs, ghFailure: helpers.ghFailure })
-      : Promise.resolve(null),
-    hasGitHubOrigin
-      ? readGitHubList({ path, args: GH_ISSUE_LIST_ARGS, label: "issues", runCmd, timeoutMs, ghFailure: helpers.ghFailure })
-      : Promise.resolve(null),
-  ]);
-
-  project.warnings.push(...isengardRes.warnings);
-  project.notes.push(...isengardRes.notes);
-  if (prsRes) populatePullRequests(project, prsRes, isengardRes.hiddenBranches);
-  if (issuesRes) populateIssuesAndIdeas(project, issuesRes);
-
-  if (readProject) {
-    try {
-      await readProject(project, { path, ghLogin, runCmd, timeoutMs });
-    } catch (e) {
-      project.warnings.push(`Could not read project: ${firstLine(e?.message) || "unexpected error"}.`);
+    if (remote.code === 0) {
+      const parsed = parseGitHubOrigin(remote.out);
+      if (parsed) {
+        hasGitHubOrigin = true;
+        githubRepo = `${parsed.owner}/${parsed.repo}`;
+      }
+      const ownedByUser = Boolean(parsed && ghLogin && parsed.owner.toLowerCase() === ghLogin.toLowerCase());
+      if (!isengardInstalled && !ownedByUser) return null;
+    } else {
+      const noOrigin = !remote.timedOut && remote.errorCode === null
+        && (remote.code === 2 || /No such remote 'origin'/i.test(`${remote.err}\n${remote.out}`));
+      if (!isengardInstalled) return null;
+      if (!noOrigin) warnings.push(`Could not read origin remote: ${originFailureReason(remote)}.`);
     }
+
+    project = emptyProject({ name, isengardInstalled, hasGitHubOrigin, warnings });
+
+    const [isengardRes, prsRes, issuesRes] = await Promise.all([
+      isengardInstalled
+        ? readIsengardProject({ name, path, runCmd, timeoutMs, helpers }).catch((e) => ({
+          hiddenBranches: new Set(),
+          waitingCount: 0,
+          warnings: [`Isengard tickets were not counted: ${ensureSentence(errorMessage(e))}`],
+          notes: [],
+        }))
+        : Promise.resolve({ hiddenBranches: new Set(), waitingCount: 0, warnings: [], notes: [] }),
+      githubRepo
+        ? readGitHubList({
+          path,
+          repo: githubRepo,
+          args: GH_PR_LIST_ARGS,
+          label: "pull requests",
+          runCmd,
+          timeoutMs,
+          ideasFailure: helpers.ideasFailure,
+        }).catch((e) => ({
+          items: null,
+          warning: `Could not read pull requests: ${ensureSentence(errorMessage(e))}`,
+        }))
+        : Promise.resolve(null),
+      githubRepo
+        ? readGitHubList({
+          path,
+          repo: githubRepo,
+          args: GH_ISSUE_LIST_ARGS,
+          label: "issues",
+          runCmd,
+          timeoutMs,
+          ideasFailure: helpers.ideasFailure,
+        }).catch((e) => ({
+          items: null,
+          warning: `Could not read issues: ${ensureSentence(errorMessage(e))}`,
+        }))
+        : Promise.resolve(null),
+    ]);
+
+    waitingCount = isengardRes.waitingCount;
+    project.warnings.push(...isengardRes.warnings);
+    project.notes.push(...isengardRes.notes);
+    if (prsRes) populatePullRequests(project, prsRes, isengardRes.hiddenBranches);
+    if (issuesRes) populateIssuesAndIdeas(project, issuesRes);
+
+    if (readProject) {
+      try {
+        await readProject(project, { path, ghLogin, runCmd, timeoutMs });
+      } catch (e) {
+        project.warnings.push(`Could not read project: ${ensureSentence(errorMessage(e))}`);
+      }
+    }
+
+    project.waiting.sort(compareCreatedAtAsc);
+    project.unfinished.sort(compareCreatedAtAsc);
+    project.ideas.sort(compareIdeas);
+
+    return { project, waitingCount };
+  } catch (e) {
+    const msg = `Could not read project: ${ensureSentence(errorMessage(e))}`;
+    if (project) {
+      project.warnings.push(msg);
+      return { project, waitingCount };
+    }
+    return {
+      project: emptyProject({ name, isengardInstalled, hasGitHubOrigin: false, warnings: [msg] }),
+      waitingCount: 0,
+    };
   }
-
-  project.waiting.sort(compareCreatedAtAsc);
-  project.unfinished.sort(compareCreatedAtAsc);
-  project.ideas.sort(compareIdeas);
-
-  return { project, waitingCount: isengardRes.waitingCount };
 }
 
 export async function readWhatsNext({
@@ -689,9 +668,11 @@ export async function readWhatsNext({
   timeoutMs = whatsNextTimeoutMs(),
   runCmd = runCommand,
   readProject = null,
-  helpers = {},
+  helpers,
 } = {}) {
-  const resolvedHelpers = resolveHelpers(helpers);
+  if (!isPlainObject(helpers)) {
+    throw new TypeError("readWhatsNext requires helpers");
+  }
   const [candidates, ghUser] = await Promise.all([
     listGitCandidates(root),
     readSignedInGitHubUser({ runCmd, timeoutMs }),
@@ -708,7 +689,7 @@ export async function readWhatsNext({
       runCmd,
       timeoutMs,
       readProject,
-      helpers: resolvedHelpers,
+      helpers,
     }),
   );
   const entries = inspected.filter(Boolean);
