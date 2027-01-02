@@ -203,11 +203,11 @@ function defaultWaitingOf(list) {
 }
 
 function defaultGhFailure(r) {
+  if (r.timedOut || r.err === "timed out") return "gh timed out";
   const text = `${r.err}\n${r.out}`.trim();
   if (r.errorCode === "ENOENT" || /ENOENT/.test(text)) return "gh is not installed here";
   if (/gh auth login|not logged in|authentication|GH_TOKEN|HTTP 401/i.test(text)) return "gh is not signed in (run `gh auth login`)";
   if (/no git remotes|none of the git remotes|not a git repository|could not determine|Could not resolve to a Repository/i.test(text)) return "this project has no GitHub remote";
-  if (r.timedOut || r.err === "timed out") return "gh timed out";
   const status = r.signal ? `killed by ${r.signal}` : `exit ${r.code}`;
   return `gh failed: ${(text.split("\n")[0] || status).slice(0, 200)}`;
 }
@@ -376,8 +376,9 @@ async function readIsengardProject({ name, path, runCmd, timeoutMs, helpers }) {
 }
 
 function isStatusContext(item) {
-  return item.__typename === "StatusContext"
-    || item.context !== undefined
+  if (item.__typename === "StatusContext") return true;
+  if (item.__typename === "CheckRun") return false;
+  return item.context !== undefined
     || (item.state !== undefined && item.status === undefined && item.conclusion === undefined);
 }
 
@@ -452,8 +453,12 @@ function compareIdeas(a, b) {
 
 async function readGitHubList({ path, args, label, runCmd, timeoutMs, ghFailure }) {
   const r = await runCmd("gh", args, { cwd: path, timeoutMs });
-  if (r.code !== 0 || r.timedOut) {
-    return { items: null, warning: `Could not read ${label}: ${ensureSentence(ghFailure(r))}` };
+  if (r.timedOut) {
+    return { items: null, warning: `Could not read ${label}: gh timed out.` };
+  }
+  if (r.code !== 0) {
+    const normalized = !r.err && !r.out && r.signal ? { ...r, err: `killed by ${r.signal}` } : r;
+    return { items: null, warning: `Could not read ${label}: ${ensureSentence(ghFailure(normalized))}` };
   }
   try {
     const parsed = JSON.parse(r.out);

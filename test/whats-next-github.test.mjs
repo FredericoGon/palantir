@@ -2,7 +2,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -402,6 +402,7 @@ if (!entry) {
   process.exit(0);
 }
 if (entry.mode === "hang") {
+  if (entry.stdout) process.stdout.write(entry.stdout);
   setTimeout(() => {}, 30000);
   return;
 }
@@ -597,7 +598,7 @@ process.stdout.write(JSON.stringify(entry));
         issues: { mode: "invalid-json" },
       },
       "juniper-gh-timeout": {
-        prs: { mode: "hang" },
+        prs: { mode: "hang", stdout: '[{"title":"Fix authentication flow"' },
         issues: [ghIssue({ number: 401, title: "Still readable issue", createdAt: "2026-04-01T10:00:00Z" })],
       },
     },
@@ -810,10 +811,11 @@ test("GET /whats-next marks 200-entry truncation before filtering and isolates p
   assert.ok(ivy.warnings.some((w) => /pull requests.*502/i.test(w)), JSON.stringify(ivy.warnings));
   assert.ok(ivy.warnings.some((w) => /issues.*could not read/i.test(w)), JSON.stringify(ivy.warnings));
 
-  // juniper-gh-timeout: PRs timed out -> warning, issues still collected cleanly!
+  // juniper-gh-timeout: PRs timed out even after partial stdout mentioning "authentication" -> timeout warning, issues still collected
   const juniper = byName.get("juniper-gh-timeout");
   assert.equal(juniper.warnings.length, 1);
   assert.match(juniper.warnings[0], /pull requests.*timed out/i);
+  assert.doesNotMatch(juniper.warnings[0], /not signed in/i);
   assert.deepEqual(juniper.unfinished.map((i) => i.number), [401]);
 });
 
@@ -899,6 +901,10 @@ test("GET /whats-next handles unreadable or timed-out isengard output, unknown v
     const p199 = join(edgeProjects, "pine-199");
     await initGitRepo(p199, "https://github.com/dev-alder/pine-199.git");
 
+    // 5. gh killed by signal with empty output reports signal rather than "exit null"
+    const pSignal = join(edgeProjects, "rowan-gh-signal");
+    await initGitRepo(pSignal, "https://github.com/dev-alder/rowan-gh-signal.git");
+
     const prs199 = Array.from({ length: 199 }, (_, i) => ghPr({ number: i + 1, createdAt: "2026-04-01T10:00:00Z" }));
     const issues199 = Array.from({ length: 199 }, (_, i) => ghIssue({ number: i + 1, createdAt: "2026-04-01T10:00:00Z" }));
 
@@ -918,6 +924,7 @@ test("GET /whats-next handles unreadable or timed-out isengard output, unknown v
           issues: [],
         },
         "pine-199": { prs: prs199, issues: issues199 },
+        "rowan-gh-signal": { prs: { mode: "signal", signal: "SIGKILL" }, issues: [] },
       },
     }));
 
@@ -929,7 +936,9 @@ const state = JSON.parse(fs.readFileSync(${JSON.stringify(edgeGhState)}, "utf8")
 if (args[0] === "api") { process.stdout.write(state.login + "\\n"); process.exit(0); }
 const project = path.basename(process.cwd());
 const kind = args[0] === "pr" ? "prs" : "issues";
-process.stdout.write(JSON.stringify(state.projects?.[project]?.[kind] ?? []));
+const entry = state.projects?.[project]?.[kind] ?? [];
+if (entry && entry.mode === "signal") { process.kill(process.pid, entry.signal || "SIGKILL"); return; }
+process.stdout.write(JSON.stringify(entry));
 `;
     await writeFile(join(edgeBin, "gh"), ghStub, { mode: 0o755 });
     await symlink(REAL_GIT, join(edgeBin, "git"));
@@ -975,6 +984,11 @@ process.stdout.write(JSON.stringify(state.projects?.[project]?.[kind] ?? []));
     assert.equal(pine.waiting.length, 199);
     assert.equal(pine.unfinished.length, 199);
     assert.deepEqual(pine.truncated, { prs: false, issues: false });
+
+    const rowan = byName.get("rowan-gh-signal");
+    assert.equal(rowan.warnings.length, 1);
+    assert.match(rowan.warnings[0], /pull requests.*killed by SIGKILL/i);
+    assert.doesNotMatch(rowan.warnings[0], /exit null/i);
   } finally {
     await stopServer(edgeServer);
     await rm(edgeDir, { recursive: true, force: true });
