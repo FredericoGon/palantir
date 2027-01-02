@@ -23,9 +23,11 @@ const FAILING_CHECK_CONCLUSIONS = new Set([
 const FAILING_STATUS_STATES = new Set(["FAILURE", "ERROR"]);
 const PENDING_STATUS_STATES = new Set(["PENDING", "EXPECTED"]);
 const PRIORITY_RANK = { high: 0, normal: 1, low: 2 };
+const GIT_ENV = { GIT_NO_LAZY_FETCH: "1" };
 const GIT_REMOTE_URL_ARGS = ["--no-optional-locks", "remote", "get-url", "origin"];
 const GIT_STATUS_ARGS = [
-  "--no-optional-locks", "-c", "core.quotePath=false", "status", "--porcelain=v1", "-z", "-uall",
+  "--no-optional-locks", "-c", "core.quotePath=false", "-c", "core.fsmonitor=false",
+  "status", "--porcelain=v1", "-z", "-uall",
 ];
 const GIT_UNPUSHED_ARGS = ["--no-optional-locks", "rev-list", "--count", "HEAD", "--not", "--remotes"];
 const GIT_BRANCH_ARGS = ["--no-optional-locks", "branch", "--show-current"];
@@ -51,7 +53,7 @@ export function parseWhatsNext(raw) {
   return { enabled: false, error: "Set whatsNext in palantir.config.json to true or false." };
 }
 
-export function runCommand(bin, args, { cwd, timeoutMs = whatsNextTimeoutMs() } = {}) {
+export function runCommand(bin, args, { cwd, timeoutMs = whatsNextTimeoutMs(), env } = {}) {
   return new Promise((resolveRun) => {
     let out = "", err = "", done = false, timedOut = false, exited = false;
     let killTimer = null;
@@ -69,6 +71,7 @@ export function runCommand(bin, args, { cwd, timeoutMs = whatsNextTimeoutMs() } 
     };
     const options = { shell: false, stdio: ["ignore", "pipe", "pipe"] };
     if (cwd !== undefined) options.cwd = cwd;
+    if (env !== undefined) options.env = { ...process.env, ...env };
     let child;
     try {
       child = spawn(bin, args, options);
@@ -248,10 +251,14 @@ export function parsePorcelainV1Z(out) {
   return files;
 }
 
+function runGit(runCmd, args, { cwd, timeoutMs }) {
+  return runCmd("git", args, { cwd, timeoutMs, env: GIT_ENV });
+}
+
 async function isUnbornHead(path, runCmd, timeoutMs) {
-  const sym = await runCmd("git", GIT_SYMBOLIC_HEAD_ARGS, { cwd: path, timeoutMs });
+  const sym = await runGit(runCmd, GIT_SYMBOLIC_HEAD_ARGS, { cwd: path, timeoutMs });
   if (sym.code !== 0 || !sym.out.trim()) return false;
-  const verify = await runCmd("git", GIT_VERIFY_HEAD_ARGS, { cwd: path, timeoutMs });
+  const verify = await runGit(runCmd, GIT_VERIFY_HEAD_ARGS, { cwd: path, timeoutMs });
   return !verify.timedOut && verify.errorCode === null && verify.code === 1;
 }
 
@@ -259,7 +266,7 @@ async function readLocalGitWork({ path, runCmd, timeoutMs }) {
   const unfinished = [];
   const warnings = [];
 
-  const statusRes = await runCmd("git", GIT_STATUS_ARGS, { cwd: path, timeoutMs });
+  const statusRes = await runGit(runCmd, GIT_STATUS_ARGS, { cwd: path, timeoutMs });
   if (statusRes.code === 0) {
     const names = parsePorcelainV1Z(statusRes.out);
     if (names.length > 0) {
@@ -277,7 +284,7 @@ async function readLocalGitWork({ path, runCmd, timeoutMs }) {
     warnings.push(`Could not read uncommitted files: ${originFailureReason(statusRes)}.`);
   }
 
-  const revList = await runCmd("git", GIT_UNPUSHED_ARGS, { cwd: path, timeoutMs });
+  const revList = await runGit(runCmd, GIT_UNPUSHED_ARGS, { cwd: path, timeoutMs });
   if (revList.code === 0) {
     const rawCount = revList.out.trim();
     const count = /^\d+$/.test(rawCount) ? Number(rawCount) : Number.NaN;
@@ -285,7 +292,7 @@ async function readLocalGitWork({ path, runCmd, timeoutMs }) {
       warnings.push("Could not count unpushed commits: git returned an unreadable count.");
     } else if (count > 0) {
       let branch = null;
-      const branchRes = await runCmd("git", GIT_BRANCH_ARGS, { cwd: path, timeoutMs });
+      const branchRes = await runGit(runCmd, GIT_BRANCH_ARGS, { cwd: path, timeoutMs });
       if (branchRes.code === 0) {
         branch = branchRes.out.trim() || null;
       } else {
@@ -908,14 +915,12 @@ async function inspectProject(candidate, { ghLogin, runCmd, timeoutMs, readProje
   let project = null;
   let waitingCount = 0;
   try {
-    const remote = await runCmd("git", GIT_REMOTE_URL_ARGS, { cwd: path, timeoutMs });
+    const remote = await runGit(runCmd, GIT_REMOTE_URL_ARGS, { cwd: path, timeoutMs });
     let hasGitHubOrigin = false;
     let githubRepo = null;
-    let canReadGit = false;
     const warnings = [];
 
     if (remote.code === 0) {
-      canReadGit = true;
       const parsed = parseGitHubOrigin(remote.out);
       if (parsed) {
         hasGitHubOrigin = true;
@@ -927,8 +932,7 @@ async function inspectProject(candidate, { ghLogin, runCmd, timeoutMs, readProje
       const noOrigin = !remote.timedOut && remote.errorCode === null
         && (remote.code === 2 || /No such remote 'origin'/i.test(`${remote.err}\n${remote.out}`));
       if (!isengardInstalled) return null;
-      if (noOrigin) canReadGit = true;
-      else warnings.push(`Could not read origin remote: ${originFailureReason(remote)}.`);
+      if (!noOrigin) warnings.push(`Could not read origin remote: ${originFailureReason(remote)}.`);
     }
 
     project = emptyProject({ name, isengardInstalled, hasGitHubOrigin, warnings });
@@ -970,12 +974,10 @@ async function inspectProject(candidate, { ghLogin, runCmd, timeoutMs, readProje
           warning: `Could not read issues: ${ensureSentence(errorMessage(e))}`,
         }))
         : Promise.resolve(null),
-      canReadGit
-        ? readLocalGitWork({ path, runCmd, timeoutMs }).catch((e) => ({
-          unfinished: [],
-          warnings: [`Could not read local Git work: ${ensureSentence(errorMessage(e))}`],
-        }))
-        : Promise.resolve({ unfinished: [], warnings: [] }),
+      readLocalGitWork({ path, runCmd, timeoutMs }).catch((e) => ({
+        unfinished: [],
+        warnings: [`Could not read local Git work: ${ensureSentence(errorMessage(e))}`],
+      })),
       !isengardInstalled
         ? readLocalTicketsAndSpecs({ path, ticketsDirOf: helpers.ticketsDirOf }).catch((e) => ({
           waiting: [],

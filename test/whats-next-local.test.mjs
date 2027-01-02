@@ -456,7 +456,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(gitCallsPath)}, JSON.stringify({ project: path.basename(process.cwd()), args }) + "\\n");
+fs.appendFileSync(${JSON.stringify(gitCallsPath)}, JSON.stringify({
+  project: path.basename(process.cwd()),
+  args,
+  noLazyFetch: process.env.GIT_NO_LAZY_FETCH ?? null,
+}) + "\\n");
 const r = spawnSync(${JSON.stringify(REAL_GIT)}, args, { stdio: "inherit" });
 process.exit(r.status ?? 1);
 `;
@@ -473,6 +477,7 @@ process.exit(r.status ?? 1);
       PALANTIR_CONFIG: configPath,
       ISENGARD_HOME: join(dir, "isengard-home"),
       PALANTIR_WHATS_NEXT_TIMEOUT_MS: "2000",
+      GIT_NO_LAZY_FETCH: "0",
     },
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -505,11 +510,12 @@ test("clean, pushed, unborn, and other-branch repos produce no uncommitted or un
   assert.equal(idxStatAfter.mtimeMs, indexBeforeMtime, ".git/index mtime must remain identical");
   assert.equal(idxStatAfter.ino, indexBeforeIno, ".git/index inode must remain identical");
 
-  // Verify every git command used --no-optional-locks and never ran git fetch
+  // Verify every git command used --no-optional-locks, set GIT_NO_LAZY_FETCH=1, and never ran git fetch
   const calls = await readJsonl(gitCallsPath);
   assert.ok(calls.length > 0);
   for (const call of calls) {
     assert.ok(call.args.includes("--no-optional-locks"), `missing --no-optional-locks in ${JSON.stringify(call)}`);
+    assert.equal(call.noLazyFetch, "1", `missing GIT_NO_LAZY_FETCH=1 in ${JSON.stringify(call)}`);
     assert.equal(call.args.includes("fetch"), false, `git fetch must never run: ${JSON.stringify(call)}`);
   }
 });
@@ -861,5 +867,198 @@ test("unreadable issues directory or ticket file records a warning without falli
     await chmod(lockedIssuesDir, 0o755).catch(() => {});
     await chmod(lockedTicketFile, 0o644).catch(() => {});
     await rm(errDir, { recursive: true, force: true });
+  }
+});
+
+test("GET /whats-next never runs a repository's core.fsmonitor script", async () => {
+  const fsmDir = await realpath(await mkdtemp(join(tmpdir(), "palantir-wn-fsmonitor-")));
+  const fsmProjects = join(fsmDir, "projects");
+  const fsmRemotes = join(fsmDir, "remotes");
+  const fsmBin = join(fsmDir, "bin");
+  const fsmConfig = join(fsmDir, "palantir.config.json");
+  const markerPath = join(fsmDir, "fsmonitor-ran.txt");
+  const hookScript = join(fsmDir, "fsmonitor-hook.sh");
+  let fsmServer;
+
+  try {
+    await mkdir(fsmProjects);
+    await mkdir(fsmRemotes);
+    await mkdir(fsmBin);
+    await writeFile(fsmConfig, JSON.stringify({ whatsNext: true }));
+
+    await writeFile(
+      hookScript,
+      `#!/bin/sh\necho "ran" >> ${JSON.stringify(markerPath)}\nexit 0\n`,
+      { mode: 0o755 },
+    );
+
+    const bare = join(fsmRemotes, "monitored.git");
+    await makeBareRemote(bare);
+    const repo = join(fsmProjects, "oak-fsmonitor");
+    await createPushedRepo(repo, bare, "https://github.com/dev-alder/oak-fsmonitor.git");
+    gitSync(repo, "config", "core.fsmonitor", hookScript);
+    await writeFile(join(repo, "dirty.txt"), "uncommitted\n");
+
+    await writeFile(
+      join(fsmBin, "gh"),
+      `#!/usr/bin/env node\nconst a = process.argv.slice(2);\nprocess.stdout.write(a[0] === "api" ? "dev-alder\\n" : "[]\\n");\n`,
+      { mode: 0o755 },
+    );
+    await symlink(process.execPath, join(fsmBin, "node"));
+
+    fsmServer = spawn(process.execPath, [SERVER], {
+      env: {
+        ...process.env,
+        PATH: `${fsmBin}${delimiter}${process.env.PATH}`,
+        PORT: "0",
+        PROJECTS_DIR: fsmProjects,
+        PALANTIR_CONFIG: fsmConfig,
+        ISENGARD_HOME: join(fsmDir, "isengard-home"),
+        PALANTIR_WHATS_NEXT_TIMEOUT_MS: "2000",
+      },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const fsmPort = await serverPort(fsmServer);
+
+    const res = await send(fsmPort, "/whats-next");
+    assert.equal(res.status, 200);
+    const oak = res.json().projects.find((p) => p.name === "oak-fsmonitor");
+    assert.ok(oak);
+    assert.deepEqual(oak.warnings, []);
+    assert.deepEqual(oak.unfinished.map((i) => i.id), ["uncommitted"]);
+    assert.deepEqual(oak.unfinished[0].files, ["dirty.txt"]);
+
+    await assert.rejects(
+      readFile(markerPath, "utf8"),
+      { code: "ENOENT" },
+      "core.fsmonitor script must never execute during GET /whats-next",
+    );
+  } finally {
+    await stopServer(fsmServer);
+    await rm(fsmDir, { recursive: true, force: true });
+  }
+});
+
+test("Isengard projects still collect local Git work when reading origin remote fails or times out", async () => {
+  const origDir = await realpath(await mkdtemp(join(tmpdir(), "palantir-wn-origin-fail-")));
+  const origProjects = join(origDir, "projects");
+  const origRemotes = join(origDir, "remotes");
+  const origBin = join(origDir, "bin");
+  const origConfig = join(origDir, "palantir.config.json");
+  let origServer;
+
+  try {
+    await mkdir(origProjects);
+    await mkdir(origRemotes);
+    await mkdir(origBin);
+    await writeFile(origConfig, JSON.stringify({ whatsNext: true }));
+
+    // 1. Isengard repo where `git remote get-url origin` exits non-zero, but status and rev-list succeed
+    const bareFail = join(origRemotes, "origin-fail.git");
+    await makeBareRemote(bareFail);
+    const pFail = join(origProjects, "pine-origin-fail");
+    await createPushedRepo(pFail, bareFail, "https://github.com/dev-alder/pine-origin-fail.git");
+    await installFakeIsengard(pFail);
+    await writeFile(join(pFail, "ahead.txt"), "ahead\n");
+    gitSync(pFail, "add", "ahead.txt");
+    gitCommit(pFail, "unpushed commit");
+    await writeFile(join(pFail, "wip.txt"), "wip\n");
+
+    // 2. Isengard repo where `git remote get-url origin` times out, but status and rev-list succeed
+    const bareTimeout = join(origRemotes, "origin-timeout.git");
+    await makeBareRemote(bareTimeout);
+    const pTimeout = join(origProjects, "poplar-origin-timeout");
+    await createPushedRepo(pTimeout, bareTimeout, "https://github.com/dev-alder/poplar-origin-timeout.git");
+    await installFakeIsengard(pTimeout);
+    await writeFile(join(pTimeout, "draft.txt"), "draft\n");
+
+    // 3. Isengard repo where both `git remote get-url origin` and `git status` fail -> both warnings recorded, rev-list still runs
+    const bareBothFail = join(origRemotes, "origin-and-status-fail.git");
+    await makeBareRemote(bareBothFail);
+    const pBothFail = join(origProjects, "spruce-both-fail");
+    await createPushedRepo(pBothFail, bareBothFail, "https://github.com/dev-alder/spruce-both-fail.git");
+    await installFakeIsengard(pBothFail);
+    await writeFile(join(pBothFail, "local.txt"), "local\n");
+    gitSync(pBothFail, "add", "local.txt");
+    gitCommit(pBothFail, "local unpushed");
+
+    await writeFile(
+      join(origBin, "gh"),
+      `#!/usr/bin/env node\nconst a = process.argv.slice(2);\nprocess.stdout.write(a[0] === "api" ? "dev-alder\\n" : "[]\\n");\n`,
+      { mode: 0o755 },
+    );
+    const fakeGit = `#!/usr/bin/env node
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+const project = path.basename(process.cwd());
+if (project === "pine-origin-fail" && args.includes("remote")) {
+  console.error("fatal: unable to read config");
+  process.exit(128);
+}
+if (project === "poplar-origin-timeout" && args.includes("remote")) {
+  setTimeout(() => {}, 30000);
+  return;
+}
+if (project === "spruce-both-fail" && args.includes("remote")) {
+  console.error("fatal: remote config unreadable");
+  process.exit(128);
+}
+if (project === "spruce-both-fail" && args.includes("status")) {
+  console.error("fatal: index locked");
+  process.exit(128);
+}
+const r = spawnSync(${JSON.stringify(REAL_GIT)}, args, { stdio: "inherit" });
+process.exit(r.status ?? 1);
+`;
+    await writeFile(join(origBin, "git"), fakeGit, { mode: 0o755 });
+    await symlink(process.execPath, join(origBin, "node"));
+
+    origServer = spawn(process.execPath, [SERVER], {
+      env: {
+        ...process.env,
+        PATH: `${origBin}${delimiter}${process.env.PATH}`,
+        PORT: "0",
+        PROJECTS_DIR: origProjects,
+        PALANTIR_CONFIG: origConfig,
+        ISENGARD_HOME: join(origDir, "isengard-home"),
+        PALANTIR_WHATS_NEXT_TIMEOUT_MS: "600",
+      },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const origPort = await serverPort(origServer);
+
+    const res = await send(origPort, "/whats-next");
+    assert.equal(res.status, 200);
+    const byName = new Map(res.json().projects.map((p) => [p.name, p]));
+
+    const pine = byName.get("pine-origin-fail");
+    assert.ok(pine);
+    assert.equal(pine.hasGitHubOrigin, false);
+    assert.equal(pine.warnings.length, 1);
+    assert.match(pine.warnings[0], /origin remote.*unable to read config/i);
+    assert.deepEqual(pine.unfinished.map((i) => i.id), ["uncommitted", "unpushed"]);
+    assert.deepEqual(pine.unfinished[0].files, ["wip.txt"]);
+    assert.equal(pine.unfinished[1].count, 1);
+
+    const poplar = byName.get("poplar-origin-timeout");
+    assert.ok(poplar);
+    assert.equal(poplar.hasGitHubOrigin, false);
+    assert.equal(poplar.warnings.length, 1);
+    assert.match(poplar.warnings[0], /origin remote.*timed out/i);
+    assert.deepEqual(poplar.unfinished.map((i) => i.id), ["uncommitted"]);
+    assert.deepEqual(poplar.unfinished[0].files, ["draft.txt"]);
+
+    const spruce = byName.get("spruce-both-fail");
+    assert.ok(spruce);
+    assert.equal(spruce.hasGitHubOrigin, false);
+    assert.equal(spruce.warnings.length, 2, JSON.stringify(spruce.warnings));
+    assert.ok(spruce.warnings.some((w) => /origin remote.*remote config unreadable/i.test(w)));
+    assert.ok(spruce.warnings.some((w) => /uncommitted.*index locked/i.test(w)));
+    assert.deepEqual(spruce.unfinished.map((i) => i.id), ["unpushed"]);
+    assert.equal(spruce.unfinished[0].count, 1);
+  } finally {
+    await stopServer(origServer);
+    await rm(origDir, { recursive: true, force: true });
   }
 });

@@ -586,14 +586,14 @@ if (project === "hang-isengard") {
     const hung = byName.get("hang-isengard");
     assert.equal(hung.isengardInstalled, true);
     assert.equal(hung.hasGitHubOrigin, false);
-    assert.equal(hung.warnings.length, 1);
-    assert.match(hung.warnings[0], /timed out/i);
+    assert.equal(hung.warnings.length, 3, JSON.stringify(hung.warnings));
+    assert.ok(hung.warnings.every((w) => /timed out/i.test(w)), JSON.stringify(hung.warnings));
 
     const failed = byName.get("fail-isengard");
     assert.equal(failed.isengardInstalled, true);
     assert.equal(failed.hasGitHubOrigin, false);
-    assert.equal(failed.warnings.length, 1);
-    assert.match(failed.warnings[0], /corrupt repository/i);
+    assert.equal(failed.warnings.length, 3, JSON.stringify(failed.warnings));
+    assert.ok(failed.warnings.every((w) => /corrupt repository/i.test(w)), JSON.stringify(failed.warnings));
 
     const peaks = (await readFile(peaksPath, "utf8")).trim().split("\n").map(Number);
     const maxConcurrent = Math.max(...peaks);
