@@ -202,12 +202,19 @@ export function parseUntickedSteps(text) {
   const steps = [];
   let fence = null;
   for (const line of String(text ?? "").split(/\r?\n/)) {
-    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+    const fenceMatch = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
     if (fenceMatch) {
       const marker = fenceMatch[1];
-      if (!fence) fence = marker[0];
-      else if (marker[0] === fence) fence = null;
-      continue;
+      const rest = fenceMatch[2];
+      if (!fence) {
+        if (marker[0] !== "`" || !rest.includes("`")) {
+          fence = { char: marker[0], len: marker.length };
+          continue;
+        }
+      } else if (marker[0] === fence.char && marker.length >= fence.len && /^\s*$/.test(rest)) {
+        fence = null;
+        continue;
+      }
     }
     if (fence) continue;
     const stepMatch = /^\s*[-*+]\s+\[ \]\s+(.+)$/.exec(line);
@@ -373,6 +380,7 @@ async function readLocalTicketsAndSpecs({ path, ticketsDirOf }) {
     if (!featureStat.isDirectory()) continue;
 
     let featureTicketCount = 0;
+    let issuesReadFailed = false;
     const realIssues = await resolveInside(realRoot, join(realFeature, "issues"));
     if (realIssues) {
       let isIssuesDir = false;
@@ -383,6 +391,7 @@ async function readLocalTicketsAndSpecs({ path, ticketsDirOf }) {
           issueFiles = (await readdir(realIssues)).sort();
         } catch (e) {
           warnings.push(`Could not read ${ticketsDir}/${feature}/issues: ${ensureSentence(errorMessage(e))}`);
+          issuesReadFailed = true;
           issueFiles = [];
         }
         for (const file of issueFiles) {
@@ -393,6 +402,7 @@ async function readLocalTicketsAndSpecs({ path, ticketsDirOf }) {
           let fileStat;
           try { fileStat = await stat(realFile); } catch { continue; }
           if (!fileStat.isFile()) continue;
+          featureTicketCount += 1;
           let body;
           try {
             body = await readFile(realFile, "utf8");
@@ -400,7 +410,6 @@ async function readLocalTicketsAndSpecs({ path, ticketsDirOf }) {
             warnings.push(`Could not read ${ticketsDir}/${feature}/issues/${file}: ${ensureSentence(errorMessage(e))}`);
             continue;
           }
-          featureTicketCount += 1;
           const name = file.replace(/\.md$/, "");
           const id = `${feature}/${number}`;
           const status = parseMarkdownStatus(body);
@@ -419,7 +428,7 @@ async function readLocalTicketsAndSpecs({ path, ticketsDirOf }) {
       }
     }
 
-    if (featureTicketCount === 0) {
+    if (!issuesReadFailed && featureTicketCount === 0) {
       const realSpec = await resolveInside(realRoot, join(realFeature, "spec.md"));
       if (realSpec) {
         let specStat;

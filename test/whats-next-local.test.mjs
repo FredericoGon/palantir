@@ -7,7 +7,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parsePorcelainV1Z, parseUntickedSteps } from "../whats-next.mjs";
+import { parsePorcelainV1Z, parseUntickedSteps, readWhatsNext } from "../whats-next.mjs";
 import { serverPort } from "./server-ready.mjs";
 
 const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
@@ -789,17 +789,77 @@ test("parsePorcelainV1Z and parseUntickedSteps handle leading spaces, renames/co
     parseUntickedSteps([
       "- [x] Done step",
       "- [X] Also done",
+      "```inline```",
       "- [ ] First open step\r",
       "  * [ ] Nested star step",
       "+ [ ] Plus step",
       "~~~md",
       "- [ ] Inside tilde fence",
       "~~~",
+      "````markdown",
       "```",
-      "- [ ] Inside backtick fence",
-      "```",
+      "- [ ] Inside four-backtick fence after inner triple",
+      "```js",
+      "- [ ] Still inside four-backtick fence",
+      "````",
       "- [ ] After fences",
     ].join("\n")),
     ["First open step", "Nested star step", "Plus step", "After fences"],
   );
+});
+
+test("unreadable issues directory or ticket file records a warning without falling back to spec.md", async () => {
+  if (typeof process.getuid === "function" && process.getuid() === 0) return;
+  const errDir = await realpath(await mkdtemp(join(tmpdir(), "palantir-wn-local-perm-")));
+  const errProjects = join(errDir, "projects");
+  const repo = join(errProjects, "rowan-unreadable");
+  const lockedIssuesDir = join(repo, ".scratch", "locked-dir", "issues");
+  const lockedTicketFile = join(repo, ".scratch", "locked-file", "issues", "01-unreadable.md");
+  try {
+    await mkdir(lockedIssuesDir, { recursive: true });
+    await writeFile(join(repo, ".scratch", "locked-dir", "spec.md"), "# Locked dir spec\n\n**Status:** ready-for-planner\n");
+    await mkdir(join(repo, ".scratch", "locked-file", "issues"), { recursive: true });
+    await writeFile(lockedTicketFile, "# 01: Unreadable\n\n**Status:** ready-for-human\n");
+    await writeFile(join(repo, ".scratch", "locked-file", "spec.md"), "# Locked file spec\n\n**Status:** ready-for-planner\n");
+    await mkdir(join(repo, ".git"), { recursive: true });
+    await chmod(lockedIssuesDir, 0o000);
+    await chmod(lockedTicketFile, 0o000);
+
+    const data = await readWhatsNext({
+      root: errProjects,
+      runCmd: async (cmd, args) => {
+        if (cmd === "gh" && args[0] === "api") {
+          return { code: 0, signal: null, out: "dev-alder\n", err: "", timedOut: false, errorCode: null };
+        }
+        if (cmd === "gh") {
+          return { code: 0, signal: null, out: "[]\n", err: "", timedOut: false, errorCode: null };
+        }
+        if (args.includes("status")) return { code: 0, signal: null, out: "", err: "", timedOut: false, errorCode: null };
+        if (args.includes("rev-list")) return { code: 0, signal: null, out: "0\n", err: "", timedOut: false, errorCode: null };
+        return { code: 0, signal: null, out: "https://github.com/dev-alder/rowan-unreadable.git\n", err: "", timedOut: false, errorCode: null };
+      },
+      helpers: {
+        installedVersion: async () => null,
+        versionAtLeast: () => false,
+        TICKETS_NEEDS: "0.6.0",
+        readRecords: async () => [],
+        buildTickets: () => [],
+        waitingOf: () => [],
+        ideasFailure: (r) => `exit ${r.code}`,
+        ticketsDirOf: async () => ({ dir: ".scratch" }),
+      },
+    });
+
+    const p = data.projects.find((item) => item.name === "rowan-unreadable");
+    assert.ok(p);
+    assert.equal(p.warnings.length, 2, JSON.stringify(p.warnings));
+    assert.ok(p.warnings.some((w) => /locked-dir\/issues/.test(w)), JSON.stringify(p.warnings));
+    assert.ok(p.warnings.some((w) => /locked-file\/issues\/01-unreadable\.md/.test(w)), JSON.stringify(p.warnings));
+    assert.deepEqual(p.waiting, []);
+    assert.deepEqual(p.unfinished, []);
+  } finally {
+    await chmod(lockedIssuesDir, 0o755).catch(() => {});
+    await chmod(lockedTicketFile, 0o644).catch(() => {});
+    await rm(errDir, { recursive: true, force: true });
+  }
 });
