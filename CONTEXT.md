@@ -165,6 +165,9 @@ Something a retro found that should change how future runs go.
 **Lesson inbox**:
 The place on a human's own machine where role lessons and glossary suggestions wait to be reviewed. Never part of a project's repo.
 
+**Session lesson**:
+A lesson from a human's own working session with an agent, outside Isengard. It waits in a folder of its own on that human's machine, apart from the lesson inbox.
+
 **Lesson review**:
 A step a human starts that gathers role lessons from the lesson inbox, rewords them generically and proposes changes to Isengard's role descriptions, one for each clear pattern, for the human to approve. It also lists the glossary suggestions, and changes no glossary.
 
@@ -229,3 +232,10 @@ _Avoid_: Question (that is an agent asking a human), resume (that continues the 
 **Place**:
 The Middle-earth map a project is shown on in Palantír. Isengard is not a place: its map shows Isengard itself.
 _Avoid_: realm, location
+
+**What's next**:
+The view in Palantír for choosing what to pick up now: lessons to review, ideas to grill and loose ends, by project. It never repeats the tickets and plans shown in the other views; it only says how many of them wait for the human.
+_Avoid_: backlog (the ideas are only one part), dashboard, to-do list
+
+**Loose end**:
+Something left open in a project that no ticket or plan in the other views covers: a pull request, an open issue that isn't an idea, or work not yet on GitHub. In a project without Isengard, its unfinished tickets are loose ends too.
