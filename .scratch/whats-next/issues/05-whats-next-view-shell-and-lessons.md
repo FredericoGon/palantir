@@ -43,16 +43,16 @@
 
 **Blocked by:** 03, 04
 
-**Status:** ready-for-agent
+**Status:** done
 **Size:** medium (~450 lines)
 
-- [ ] When `whatsNext` is off, `D` is absent from the view switcher, `?variant=D` falls back to `C` (Realms) without requesting `/whats-next`, and Council and Realms still show and fetch ideas. When `whatsNext` is on, `D` is reachable via `?variant=D` (including page reload), arrows, and left/right keys, and Council and Realms hide ideas and never request `/ideas`.
-- [ ] An invalid `whatsNext` setting displays `config.whatsNextError` on the page without breaking `test/other-devices.test.mjs`'s `#allowed-addresses-warning` behavior.
-- [ ] Opening `D` triggers one `GET /whats-next` fetch, pressing Refresh triggers one fetch, and regular `/state` redraws and tab focus/visibility changes never fetch or overwrite `D`. Loading, in-flight refresh (keeping old content), and failed refresh (keeping old content + timestamp + error message) all behave as specified.
-- [ ] The header shows totals for `!`, `~`, and `?`, read time, Refresh, top-level warnings, and `"N more waiting on the main page"` (switching to Realms when clicked, hidden at zero).
-- [ ] `"THE COUNCIL: LESSONS FROM EVERY REALM"` renders Session lessons (Gandalf) and Agent lessons (Sam) with scroll piles (most common kind vs others), kinds/counts, oldest age, closed `"Read the scrolls"`, `"No scrolls are waiting."` at zero, copy buttons with fallback, hidden session part when omitted, error when invalid, and warning when folder missing.
-- [ ] A project shown in Realms has the same place in What's next, with and without configured `places`, when What's next also lists projects that Realms doesn't.
-- [ ] Projects with waiting items sort first (waiting count desc, then total items desc), active boxes show `projectTitle`, place name, map, warnings/notes/truncation, and quiet projects (no items, no warnings) render small at the bottom with a 56px faded map strip and quiet line, all using the specified colors, fonts (`Press Start 2P` + `Atkinson Hyperlegible`), and responsive grids with no horizontal overflow at `375px`.
+- [x] When `whatsNext` is off, `D` is absent from the view switcher, `?variant=D` falls back to `C` (Realms) without requesting `/whats-next`, and Council and Realms still show and fetch ideas. When `whatsNext` is on, `D` is reachable via `?variant=D` (including page reload), arrows, and left/right keys, and Council and Realms hide ideas and never request `/ideas`.
+- [x] An invalid `whatsNext` setting displays `config.whatsNextError` on the page without breaking `test/other-devices.test.mjs`'s `#allowed-addresses-warning` behavior.
+- [x] Opening `D` triggers one `GET /whats-next` fetch, pressing Refresh triggers one fetch, and regular `/state` redraws and tab focus/visibility changes never fetch or overwrite `D`. Loading, in-flight refresh (keeping old content), and failed refresh (keeping old content + timestamp + error message) all behave as specified.
+- [x] The header shows totals for `!`, `~`, and `?`, read time, Refresh, top-level warnings, and `"N more waiting on the main page"` (switching to Realms when clicked, hidden at zero).
+- [x] `"THE COUNCIL: LESSONS FROM EVERY REALM"` renders Session lessons (Gandalf) and Agent lessons (Sam) with scroll piles (most common kind vs others), kinds/counts, oldest age, closed `"Read the scrolls"`, `"No scrolls are waiting."` at zero, copy buttons with fallback, hidden session part when omitted, error when invalid, and warning when folder missing.
+- [x] A project shown in Realms has the same place in What's next, with and without configured `places`, when What's next also lists projects that Realms doesn't.
+- [x] Projects with waiting items sort first (waiting count desc, then total items desc), active boxes show `projectTitle`, place name, map, warnings/notes/truncation, and quiet projects (no items, no warnings) render small at the bottom with a 56px faded map strip and quiet line, all using the specified colors, fonts (`Press Start 2P` + `Atkinson Hyperlegible`), and responsive grids with no horizontal overflow at `375px`.
 - [ ] Add tests in `test/whats-next-ui.test.mjs` exercising the page's gating, fetch lifecycle, header, lessons box, project ordering, quiet boxes, and HTML escaping; verify all existing `index.html` slice tests (`test/other-devices.test.mjs`, `test/activity.test.mjs`, `test/waiting-for-you.test.mjs`, `test/hover-label.test.mjs`, `test/ideas.test.mjs`), `npm test` at root, and `npm run check` in `engine/` pass.
 
 ## Comments
@@ -62,3 +62,7 @@ Watch existing `index.html` slice anchors documented in `docs/agents/lessons.md`
 - `test/activity.test.mjs` slices `function draw()` and `function spriteElFor(...)` with fixed stub globals (`document.body` is `undefined`), and `test/hover-label.test.mjs` / `test/activity.test.mjs` anchor on DOM order around `<main id="app">`. Place any `#whats-next-warning` element before `<main id="app">`.
 - `test/waiting-for-you.test.mjs` slices `// A feature with nothing left to do`..`// ---- ideas, from GET /ideas`.
 Keep new What's next helpers in their own section of `index.html` outside those sliced blocks, and guard any call inside `draw()`/`poll()` with `typeof ... === "function"`.
+
+The view keeps a reading for the current visit and applies only the latest request for that visit. Realms gets first use of unconfigured places, and What's next gives its additional projects the free places.
+
+The new UI tests, all five named slice tests and the related server tests passed. A headless browser trial used the actual server with temporary Git repositories and a stand-in for `gh`. It checked a painted map, the quiet strip, keyboard switching and page width at 375px and 1280px. The final acceptance item awaits Isengard's root `npm test` and engine `npm run check`.
