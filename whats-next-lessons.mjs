@@ -9,11 +9,13 @@ const nonEmptyString = (value) => typeof value === "string" && value.trim().leng
 const byText = (a, b) => a < b ? -1 : Number(a > b);
 
 function frontMatterValue(raw) {
+  const quoted = raw.match(/^("(?:\\.|[^"\\])*")(?:[ \t]+#.*)?$/);
+  const value = quoted?.[1] ?? raw.replace(/(?:^|[ \t]+)#.*$/, "");
   try {
-    return JSON.parse(raw);
+    return JSON.parse(value);
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
-    return raw;
+    return value;
   }
 }
 
@@ -39,7 +41,8 @@ function validDate(value) {
 
 function firstDatedLine(body) {
   for (const line of body.split("\n")) {
-    const candidate = line.trimStart().replace(/^(?:[-+*]|\d+[.)])[ \t]+/, "").split(/\s/, 1)[0];
+    const text = line.trimStart().replace(/^(?:[-+*]|\d+[.)])[ \t]+/, "");
+    const candidate = text.split(/\s/, 1)[0].replace(/[,:.;]$/, "");
     if (validDate(candidate)) return candidate;
   }
   return null;

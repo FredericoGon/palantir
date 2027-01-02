@@ -96,19 +96,19 @@ test("GET /whats-next reads real Isengard lessons and resolves session title, da
   await writeFile(join(folder, "nested.md", "ignored.md"), "# Ignored");
   await writeFile(join(folder, "ignored.txt"), "# Ignored");
   await writeFile(join(folder, "a.md"), [
-    "---", 'summary: "Review: \\"the plan\\""', 'started: "2026-01-18T10:30:00+02:00"', 'kind: "review"',
+    "---", 'summary: "Review: \\"the plan\\" #2" # Keep the more specific title', 'started: "2026-01-18T10:30:00+02:00"', 'kind: "review"',
     "---", "# Later title", "- 2026-01-01 An older date that loses to front matter",
   ].join("\r\n"));
   await writeFile(join(folder, "b.md"), [
-    "---", "summary: Plain summary", "started: 2026-01-18T09:00:00Z", "kind: review",
+    "---", "summary: Review#2 # Follow-up session", "started: 2026-01-18T09:00:00Z # UTC", "kind: review",
     "---", "# Heading that loses to front matter",
   ].join("\n"));
   await writeFile(join(folder, "c.md"), [
     "---", 'summary: " "', "started: 2026-02-30", 'kind: ""', "---",
     "### First heading", "# Second heading", "A note from 2026-01-01.",
-    "- 2026-01-15 First dated line", "2026-01-10 Later dated line",
+    "- 2026-01-15: First dated line", "2026-01-10 Later dated line",
   ].join("\n"));
-  await writeFile(join(folder, "d.md"), "1. 2026-01-16T08:30:00Z A dated entry\n");
+  await writeFile(join(folder, "d.md"), "1. 2026-01-16T08:30:00Z: A dated entry\n");
   await writeFile(join(folder, "e.md"), "A note from 2026-01-01.");
   await writeFile(join(folder, "f.md"), "---\nkind: planning\nstarted: 2026-01-14\n---\n");
   await writeFile(join(folder, "g.md"), "---\nkind: planning\n---\n2026-01-14T01:00:00+02:00 A dated entry\n");
@@ -122,8 +122,8 @@ test("GET /whats-next reads real Isengard lessons and resolves session title, da
     mostCommonKind: "other",
     oldestAt: "2026-01-14T01:00:00+02:00",
     items: [
-      { file: "a.md", title: 'Review: "the plan"', kind: "review", date: "2026-01-18T10:30:00+02:00" },
-      { file: "b.md", title: "Plain summary", kind: "review", date: "2026-01-18T09:00:00Z" },
+      { file: "a.md", title: 'Review: "the plan" #2', kind: "review", date: "2026-01-18T10:30:00+02:00" },
+      { file: "b.md", title: "Review#2", kind: "review", date: "2026-01-18T09:00:00Z" },
       { file: "c.md", title: "First heading", kind: "other", date: "2026-01-15" },
       { file: "d.md", title: "d", kind: "other", date: "2026-01-16T08:30:00Z" },
       { file: "e.md", title: "e", kind: "other", date: null },

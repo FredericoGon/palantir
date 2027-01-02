@@ -44,4 +44,6 @@ Put lesson parsing in focused helper functions (or a small sibling helper import
 
 Lesson items are ordered by file name. Dates keep their ISO spelling and are compared as timestamps to find the oldest lesson. An individual Markdown file that cannot be read still counts, with its file name as the title and a warning for the lesson part. Requests with the same session setting share an in-flight read.
 
-All 36 targeted tests passed, including the HTTP tests against the scrubbed output from Isengard's lesson writer. The final acceptance criterion awaits Isengard's full `npm run check` in `engine/` and `npm test` at the root.
+The reviewer added coverage for dates followed by punctuation and for inline comments after plain or JSON-quoted front matter values. A throwaway HTTP trial used a fresh lesson from Isengard's writer and verified that an overlapping request picked up the updated session setting.
+
+The targeted What's next tests passed. The final acceptance criterion awaits Isengard's full `npm run check` in `engine/` and `npm test` at the root.
