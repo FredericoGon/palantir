@@ -7,7 +7,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseGitHubOrigin, readWhatsNext } from "../whats-next.mjs";
+import { mapWithConcurrency, parseGitHubOrigin, readWhatsNext, runCommand } from "../whats-next.mjs";
 import { serverPort } from "./server-ready.mjs";
 
 const SERVER = fileURLToPath(new URL("../server.mjs", import.meta.url));
@@ -607,5 +607,211 @@ test("parseGitHubOrigin rejects malformed or non-GitHub URLs and readWhatsNext t
     assert.deepEqual(data.projects[0].warnings, []);
   } finally {
     await rm(localeDir, { recursive: true, force: true });
+  }
+});
+
+test("parseGitHubOrigin and discovery accept userless github.com:owner/repo SSH origins and reject lookalike hosts", async () => {
+  assert.deepEqual(parseGitHubOrigin("github.com:Dev-Alder/alpha.git"), { owner: "Dev-Alder", repo: "alpha" });
+  assert.deepEqual(parseGitHubOrigin("github.com:Dev-Alder/alpha"), { owner: "Dev-Alder", repo: "alpha" });
+  assert.deepEqual(parseGitHubOrigin("GITHUB.COM:Dev-Alder/alpha.git"), { owner: "Dev-Alder", repo: "alpha" });
+  for (const bad of [
+    "notgithub.com:Dev-Alder/alpha.git",
+    "sub.github.com:Dev-Alder/alpha.git",
+    "github.com.example:Dev-Alder/alpha.git",
+    "github.com.example.test:Dev-Alder/alpha.git",
+    "git@notgithub.com:Dev-Alder/alpha.git",
+    "@github.com:Dev-Alder/alpha.git",
+  ]) {
+    assert.equal(parseGitHubOrigin(bad), null, bad);
+  }
+
+  const sshDir = await realpath(await mkdtemp(join(tmpdir(), "palantir-whats-next-ssh-")));
+  try {
+    await initGitRepo(join(sshDir, "owned-no-user"), "github.com:Dev-Alder/owned-no-user.git");
+    await initGitRepo(join(sshDir, "isengard-no-user"), "github.com:other-org/isengard-no-user.git", { isengard: true });
+    await initGitRepo(join(sshDir, "ignored-prefix-host"), "notgithub.com:Dev-Alder/ignored.git");
+    await initGitRepo(join(sshDir, "ignored-suffix-host"), "github.com.example:Dev-Alder/ignored.git");
+    await initGitRepo(join(sshDir, "isengard-prefix-host"), "notgithub.com:Dev-Alder/isengard-prefix.git", { isengard: true });
+    await initGitRepo(join(sshDir, "isengard-suffix-host"), "github.com.example:Dev-Alder/isengard-suffix.git", { isengard: true });
+
+    const data = await readWhatsNext({
+      root: sshDir,
+      runCmd: (cmd, args, opts) => {
+        if (cmd === "gh") {
+          return Promise.resolve({ code: 0, signal: null, out: "dev-alder\n", err: "", timedOut: false, errorCode: null });
+        }
+        return runCommand(REAL_GIT, args, opts);
+      },
+    });
+
+    const byName = new Map(data.projects.map((p) => [p.name, p]));
+    assert.deepEqual([...byName.keys()].sort(), [
+      "isengard-no-user",
+      "isengard-prefix-host",
+      "isengard-suffix-host",
+      "owned-no-user",
+    ]);
+    assert.equal(byName.get("owned-no-user").isengardInstalled, false);
+    assert.equal(byName.get("owned-no-user").hasGitHubOrigin, true);
+    assert.equal(byName.get("isengard-no-user").isengardInstalled, true);
+    assert.equal(byName.get("isengard-no-user").hasGitHubOrigin, true);
+    assert.equal(byName.get("isengard-prefix-host").hasGitHubOrigin, false);
+    assert.equal(byName.get("isengard-suffix-host").hasGitHubOrigin, false);
+  } finally {
+    await rm(sshDir, { recursive: true, force: true });
+  }
+});
+
+function isPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code !== "ESRCH";
+  }
+}
+
+async function waitForPidExit(pid, limitMs = 2000) {
+  const deadline = Date.now() + limitMs;
+  while (isPidAlive(pid) && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+test("runCommand waits for timed-out processes to exit before releasing concurrency slots and does not hang on grandchild pipes", async () => {
+  const runDir = await realpath(await mkdtemp(join(tmpdir(), "palantir-whats-next-run-")));
+  const pidsDir = join(runDir, "pids");
+  const peaksPath = join(runDir, "peaks.log");
+  const workerScript = join(runDir, "worker.cjs");
+  const grandchildScript = join(runDir, "grandchild.cjs");
+  const childPidPath = join(runDir, "child.pid");
+  const gcPidPath = join(runDir, "grandchild.pid");
+  const trackedPids = new Set();
+
+  try {
+    await mkdir(pidsDir);
+    await writeFile(peaksPath, "");
+
+    // Worker script that records its PID and counts currently live sibling PIDs
+    await writeFile(workerScript, `
+const fs = require("node:fs");
+const path = require("node:path");
+const [slot, mode] = process.argv.slice(2);
+if (mode === "ignore-term") {
+  process.on("SIGTERM", () => {});
+}
+fs.writeFileSync(path.join(${JSON.stringify(pidsDir)}, slot + ".pid"), String(process.pid));
+let alive = 0;
+for (const entry of fs.readdirSync(${JSON.stringify(pidsDir)})) {
+  const p = Number(fs.readFileSync(path.join(${JSON.stringify(pidsDir)}, entry), "utf8").trim());
+  if (!Number.isInteger(p) || p <= 0) continue;
+  try {
+    process.kill(p, 0);
+    alive += 1;
+  } catch (e) {
+    if (e.code !== "ESRCH") alive += 1;
+  }
+}
+fs.appendFileSync(${JSON.stringify(peaksPath)}, String(alive) + "\\n");
+if (mode === "ignore-term") {
+  setTimeout(() => {}, 15000);
+} else {
+  setTimeout(() => {
+    process.stdout.write("done-" + slot + "\\n");
+    process.stderr.write("err-" + slot + "\\n");
+  }, 120);
+}
+`);
+
+    const items = [
+      { slot: "0", mode: "ignore-term" },
+      { slot: "1", mode: "ignore-term" },
+      { slot: "2", mode: "fast" },
+      { slot: "3", mode: "fast" },
+    ];
+    const aliveAtResolve = [];
+    const results = await mapWithConcurrency(items, 2, async ({ slot, mode }) => {
+      const result = await runCommand(process.execPath, [workerScript, slot, mode], { timeoutMs: 350 });
+      const pidText = await readFile(join(pidsDir, `${slot}.pid`), "utf8").catch(() => "");
+      const pid = Number(pidText.trim());
+      if (Number.isInteger(pid) && pid > 0) trackedPids.add(pid);
+      if (mode === "ignore-term") {
+        aliveAtResolve.push({ slot, pid, alive: Number.isInteger(pid) && pid > 0 ? isPidAlive(pid) : null });
+      }
+      return result;
+    });
+
+    for (const i of [0, 1]) {
+      assert.equal(results[i].timedOut, true);
+      assert.equal(results[i].code, null);
+      assert.equal(results[i].signal, null);
+      assert.equal(results[i].err, "timed out");
+    }
+    for (const entry of aliveAtResolve) {
+      assert.ok(entry.pid > 0, `expected worker ${entry.slot} to record its PID`);
+      assert.equal(entry.alive, false, `worker ${entry.slot} (pid ${entry.pid}) was still alive when runCommand resolved`);
+    }
+    for (const i of [2, 3]) {
+      assert.equal(results[i].timedOut, false);
+      assert.equal(results[i].code, 0);
+      assert.equal(results[i].signal, null);
+      assert.equal(results[i].out, `done-${i}\n`);
+      assert.equal(results[i].err, `err-${i}\n`);
+    }
+
+    const peaks = (await readFile(peaksPath, "utf8")).trim().split("\n").map(Number);
+    const maxLive = Math.max(...peaks);
+    assert.ok(maxLive <= 2, `expected at most 2 concurrent live processes, saw ${maxLive} (${peaks.join(", ")})`);
+
+    // Grandchild inheriting stdout/stderr must not prevent timeout resolution on child exit
+    // nor keep the event loop alive via undestroyed output streams.
+    await writeFile(grandchildScript, `
+const fs = require("node:fs");
+const { spawn } = require("node:child_process");
+const gc = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
+  stdio: ["ignore", 1, 2],
+});
+fs.writeFileSync(${JSON.stringify(childPidPath)}, String(process.pid));
+fs.writeFileSync(${JSON.stringify(gcPidPath)}, String(gc.pid));
+setTimeout(() => {}, 30000);
+`);
+
+    const probeScript = join(runDir, "probe.mjs");
+    const whatsNextUrl = new URL("../whats-next.mjs", import.meta.url).href;
+    await writeFile(probeScript, `
+import { runCommand } from ${JSON.stringify(whatsNextUrl)};
+const res = await runCommand(process.execPath, [${JSON.stringify(grandchildScript)}], { timeoutMs: 300 });
+process.stdout.write(JSON.stringify(res));
+`);
+
+    const gcStart = Date.now();
+    const probe = await runCommand(process.execPath, [probeScript], { timeoutMs: 4000 });
+    const gcElapsed = Date.now() - gcStart;
+
+    const childPid = Number((await readFile(childPidPath, "utf8")).trim());
+    const gcPid = Number((await readFile(gcPidPath, "utf8")).trim());
+    trackedPids.add(childPid);
+    trackedPids.add(gcPid);
+
+    assert.equal(probe.timedOut, false, `probe hung for ${gcElapsed}ms: ${probe.err}`);
+    assert.equal(probe.code, 0, probe.err);
+    const gcResult = JSON.parse(probe.out);
+    assert.equal(gcResult.timedOut, true);
+    assert.equal(gcResult.code, null);
+    assert.equal(gcResult.signal, null);
+    assert.equal(gcResult.err, "timed out");
+    assert.ok(gcElapsed < 3000, `expected timeout to resolve on child exit, took ${gcElapsed}ms`);
+    assert.equal(isPidAlive(childPid), false, "child should have exited before timeout resolved");
+    assert.equal(isPidAlive(gcPid), true, "grandchild holding pipes should still be alive");
+  } finally {
+    for (const pid of trackedPids) {
+      if (isPidAlive(pid)) {
+        try { process.kill(pid, "SIGKILL"); } catch {}
+      }
+    }
+    for (const pid of trackedPids) {
+      await waitForPidExit(pid);
+    }
+    await rm(runDir, { recursive: true, force: true });
   }
 });

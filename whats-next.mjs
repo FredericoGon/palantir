@@ -23,13 +23,19 @@ export function parseWhatsNext(raw) {
 
 export function runCommand(bin, args, { cwd, timeoutMs = whatsNextTimeoutMs() } = {}) {
   return new Promise((resolveRun) => {
-    let out = "", err = "", done = false;
+    let out = "", err = "", done = false, timedOut = false, exited = false;
     let killTimer = null;
     const finish = (result) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      clearTimeout(killTimer);
       resolveRun(result);
+    };
+    const finishTimedOut = () => {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      finish({ code: null, signal: null, out, err: "timed out", timedOut: true, errorCode: null });
     };
     const options = { shell: false, stdio: ["ignore", "pipe", "pipe"] };
     if (cwd !== undefined) options.cwd = cwd;
@@ -40,23 +46,30 @@ export function runCommand(bin, args, { cwd, timeoutMs = whatsNextTimeoutMs() } 
       return resolveRun({ code: null, signal: null, out, err: e.message, timedOut: false, errorCode: e.code ?? null });
     }
     const timer = setTimeout(() => {
+      timedOut = true;
+      if (exited || child.exitCode !== null || child.signalCode !== null) {
+        finishTimedOut();
+        return;
+      }
       try { child.kill("SIGTERM"); } catch {}
       killTimer = setTimeout(() => {
         try { child.kill("SIGKILL"); } catch {}
       }, 500);
       killTimer.unref?.();
-      finish({ code: null, signal: null, out, err: "timed out", timedOut: true, errorCode: null });
     }, timeoutMs);
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { err += d; });
     child.on("error", (e) => {
-      clearTimeout(killTimer);
       finish({ code: null, signal: null, out, err: e.message, timedOut: false, errorCode: e.code ?? null });
     });
+    child.on("exit", () => {
+      exited = true;
+      if (timedOut) finishTimedOut();
+    });
     child.on("close", (code, signal) => {
-      clearTimeout(killTimer);
+      if (timedOut) return finishTimedOut();
       finish({ code, signal: signal ?? null, out, err, timedOut: false, errorCode: null });
     });
   });
@@ -78,7 +91,7 @@ export function parseGitHubOrigin(rawUrl) {
   if (typeof rawUrl !== "string") return null;
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;
-  const scp = /^[^@/\s:]+@github\.com:(.+)$/i.exec(trimmed);
+  const scp = /^(?:[^@/\s:]+@)?github\.com:(.+)$/i.exec(trimmed);
   if (scp) return parseOwnerRepo(scp[1]);
   let parsed;
   try { parsed = new URL(trimmed); } catch { return null; }
