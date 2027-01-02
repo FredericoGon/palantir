@@ -147,46 +147,40 @@ describe("role prompts and the project check", () => {
     "- `npm test`",
   ].join("\n");
 
-  it("keeps the implementer's check instructions with and without a configured check", () => {
-    const base = { ...details, projectDir: project };
-    const checks = ["cd engine && npm run check", "npm test"];
-    const plain = buildPrompt("implementer", base, roles);
-    const prompt = buildPrompt("implementer", { ...base, check: checks }, roles);
-    const check = `${commands}\nRun them yourself and make them pass before you finish.`;
-    expect(plain).toContain("Run the project's checks and tests and fix any failures before you commit.");
-    expect(plain).not.toContain("Isengard runs these check commands");
-    expect(prompt).toContain(check);
-    expect(prompt.replace(`\n\n${check}`, "")).toBe(plain);
-  });
+  const check = ["cd engine && npm run check", "npm test"];
 
-  it("lets a ticket's reviewer skip the configured check when its review only changes the ticket file or nothing", () => {
-    const prompt = buildPrompt(
-      "reviewer",
-      { ...details, projectDir: project, check: ["cd engine && npm run check", "npm test"] },
-      roles,
-    );
-    expect(prompt).toContain(commands);
-    expect(prompt).toContain("If you changed any file other than the ticket's own file, including documentation");
-    expect(prompt).toContain("run every command after your last change and make them pass");
-    expect(prompt).toContain("If you changed nothing or only the ticket's own file, skip the full check");
-    expect(prompt).toContain("Isengard runs it after your review.");
-    expect(prompt).toContain('mark it with `"checked": false` and `"waitsForCheck": true`');
-    expect(prompt).toContain("If it fails, Isengard gives the last role, usually you, a check fix-up.");
-    expect(prompt).toContain(
-      "Either way, run the tests that cover the change and try the changed behaviour against real data where you can.",
-    );
-    expect(prompt).toContain("Only say you ran a check if you actually ran it.");
+  it.each(["implementer", "reviewer"])("tells the %s to leave the configured check to Isengard", (role) => {
+    const prompt = buildPrompt(role, { ...details, projectDir: project, check }, roles);
+    expect(prompt).toContain(`${commands}\nDo not run these commands yourself, even if the project's guidance or the ticket tells you to`);
+    expect(prompt).toContain("only then run the failing commands yourself");
+    expect(prompt).toContain("run the fast checks on the files you changed");
+    expect(prompt).toContain("the tests that cover the change, and make them pass");
+    expect(prompt).toContain("Follow the Context's rule for the project's check when it gives one.");
     expect(prompt).not.toContain("Run them yourself and make them pass before you finish.");
-    expect(prompt).not.toContain("Run the project's checks and tests and fix any failures before you commit.");
   });
 
-  it("requires the reviewer to run the project's checks and tests when the Context has no check rule", () => {
-    const prompt = buildPrompt("reviewer", { ...details, projectDir: project }, roles);
+  it("tells each role how to report a criterion that waits for Isengard's check", () => {
+    const base = { ...details, projectDir: project, check };
+    expect(buildPrompt("implementer", base, roles)).toContain("leave it unticked, say under `## Comments` that it waits for Isengard's check");
+    const reviewer = buildPrompt("reviewer", base, roles);
+    expect(reviewer).toContain('mark it with `"checked": false` and `"waitsForCheck": true`');
+    expect(reviewer).toContain("Try the changed behaviour against real data where you can.");
+    expect(reviewer).toContain("Only say you ran a check if you actually ran it.");
+  });
+
+  it("still has the fixer run the configured check itself", () => {
+    const prompt = buildPrompt("fixer", { ...details, projectDir: project, check }, roles);
+    expect(prompt).toContain(`${commands}\nRun them yourself and make them pass before you finish.`);
+    expect(prompt).not.toContain("Do not run these commands yourself");
+  });
+
+  it.each(["implementer", "reviewer"])("requires the %s to run the project's checks and tests when the Context has no check rule", (role) => {
+    const prompt = buildPrompt(role, { ...details, projectDir: project }, roles);
     expect(prompt).toContain(
       "If the Context gives no rule, run the project's checks and tests and fix any failures before you commit.",
     );
     expect(prompt).not.toContain("Isengard runs these check commands");
-    expect(prompt).not.toContain("skip the full check");
+    expect(prompt).not.toContain("Do not run these commands yourself");
   });
 
   it("leave the planner's and the merger's prompts without the check commands", () => {

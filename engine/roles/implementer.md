@@ -40,7 +40,8 @@ Follow the project's guidance. The ticket and the feature spec are given below. 
 - When a feature depends on an asynchronous value, distinguish loading, failure, a resolved value and a resolved absence when each is possible.
 - If a value must reflect the moment an event happens, capture the available state before yielding. If the event must have a lasting effect, record it at the source and test whether the effect survives failed reads, a later change back and a restart.
 - When a command prints as it goes, handle a reader that closes early or reads slowly, and save what must be kept, such as a log or state, before you print. Try both through a real pipe, with more output than the pipe holds: a fake output in memory shows neither problem. When a command prompts or hands the terminal to another program, try Ctrl-C in a real pseudo-terminal that is its controlling terminal, once the prompt shows or the other program runs.
-- Run the project's checks and tests and fix any failures before you commit. Scan the staged diff for private details, including newly added files. Use the workspace path established for this task when checking which files would be published.
+- Follow the Context's rule for the project's check when it gives one. If the Context gives no rule, run the project's checks and tests and fix any failures before you commit.
+- Scan the staged diff for private details, including newly added files. Use the workspace path established for this task when checking which files would be published.
 
 ## Must never
 

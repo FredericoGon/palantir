@@ -186,17 +186,32 @@ export function retroPrompt(rolesDir: string = ROLES_DIR): string {
   return readFileSync(join(rolesDir, "shared", "retro.md"), "utf8");
 }
 
+/** What the roles that leave the full check to Isengard are told about it. */
+const LEAVE_CHECK_TO_ISENGARD =
+  "Do not run these commands yourself, even if the project's guidance or the ticket tells you to run them before you finish: Isengard runs them once, after the last role. If they fail, Isengard gives the last role a check fix-up with the output; only then run the failing commands yourself. " +
+  "Before you commit, run the fast checks on the files you changed (formatter, linter, type checker, and the baseline command when the project keeps one) and the tests that cover the change, and make them pass. Run a whole test suite only when you cannot tell which tests cover the change. ";
+
+/** How each role treats the project's check; a role not listed runs the commands itself. */
+const CHECK_RULES = new Map([
+  [
+    "implementer",
+    LEAVE_CHECK_TO_ISENGARD +
+      "If a criterion needs only the result of these commands, leave it unticked, say under `## Comments` that it waits for Isengard's check, and still mark the ticket done.",
+  ],
+  [
+    "reviewer",
+    LEAVE_CHECK_TO_ISENGARD +
+      "Try the changed behaviour against real data where you can. " +
+      'If the result of these commands is all a criterion still needs, mark it with `"checked": false` and `"waitsForCheck": true`, and keep the ticket done.',
+  ],
+]);
+
 /** The Context line that tells a ticket role which commands Isengard runs before it opens the pull request. */
 function checkLine(commands: string[], role: string): string {
   return [
     "Before it opens the pull request, Isengard runs these check commands, in order, from the repository root:",
     ...commands.map((c) => `- \`${c}\``),
-    role === "reviewer"
-      ? "If you changed any file other than the ticket's own file, including documentation, run every command after your last change and make them pass before you finish. " +
-        "If you changed nothing or only the ticket's own file, skip the full check. Isengard runs it after your review. If it fails, Isengard gives the last role, usually you, a check fix-up. " +
-        'If you skipped these commands by that rule and their result is all a criterion still needs, mark it with `"checked": false` and `"waitsForCheck": true`. ' +
-        "Either way, run the tests that cover the change and try the changed behaviour against real data where you can."
-      : "Run them yourself and make them pass before you finish.",
+    CHECK_RULES.get(role) ?? "Run them yourself and make them pass before you finish.",
   ].join("\n");
 }
 
