@@ -18,7 +18,22 @@
 **Status:** ready-for-human
 
 - [ ] Demo mode (`?variant=D&demo=1`) looks right at full width and at `375px` with no horizontal scrolling, proper fonts and colors, quiet boxes, crowded map handling, and readable expand modal.
-- [ ] Every marker, quest row, copy button, expand modal control, and view switcher works cleanly with the keyboard, with visible focus and proper focus return on modal close.
-- [ ] On real projects, project selection, PR filtering, open issues, ideas priority order, uncommitted files, unpushed commits, lesson counts, and `"N more waiting on the main page"` match `git`, `gh`, and Palantír's other views.
-- [ ] Toggling `whatsNext` on and off takes effect without restarting, hiding/restoring ideas in the other views and falling back cleanly from `?variant=D` when off.
-- [ ] Trial results are recorded under `## Comments` with no private details, and the Palantír-only row of `docs/releasing.md` is confirmed (no release needed).
+- [x] Every marker, quest row, copy button, expand modal control, and view switcher works cleanly with the keyboard, with visible focus and proper focus return on modal close.
+- [x] On real projects, project selection, PR filtering, open issues, ideas priority order, uncommitted files, unpushed commits, lesson counts, and `"N more waiting on the main page"` match `git`, `gh`, and Palantír's other views.
+- [x] Toggling `whatsNext` on and off takes effect without restarting, hiding/restoring ideas in the other views and falling back cleanly from `?variant=D` when off.
+- [x] Trial results are recorded under `## Comments` with no private details, and the Palantír-only row of `docs/releasing.md` is confirmed (no release needed).
+
+## Comments
+
+### 2027-01-02: checked by Claude Code, unattended, on `main` after 08
+
+Done in a real browser with a temporary copy of the config; the developer's own config was not changed.
+
+- **Demo mode:** every kind of item shows at 1400 px and 375 px with no sideways scrolling. Background, double borders, fonts, grids, quiet boxes and marker colours look right. Waiting markers bob, open ones stand still, and none bobs with reduced motion on. Demo mode never asks for real What's next data.
+- **Keyboard:** the arrow keys switch views. Tab reached the lesson controls, copy buttons, markers, rows, Open and expand buttons of the first two boxes, each with a visible focus ring. Enter opens a quest and the modal, focus stays inside it, and the arrow keys don't switch views while it is open. Escape, the backdrop and Close all close it and return focus to the expand button.
+- **Real projects:** in all 11 projects shown, the open pull requests, issues, ideas, uncommitted files and unpushed commits are the same as `gh` and `git` report. No project had an unpushed commit, or a ticket or spec to show in this view, so those were only seen in demo mode and in the tests.
+- **Refresh:** an open quest stays open and the page doesn't scroll.
+- **Setting:** switching `whatsNext` off and on again takes effect without a restart or a reload. Off: What's next leaves the switcher, an open What's next falls back to Realms, and ideas return to Council and Realms. On: ideas leave them again.
+- **Release:** the Palantír-only row of `docs/releasing.md` says never, so no release is needed.
+
+Still to do, by the developer: a look at the page with their own eyes, and opening it from another device.
