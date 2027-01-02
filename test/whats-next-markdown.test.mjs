@@ -39,12 +39,40 @@ test("renders bold, italics and links, and keeps snake_case and arithmetic", () 
     '<p><a href="https://example.test/a_b_c?x=1&amp;y=2" target="_blank" rel="noopener noreferrer"><i>go</i></a></p>');
 });
 
+test("bold and italics span code and links, and never touch code or a link's URL", () => {
+  const link = (label, url = "https://x.test") => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  assert.equal(md("**Run `npm test` first**"), "<p><b>Run <code>npm test</code> first</b></p>");
+  assert.equal(md("**[docs](https://x.test)** and *`a*b`*"), `<p><b>${link("docs")}</b> and <i><code>a*b</code></i></p>`);
+  assert.equal(md("[`foo`](https://x.test)"), `<p>${link("<code>foo</code>")}</p>`);
+  assert.equal(md("*a [b](https://x.test/*c*) d*"), `<p><i>a ${link("b", "https://x.test/*c*")} d</i></p>`);
+  assert.equal(md("**[`<b>`](javascript:x)**"), "<p><b><code>&lt;b&gt;</code></b></p>");
+  assert.equal(md("\u000000\u0000 `x`"), "<p>\uFFFD00\uFFFD <code>x</code></p>");
+});
+
+test("a marker after a space does not close italics", () => {
+  assert.equal(md("Match *.js and *.ts"), "<p>Match *.js and *.ts</p>");
+  assert.equal(md("Match _a and _b"), "<p>Match _a and _b</p>");
+});
+
+test("a linked image becomes one link to the outer address", () => {
+  assert.equal(md("[![badge](https://x.test/i.svg)](https://y.test)"),
+    '<p><a href="https://y.test" target="_blank" rel="noopener noreferrer">badge</a></p>');
+  assert.equal(md("[![badge](https://x.test/i.svg)](javascript:alert(1))"), "<p>badge</p>");
+});
+
+test("very deep quotes stop nesting and stay escaped text", () => {
+  const html = md(`${">".repeat(60000)}<img src=x>`);
+  assert.ok(html.match(/<blockquote>/g).length <= 21);
+  assert.match(html, /&gt;&lt;img src=x&gt;<\/blockquote>/);
+});
+
 test("renders pipe tables inside a scrollable container", () => {
   const html = md("| Name | <b>Age</b> |\n| --- | :-: |\n| Ann | 3 |\n| Bob | `4` |\n\nafter");
   assert.equal(html, '<div class="md-table"><table><thead><tr><th>Name</th><th>&lt;b&gt;Age&lt;/b&gt;</th></tr></thead>'
     + "<tbody><tr><td>Ann</td><td>3</td></tr><tr><td>Bob</td><td><code>4</code></td></tr></tbody></table></div><p>after</p>");
   assert.equal(md("a | b\nplain"), "<p>a | b plain</p>");
   assert.match(page, /\.md-table \{ overflow-x: auto; max-width: 100%;/);
+  assert.match(page, /\.md-table td \{[^}]*overflow-wrap: normal;/);
 });
 
 test("raw HTML always shows as text", () => {
@@ -178,6 +206,38 @@ test("the modal shows full steps and full file lists", async () => {
   assert.doesNotMatch(html, /data-wn-copy|>Open</);
 });
 
+test("a waiting ticket without steps shows its body in the modal", async () => {
+  const ticket = { id: "ticket:f/1", kind: "ticket", ref: "f/1", title: "Ticket", status: "needs-info", steps: [], body: "Which **one**?" };
+  assert.match((await opened(ticket)).ui.modal.innerHTML, /<p>Which <b>one<\/b>\?<\/p>/);
+});
+
+test("after a refresh, closing focuses the same quest's new button, or its row", async () => {
+  const { ui, button } = await opened(pull());
+  const focused = [];
+  let expand = { focus: () => focused.push("new button") };
+  const row = { focus: () => focused.push("row"), nextElementSibling: { querySelector: () => expand } };
+  const box = { dataset: { wnProject: "project-a" }, querySelector: (selector) => (selector === '[data-wn-row="0"]' ? row : null) };
+  ui.document.querySelectorAll = (selector) => (selector === "[data-wn-project]" ? [box] : []);
+  button.isConnected = false;
+  await ui.key("Escape");
+  await ui.expand(button);
+  expand = null;
+  await ui.key("Escape");
+  assert.deepEqual(focused, ["new button", "row"]);
+});
+
+test("leaving What's next closes an open modal", () => {
+  const source = slice("function showVariant(next) {", "function go(d)");
+  const run = (next, hidden) => {
+    let closed = 0;
+    new Function("document", "wnCloseModal", "setUrl", "draw", "clearHover", "openWhatsNext", "next",
+      `let variant = "D", layoutKey = "", whatsNextVisit = {};\n${source}\nshowVariant(next);`)(
+      { getElementById: () => ({ hidden }) }, () => { closed += 1; }, () => {}, () => {}, () => {}, () => {}, next);
+    return closed;
+  };
+  assert.deepEqual([run("C", false), run("C", true), run("D", false)], [1, 0, 0]);
+});
+
 test("Escape, Close and the backdrop close the modal and return focus to the expand button", async () => {
   const { ui, button } = await opened(pull());
   const escape = await ui.key("Escape");
@@ -231,6 +291,13 @@ test("Escape and arrow keys in the page handlers yield to an open modal", () => 
       document, (d) => calls.push(`go ${d}`), {}, () => calls.push("activity closed"));
     return calls;
   };
+  const pane = slice('addEventListener("keydown", (e) => {\n  if (e.key !== "Escape" || paneEl.hidden', "\n});");
+  for (const [modalHidden, expected] of [[true, 1], [false, 0]]) {
+    let closed = 0;
+    new Function("addEventListener", "document", "paneEl", "closePane", `${pane}\n});`)((_kind, fn) => fn({ key: "Escape" }),
+      { getElementById: () => ({ hidden: modalHidden }) }, { hidden: false }, () => { closed += 1; });
+    assert.equal(closed, expected);
+  }
   assert.deepEqual(run(escape, true, { key: "Escape" }), ["activity closed"]);
   assert.deepEqual(run(escape, false, { key: "Escape" }), []);
   assert.deepEqual(run(arrows, true, { key: "ArrowRight" }), ["go 1"]);
@@ -240,5 +307,6 @@ test("Escape and arrow keys in the page handlers yield to an open modal", () => 
 
 test("the modal container sits after the existing anchors and the window fits a narrow screen", () => {
   assert.match(page, /<main id="app"><\/main>\s*<div id="hover-label"[\s\S]*<div id="pane"[\s\S]*<aside id="activity-panel"[\s\S]*<div id="wn-modal" class="wn wn-backdrop" hidden><\/div>/);
+  assert.match(page, /\.wn-modal-head button \{ flex: none; white-space: nowrap;/);
   assert.match(page, /\.wn-modal-window \{ width: min\(760px, 100%\); max-height: 100%; overflow: auto;/);
 });
