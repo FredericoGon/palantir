@@ -229,6 +229,42 @@ Before the project's `setup` commands, Isengard writes a `~/.mavenrc` that adds 
 
 Isengard sets `GRADLE_USER_HOME=/home/agent/.gradle` in every `bwrap` sandbox, including those that run checks without an agent. The Gradle wrapper saves its distribution there, and Gradle saves project dependencies there. The setting is available during `setup` and takes precedence over `GRADLE_USER_HOME` in `.sandcastle/.env`.
 
+### A private Maven repository
+
+In `bwrap`, `docker` and `podman`, an agent doesn't see your own `~/.m2/settings.xml`, so Maven can't sign in to a private repository. Give the sandbox its own sign-in with a token that can only download. Isengard needs no setting for this.
+
+1. Create a token that is **read-only** and expires soon. Agents, and any code the build runs, can read it. If your repository only offers tokens that can also publish, don't use this.
+2. Declare it in the gitignored `.sandcastle/.env`, and add the name without the value to `.sandcastle/.env.example`:
+
+       PRIVATE_MAVEN_USER=
+       PRIVATE_MAVEN_TOKEN=
+
+3. Commit a settings file that names the variables and never holds their values, such as `.sandcastle/maven-settings.xml`. The `id` must match the repository's `id` in `pom.xml`:
+
+   ```xml
+   <settings>
+     <servers>
+       <server>
+         <id>company</id>
+         <username>${env.PRIVATE_MAVEN_USER}</username>
+         <password>${env.PRIVATE_MAVEN_TOKEN}</password>
+       </server>
+     </servers>
+   </settings>
+   ```
+
+4. Copy it into the sandbox's home with the first `setup` command in `.isengard/config.json`:
+
+   ```json
+   "setup": ["mkdir -p ~/.m2 && { [ -e ~/.m2/settings.xml ] || cp .sandcastle/maven-settings.xml ~/.m2/settings.xml; }"]
+   ```
+
+With `no-sandbox`, skip all of this: Maven reads your own `~/.m2/settings.xml`, and agents can read it too. `setup` also runs in your real home there, which is why the command above never replaces a settings file that already exists. Don't shorten it to a plain `cp`.
+
+These steps don't cover `seatbelt`, where Java doesn't look for its settings in the sandbox's home.
+
+The [package cache](#package-cache) never keeps the settings file.
+
 ### The Antigravity sandbox
 
 An Antigravity ticket, plan and merge run in `bwrap` with one extra read-only mount: the token file. When the sandbox is ready, and before the project's `setup` commands, Isengard links it to `~/.gemini/antigravity-cli/antigravity-oauth-token` inside, and links it again before each role and each retro. So every agent starts from the host's current file, even when the host renewed the sign-in into a new file since, or something in the sandbox (`agy` saving a renewed token, a script or test an agent ran) replaced the link with a file of its own. The agent can read the file but not change or delete it, and cannot see the rest of Isengard's home. The sign-in is renewed on the host whenever Isengard reads the quota there (see below), and `agy` renews an expired one inside the sandbox for itself. Isengard only makes the link in a sandbox it builds: a sandbox passed in by a script or test, such as `noSandbox()`, runs on the host, where the link would replace the home's own sign-in. `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` are blanked in that sandbox even when `.sandcastle/.env` sets them, and a sandbox for any other provider never gets the token.
