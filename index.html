@@ -2878,6 +2878,8 @@ function whatsNextLesson(part, title, teller, sprite) {
   const scrolls = part.items.map(({ kind }) => `<span class="wn-scroll${kind === part.mostCommonKind ? " wn-common" : ""}"></span>`).join("");
   const kinds = part.kinds.map(({ kind, count }) => `<b>${esc(kind)}</b>: ${count}`).join(", ");
   const titles = part.items.map(({ title }) => `<li>${esc(title)}</li>`).join("");
+  // HTML parsing normalizes literal carriage returns even inside an attribute.
+  const command = esc(part.command).replace(/\r/g, "&#13;");
   return `${head}
     ${part.warning ? wnMessages([part.warning], "wn-warning") : ""}
     <p>${part.count} ${part.count === 1 ? "lesson" : "lessons"}</p>
@@ -2885,7 +2887,7 @@ function whatsNextLesson(part, title, teller, sprite) {
       <p class="muted">Oldest: ${part.oldestAt ? esc(ago(part.oldestAt)) : "date unknown"}</p>
       <details><summary>Read the scrolls</summary><ul>${titles}</ul></details>` : "<p>No scrolls are waiting.</p>"}
     ${part.note ? wnMessages([part.note], "muted") : ""}
-    <button type="button" data-wn-copy="${esc(part.command)}">Copy command for ${title.toLowerCase()}</button>
+    <button type="button" data-wn-copy="${command}">Copy command for ${title.toLowerCase()}</button>
     <div role="status" hidden></div></section>`;
 }
 

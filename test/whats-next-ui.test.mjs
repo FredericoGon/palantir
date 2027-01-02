@@ -218,7 +218,7 @@ test("the lesson parts show their tellers, scrolls and copy fallback", async (t)
     writeFile(join(dir, "b.md"), "---\nkind: review\n---\n# Follow-up"),
     writeFile(join(dir, "c.md"), "---\nkind: <planning>\n---\n# Another scroll"),
   ]);
-  const command = '/review "<scrolls>"';
+  const command = '/review "<scrolls>"\r\n/review follow-up';
   const lessons = await readLessons({ folder: dir, command }, { expandHome: (path) => path, isengardHome: () => dir });
   const ui = openPage();
   await ui.respond("/state", snapshot({ whatsNext: true }));
@@ -236,12 +236,13 @@ test("the lesson parts show their tellers, scrolls and copy fallback", async (t)
   assert.match(html, /<details><summary>Read the scrolls<\/summary>[\s\S]*&lt;b&gt;First scroll&lt;\/b&gt;/);
   assert.match(html, /0 lessons[\s\S]*No scrolls are waiting/);
   assert.match(html, /Run this command in a chat in Palantír's own repo/);
+  assert.match(html, /data-wn-copy="\/review &quot;&lt;scrolls&gt;&quot;&#13;\n\/review follow-up"/);
   for (const text of [command, "/lesson-review"]) {
     const input = { focus() { this.focused = true; }, select() { this.selected = true; } };
     const fallback = { hidden: true, querySelector: () => input };
     await click(ui, "[data-wn-copy]", { dataset: { wnCopy: text }, isConnected: true, nextElementSibling: fallback });
     assert.equal(ui.clipboard.at(-1), text);
-    assert.match(fallback.innerHTML, /<input[^>]+readonly/);
+    assert.match(fallback.innerHTML, text === command ? /<textarea[^>]+readonly/ : /<input[^>]+readonly/);
     assert.equal(fallback.hidden, false);
     assert.equal(input.selected, true);
   }
