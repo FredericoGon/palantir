@@ -14,7 +14,7 @@ Parse each Markdown lesson file cleanly:
 
 - Normalize `\r\n` line endings; parse optional YAML front matter (`--- ... ---`), handling both JSON-quoted values (as `engine/src/home.ts` writes) and plain unquoted YAML strings.
 - **Title:** front matter `summary` field (when non-empty), else the first Markdown heading (`^#{1,6}\s+(.+)$`), else the file name (without `.md`).
-- **Date:** front matter `started` field (when valid), else the first dated line in the file's text (matching an ISO date or timestamp such as `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM...`), else `null`.
+- **Date:** front matter `started` field (when valid), else the first dated line in the file's text, else `null`. A dated line starts with an ISO date or timestamp (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM...`), optionally after a list marker, such as `- 2026-01-15 Project A: what happened`. Look for it after the front matter. A date in the middle of a sentence is not a dated line.
 - **Kind:** front matter `kind` field (non-empty string), else `"other"`.
 
 For each lesson part (`session` when configured and valid, and `agent`), return:
@@ -31,7 +31,7 @@ For each lesson part (`session` when configured and valid, and `agent`), return:
 **Status:** ready-for-agent
 **Size:** medium (~250 lines)
 
-- [ ] Lesson titles follow the exact fallback order (`summary` front matter -> first `#` heading -> file name), and lesson dates follow the exact fallback order (`started` front matter -> first dated line in text -> `null`).
+- [ ] Lesson titles follow the exact fallback order (`summary` front matter -> first `#` heading -> file name), and lesson dates follow the exact fallback order (`started` front matter -> first dated line in text -> `null`). An earlier date in the middle of a sentence is ignored in favour of a later line that starts with a date.
 - [ ] Each part reports accurate total `count`, `kinds` with counts, `mostCommonKind`, `oldestAt`, and `items` without modifying any files.
 - [ ] Omitting `sessionLessons` sets `lessons.session` to `null`; an invalid `sessionLessons` setting sets `lessons.session.error` while `lessons.agent` and `projects` still succeed; changing `sessionLessons` in `palantir.config.json` takes effect on the next request without restarting; `~` in `folder` is expanded.
 - [ ] A missing `sessionLessons.folder` produces a warning on `lessons.session`, an empty folder produces count `0` with no warning, and a missing Isengard lesson inbox produces count `0` with no warning.

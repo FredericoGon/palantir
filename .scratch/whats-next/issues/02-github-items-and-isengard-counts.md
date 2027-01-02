@@ -7,14 +7,15 @@ For each project where Isengard is installed:
 - Run `node_modules/.bin/isengard tickets --json` under the per-command timeout when the installed version is at least `TICKETS_NEEDS` (`0.6.0`).
 - Collect the set of branches belonging to unfinished tickets (`status !== "done"`, `status !== "wontfix"`, `state !== "done"`) and unfinished plans (`plan !== null && plan !== "planned"`, using `planBranch`).
 - Count what waits for the developer on the main page: `waitingForYou.length` plus features whose `plan` is `"ready"`, `"waiting-for-answer"`, or `"awaiting-review"`. Sum these counts across projects into the top-level `waitingOnMainPage`.
+- An older Isengard can return a valid list without `waitingForYou` (it was added in list schema 9). Still use that list for branches and plans, and still count its plans, but add a `project.notes` entry saying that the project's waiting tickets weren't counted because its Isengard is too old. Never treat the missing field as zero without saying so.
 - If `isengard tickets --json` cannot be run or fails (or returns unreadable output):
   - Fall back to `.isengard/runs.jsonl` (via `buildTickets(records)`) for the branches of unfinished tickets and plans, excluding any ticket whose latest outcome is `"merged"`, any ticket whose local file at `ticketPath` already has status `done` or `wontfix`, and any plan whose local spec at `ticketPath` already has status `planned` or `wontfix`.
   - Tell the caller that the project's Isengard tickets were not counted. When Isengard gives a normal reason — such as `"No feature branch is checked out"` (see `notOnFeatureBranchRefusal` in `engine/src/core/feature-branch.ts`) — record it in `project.notes` (not `project.warnings`) so it is not treated as an error. Otherwise record it in `project.warnings`.
 
 For each project where `hasGitHubOrigin` is `true` (skipping `gh` on local-only or non-GitHub Isengard repos so they do not emit spurious `gh` warnings):
 
-- Read open pull requests with `gh pr list --state open --limit 200 --json number,title,body,createdAt,updatedAt,url,headRefName,isDraft,statusCheckRollup,comments` (verify exact field names with `gh pr list --help`).
-- Exclude any pull request whose `headRefName` matches an unfinished ticket's or plan's branch in the same repo. A ticket marked `done` or `wontfix` no longer hides its pull request.
+- Read open pull requests with `gh pr list --state open --limit 200 --json number,title,body,createdAt,updatedAt,url,headRefName,isCrossRepository,isDraft,statusCheckRollup,comments` (verify exact field names with `gh pr list --help`).
+- Exclude any pull request whose `headRefName` matches an unfinished ticket's or plan's branch in the same repo. A pull request from a fork (`isCrossRepository` is true) never belongs to a ticket or plan, even when its branch has the same name. A ticket marked `done` or `wontfix` no longer hides its pull request.
 - Assign every remaining pull request one status tag in this order:
   1. `"Draft"` when `isDraft` is true;
   2. `"No checks"` when `statusCheckRollup` is empty or absent;
@@ -36,12 +37,12 @@ For each project where `hasGitHubOrigin` is `true` (skipping `gh` on local-only 
 **Status:** ready-for-agent
 **Size:** medium (~350 lines)
 
-- [ ] Open pull requests on an unfinished ticket's branch or an unfinished plan's branch (from `isengard tickets --json`) are excluded, while pull requests on a `done` ticket's branch, a `wontfix` ticket's branch, or a branch of no ticket appear in `project.waiting`.
+- [ ] Open pull requests on an unfinished ticket's branch or an unfinished plan's branch (from `isengard tickets --json`) are excluded, while pull requests on a `done` ticket's branch, a `wontfix` ticket's branch, a branch of no ticket, or a fork's branch with the same name as a ticket's appear in `project.waiting`.
 - [ ] When `isengard tickets --json` fails, pull request branch filtering falls back to `.isengard/runs.jsonl` records; a normal refusal such as `"No feature branch is checked out"` is recorded in `project.notes` (not `project.warnings`), while an unexpected failure is recorded in `project.warnings`.
 - [ ] Every waiting pull request carries the exact check status `"Draft"`, `"Checks failed"`, `"Checks running"`, `"No checks"`, or `"Ready to review"`, plus its full `body` and `comments`.
-- [ ] `waitingOnMainPage` sums Isengard's `waitingForYou` entries and plans in `ready`, `waiting-for-answer`, or `awaiting-review` across projects (excluding `answered`, `paused`, and `planned`).
+- [ ] `waitingOnMainPage` sums Isengard's `waitingForYou` entries and plans in `ready`, `waiting-for-answer`, or `awaiting-review` across projects (excluding `answered`, `paused`, and `planned`). A list without `waitingForYou` still counts its plans and adds a note that the project's waiting tickets weren't counted.
 - [ ] Open issues without `idea` land in `project.unfinished` (oldest first), open `idea` issues land in `project.ideas` sorted high priority -> rest -> low priority (oldest first within each, both labels counted as high), and reaching 200 pull requests or 200 issues sets `project.truncated.prs` / `project.truncated.issues`.
-- [ ] Add HTTP tests in `test/whats-next-github.test.mjs` with fake `gh` and `isengard` stand-ins covering all PR filtering cases, all 5 PR check states, fallback to run records, normal vs error Isengard refusals, waiting count, idea priority order, 200 limit, comments/body forwarding, and per-project `gh` failure/timeout isolation; verify `npm test` at root and `npm run check` in `engine/` pass.
+- [ ] Add HTTP tests in `test/whats-next-github.test.mjs` with fake `gh` and `isengard` stand-ins covering all PR filtering cases, all 5 PR check states, fallback to run records, normal vs error Isengard refusals, a list without `waitingForYou`, a fork's pull request with a ticket's branch name, waiting count, idea priority order, 200 limit, comments/body forwarding, and per-project `gh` failure/timeout isolation; verify `npm test` at root and `npm run check` in `engine/` pass.
 
 ## Comments
 

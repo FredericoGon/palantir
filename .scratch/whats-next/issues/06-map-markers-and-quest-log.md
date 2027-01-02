@@ -33,7 +33,7 @@
 
 - Clicking a marker or a row opens that quest and highlights its marker; clicking the already-open marker or row closes it. Only one quest is open per project.
 - On the first reading of a project, open its first waiting item automatically; if the project has no waiting items, start with all quests closed.
-- Clicking a marker scrolls its quest row into view ONLY when that row is currently out of sight (viewport bounds check). Clicking a row never scrolls or moves it under the pointer.
+- Clicking a marker scrolls its quest row into view ONLY when that row is currently out of sight (viewport bounds check). Clicking a row never moves it under the pointer: opening it can close a taller quest above it, so measure the row's position on screen before and after, and scroll the page instantly by the difference. That correction is the only scroll a row click may cause.
 - After pressing Refresh, keep the previously open quest open in each project if an item with the same `id` still exists (without scrolling the page); if it no longer exists, close it cleanly.
 - Escape every untrusted title, tag, reference, file name, step, and excerpt before inserting HTML.
 
@@ -44,7 +44,7 @@
 
 - [ ] Markers are placed only on walkable tiles (`place.walk`), spread as far apart as possible; on a crowded map, excess items are omitted from the map while still listed in the quest log.
 - [ ] Markers and closed rows match the specified colors, sizes, borders, priority marks/fading, bobbing animation (stopped when open and under `prefers-reduced-motion: reduce`), and open marker highlight.
-- [ ] Clicking a marker or row toggles that quest open/closed with at most one open per project; initial load opens the first waiting item when one exists and leaves all closed otherwise; clicking a marker scrolls only when the row is out of sight, and clicking a row never scrolls.
+- [ ] Clicking a marker or row toggles that quest open/closed with at most one open per project; initial load opens the first waiting item when one exists and leaves all closed otherwise; clicking a marker scrolls only when the row is out of sight; and a clicked row keeps its position on screen, including when a quest above it closes.
 - [ ] Open quests render the four parts in order (Title bar, Number strip, Text excerpt / unticked steps / first six files, Buttons above dashed line), omit empty parts, offer `"Open"` (safe `http`/`https` only), `"Copy grill command"` (ideas only, matching `ideaPrompt`), and the expand button, with no merge/answer/plan/run controls.
 - [ ] After a Refresh, each project's open quest remains open if its item still exists and the page does not scroll; every marker, row, and button is keyboard accessible with visible focus and a screen-reader name, and all untrusted text is escaped.
 - [ ] Add tests in `test/whats-next-quests.test.mjs` covering marker placement on walkable tiles and crowded maps, open/close sync, initial open state, scroll rules, refresh state preservation, four-part card rendering, priority markers, copy prompt text, URL filtering, and HTML escaping; verify `npm test` at root and `npm run check` in `engine/` pass.

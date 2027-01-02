@@ -2,9 +2,9 @@
 
 **What to build:** Extend `whats-next.mjs` to collect local Git work not yet on GitHub for every included project, and local tickets and specs for projects without Isengard.
 
-For every included Git project (read-only, under the per-command timeout, and never running `git fetch`):
+For every included Git project (read-only, under the per-command timeout, and never running `git fetch`). Run every Git command with `--no-optional-locks` (or `GIT_OPTIONAL_LOCKS=0`), because a plain `git status` rewrites the project's `.git/index`:
 
-- **Uncommitted files:** Run `git -c core.quotePath=false status --porcelain=v1 -uall` (or `--porcelain=v1 -z -uall`). Count all modified, staged, and untracked files. When the count is greater than 0, add one item to `project.unfinished` (`id: "uncommitted"`, `kind: "uncommitted"`, no date) carrying the total `count`, the first six file names (`files: names.slice(0, 6)`), and the full file list for the expand view. Leave clean repositories without an uncommitted item.
+- **Uncommitted files:** Run `git --no-optional-locks -c core.quotePath=false status --porcelain=v1 -uall` (or `--porcelain=v1 -z -uall`). Count all modified, staged, and untracked files. When the count is greater than 0, add one item to `project.unfinished` (`id: "uncommitted"`, `kind: "uncommitted"`, no date) carrying the total `count`, the first six file names (`files: names.slice(0, 6)`), and the full file list for the expand view. Leave clean repositories without an uncommitted item.
 - **Unpushed commits on the current branch:** Run `git rev-list --count HEAD --not --remotes` (handling an unborn `HEAD` with no commits as 0 rather than an error). This counts commits on the current branch that are on no remote branch, covering both a branch ahead of its upstream and a local branch with no remote branch at all, without touching other branches or running `git fetch`. When the count is greater than 0, add one item to `project.unfinished` (`id: "unpushed"`, `kind: "unpushed"`, no date) carrying the commit `count` and current branch name.
 - If a Git command fails or times out on a project, add a warning to `project.warnings` without stopping other projects.
 
@@ -31,6 +31,7 @@ Preserve the group ordering in `project.waiting` and `project.unfinished`: oldes
 - [ ] In a project without Isengard, unblocked `ready-for-human` and `needs-info` tickets appear in `project.waiting` with their unticked `- [ ]` steps; blocked tickets and other unfinished tickets appear in `project.unfinished` with their unfinished blockers; `done` and `wontfix` tickets are omitted; and a spec without tickets appears in `project.unfinished`.
 - [ ] In a project with Isengard installed, `.scratch/` tickets and specs are excluded from What's next items.
 - [ ] Items without a date sort after dated GitHub items in `project.waiting` and `project.unfinished`, and a Git failure on one project records a warning without stopping other projects.
+- [ ] Reading a project leaves its `.git/index` unchanged, tested with a tracked file whose modification time changed but whose content did not.
 - [ ] Add HTTP tests in `test/whats-next-local.test.mjs` using real temporary Git repositories (including a local bare remote for pushed/unpushed/no-remote-branch cases) and fake `gh`; verify `npm test` at root and `npm run check` in `engine/` pass.
 
 ## Comments
