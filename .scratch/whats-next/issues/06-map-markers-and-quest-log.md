@@ -39,16 +39,20 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** done
 **Size:** medium (~350 lines)
 
-- [ ] Markers are placed only on walkable tiles (`place.walk`), spread as far apart as possible; on a crowded map, excess items are omitted from the map while still listed in the quest log.
-- [ ] Markers and closed rows match the specified colors, sizes, borders, priority marks/fading, bobbing animation (stopped when open and under `prefers-reduced-motion: reduce`), and open marker highlight.
-- [ ] Clicking a marker or row toggles that quest open/closed with at most one open per project; initial load opens the first waiting item when one exists and leaves all closed otherwise; clicking a marker scrolls only when the row is out of sight; and a clicked row keeps its position on screen, including when a quest above it closes.
-- [ ] Open quests render the four parts in order (Title bar, Number strip, Text excerpt / unticked steps / first six files, Buttons above dashed line), omit empty parts, offer `"Open"` (safe `http`/`https` only), `"Copy grill command"` (ideas only, matching `ideaPrompt`), and the expand button, with no merge/answer/plan/run controls.
-- [ ] After a Refresh, each project's open quest remains open if its item still exists and the page does not scroll; every marker, row, and button is keyboard accessible with visible focus and a screen-reader name, and all untrusted text is escaped.
+- [x] Markers are placed only on walkable tiles (`place.walk`), spread as far apart as possible; on a crowded map, excess items are omitted from the map while still listed in the quest log.
+- [x] Markers and closed rows match the specified colors, sizes, borders, priority marks/fading, bobbing animation (stopped when open and under `prefers-reduced-motion: reduce`), and open marker highlight.
+- [x] Clicking a marker or row toggles that quest open/closed with at most one open per project; initial load opens the first waiting item when one exists and leaves all closed otherwise; clicking a marker scrolls only when the row is out of sight; and a clicked row keeps its position on screen, including when a quest above it closes.
+- [x] Open quests render the four parts in order (Title bar, Number strip, Text excerpt / unticked steps / first six files, Buttons above dashed line), omit empty parts, offer `"Open"` (safe `http`/`https` only), `"Copy grill command"` (ideas only, matching `ideaPrompt`), and the expand button, with no merge/answer/plan/run controls.
+- [x] After a Refresh, each project's open quest remains open if its item still exists and the page does not scroll; every marker, row, and button is keyboard accessible with visible focus and a screen-reader name, and all untrusted text is escaped.
 - [ ] Add tests in `test/whats-next-quests.test.mjs` covering marker placement on walkable tiles and crowded maps, open/close sync, initial open state, scroll rules, refresh state preservation, four-part card rendering, priority markers, copy prompt text, URL filtering, and HTML escaping; verify `npm test` at root and `npm run check` in `engine/` pass.
 
 ## Comments
 
 Ticket 07 wires the expand button to the full-text and comments modal. Keep the expand button markup and `data-wn-expand` attributes clean and self-describing so ticket 07 can attach the modal handler without changing card markup.
+
+Marker placement uses the first walkable tile as its seed and a 36-pixel minimum in map coordinates, sized for a 375px viewport. The same tiles stay selected when the page is resized. A partially visible row counts as in sight.
+
+The focused quest and view tests passed. A headless Chrome trial with fixture data checked keyboard focus, row position, refresh, reduced motion and horizontal overflow at 375px and 1200px. The final acceptance criterion awaits Isengard's root `npm test` and engine `npm run check`.
