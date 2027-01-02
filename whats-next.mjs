@@ -23,8 +23,24 @@ const FAILING_CHECK_CONCLUSIONS = new Set([
 const FAILING_STATUS_STATES = new Set(["FAILURE", "ERROR"]);
 const PENDING_STATUS_STATES = new Set(["PENDING", "EXPECTED"]);
 const PRIORITY_RANK = { high: 0, normal: 1, low: 2 };
+const GIT_ENV = { GIT_NO_LAZY_FETCH: "1" };
+const GIT_REMOTE_URL_ARGS = ["--no-optional-locks", "remote", "get-url", "origin"];
+const GIT_STATUS_ARGS = [
+  "--no-optional-locks", "-c", "core.quotePath=false", "-c", "core.fsmonitor=false",
+  "status", "--porcelain=v1", "-z", "-uall",
+];
+const GIT_UNPUSHED_ARGS = ["--no-optional-locks", "rev-list", "--count", "HEAD", "--not", "--remotes"];
+const GIT_BRANCH_ARGS = ["--no-optional-locks", "branch", "--show-current"];
+const GIT_SYMBOLIC_HEAD_ARGS = ["--no-optional-locks", "symbolic-ref", "-q", "HEAD"];
+const GIT_VERIFY_HEAD_ARGS = ["--no-optional-locks", "rev-parse", "--verify", "--quiet", "HEAD"];
+const UNCOMMITTED_PREVIEW_LIMIT = 6;
+const FINISHED_TICKET_STATUSES = new Set(["done", "wontfix"]);
+const WAITING_TICKET_STATUSES = new Set(["ready-for-human", "needs-info"]);
+const FINISHED_SPEC_STATUSES = new Set(["planned", "done", "wontfix"]);
 
 const isPlainObject = (x) => Boolean(x) && typeof x === "object" && !Array.isArray(x);
+const isInside = (parent, child) => child.startsWith(parent + sep);
+const isWithin = (parent, child) => child === parent || isInside(parent, child);
 
 export function whatsNextTimeoutMs(env = process.env) {
   const raw = Number(env.PALANTIR_WHATS_NEXT_TIMEOUT_MS);
@@ -37,7 +53,7 @@ export function parseWhatsNext(raw) {
   return { enabled: false, error: "Set whatsNext in palantir.config.json to true or false." };
 }
 
-export function runCommand(bin, args, { cwd, timeoutMs = whatsNextTimeoutMs() } = {}) {
+export function runCommand(bin, args, { cwd, timeoutMs = whatsNextTimeoutMs(), env } = {}) {
   return new Promise((resolveRun) => {
     let out = "", err = "", done = false, timedOut = false, exited = false;
     let killTimer = null;
@@ -55,6 +71,7 @@ export function runCommand(bin, args, { cwd, timeoutMs = whatsNextTimeoutMs() } 
     };
     const options = { shell: false, stdio: ["ignore", "pipe", "pipe"] };
     if (cwd !== undefined) options.cwd = cwd;
+    if (env !== undefined) options.env = { ...process.env, ...env };
     let child;
     try {
       child = spawn(bin, args, options);
@@ -146,10 +163,340 @@ function errorMessage(e) {
   return firstLine(typeof e === "string" ? e : e?.message) || "unexpected error";
 }
 
-// Matches `**Status:** x`, `Status: x` and `**Status**: x`, matching engine/src/tickets.ts.
+// Matches `**Field:** x`, `Field: x` and `**Field**: x`, matching engine/src/tickets.ts.
+function readMarkdownField(text, name) {
+  const match = String(text ?? "").match(new RegExp(`^\\*{0,2}${name}(?::\\*{0,2}|\\*{1,2}:)[ \\t]*(.*)$`, "im"));
+  return match?.[1]?.replace(/\*/g, "").trim();
+}
+
 export function parseMarkdownStatus(text) {
-  const match = String(text ?? "").match(/^\*{0,2}Status(?::\*{0,2}|\*{1,2}:)[ \t]*(.*)$/im);
-  return match?.[1]?.replace(/\*/g, "").trim().split(/\s/, 1)[0]?.toLowerCase() ?? "";
+  return readMarkdownField(text, "Status")?.split(/\s/, 1)[0]?.toLowerCase() ?? "";
+}
+
+function parseMarkdownTitle(text, fallback) {
+  return /^#[ \t]+(.+)$/m.exec(String(text ?? ""))?.[1]?.trim() || fallback;
+}
+
+function normalizeTicketId(id) {
+  const trimmed = id.trim();
+  const match = trimmed.match(/^(.+)\/(\d+)$/);
+  return match ? `${match[1]}/${match[2].padStart(2, "0")}` : trimmed;
+}
+
+function parseBlockedBy(value, feature) {
+  if (!value || /^none\b(?![\p{L}\p{M}\p{N}_.-]*\/\d)/iu.test(value)) return [];
+  const seen = new Set();
+  const ids = [];
+  for (const [raw] of value.matchAll(/[\p{L}\p{M}\p{N}_.-]+\/\d+\b|\b\d{1,3}\b/gu)) {
+    const id = normalizeTicketId(raw.includes("/") ? raw : `${feature}/${raw}`);
+    if (!seen.has(id)) {
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+function ticketNumber(file) {
+  return /^(\d+)-.+\.md$/.exec(file)?.[1]?.padStart(2, "0");
+}
+
+export function parseUntickedSteps(text) {
+  const steps = [];
+  let fence = null;
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const fenceMatch = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      const rest = fenceMatch[2];
+      if (!fence) {
+        if (marker[0] !== "`" || !rest.includes("`")) {
+          fence = { char: marker[0], len: marker.length };
+          continue;
+        }
+      } else if (marker[0] === fence.char && marker.length >= fence.len && /^\s*$/.test(rest)) {
+        fence = null;
+        continue;
+      }
+    }
+    if (fence) continue;
+    const stepMatch = /^\s*[-*+]\s+\[ \]\s+(.+)$/.exec(line);
+    if (stepMatch) {
+      const step = stepMatch[1].trim();
+      if (step) steps.push(step);
+    }
+  }
+  return steps;
+}
+
+export function parsePorcelainV1Z(out) {
+  if (typeof out !== "string" || out.length === 0) return [];
+  const parts = out.split("\0");
+  const files = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const entry = parts[i];
+    if (entry.length < 4 || entry[2] !== " ") continue;
+    const x = entry[0];
+    const y = entry[1];
+    const filePath = entry.slice(3);
+    if (!filePath) continue;
+    if (x === "R" || x === "C" || y === "R" || y === "C") {
+      const origPath = parts[i + 1];
+      if (origPath !== undefined) i += 1;
+      files.push(origPath ? `${origPath} -> ${filePath}` : filePath);
+    } else {
+      files.push(filePath);
+    }
+  }
+  return files;
+}
+
+function runGit(runCmd, args, { cwd, timeoutMs }) {
+  return runCmd("git", args, { cwd, timeoutMs, env: GIT_ENV });
+}
+
+async function isUnbornHead(path, runCmd, timeoutMs) {
+  const sym = await runGit(runCmd, GIT_SYMBOLIC_HEAD_ARGS, { cwd: path, timeoutMs });
+  if (sym.code !== 0 || !sym.out.trim()) return false;
+  const verify = await runGit(runCmd, GIT_VERIFY_HEAD_ARGS, { cwd: path, timeoutMs });
+  return !verify.timedOut && verify.errorCode === null && verify.code === 1;
+}
+
+async function readLocalGitWork({ path, runCmd, timeoutMs }) {
+  const unfinished = [];
+  const warnings = [];
+
+  const statusRes = await runGit(runCmd, GIT_STATUS_ARGS, { cwd: path, timeoutMs });
+  if (statusRes.code === 0) {
+    const names = parsePorcelainV1Z(statusRes.out);
+    if (names.length > 0) {
+      unfinished.push({
+        id: "uncommitted",
+        kind: "uncommitted",
+        title: `${names.length} uncommitted ${names.length === 1 ? "file" : "files"}`,
+        count: names.length,
+        files: names.slice(0, UNCOMMITTED_PREVIEW_LIMIT),
+        allFiles: names,
+        createdAt: null,
+      });
+    }
+  } else {
+    warnings.push(`Could not read uncommitted files: ${originFailureReason(statusRes)}.`);
+  }
+
+  const revList = await runGit(runCmd, GIT_UNPUSHED_ARGS, { cwd: path, timeoutMs });
+  if (revList.code === 0) {
+    const rawCount = revList.out.trim();
+    const count = /^\d+$/.test(rawCount) ? Number(rawCount) : Number.NaN;
+    if (!Number.isSafeInteger(count)) {
+      warnings.push("Could not count unpushed commits: git returned an unreadable count.");
+    } else if (count > 0) {
+      let branch = null;
+      const branchRes = await runGit(runCmd, GIT_BRANCH_ARGS, { cwd: path, timeoutMs });
+      if (branchRes.code === 0) {
+        branch = branchRes.out.trim() || null;
+      } else {
+        warnings.push(`Could not read current branch name: ${originFailureReason(branchRes)}.`);
+      }
+      unfinished.push({
+        id: "unpushed",
+        kind: "unpushed",
+        title: branch
+          ? `${count} unpushed ${count === 1 ? "commit" : "commits"} on ${branch}`
+          : `${count} unpushed ${count === 1 ? "commit" : "commits"}`,
+        count,
+        branch,
+        createdAt: null,
+      });
+    }
+  } else {
+    const unborn = !revList.timedOut && revList.errorCode === null && await isUnbornHead(path, runCmd, timeoutMs);
+    if (!unborn) {
+      warnings.push(`Could not count unpushed commits: ${originFailureReason(revList)}.`);
+    }
+  }
+
+  return { unfinished, warnings };
+}
+
+async function resolveInside(root, target) {
+  try {
+    const real = await realpath(target);
+    return isInside(root, real) ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readLocalTicketsAndSpecs({ path, ticketsDirOf }) {
+  const resolveDir = typeof ticketsDirOf === "function" ? ticketsDirOf : async () => ({ dir: ".scratch" });
+  const found = await resolveDir(path);
+  if (found?.error) {
+    return { waiting: [], unfinished: [], warnings: [ensureSentence(found.error)] };
+  }
+  const ticketsDir = found?.dir || ".scratch";
+
+  let realProject;
+  try {
+    realProject = await realpath(path);
+  } catch (e) {
+    return { waiting: [], unfinished: [], warnings: [`Could not read ${ticketsDir}: ${ensureSentence(errorMessage(e))}`] };
+  }
+
+  let realRoot;
+  try {
+    realRoot = await realpath(resolve(realProject, ticketsDir));
+  } catch (e) {
+    if (e?.code === "ENOENT" || e?.code === "ENOTDIR") {
+      return { waiting: [], unfinished: [], warnings: [] };
+    }
+    return { waiting: [], unfinished: [], warnings: [`Could not read ${ticketsDir}: ${ensureSentence(errorMessage(e))}`] };
+  }
+
+  if (
+    !isInside(realProject, realRoot)
+    || isWithin(join(realProject, ".git"), realRoot)
+    || isWithin(join(realProject, ".isengard"), realRoot)
+  ) {
+    return { waiting: [], unfinished: [], warnings: [`${ticketsDir}/ is not a folder inside the project.`] };
+  }
+
+  try {
+    if (!(await stat(realRoot)).isDirectory()) return { waiting: [], unfinished: [], warnings: [] };
+  } catch {
+    return { waiting: [], unfinished: [], warnings: [] };
+  }
+
+  let featureNames;
+  try {
+    featureNames = (await readdir(realRoot)).sort((a, b) => a.localeCompare(b));
+  } catch (e) {
+    return { waiting: [], unfinished: [], warnings: [`Could not read ${ticketsDir}: ${ensureSentence(errorMessage(e))}`] };
+  }
+
+  const parsedTickets = [];
+  const parsedSpecs = [];
+  const statusById = new Map();
+  const warnings = [];
+
+  for (const feature of featureNames) {
+    const realFeature = await resolveInside(realRoot, join(realRoot, feature));
+    if (!realFeature) continue;
+    let featureStat;
+    try { featureStat = await stat(realFeature); } catch { continue; }
+    if (!featureStat.isDirectory()) continue;
+
+    let featureTicketCount = 0;
+    let issuesReadFailed = false;
+    const realIssues = await resolveInside(realRoot, join(realFeature, "issues"));
+    if (realIssues) {
+      let isIssuesDir = false;
+      try { isIssuesDir = (await stat(realIssues)).isDirectory(); } catch {}
+      if (isIssuesDir) {
+        let issueFiles;
+        try {
+          issueFiles = (await readdir(realIssues)).sort();
+        } catch (e) {
+          warnings.push(`Could not read ${ticketsDir}/${feature}/issues: ${ensureSentence(errorMessage(e))}`);
+          issuesReadFailed = true;
+          issueFiles = [];
+        }
+        for (const file of issueFiles) {
+          const number = ticketNumber(file);
+          if (number === undefined) continue;
+          const realFile = await resolveInside(realRoot, join(realIssues, file));
+          if (!realFile) continue;
+          let fileStat;
+          try { fileStat = await stat(realFile); } catch { continue; }
+          if (!fileStat.isFile()) continue;
+          featureTicketCount += 1;
+          let body;
+          try {
+            body = await readFile(realFile, "utf8");
+          } catch (e) {
+            warnings.push(`Could not read ${ticketsDir}/${feature}/issues/${file}: ${ensureSentence(errorMessage(e))}`);
+            continue;
+          }
+          const name = file.replace(/\.md$/, "");
+          const id = `${feature}/${number}`;
+          const status = parseMarkdownStatus(body);
+          statusById.set(id, status);
+          parsedTickets.push({
+            feature,
+            number,
+            id,
+            title: parseMarkdownTitle(body, name),
+            status,
+            blockedBy: parseBlockedBy(readMarkdownField(body, "Blocked by"), feature),
+            steps: parseUntickedSteps(body),
+            body,
+          });
+        }
+      }
+    }
+
+    if (!issuesReadFailed && featureTicketCount === 0) {
+      const realSpec = await resolveInside(realRoot, join(realFeature, "spec.md"));
+      if (realSpec) {
+        let specStat;
+        try { specStat = await stat(realSpec); } catch { specStat = null; }
+        if (specStat?.isFile()) {
+          try {
+            const body = await readFile(realSpec, "utf8");
+            const status = parseMarkdownStatus(body);
+            if (!FINISHED_SPEC_STATUSES.has(status)) {
+              parsedSpecs.push({
+                id: `spec:${feature}`,
+                kind: "spec",
+                ref: `${feature}/spec`,
+                title: parseMarkdownTitle(body, feature),
+                status,
+                body,
+                createdAt: null,
+              });
+            }
+          } catch (e) {
+            warnings.push(`Could not read ${ticketsDir}/${feature}/spec.md: ${ensureSentence(errorMessage(e))}`);
+          }
+        }
+      }
+    }
+  }
+
+  parsedTickets.sort((a, b) => a.feature.localeCompare(b.feature) || Number(a.number) - Number(b.number));
+
+  const waiting = [];
+  const unfinished = [];
+  for (const t of parsedTickets) {
+    if (FINISHED_TICKET_STATUSES.has(t.status)) continue;
+    const unfinishedBlockers = t.blockedBy.filter((bid) => statusById.get(bid) !== "done");
+    if (WAITING_TICKET_STATUSES.has(t.status) && unfinishedBlockers.length === 0) {
+      waiting.push({
+        id: `ticket:${t.id}`,
+        kind: "ticket",
+        ref: t.id,
+        title: t.title,
+        status: t.status,
+        steps: t.steps,
+        body: t.body,
+        createdAt: null,
+      });
+    } else {
+      unfinished.push({
+        id: `ticket:${t.id}`,
+        kind: "ticket",
+        ref: t.id,
+        title: t.title,
+        status: t.status,
+        blockedBy: unfinishedBlockers,
+        body: t.body,
+        createdAt: null,
+      });
+    }
+  }
+
+  unfinished.push(...parsedSpecs);
+  return { waiting, unfinished, warnings };
 }
 
 async function readLocalStatus(projectPath, relPath) {
@@ -568,7 +915,7 @@ async function inspectProject(candidate, { ghLogin, runCmd, timeoutMs, readProje
   let project = null;
   let waitingCount = 0;
   try {
-    const remote = await runCmd("git", ["remote", "get-url", "origin"], { cwd: path, timeoutMs });
+    const remote = await runGit(runCmd, GIT_REMOTE_URL_ARGS, { cwd: path, timeoutMs });
     let hasGitHubOrigin = false;
     let githubRepo = null;
     const warnings = [];
@@ -590,7 +937,7 @@ async function inspectProject(candidate, { ghLogin, runCmd, timeoutMs, readProje
 
     project = emptyProject({ name, isengardInstalled, hasGitHubOrigin, warnings });
 
-    const [isengardRes, prsRes, issuesRes] = await Promise.all([
+    const [isengardRes, prsRes, issuesRes, localGitRes, localTicketsRes] = await Promise.all([
       isengardInstalled
         ? readIsengardProject({ name, path, runCmd, timeoutMs, helpers }).catch((e) => ({
           hiddenBranches: new Set(),
@@ -627,6 +974,17 @@ async function inspectProject(candidate, { ghLogin, runCmd, timeoutMs, readProje
           warning: `Could not read issues: ${ensureSentence(errorMessage(e))}`,
         }))
         : Promise.resolve(null),
+      readLocalGitWork({ path, runCmd, timeoutMs }).catch((e) => ({
+        unfinished: [],
+        warnings: [`Could not read local Git work: ${ensureSentence(errorMessage(e))}`],
+      })),
+      !isengardInstalled
+        ? readLocalTicketsAndSpecs({ path, ticketsDirOf: helpers.ticketsDirOf }).catch((e) => ({
+          waiting: [],
+          unfinished: [],
+          warnings: [`Could not read local tickets: ${ensureSentence(errorMessage(e))}`],
+        }))
+        : Promise.resolve({ waiting: [], unfinished: [], warnings: [] }),
     ]);
 
     waitingCount = isengardRes.waitingCount;
@@ -634,6 +992,9 @@ async function inspectProject(candidate, { ghLogin, runCmd, timeoutMs, readProje
     project.notes.push(...isengardRes.notes);
     if (prsRes) populatePullRequests(project, prsRes, isengardRes.hiddenBranches);
     if (issuesRes) populateIssuesAndIdeas(project, issuesRes);
+    project.warnings.push(...localGitRes.warnings, ...localTicketsRes.warnings);
+    project.waiting.push(...localTicketsRes.waiting);
+    project.unfinished.push(...localGitRes.unfinished, ...localTicketsRes.unfinished);
 
     if (readProject) {
       try {

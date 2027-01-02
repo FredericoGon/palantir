@@ -1640,6 +1640,7 @@ async function serveWhatsNext(_url, res, config) {
           buildTickets,
           waitingOf,
           ideasFailure,
+          ticketsDirOf,
         },
       }))
       .finally(() => {

@@ -75,6 +75,7 @@ async function initGitRepo(repoPath, originUrl, { isengard = false, commit = fal
       { mode: 0o755 },
     );
     await symlink("../@fredericogon/isengard/dist/cli.js", join(repoPath, "node_modules", ".bin", "isengard"));
+    await writeFile(join(repoPath, ".git", "info", "exclude"), "node_modules/\n");
   }
 }
 
@@ -120,6 +121,7 @@ before(async () => {
   execFileSync(REAL_GIT, ["worktree", "add", "-q", join(projects, "epsilon-worktree"), "-b", "wt-branch"], {
     cwd: worktreeBase,
   });
+  execFileSync(REAL_GIT, ["update-ref", "refs/remotes/origin/wt-branch", "HEAD"], { cwd: worktreeBase });
 
   // Eligible Isengard repos regardless of owner or remote
   await initGitRepo(join(projects, "zeta-isengard-other"), "https://github.com/other-org/zeta.git", { isengard: true });
@@ -369,9 +371,12 @@ test("GET /whats-next discovers eligible repos, sets hasGitHubOrigin, forwards p
   }
   const gitCalls = await readJsonl(gitCallsPath);
   assert.ok(gitCalls.length > 0);
+  const allowedGitCmds = new Set(["remote", "status", "rev-list", "symbolic-ref", "rev-parse", "branch"]);
   for (const call of gitCalls) {
-    assert.notEqual(call.args[0], "fetch");
-    assert.deepEqual(call.args, ["remote", "get-url", "origin"]);
+    assert.ok(call.args.includes("--no-optional-locks"), JSON.stringify(call.args));
+    assert.equal(call.args.includes("fetch"), false, JSON.stringify(call.args));
+    const subcmd = call.args.find((arg, i) => !arg.startsWith("-") && call.args[i - 1] !== "-c");
+    assert.ok(allowedGitCmds.has(subcmd), `unexpected git subcommand in ${JSON.stringify(call.args)}`);
   }
 
   // Omitted places forwards {}
@@ -411,7 +416,7 @@ test("concurrent GET /whats-next requests coalesce into one reading, while a lat
     const ghAfterSecond = await readJsonl(ghCallsPath);
     assert.equal(ghAfterSecond.filter((c) => c.args[0] === "api").length, 2);
     assert.equal(ghAfterSecond.length, 13 + 15);
-    assert.equal((await readJsonl(gitCallsPath)).length, gitCountFirstWave * 2 + 1);
+    assert.equal((await readJsonl(gitCallsPath)).length, gitCountFirstWave * 2 + 5);
   } finally {
     await rm(freshRepo, { recursive: true, force: true });
   }
@@ -581,14 +586,14 @@ if (project === "hang-isengard") {
     const hung = byName.get("hang-isengard");
     assert.equal(hung.isengardInstalled, true);
     assert.equal(hung.hasGitHubOrigin, false);
-    assert.equal(hung.warnings.length, 1);
-    assert.match(hung.warnings[0], /timed out/i);
+    assert.equal(hung.warnings.length, 3, JSON.stringify(hung.warnings));
+    assert.ok(hung.warnings.every((w) => /timed out/i.test(w)), JSON.stringify(hung.warnings));
 
     const failed = byName.get("fail-isengard");
     assert.equal(failed.isengardInstalled, true);
     assert.equal(failed.hasGitHubOrigin, false);
-    assert.equal(failed.warnings.length, 1);
-    assert.match(failed.warnings[0], /corrupt repository/i);
+    assert.equal(failed.warnings.length, 3, JSON.stringify(failed.warnings));
+    assert.ok(failed.warnings.every((w) => /corrupt repository/i.test(w)), JSON.stringify(failed.warnings));
 
     const peaks = (await readFile(peaksPath, "utf8")).trim().split("\n").map(Number);
     const maxConcurrent = Math.max(...peaks);
@@ -633,11 +638,13 @@ test("parseGitHubOrigin rejects malformed or non-GitHub URLs and readWhatsNext t
     const data = await readWhatsNext({
       root: localeDir,
       helpers: STUB_HELPERS,
-      runCmd: async (bin) => {
+      runCmd: async (bin, args) => {
         if (bin === "gh") return { code: 0, signal: null, out: "dev-alder\n", err: "", timedOut: false, errorCode: null };
         if (bin.endsWith("isengard")) {
           return { code: 0, signal: null, out: JSON.stringify({ schemaVersion: 10, waitingForYou: [], features: [] }), err: "", timedOut: false, errorCode: null };
         }
+        if (args.includes("status")) return { code: 0, signal: null, out: "", err: "", timedOut: false, errorCode: null };
+        if (args.includes("rev-list")) return { code: 0, signal: null, out: "0\n", err: "", timedOut: false, errorCode: null };
         return { code: 2, signal: null, out: "", err: "erreur: Aucun dépôt distant nommé 'origin'\n", timedOut: false, errorCode: null };
       },
     });

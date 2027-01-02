@@ -53,6 +53,7 @@ async function installFakeIsengard(repoPath, { version = "0.27.0", script }) {
   const cli = join(pkg, "dist", "cli.js");
   await writeFile(cli, script, { mode: 0o755 });
   await symlink("../@fredericogon/isengard/dist/cli.js", join(repoPath, "node_modules", ".bin", "isengard"));
+  await writeFile(join(repoPath, ".git", "info", "exclude"), "node_modules/\n");
 }
 
 function ghPr({
@@ -1090,6 +1091,8 @@ process.stdout.write(JSON.stringify(data[project]?.[kind] ?? []));
           return { code: 0, signal: null, out: "dev-alder\n", err: "", timedOut: false, errorCode: null };
         }
         if (cmd === "git") {
+          if (args.includes("status")) return { code: 0, signal: null, out: "", err: "", timedOut: false, errorCode: null };
+          if (args.includes("rev-list")) return { code: 0, signal: null, out: "0\n", err: "", timedOut: false, errorCode: null };
           const name = opts.cwd.endsWith("spruce-eisdir") ? "spruce-eisdir" : "willow-healthy";
           return { code: 0, signal: null, out: `https://github.com/dev-alder/${name}.git\n`, err: "", timedOut: false, errorCode: null };
         }
@@ -1127,6 +1130,8 @@ process.stdout.write(JSON.stringify(data[project]?.[kind] ?? []));
         }
         if (cmd === "git") {
           if (opts.cwd.endsWith("spruce-eisdir")) throw new Error("unexpected git failure");
+          if (args.includes("status")) return { code: 0, signal: null, out: "", err: "", timedOut: false, errorCode: null };
+          if (args.includes("rev-list")) return { code: 0, signal: null, out: "0\n", err: "", timedOut: false, errorCode: null };
           return { code: 0, signal: null, out: "https://github.com/dev-alder/willow-healthy.git\n", err: "", timedOut: false, errorCode: null };
         }
         const kind = args[0] === "pr" ? "prs" : "issues";
