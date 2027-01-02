@@ -845,6 +845,7 @@ test("unreadable issues directory or ticket file records a warning without falli
         return { code: 0, signal: null, out: "https://github.com/dev-alder/rowan-unreadable.git\n", err: "", timedOut: false, errorCode: null };
       },
       helpers: {
+        isengardHome: () => join(errDir, "isengard-home"),
         installedVersion: async () => null,
         versionAtLeast: () => false,
         TICKETS_NEEDS: "0.6.0",

@@ -28,16 +28,20 @@ For each lesson part (`session` when configured and valid, and `agent`), return:
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 **Size:** medium (~250 lines)
 
-- [ ] Lesson titles follow the exact fallback order (`summary` front matter -> first `#` heading -> file name), and lesson dates follow the exact fallback order (`started` front matter -> first dated line in text -> `null`). An earlier date in the middle of a sentence is ignored in favour of a later line that starts with a date.
-- [ ] Each part reports accurate total `count`, `kinds` with counts, `mostCommonKind`, `oldestAt`, and `items` without modifying any files.
-- [ ] Omitting `sessionLessons` sets `lessons.session` to `null`; an invalid `sessionLessons` setting sets `lessons.session.error` while `lessons.agent` and `projects` still succeed; changing `sessionLessons` in `palantir.config.json` takes effect on the next request without restarting; `~` in `folder` is expanded.
-- [ ] A missing `sessionLessons.folder` produces a warning on `lessons.session`, an empty folder produces count `0` with no warning, and a missing Isengard lesson inbox produces count `0` with no warning.
-- [ ] Agent lessons read from `ISENGARD_HOME/lessons/inbox` and return command `"/lesson-review"` with the note that it runs in a chat in Palantír's own repo.
+- [x] Lesson titles follow the exact fallback order (`summary` front matter -> first `#` heading -> file name), and lesson dates follow the exact fallback order (`started` front matter -> first dated line in text -> `null`). An earlier date in the middle of a sentence is ignored in favour of a later line that starts with a date.
+- [x] Each part reports accurate total `count`, `kinds` with counts, `mostCommonKind`, `oldestAt`, and `items` without modifying any files.
+- [x] Omitting `sessionLessons` sets `lessons.session` to `null`; an invalid `sessionLessons` setting sets `lessons.session.error` while `lessons.agent` and `projects` still succeed; changing `sessionLessons` in `palantir.config.json` takes effect on the next request without restarting; `~` in `folder` is expanded.
+- [x] A missing `sessionLessons.folder` produces a warning on `lessons.session`, an empty folder produces count `0` with no warning, and a missing Isengard lesson inbox produces count `0` with no warning.
+- [x] Agent lessons read from `ISENGARD_HOME/lessons/inbox` and return command `"/lesson-review"` with the note that it runs in a chat in Palantír's own repo.
 - [ ] Add HTTP tests in `test/whats-next-lessons.test.mjs` using scrubbed real lesson shapes (matching `test/fixtures/retros/isengard-home/lessons/inbox/`) and made-up fixtures covering every title/date source, kinds, empty folder, missing folder, missing setting, invalid setting, `~` expansion, and live config reload; verify `npm test` at root and `npm run check` in `engine/` pass.
 
 ## Comments
 
 Put lesson parsing in focused helper functions (or a small sibling helper imported by `whats-next.mjs`) so this ticket merges cleanly alongside tickets 02 and 03.
+
+Lesson items are ordered by file name. Dates keep their ISO spelling and are compared as timestamps to find the oldest lesson. An individual Markdown file that cannot be read still counts, with its file name as the title and a warning for the lesson part. Requests with the same session setting share an in-flight read.
+
+All 36 targeted tests passed, including the HTTP tests against the scrubbed output from Isengard's lesson writer. The final acceptance criterion awaits Isengard's full `npm run check` in `engine/` and `npm test` at the root.

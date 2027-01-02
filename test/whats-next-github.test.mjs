@@ -1104,6 +1104,7 @@ process.stdout.write(JSON.stringify(data[project]?.[kind] ?? []));
         throw new Error("unexpected command");
       },
       helpers: {
+        isengardHome: () => join(errDir, "isengard-home"),
         installedVersion: async (name) => {
           if (name === "spruce-eisdir") throw new Error("boom reading package metadata");
           return "0.27.0";
@@ -1138,6 +1139,7 @@ process.stdout.write(JSON.stringify(data[project]?.[kind] ?? []));
         return { code: 0, signal: null, out: JSON.stringify(ghData["willow-healthy"][kind]), err: "", timedOut: false, errorCode: null };
       },
       helpers: {
+        isengardHome: () => join(errDir, "isengard-home"),
         installedVersion: async () => "0.27.0",
         versionAtLeast: () => true,
         TICKETS_NEEDS: "0.6.0",

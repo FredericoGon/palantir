@@ -4,6 +4,7 @@
 import { spawn } from "node:child_process";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve, sep } from "node:path";
+import { readLessons } from "./whats-next-lessons.mjs";
 
 export const DEFAULT_CONCURRENCY = 5;
 export const DEFAULT_TIMEOUT_MS = 15_000;
@@ -1025,6 +1026,7 @@ async function inspectProject(candidate, { ghLogin, runCmd, timeoutMs, readProje
 export async function readWhatsNext({
   root,
   places = {},
+  sessionLessons,
   concurrency = DEFAULT_CONCURRENCY,
   timeoutMs = whatsNextTimeoutMs(),
   runCmd = runCommand,
@@ -1034,9 +1036,10 @@ export async function readWhatsNext({
   if (!isPlainObject(helpers)) {
     throw new TypeError("readWhatsNext requires helpers");
   }
-  const [candidates, ghUser] = await Promise.all([
+  const [candidates, ghUser, lessons] = await Promise.all([
     listGitCandidates(root),
     readSignedInGitHubUser({ runCmd, timeoutMs }),
+    readLessons(sessionLessons, helpers),
   ]);
 
   const warnings = [];
@@ -1062,7 +1065,7 @@ export async function readWhatsNext({
     warnings,
     waitingOnMainPage,
     places: isPlainObject(places) ? places : {},
-    lessons: null,
+    lessons,
     projects,
   };
 }

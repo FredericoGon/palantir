@@ -321,7 +321,8 @@ test("GET /whats-next discovers eligible repos, sets hasGitHubOrigin, forwards p
   assert.deepEqual(body.warnings, []);
   assert.equal(body.waitingOnMainPage, 0);
   assert.deepEqual(body.places, places);
-  assert.equal(body.lessons, null);
+  assert.equal(body.lessons.session, null);
+  assert.equal(body.lessons.agent.count, 0);
 
   const byName = new Map(body.projects.map((p) => [p.name, p]));
   assert.deepEqual([...byName.keys()].sort(), [
@@ -637,7 +638,7 @@ test("parseGitHubOrigin rejects malformed or non-GitHub URLs and readWhatsNext t
     await initGitRepo(repo, null, { isengard: true });
     const data = await readWhatsNext({
       root: localeDir,
-      helpers: STUB_HELPERS,
+      helpers: { ...STUB_HELPERS, isengardHome: () => join(localeDir, "isengard-home") },
       runCmd: async (bin, args) => {
         if (bin === "gh") return { code: 0, signal: null, out: "dev-alder\n", err: "", timedOut: false, errorCode: null };
         if (bin.endsWith("isengard")) {
@@ -683,7 +684,7 @@ test("parseGitHubOrigin and discovery accept userless github.com:owner/repo SSH 
 
     const data = await readWhatsNext({
       root: sshDir,
-      helpers: STUB_HELPERS,
+      helpers: { ...STUB_HELPERS, isengardHome: () => join(sshDir, "isengard-home") },
       runCmd: (cmd, args, opts) => {
         if (cmd === "gh") {
           const out = args[0] === "api" ? "dev-alder\n" : "[]\n";
