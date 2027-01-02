@@ -2,11 +2,28 @@
 // Zero dependencies. Never modifies any repository, never runs `git fetch`, and never writes to GitHub.
 
 import { spawn } from "node:child_process";
-import { readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 export const DEFAULT_CONCURRENCY = 5;
 export const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_TICKETS_NEEDS = "0.6.0";
+const GH_LIST_LIMIT = 200;
+const GH_PR_LIST_ARGS = [
+  "pr", "list", "--state", "open", "--limit", String(GH_LIST_LIMIT),
+  "--json", "number,title,body,createdAt,updatedAt,url,headRefName,isCrossRepository,isDraft,statusCheckRollup,comments",
+];
+const GH_ISSUE_LIST_ARGS = [
+  "issue", "list", "--state", "open", "--limit", String(GH_LIST_LIMIT),
+  "--json", "number,title,body,createdAt,updatedAt,url,labels,comments",
+];
+const WAITING_PLAN_STATES = new Set(["ready", "waiting-for-answer", "awaiting-review"]);
+const FAILING_CHECK_CONCLUSIONS = new Set([
+  "FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE",
+]);
+const FAILING_STATUS_STATES = new Set(["FAILURE", "ERROR"]);
+const PENDING_STATUS_STATES = new Set(["PENDING", "EXPECTED"]);
+const PRIORITY_RANK = { high: 0, normal: 1, low: 2 };
 
 const isPlainObject = (x) => Boolean(x) && typeof x === "object" && !Array.isArray(x);
 
@@ -116,8 +133,409 @@ export async function mapWithConcurrency(items, limit, worker) {
   return results;
 }
 
-function firstLine(text) {
-  return String(text ?? "").trim().split("\n")[0]?.trim().slice(0, 200) ?? "";
+function firstLine(text, maxLen = 200) {
+  return String(text ?? "").trim().split("\n")[0]?.trim().slice(0, maxLen) ?? "";
+}
+
+function ensureSentence(text) {
+  const s = String(text ?? "").trim();
+  if (!s) return "";
+  return /[.!?]$/.test(s) ? s : `${s}.`;
+}
+
+function defaultVersionAtLeast(v, min) {
+  const a = String(v ?? "").match(/^(\d+)\.(\d+)\.(\d+)/);
+  const b = String(min ?? "").split(".").map(Number);
+  if (!a) return false;
+  for (let i = 0; i < 3; i++) {
+    if (Number(a[i + 1]) !== b[i]) return Number(a[i + 1]) > b[i];
+  }
+  return true;
+}
+
+async function defaultInstalledVersionAt(projectPath) {
+  const modules = join(projectPath, "node_modules");
+  let dir;
+  try { dir = dirname(await realpath(join(modules, ".bin", "isengard"))); } catch { return null; }
+  if (basename(dir) === ".bin") dir = join(modules, "@fredericogon", "isengard");
+  for (let i = 0; i < 3; i++, dir = dirname(dir)) {
+    try { return JSON.parse(await readFile(join(dir, "package.json"), "utf8")).version ?? null; } catch {}
+  }
+  return null;
+}
+
+async function defaultReadRecords(filePath) {
+  let text;
+  try { text = await readFile(filePath, "utf8"); } catch { return []; }
+  const records = [];
+  for (const line of text.split("\n")) {
+    try { const r = JSON.parse(line); if (r && typeof r === "object") records.push(r); } catch {}
+  }
+  return records;
+}
+
+function defaultBuildTickets(records) {
+  const byTicket = new Map();
+  for (const r of records) {
+    if (typeof r.ticket !== "string" || r.kind === "answer" || r.kind === "retry") continue;
+    let t = byTicket.get(r.ticket);
+    if (!t) {
+      t = { id: r.ticket, plan: /^[^/]+\/plan$/.test(r.ticket), ticketPath: r.ticketPath ?? null, branch: null, outcome: null, outcomeAt: "" };
+      byTicket.set(r.ticket, t);
+    }
+    t.branch ??= r.branch ?? null;
+    if (r.kind === "ticket") {
+      if (!t.outcomeAt || (r.endedAt ?? "") >= t.outcomeAt) {
+        t.outcome = r.outcome ?? null;
+        t.outcomeAt = r.endedAt ?? "";
+      }
+    } else if (r.kind !== "run" && !t.outcomeAt) {
+      t.outcome = r.outcome ?? t.outcome;
+    }
+  }
+  return [...byTicket.values()];
+}
+
+function defaultWaitingOf(list) {
+  return (Array.isArray(list?.waitingForYou) ? list.waitingForYou : [])
+    .filter((w) => typeof w?.id === "string")
+    .map((w) => ({ id: w.id, holdsUp: Array.isArray(w.holdsUp) ? w.holdsUp.filter((x) => typeof x === "string") : [] }));
+}
+
+function defaultGhFailure(r) {
+  const text = `${r.err}\n${r.out}`.trim();
+  if (r.errorCode === "ENOENT" || /ENOENT/.test(text)) return "gh is not installed here";
+  if (/gh auth login|not logged in|authentication|GH_TOKEN|HTTP 401/i.test(text)) return "gh is not signed in (run `gh auth login`)";
+  if (/no git remotes|none of the git remotes|not a git repository|could not determine|Could not resolve to a Repository/i.test(text)) return "this project has no GitHub remote";
+  if (r.timedOut || r.err === "timed out") return "gh timed out";
+  const status = r.signal ? `killed by ${r.signal}` : `exit ${r.code}`;
+  return `gh failed: ${(text.split("\n")[0] || status).slice(0, 200)}`;
+}
+
+function resolveHelpers(helpers = {}) {
+  return {
+    installedVersion: helpers.installedVersion
+      ? (name) => helpers.installedVersion(name)
+      : (_name, projectPath) => defaultInstalledVersionAt(projectPath),
+    versionAtLeast: helpers.versionAtLeast ?? defaultVersionAtLeast,
+    ticketsNeeds: helpers.TICKETS_NEEDS ?? DEFAULT_TICKETS_NEEDS,
+    readRecords: helpers.readRecords ?? defaultReadRecords,
+    buildTickets: helpers.buildTickets ?? defaultBuildTickets,
+    waitingOf: helpers.waitingOf ?? defaultWaitingOf,
+    ghFailure: helpers.ideasFailure ?? defaultGhFailure,
+  };
+}
+
+// Matches `**Status:** x`, `Status: x` and `**Status**: x`, matching engine/src/tickets.ts.
+export function parseMarkdownStatus(text) {
+  const match = String(text ?? "").match(/^\*{0,2}Status(?::\*{0,2}|\*{1,2}:)[ \t]*(.*)$/im);
+  return match?.[1]?.replace(/\*/g, "").trim().split(/\s/, 1)[0]?.toLowerCase() ?? "";
+}
+
+async function readLocalStatus(projectPath, relPath) {
+  if (typeof relPath !== "string" || !relPath || isAbsolute(relPath)) return null;
+  try {
+    const realProject = await realpath(projectPath);
+    const realFull = await realpath(resolve(realProject, relPath));
+    if (realFull !== realProject && !realFull.startsWith(realProject + sep)) return null;
+    return parseMarkdownStatus(await readFile(realFull, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+async function fallbackBranchesFromRecords(projectPath, { readRecords, buildTickets }) {
+  const records = await readRecords(join(projectPath, ".isengard", "runs.jsonl"));
+  const tickets = buildTickets(records);
+  const branches = new Set();
+  for (const t of tickets) {
+    if (typeof t.branch !== "string" || !t.branch) continue;
+    if (t.outcome === "merged") continue;
+    if (typeof t.ticketPath === "string" && t.ticketPath) {
+      const status = await readLocalStatus(projectPath, t.ticketPath);
+      if (t.plan && (status === "planned" || status === "wontfix")) continue;
+      if (!t.plan && (status === "done" || status === "wontfix")) continue;
+    }
+    branches.add(t.branch);
+  }
+  return branches;
+}
+
+function isNormalIsengardRefusal(text) {
+  return /no feature branch is checked out/i.test(text);
+}
+
+async function readIsengardProject({ name, path, runCmd, timeoutMs, helpers }) {
+  const { installedVersion, versionAtLeast, ticketsNeeds, readRecords, buildTickets, waitingOf } = helpers;
+  const version = await installedVersion(name, path);
+  if (!versionAtLeast(version, ticketsNeeds)) {
+    const hiddenBranches = await fallbackBranchesFromRecords(path, { readRecords, buildTickets });
+    if (version) {
+      return {
+        hiddenBranches,
+        waitingCount: 0,
+        warnings: [],
+        notes: [`Isengard tickets were not counted: Isengard ${version} is too old (needs ${ticketsNeeds}).`],
+      };
+    }
+    return {
+      hiddenBranches,
+      waitingCount: 0,
+      warnings: [`Isengard tickets were not counted: could not determine installed Isengard version (needs ${ticketsNeeds}).`],
+      notes: [],
+    };
+  }
+
+  const bin = join(path, "node_modules", ".bin", "isengard");
+  const r = await runCmd(bin, ["tickets", "--json"], { cwd: path, timeoutMs });
+  if (r.timedOut) {
+    const hiddenBranches = await fallbackBranchesFromRecords(path, { readRecords, buildTickets });
+    return {
+      hiddenBranches,
+      waitingCount: 0,
+      warnings: ["Isengard tickets were not counted: isengard tickets timed out."],
+      notes: [],
+    };
+  }
+
+  let list = null;
+  if (r.code === 0) {
+    try {
+      const parsed = JSON.parse(r.out);
+      if (parsed && typeof parsed === "object" && Array.isArray(parsed.features)) list = parsed;
+    } catch {}
+  }
+
+  if (!list) {
+    const hiddenBranches = await fallbackBranchesFromRecords(path, { readRecords, buildTickets });
+    if (r.code === 0) {
+      return {
+        hiddenBranches,
+        waitingCount: 0,
+        warnings: ["Isengard tickets were not counted: isengard tickets returned unreadable output."],
+        notes: [],
+      };
+    }
+    const rawText = `${r.err}\n${r.out}`.trim();
+    const detail = firstLine(r.err || r.out, 300);
+    const status = r.signal ? `killed by ${r.signal}` : `exit ${r.code}`;
+    const reason = ensureSentence(detail || status);
+    if (isNormalIsengardRefusal(rawText)) {
+      return {
+        hiddenBranches,
+        waitingCount: 0,
+        warnings: [],
+        notes: [`Isengard tickets were not counted: ${reason}`],
+      };
+    }
+    return {
+      hiddenBranches,
+      waitingCount: 0,
+      warnings: [`Isengard tickets were not counted: ${reason}`],
+      notes: [],
+    };
+  }
+
+  const hiddenBranches = new Set();
+  let waitingPlans = 0;
+  for (const feature of list.features) {
+    if (!feature || typeof feature !== "object") continue;
+    if (feature.plan != null && feature.plan !== "planned") {
+      if (typeof feature.planBranch === "string" && feature.planBranch) {
+        hiddenBranches.add(feature.planBranch);
+      }
+      if (WAITING_PLAN_STATES.has(feature.plan)) {
+        waitingPlans += 1;
+      }
+    }
+    for (const ticket of Array.isArray(feature.tickets) ? feature.tickets : []) {
+      if (!ticket || typeof ticket !== "object") continue;
+      const tStatus = typeof ticket.status === "string" ? ticket.status.toLowerCase() : "";
+      const tState = typeof ticket.state === "string" ? ticket.state.toLowerCase() : "";
+      if (tStatus === "done" || tStatus === "wontfix" || tState === "done") continue;
+      if (typeof ticket.branch === "string" && ticket.branch) {
+        hiddenBranches.add(ticket.branch);
+      }
+    }
+  }
+
+  const notes = [];
+  let waitingTickets = 0;
+  if (Array.isArray(list.waitingForYou)) {
+    waitingTickets = waitingOf(list).length;
+  } else {
+    notes.push("Waiting tickets were not counted because this project's Isengard is too old.");
+  }
+
+  return {
+    hiddenBranches,
+    waitingCount: waitingTickets + waitingPlans,
+    warnings: [],
+    notes,
+  };
+}
+
+function isStatusContext(item) {
+  return item.__typename === "StatusContext"
+    || item.context !== undefined
+    || (item.state !== undefined && item.status === undefined && item.conclusion === undefined);
+}
+
+export function prCheckTag(pr) {
+  if (pr?.isDraft === true) return "Draft";
+  const checks = Array.isArray(pr?.statusCheckRollup)
+    ? pr.statusCheckRollup.filter((c) => c && typeof c === "object")
+    : [];
+  if (checks.length === 0) return "No checks";
+  for (const item of checks) {
+    if (isStatusContext(item)) {
+      if (FAILING_STATUS_STATES.has(String(item.state ?? "").toUpperCase())) return "Checks failed";
+    } else if (FAILING_CHECK_CONCLUSIONS.has(String(item.conclusion ?? "").toUpperCase())) {
+      return "Checks failed";
+    }
+  }
+  for (const item of checks) {
+    if (isStatusContext(item)) {
+      if (PENDING_STATUS_STATES.has(String(item.state ?? "").toUpperCase())) return "Checks running";
+    } else if (String(item.status ?? "").toUpperCase() !== "COMPLETED") {
+      return "Checks running";
+    }
+  }
+  return "Ready to review";
+}
+
+function normalizeComments(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const c of raw) {
+    if (!c || typeof c !== "object") continue;
+    let author = null;
+    if (typeof c.author === "string") {
+      author = c.author || null;
+    } else if (c.author && typeof c.author === "object") {
+      if (typeof c.author.login === "string" && c.author.login) author = c.author.login;
+      else if (typeof c.author.name === "string" && c.author.name) author = c.author.name;
+    }
+    out.push({
+      author,
+      body: typeof c.body === "string" ? c.body : "",
+      createdAt: typeof c.createdAt === "string" && c.createdAt ? c.createdAt : null,
+    });
+  }
+  return out;
+}
+
+function parsedTime(value) {
+  if (typeof value !== "string" || !value) return Number.NaN;
+  return Date.parse(value);
+}
+
+export function compareCreatedAtAsc(a, b) {
+  const ta = parsedTime(a?.createdAt);
+  const tb = parsedTime(b?.createdAt);
+  const aValid = Number.isFinite(ta);
+  const bValid = Number.isFinite(tb);
+  if (aValid && bValid && ta !== tb) return ta - tb;
+  if (aValid !== bValid) return aValid ? -1 : 1;
+  const na = typeof a?.number === "number" ? a.number : Number.POSITIVE_INFINITY;
+  const nb = typeof b?.number === "number" ? b.number : Number.POSITIVE_INFINITY;
+  if (na !== nb) return na - nb;
+  return 0;
+}
+
+function compareIdeas(a, b) {
+  const pa = PRIORITY_RANK[a.priority] ?? 1;
+  const pb = PRIORITY_RANK[b.priority] ?? 1;
+  if (pa !== pb) return pa - pb;
+  return compareCreatedAtAsc(a, b);
+}
+
+async function readGitHubList({ path, args, label, runCmd, timeoutMs, ghFailure }) {
+  const r = await runCmd("gh", args, { cwd: path, timeoutMs });
+  if (r.code !== 0 || r.timedOut) {
+    return { items: null, warning: `Could not read ${label}: ${ensureSentence(ghFailure(r))}` };
+  }
+  try {
+    const parsed = JSON.parse(r.out);
+    if (Array.isArray(parsed)) return { items: parsed, warning: null };
+  } catch {}
+  return { items: null, warning: `Could not read ${label}: gh gave an answer Palantír could not read.` };
+}
+
+function populatePullRequests(project, prsRes, hiddenBranches) {
+  if (prsRes.warning) {
+    project.warnings.push(prsRes.warning);
+    return;
+  }
+  if (prsRes.items.length >= GH_LIST_LIMIT) project.truncated.prs = true;
+  for (const pr of prsRes.items) {
+    if (!pr || typeof pr !== "object" || typeof pr.number !== "number") continue;
+    const isFromFork = pr.isCrossRepository === true;
+    const branch = typeof pr.headRefName === "string" ? pr.headRefName : "";
+    if (!isFromFork && branch && hiddenBranches.has(branch)) continue;
+    project.waiting.push({
+      id: `pr:${pr.number}`,
+      kind: "pr",
+      ref: `PR ${pr.number}`,
+      number: pr.number,
+      title: String(pr.title ?? ""),
+      tag: prCheckTag(pr),
+      createdAt: typeof pr.createdAt === "string" && pr.createdAt ? pr.createdAt : null,
+      updatedAt: typeof pr.updatedAt === "string" && pr.updatedAt ? pr.updatedAt : null,
+      url: typeof pr.url === "string" && pr.url ? pr.url : null,
+      body: typeof pr.body === "string" ? pr.body : "",
+      comments: normalizeComments(pr.comments),
+    });
+  }
+}
+
+function populateIssuesAndIdeas(project, issuesRes) {
+  if (issuesRes.warning) {
+    project.warnings.push(issuesRes.warning);
+    return;
+  }
+  if (issuesRes.items.length >= GH_LIST_LIMIT) project.truncated.issues = true;
+  for (const issue of issuesRes.items) {
+    if (!issue || typeof issue !== "object" || typeof issue.number !== "number") continue;
+    const labelSet = new Set();
+    for (const l of Array.isArray(issue.labels) ? issue.labels : []) {
+      const labelName = typeof l === "string" ? l : typeof l?.name === "string" ? l.name : "";
+      const norm = labelName.trim().toLowerCase();
+      if (norm) labelSet.add(norm);
+    }
+    const base = {
+      number: issue.number,
+      title: String(issue.title ?? ""),
+      createdAt: typeof issue.createdAt === "string" && issue.createdAt ? issue.createdAt : null,
+      updatedAt: typeof issue.updatedAt === "string" && issue.updatedAt ? issue.updatedAt : null,
+      url: typeof issue.url === "string" && issue.url ? issue.url : null,
+      body: typeof issue.body === "string" ? issue.body : "",
+      comments: normalizeComments(issue.comments),
+    };
+    if (labelSet.has("idea")) {
+      const priority = labelSet.has("high priority") ? "high" : labelSet.has("low priority") ? "low" : "normal";
+      project.ideas.push({
+        id: `idea:${issue.number}`,
+        kind: "idea",
+        ref: `#${issue.number}`,
+        number: base.number,
+        title: base.title,
+        priority,
+        createdAt: base.createdAt,
+        updatedAt: base.updatedAt,
+        url: base.url,
+        body: base.body,
+        comments: base.comments,
+      });
+    } else {
+      project.unfinished.push({
+        id: `issue:${issue.number}`,
+        kind: "issue",
+        ref: `#${issue.number}`,
+        ...base,
+      });
+    }
+  }
 }
 
 function ghLoginFailure(r) {
@@ -205,7 +623,7 @@ function originFailureReason(r) {
   return r.signal ? `git killed by ${r.signal}` : `git exited with ${r.code}`;
 }
 
-async function inspectProject(candidate, { ghLogin, runCmd, timeoutMs, readProject }) {
+async function inspectProject(candidate, { ghLogin, runCmd, timeoutMs, readProject, helpers }) {
   const { name, path, isengardInstalled } = candidate;
   if (!isengardInstalled && !ghLogin) return null;
 
@@ -226,6 +644,24 @@ async function inspectProject(candidate, { ghLogin, runCmd, timeoutMs, readProje
   }
 
   const project = emptyProject({ name, isengardInstalled, hasGitHubOrigin, warnings });
+
+  const [isengardRes, prsRes, issuesRes] = await Promise.all([
+    isengardInstalled
+      ? readIsengardProject({ name, path, runCmd, timeoutMs, helpers })
+      : Promise.resolve({ hiddenBranches: new Set(), waitingCount: 0, warnings: [], notes: [] }),
+    hasGitHubOrigin
+      ? readGitHubList({ path, args: GH_PR_LIST_ARGS, label: "pull requests", runCmd, timeoutMs, ghFailure: helpers.ghFailure })
+      : Promise.resolve(null),
+    hasGitHubOrigin
+      ? readGitHubList({ path, args: GH_ISSUE_LIST_ARGS, label: "issues", runCmd, timeoutMs, ghFailure: helpers.ghFailure })
+      : Promise.resolve(null),
+  ]);
+
+  project.warnings.push(...isengardRes.warnings);
+  project.notes.push(...isengardRes.notes);
+  if (prsRes) populatePullRequests(project, prsRes, isengardRes.hiddenBranches);
+  if (issuesRes) populateIssuesAndIdeas(project, issuesRes);
+
   if (readProject) {
     try {
       await readProject(project, { path, ghLogin, runCmd, timeoutMs });
@@ -233,7 +669,12 @@ async function inspectProject(candidate, { ghLogin, runCmd, timeoutMs, readProje
       project.warnings.push(`Could not read project: ${firstLine(e?.message) || "unexpected error"}.`);
     }
   }
-  return project;
+
+  project.waiting.sort(compareCreatedAtAsc);
+  project.unfinished.sort(compareCreatedAtAsc);
+  project.ideas.sort(compareIdeas);
+
+  return { project, waitingCount: isengardRes.waitingCount };
 }
 
 export async function readWhatsNext({
@@ -243,7 +684,9 @@ export async function readWhatsNext({
   timeoutMs = whatsNextTimeoutMs(),
   runCmd = runCommand,
   readProject = null,
+  helpers = {},
 } = {}) {
+  const resolvedHelpers = resolveHelpers(helpers);
   const [candidates, ghUser] = await Promise.all([
     listGitCandidates(root),
     readSignedInGitHubUser({ runCmd, timeoutMs }),
@@ -255,14 +698,22 @@ export async function readWhatsNext({
   const inspected = await mapWithConcurrency(
     candidates,
     concurrency,
-    (candidate) => inspectProject(candidate, { ghLogin: ghUser.login, runCmd, timeoutMs, readProject }),
+    (candidate) => inspectProject(candidate, {
+      ghLogin: ghUser.login,
+      runCmd,
+      timeoutMs,
+      readProject,
+      helpers: resolvedHelpers,
+    }),
   );
-  const projects = inspected.filter(Boolean);
+  const entries = inspected.filter(Boolean);
+  const projects = entries.map((entry) => entry.project);
+  const waitingOnMainPage = entries.reduce((sum, entry) => sum + entry.waitingCount, 0);
 
   return {
     scannedAt: new Date().toISOString(),
     warnings,
-    waitingOnMainPage: 0,
+    waitingOnMainPage,
     places: isPlainObject(places) ? places : {},
     lessons: null,
     projects,

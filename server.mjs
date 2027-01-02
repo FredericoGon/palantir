@@ -1629,7 +1629,19 @@ async function serveWhatsNext(_url, res, config) {
   if (!whatsNextInFlight) {
     let pending;
     pending = Promise.resolve()
-      .then(() => readWhatsNext({ root: ROOT, places: config.places }))
+      .then(() => readWhatsNext({
+        root: ROOT,
+        places: config.places,
+        helpers: {
+          installedVersion,
+          versionAtLeast,
+          TICKETS_NEEDS,
+          readRecords,
+          buildTickets,
+          waitingOf,
+          ideasFailure,
+        },
+      }))
       .finally(() => {
         if (whatsNextInFlight === pending) whatsNextInFlight = null;
       });

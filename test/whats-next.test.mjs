@@ -64,8 +64,17 @@ async function initGitRepo(repoPath, originUrl, { isengard = false, commit = fal
     );
   }
   if (isengard) {
+    const pkg = join(repoPath, "node_modules", "@fredericogon", "isengard");
+    await mkdir(join(pkg, "dist"), { recursive: true });
     await mkdir(join(repoPath, "node_modules", ".bin"), { recursive: true });
-    await writeFile(join(repoPath, "node_modules", ".bin", "isengard"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "@fredericogon/isengard", version: "0.27.0" }));
+    const cli = join(pkg, "dist", "cli.js");
+    await writeFile(
+      cli,
+      `#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({ schemaVersion: 10, base: "main", source: "local", providers: [], waitingForYou: [], features: [] }));\n`,
+      { mode: 0o755 },
+    );
+    await symlink("../@fredericogon/isengard/dist/cli.js", join(repoPath, "node_modules", ".bin", "isengard"));
   }
 }
 
@@ -140,6 +149,10 @@ const run = () => {
   if (cfg.mode === "fail") {
     console.error(cfg.stderr || "HTTP 500: Internal Server Error");
     process.exit(1);
+  }
+  if (args[0] === "pr" || args[0] === "issue") {
+    process.stdout.write("[]\\n");
+    return;
   }
   process.stdout.write((cfg.login ?? "") + "\\n");
 };
@@ -344,10 +357,16 @@ test("GET /whats-next discovers eligible repos, sets hasGitHubOrigin, forwards p
     });
   }
 
-  // gh was called once for user lookup; git never ran fetch or any mutating command
+  // gh was called once for user lookup, plus pr/issue list only for repos with a GitHub origin; git never ran fetch
   const ghCalls = await readJsonl(ghCallsPath);
-  assert.equal(ghCalls.length, 1);
-  assert.deepEqual(ghCalls[0].args, ["api", "user", "--jq", ".login"]);
+  const userCalls = ghCalls.filter((c) => c.args[0] === "api");
+  assert.equal(userCalls.length, 1);
+  assert.deepEqual(userCalls[0].args, ["api", "user", "--jq", ".login"]);
+  const listCalls = ghCalls.filter((c) => c.args[0] === "pr" || c.args[0] === "issue");
+  assert.equal(listCalls.length, 12);
+  for (const call of listCalls) {
+    assert.doesNotMatch(call.cwd, /eta-isengard-local|theta-isengard-gitlab/);
+  }
   const gitCalls = await readJsonl(gitCallsPath);
   assert.ok(gitCalls.length > 0);
   for (const call of gitCalls) {
@@ -376,7 +395,8 @@ test("concurrent GET /whats-next requests coalesce into one reading, while a lat
 
   const ghAfterConcurrent = await readJsonl(ghCallsPath);
   const gitAfterConcurrent = await readJsonl(gitCallsPath);
-  assert.equal(ghAfterConcurrent.length, 1);
+  assert.equal(ghAfterConcurrent.filter((c) => c.args[0] === "api").length, 1);
+  assert.equal(ghAfterConcurrent.length, 13);
   const gitCountFirstWave = gitAfterConcurrent.length;
   assert.ok(gitCountFirstWave > 0);
 
@@ -388,7 +408,9 @@ test("concurrent GET /whats-next requests coalesce into one reading, while a lat
     const third = await send(port, "/whats-next");
     assert.equal(third.status, 200);
     assert.ok(third.json().projects.some((p) => p.name === "fresh-after-coalesce"));
-    assert.equal((await readJsonl(ghCallsPath)).length, 2);
+    const ghAfterSecond = await readJsonl(ghCallsPath);
+    assert.equal(ghAfterSecond.filter((c) => c.args[0] === "api").length, 2);
+    assert.equal(ghAfterSecond.length, 13 + 15);
     assert.equal((await readJsonl(gitCallsPath)).length, gitCountFirstWave * 2 + 1);
   } finally {
     await rm(freshRepo, { recursive: true, force: true });
@@ -491,7 +513,11 @@ test("projects are read in parallel with bounded concurrency and isolate hanging
     await initGitRepo(join(isoProjects, "hang-isengard"), "https://github.com/dev-alder/hang-isengard.git", { isengard: true });
     await initGitRepo(join(isoProjects, "fail-isengard"), "https://github.com/dev-alder/fail-isengard.git", { isengard: true });
 
-    await writeFile(join(isoBin, "gh"), `#!/usr/bin/env node\nprocess.stdout.write("dev-alder\\n");\n`, { mode: 0o755 });
+    await writeFile(
+      join(isoBin, "gh"),
+      `#!/usr/bin/env node\nconst a = process.argv.slice(2);\nprocess.stdout.write(a[0] === "api" ? "dev-alder\\n" : "[]\\n");\n`,
+      { mode: 0o755 },
+    );
     const fakeGit = `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
@@ -598,6 +624,9 @@ test("parseGitHubOrigin rejects malformed or non-GitHub URLs and readWhatsNext t
       root: localeDir,
       runCmd: async (bin) => {
         if (bin === "gh") return { code: 0, signal: null, out: "dev-alder\n", err: "", timedOut: false, errorCode: null };
+        if (bin.endsWith("isengard")) {
+          return { code: 0, signal: null, out: JSON.stringify({ schemaVersion: 10, waitingForYou: [], features: [] }), err: "", timedOut: false, errorCode: null };
+        }
         return { code: 2, signal: null, out: "", err: "erreur: Aucun dépôt distant nommé 'origin'\n", timedOut: false, errorCode: null };
       },
     });
@@ -638,7 +667,11 @@ test("parseGitHubOrigin and discovery accept userless github.com:owner/repo SSH 
       root: sshDir,
       runCmd: (cmd, args, opts) => {
         if (cmd === "gh") {
-          return Promise.resolve({ code: 0, signal: null, out: "dev-alder\n", err: "", timedOut: false, errorCode: null });
+          const out = args[0] === "api" ? "dev-alder\n" : "[]\n";
+          return Promise.resolve({ code: 0, signal: null, out, err: "", timedOut: false, errorCode: null });
+        }
+        if (cmd.endsWith("isengard")) {
+          return Promise.resolve({ code: 0, signal: null, out: JSON.stringify({ schemaVersion: 10, waitingForYou: [], features: [] }), err: "", timedOut: false, errorCode: null });
         }
         return runCommand(REAL_GIT, args, opts);
       },
