@@ -91,7 +91,7 @@ test("crowded maps place the first items on maximally separated walkable tiles a
     [[7.5, 100 * 2.5 / 12], [97.5, 100 * 2.5 / 12], [52.5, 100 * 2.5 / 12]]);
   assert.match(markers[0], /Waiting.*Pull 1.*Draft/);
   assert.match(markers[1], /Ideas.*Idea 2.*High priority/);
-  assert.match(markers[2], /Ideas.*Idea 3/);
+  assert.match(markers[2], /Ideas.*Idea 3.*Normal priority/);
   assert.equal(buttons(html, "data-wn-row").length, 4);
   assert.match(html, /Low priority/);
   assert.equal(expanded(html, "data-wn-marker").length, 1);
@@ -103,9 +103,20 @@ test("the first waiting quest opens and a project with only ideas starts closed"
     project({ name: "project-b", ideas: [idea(7, "low")] })));
   assert.equal(ui.status(), "");
   assert.deepEqual(expanded(ui.html(), "data-wn-row").map((tag) => tag.match(/aria-label="([^"]+)"/)[1]),
-    ["Waiting: Pull 1 (Draft)"]);
+    ["Waiting: Pull 1 (Draft, PR 1)"]);
   assert.match(buttons(ui.html(), "data-wn-marker").at(-1), /wn-low[\s\S]*Low priority/);
   assert.match(buttons(ui.html(), "data-wn-row").at(-1), /wn-low[\s\S]*Low priority/);
+});
+
+test("quest controls use the reference to distinguish ideas with the same title", async () => {
+  const ui = openPage();
+  await ui.read(reading(project({ ideas: [
+    idea(7, "normal", { title: "Shared title" }), idea(8, "normal", { title: "Shared title" }),
+  ] })));
+  const labels = ["Ideas: Shared title (Normal priority, #7)", "Ideas: Shared title (Normal priority, #8)"];
+  for (const control of ["data-wn-marker", "data-wn-row"]) {
+    assert.deepEqual(buttons(ui.html(), control).map((tag) => tag.match(/aria-label="([^"]+)"/)[1]), labels);
+  }
 });
 
 test("an open quest renders four ordered parts and escapes text even inside action attributes", async () => {
@@ -243,7 +254,7 @@ test("refresh preserves selections by id, respects explicit closure and clears m
   await ui.click("data-wn-refresh");
   await ui.read(reading(project({ waiting: [pull(2, { title: "Refreshed" }), pull(1)] }), secondProject));
   assert.deepEqual(expanded(ui.html(), "data-wn-row").map((tag) => tag.match(/aria-label="([^"]+)"/)[1]),
-    ["Waiting: Refreshed (Draft)", "Waiting: Pull 1 (Draft)"]);
+    ["Waiting: Refreshed (Draft, PR 2)", "Waiting: Pull 1 (Draft, PR 1)"]);
   assert.deepEqual(ui.scrolls, []);
   const [refreshed] = questControls(ui);
   await refreshed.clickRow();

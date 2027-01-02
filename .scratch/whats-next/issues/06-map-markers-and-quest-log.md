@@ -55,4 +55,6 @@ Ticket 07 wires the expand button to the full-text and comments modal. Keep the 
 
 Marker placement uses the first walkable tile as its seed and a 36-pixel minimum in map coordinates, sized for a 375px viewport. The same tiles stay selected when the page is resized. A partially visible row counts as in sight.
 
+Marker and row names include the reference when one exists, so screen-reader users can tell same-title quests apart. Normal idea priority is announced alongside high and low priority. The group colors stay visible on hover.
+
 The focused quest and view tests passed. A headless Chrome trial with fixture data checked keyboard focus, row position, refresh, reduced motion and horizontal overflow at 375px and 1200px. The final acceptance criterion awaits Isengard's root `npm test` and engine `npm run check`.
