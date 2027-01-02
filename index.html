@@ -350,6 +350,23 @@
     padding: 6px 8px; text-decoration: none;
   }
   .wn .wn-actions a:hover { background: #f8d040; }
+  .wn-backdrop { position: fixed; inset: 0; z-index: 60; background: #000a; display: flex; align-items: center; justify-content: center; padding: 12px; }
+  .wn-backdrop[hidden] { display: none; }
+  .wn-modal-window { width: min(760px, 100%); max-height: 100%; overflow: auto; background: var(--win); color: var(--ink);
+    font: 17px/1.4 "Atkinson Hyperlegible", ui-sans-serif, system-ui, sans-serif; }
+  .wn-modal-head { display: flex; gap: 8px 12px; align-items: flex-start; justify-content: space-between; }
+  .wn .wn-modal-head h2 { font-size: 12px; line-height: 1.6; margin: 0; }
+  .wn-modal-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin: 8px 0; padding: 8px; background: #ece6d2; }
+  .wn-modal-body, .wn-comment-body { min-width: 0; }
+  .wn-comment { border-top: 2px solid var(--ink); margin-top: 12px; padding-top: 8px; }
+  .wn-comment h3 { font: 10px/1.6 var(--pixel); margin: 0 0 4px; }
+  .wn-modal-window .wn-actions { margin-top: 12px; padding: 8px 0 0; }
+  .wn-modal-window pre { background: #eee; padding: 6px; overflow-x: auto; }
+  .wn-modal-window code { background: #eee; padding: 0 2px; }
+  .wn-modal-window blockquote { margin: 6px 0; padding-left: 10px; border-left: 4px solid var(--ink); color: var(--muted); }
+  .md-table { overflow-x: auto; max-width: 100%; margin: 6px 0; }
+  .md-table table { border-collapse: collapse; }
+  .md-table th, .md-table td { border: 2px solid var(--ink); padding: 2px 8px; text-align: left; }
 </style>
 </head>
 <body>
@@ -361,6 +378,7 @@
 <div id="hover-label" role="tooltip" hidden></div>
 <div id="pane" hidden><header><b id="pane-title"></b><button id="pane-close">close</button></header><div class="md"><div id="pane-queue"></div><div id="pane-body"></div></div></div>
 <aside id="activity-panel" role="dialog" aria-modal="false" aria-labelledby="act-title" hidden><header id="act-head"></header><div id="act-term" hidden></div><div id="act-chat" hidden></div><div id="act-notice" role="status" hidden></div><div id="act-body"></div><footer id="act-foot" hidden><button type="button" id="act-jump" hidden>Jump to latest</button><button type="button" id="act-next" class="linkbtn" hidden></button></footer></aside>
+<div id="wn-modal" class="wn wn-backdrop" hidden></div>
 
 <div id="switcher">
   <button id="prev" title="Previous layout (←)">←</button>
@@ -1497,28 +1515,78 @@ async function copyText(text) {
 }
 
 // ---- the reading pane: minimal Markdown, every piece of text escaped first ----
-const mdInline = (text) => esc(text)
-  .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+const mdEmphasis = (html) => html
   .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
-  .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  .replace(/(?<![*\w])\*([^*\s][^*\n]*?)\*(?![*\w])/g, "<i>$1</i>")
+  .replace(/(?<![_\w])_([^_\s][^_\n]*?)_(?![_\w])/g, "<i>$1</i>");
+const mdSafeUrl = (url) => /^https?:\/\//i.test(url);
+const mdLink = (label, url) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+function mdInline(text) {
+  const token = /`([^`\n]+)`|!\[([^\]\n]*)\]\(((?:[^\s()]|\([^\s()]*\))+)\)|\[([^\]\n]+)\]\(((?:[^\s()]|\([^\s()]*\))+)\)/g;
+  let out = "", last = 0, m;
+  while ((m = token.exec(text))) {
+    out += mdEmphasis(esc(text.slice(last, m.index)));
+    last = token.lastIndex;
+    if (m[1] !== undefined) out += `<code>${esc(m[1])}</code>`;
+    else if (m[3] !== undefined) out += mdSafeUrl(m[3]) ? mdLink(esc(m[2] || m[3]), m[3]) : esc(m[2]);
+    else out += mdSafeUrl(m[5]) ? mdLink(mdEmphasis(esc(m[4])), m[5]) : mdEmphasis(esc(m[4]));
+  }
+  return out + mdEmphasis(esc(text.slice(last)));
+}
+const mdCells = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+const mdIsSeparator = (line) => line !== undefined && line.includes("|") && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(line);
+function mdTable(rows) {
+  const row = (cells, tag) => `<tr>${cells.map((cell) => `<${tag}>${mdInline(cell)}</${tag}>`).join("")}</tr>`;
+  const [head, ...body] = rows.map(mdCells);
+  return `<div class="md-table"><table><thead>${row(head, "th")}</thead><tbody>${body.map((cells) => row(cells, "td")).join("")}</tbody></table></div>`;
+}
+function mdListItem(item) {
+  const box = item.task ? `<input type="checkbox" disabled${item.task === "x" ? " checked" : ""}> ` : "";
+  return `<li>${box}${mdInline(item.text)}</li>`;
+}
 function renderMarkdown(src) {
   const out = [], lines = String(src).replace(/\r\n?/g, "\n").split("\n");
   let para = [], list = null, code = null;
   const flush = () => { if (para.length) out.push(`<p>${mdInline(para.join(" "))}</p>`); para = []; };
-  const endList = () => { if (list) out.push(`<${list.tag}>${list.items.map((i) => `<li>${mdInline(i)}</li>`).join("")}</${list.tag}>`); list = null; };
-  for (const line of lines) {
+  const endList = () => { if (list) out.push(`<${list.tag}>${list.items.map(mdListItem).join("")}</${list.tag}>`); list = null; };
+  const endBlock = () => { flush(); endList(); };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     if (code) { if (/^```/.test(line)) { out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`); code = null; } else code.push(line); continue; }
-    if (/^```/.test(line)) { flush(); endList(); code = []; continue; }
+    if (/^```/.test(line)) { endBlock(); code = []; continue; }
     const h = line.match(/^(#{1,6})\s+(.*)$/);
-    if (h) { flush(); endList(); out.push(`<h${h[1].length}>${mdInline(h[2])}</h${h[1].length}>`); continue; }
-    const li = line.match(/^\s*(?:([-*+])|(\d+)[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/);
-    if (li) { flush(); const tag = li[1] ? "ul" : "ol"; if (list?.tag !== tag) { endList(); list = { tag, items: [] }; } list.items.push(li[3]); continue; }
-    if (!line.trim()) { flush(); endList(); continue; }
-    if (list && /^\s+\S/.test(line)) { list.items[list.items.length - 1] += " " + line.trim(); continue; }
+    if (h) { endBlock(); out.push(`<h${h[1].length}>${mdInline(h[2])}</h${h[1].length}>`); continue; }
+    if (/^\s*>/.test(line)) {
+      endBlock();
+      const quote = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) quote.push(lines[i++].replace(/^\s*> ?/, ""));
+      i--;
+      out.push(`<blockquote>${renderMarkdown(quote.join("\n"))}</blockquote>`);
+      continue;
+    }
+    if (line.includes("|") && mdIsSeparator(lines[i + 1])) {
+      endBlock();
+      const rows = [line];
+      i += 2;
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) rows.push(lines[i++]);
+      i--;
+      out.push(mdTable(rows));
+      continue;
+    }
+    const li = line.match(/^\s*(?:([-*+])|(\d+)[.)])\s+(?:\[([ xX])\]\s+)?(.*)$/);
+    if (li) {
+      flush();
+      const tag = li[1] ? "ul" : "ol";
+      if (list?.tag !== tag) { endList(); list = { tag, items: [] }; }
+      list.items.push({ text: li[4], task: li[3] === undefined ? null : li[3].toLowerCase().trim() || " " });
+      continue;
+    }
+    if (!line.trim()) { endBlock(); continue; }
+    if (list && /^\s+\S/.test(line)) { list.items[list.items.length - 1].text += " " + line.trim(); continue; }
     endList(); para.push(line.trim());
   }
   if (code) out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
-  flush(); endList();
+  endBlock();
   return out.join("");
 }
 const DEMO_SPEC = "# Demo spec\n\nA **fake** spec for the demo, with `code`, a [link](https://example.com) and <b>HTML that stays text</b>.\n\n## Steps\n\n- first\n- second\n\n1. one\n2. two\n\n```\nnpm test\n```\n";
@@ -2426,6 +2494,7 @@ addEventListener("touchend", (e) => {
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (document.querySelector?.("dialog[open]")) return;
+  if (document.getElementById("wn-modal")?.hidden === false) return;
   const pane = document.getElementById("pane");
   if (pane && !pane.hidden) return;
   if (actState) closeActivityPanel();
@@ -3068,13 +3137,17 @@ function wnQuestActions(project, item, expand = false) {
   return open || copy || more ? `<div class="wn-actions">${open}${copy}${more}</div>` : "";
 }
 
-function wnQuestDetail(project, quest) {
-  const { item } = quest;
+function wnQuestNumber(item, extraClass = "") {
   const touched = item.updatedAt && item.updatedAt !== item.createdAt;
   const date = item.updatedAt || item.createdAt;
   const when = date ? `<time datetime="${esc(date)}">${touched ? "Last touched" : "Added"} ${esc(new Date(date).toLocaleString())}</time>` : "";
   const ref = item.ref ? `<span class="wn-ref">${esc(item.ref)}</span>` : "";
-  const number = ref || when ? `<div class="wn-number">${ref}${when}</div>` : "";
+  return ref || when ? `<div class="wn-number${extraClass}">${ref}${when}</div>` : "";
+}
+
+function wnQuestDetail(project, quest) {
+  const { item } = quest;
+  const number = wnQuestNumber(item);
   const expand = Boolean(item.body?.trim() || item.steps?.length || item.files?.length || item.allFiles?.length || item.comments?.length);
   return number + wnQuestExcerpt(quest) + wnQuestActions(project, item, expand);
 }
@@ -3199,6 +3272,71 @@ function wnToggleQuest(button, fromMarker) {
   }
 }
 
+const WN_FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled])";
+let wnModalTrigger = null;
+
+function wnModalBody({ item, group }) {
+  const list = (entries) => `<ul>${entries.map((text) => `<li>${esc(text)}</li>`).join("")}</ul>`;
+  if (item.kind === "uncommitted") return list(item.allFiles ?? item.files ?? []);
+  if (item.kind === "ticket" && group.key === "waiting") return list(item.steps ?? []);
+  return renderMarkdown(item.body ?? "");
+}
+
+function wnModalComments(item) {
+  if (!item.comments?.length) return "";
+  return `<h3 class="wn-comments-title">Comments</h3>${item.comments.map((comment) => {
+    const when = comment.createdAt ? ` <time datetime="${esc(comment.createdAt)}">${esc(ago(comment.createdAt))}</time>` : "";
+    return `<div class="wn-comment"><h3>${esc(comment.author || "unknown")}${when}</h3>
+      <div class="wn-comment-body">${renderMarkdown(comment.body ?? "")}</div></div>`;
+  }).join("")}`;
+}
+
+function wnModalHtml(project, quest) {
+  const { item, group, tag } = quest;
+  return `<div class="win wn-modal-window" role="dialog" aria-modal="true" aria-labelledby="wn-modal-title" tabindex="-1">
+    <div class="wn-modal-head"><h2 id="wn-modal-title"><span class="wn-sign" aria-hidden="true">${group.sign}</span> ${esc(item.title)}</h2>
+      <button type="button" data-wn-modal-close>Close</button></div>
+    ${tag ? `<b>${esc(tag)}</b>` : ""}
+    ${wnQuestNumber(item, " wn-modal-meta")}
+    <div class="wn-modal-body">${wnModalBody(quest)}</div>${wnModalComments(item)}
+    ${wnQuestActions(project, item)}</div>`;
+}
+
+function wnOpenModal(button) {
+  const box = button.closest("[data-wn-project]");
+  const project = whatsNextVisit.projects.get(box.dataset.wnProject);
+  const quest = project.quests.find(({ item }) => item.id === button.dataset.wnExpand);
+  if (!quest) return;
+  const modal = document.getElementById("wn-modal");
+  wnModalTrigger = button;
+  modal.innerHTML = wnModalHtml(box.dataset.wnProject, quest);
+  modal.hidden = false;
+  modal.querySelector("[data-wn-modal-close]")?.focus({ preventScroll: true });
+}
+
+function wnCloseModal() {
+  const modal = document.getElementById("wn-modal");
+  modal.hidden = true;
+  modal.innerHTML = "";
+  const trigger = wnModalTrigger;
+  wnModalTrigger = null;
+  if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+}
+
+function wnModalKey(e) {
+  const modal = document.getElementById("wn-modal");
+  if (!modal || modal.hidden !== false) return;
+  if (e.key === "Escape") { e.preventDefault?.(); e.stopImmediatePropagation?.(); wnCloseModal(); return; }
+  if (e.key !== "Tab") return;
+  const items = [...modal.querySelectorAll(WN_FOCUSABLE)];
+  if (!items.length) return;
+  const edge = items[e.shiftKey ? 0 : items.length - 1];
+  if (document.activeElement === edge || !modal.contains(document.activeElement)) {
+    e.preventDefault?.();
+    items[e.shiftKey ? items.length - 1 : 0].focus();
+  }
+}
+
 async function copyWhatsNextCommand(button) {
   const text = button.dataset.wnCopy;
   const copied = await copyText(text);
@@ -3222,6 +3360,9 @@ async function copyWhatsNextCommand(button) {
 
 addEventListener("click", async (e) => {
   if (!whatsNextVisit) return;
+  if (e.target.id === "wn-modal" || e.target.closest?.("[data-wn-modal-close]")) { wnCloseModal(); return; }
+  const expand = e.target.closest?.("[data-wn-expand]");
+  if (expand) { wnOpenModal(expand); return; }
   if (e.target.closest?.("[data-wn-refresh]")) { readWhatsNext(); return; }
   if (e.target.closest?.("[data-wn-realms]")) { showVariant("C"); return; }
   const marker = e.target.closest?.("[data-wn-marker]");
@@ -3231,6 +3372,7 @@ addEventListener("click", async (e) => {
   const button = e.target.closest?.("[data-wn-copy]");
   if (button) await copyWhatsNextCommand(button);
 });
+addEventListener("keydown", wnModalKey);
 
 // ---- shared view switcher and polling ----
 const params = new URLSearchParams(location.search);
@@ -3303,6 +3445,7 @@ document.getElementById("next").onclick = () => go(1);
 document.getElementById("demo").onchange = (e) => { demo = e.target.checked; if (demo) t0 = Date.now(); setUrl(); draw(); };
 addEventListener("keydown", (e) => {
   if (e.target.closest?.("input, textarea, [contenteditable]")) return;
+  if (document.getElementById("wn-modal")?.hidden === false) return;
   if (e.key === "ArrowLeft") go(-1); if (e.key === "ArrowRight") go(1);
 });
 async function poll() {
