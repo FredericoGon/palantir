@@ -234,8 +234,11 @@ test("demo projects cover local tickets, a spec, an issue, files, commits and ev
   assert.match(box, /<b>Needs info<\/b>/);
   assert.match(box, /<b>Blocked by [^<]+<\/b>/);
   assert.match(box, /<b>Spec<\/b>/);
-  assert.match(html, /data-group="unfinished">[\s\S]*<span class="wn-ref">#\d+<\/span>/);
-  assert.ok(projects.some((p) => p.unfinished.some(({ kind }) => kind === "issue")));
+  const reporter = projects.find((p) => p.unfinished.some(({ kind }) => kind === "issue"));
+  const issue = reporter.unfinished.find(({ kind }) => kind === "issue");
+  const unfinished = boxes(html).find((part) => part.includes(`data-wn-project="${reporter.name}"`))
+    .split('<section class="wn-group"').find((part) => part.startsWith(' data-group="unfinished"'));
+  assert.ok(unfinished.includes(`<span class="wn-ref">${issue.ref}</span> <span class="wn-item-title">${issue.title}</span>`));
   assert.match(html, /<b>Unpushed<\/b>/);
   assert.match(html, /wn-ideas"[^>]+High priority/);
   assert.match(html, /wn-ideas"[^>]+Normal priority/);
